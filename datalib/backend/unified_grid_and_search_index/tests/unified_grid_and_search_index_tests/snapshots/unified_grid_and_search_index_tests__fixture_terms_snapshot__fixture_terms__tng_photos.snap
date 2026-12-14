@@ -10,8 +10,12 @@ expression: source.render()
   upstream_id: a1b2c3d4-0051-4000-8000-000000000051
 00000000-0000-83fe-b6fc-5e35dd8635f9  Apple Photos Section
   title: People
+00000000-0000-840a-b324-11cdfaf3f18b  Source Data
+  title: tng_photos
 00000000-0000-840e-9d34-77c3952edf51  Apple Photos Section
   title: Keywords
+00000000-0000-861e-8c53-931f0a2786b4  Source
+  title: tng_photos
 00000000-0000-883e-8df2-58e2a263532d  Apple Photos Keyword
   title: Red alert
   upstream_id: b1c2d3e4-0402-4000-8000-000000000402
@@ -20,6 +24,8 @@ expression: source.render()
 00000000-0000-8894-a811-1bf32fc7a4b3  Apple Photos Album
   title: Ten Forward
   upstream_id: a1b2c3d4-0052-4000-8000-000000000052
+00000000-0000-88a6-903d-09a53d72654c  Step
+  title: tng_photos/ingest
 00000000-0000-8bb4-8f42-f5781725183b  Apple Photos Person
   title: Jean-Luc Picard
   upstream_id: c1d2e3f4-0081-4000-8000-000000000081
@@ -31,6 +37,8 @@ expression: source.render()
 00000000-0000-8df9-b641-cd35690a6c21  Apple Photos Keyword
   title: Bridge
   upstream_id: b1c2d3e4-0401-4000-8000-000000000401
+00000000-0000-8ec1-ab38-7d2358c1a82f  Step
+  title: tng_photos/render_markdown
 00000000-0000-8eda-9d79-3ae51e3223b0  Apple Photos Folder
   title: Off duty
   upstream_id: a1b2c3d4-0053-4000-8000-000000000053

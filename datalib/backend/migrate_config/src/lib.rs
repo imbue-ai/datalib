@@ -60,6 +60,7 @@ pub mod annotations_applet;
 pub mod applet_network;
 pub mod backup_secrets;
 pub mod check_verb;
+pub mod config_entries;
 pub mod conversation_settings;
 pub mod convert;
 pub mod explicit_steps;
@@ -151,6 +152,9 @@ pub fn detect(text: &str) -> Result<LegacyFormat> {
     if applet_network::is_retired(text)? {
         return Ok(LegacyFormat::NoAppletNetwork);
     }
+    if config_entries::is_retired(text)? {
+        return Ok(LegacyFormat::NoConfigEntries);
+    }
     bail!("this config is already in the current shape — there is nothing to migrate")
 }
 
@@ -173,7 +177,8 @@ pub fn convert(text: &str) -> Result<String> {
         | LegacyFormat::UnnamedBackupSecret
         | LegacyFormat::UncheckedParams
         | LegacyFormat::NoStepNetwork
-        | LegacyFormat::NoAppletNetwork => text.to_string(),
+        | LegacyFormat::NoAppletNetwork
+        | LegacyFormat::NoConfigEntries => text.to_string(),
         _ => convert::rewrite(text)?,
     };
     let out = lowercase_ids::rewrite(&out)?;
@@ -211,6 +216,7 @@ pub fn convert(text: &str) -> Result<String> {
     };
     let out = step_network::rewrite(&out)?;
     let out = applet_network::rewrite(&out)?;
+    let out = config_entries::rewrite(&out)?;
     // The conversion is value-level, so anything the loader would refuse in
     // the result surfaces here rather than on the next run. Report what the
     // runner rejected and let the message speak.
@@ -361,6 +367,15 @@ pub fn upgrade_step_network(text: &str) -> Result<Option<String>> {
 
 /// Write `network = "any"` on each applet that names no `network`
 /// (`applet_network.rs`).
+pub fn upgrade_config_entries(text: &str) -> Result<Option<String>> {
+    if !config_entries::is_retired(text).unwrap_or(false) {
+        return Ok(None);
+    }
+    let out = config_entries::rewrite(text)?;
+    refuse_a_loss(text, &out, str::to_string)?;
+    Ok(Some(out))
+}
+
 pub fn upgrade_applet_network(text: &str) -> Result<Option<String>> {
     if !applet_network::is_retired(text).unwrap_or(false) {
         return Ok(None);
@@ -528,7 +543,7 @@ pub struct Rewrite {
 /// Every unattended rewrite, in the order they are made. `datalib-http`
 /// runs these on its config, and a config the repo ships or documents is
 /// tested to need none of them.
-pub const UNATTENDED: [Rewrite; 20] = [
+pub const UNATTENDED: [Rewrite; 21] = [
     Rewrite {
         why: "has an id with capitals in it",
         what: "every group, step and applet id, and every function, is lower case, \
@@ -656,6 +671,12 @@ pub const UNATTENDED: [Rewrite; 20] = [
         what: "every applet names its `network`; one that named none gets `\"any\"`, which \
                is what it reached without the line",
         run: upgrade_applet_network,
+    },
+    Rewrite {
+        why: "has an index step that is not handed the config's groups and steps",
+        what: "the grid index's step says `config_entries = true`: it is handed the \
+               config's groups and steps, gives each a row, and runs again when they change",
+        run: upgrade_config_entries,
     },
 ];
 
@@ -1390,6 +1411,8 @@ inputs = ["mail/render_markdown"]
         assert_eq!(upgrade_explicit_steps(&out).unwrap(), None);
         let out = upgrade_step_network(&out).unwrap().unwrap();
         assert_eq!(upgrade_step_network(&out).unwrap(), None);
+        let out = upgrade_config_entries(&out).unwrap().unwrap();
+        assert_eq!(upgrade_config_entries(&out).unwrap(), None);
         assert!(
             datalib_step_graph::config_check::check_text(&out).is_clean(),
             "{out}"
@@ -1475,13 +1498,17 @@ inputs = ["mail/render_markdown"]
         assert_eq!(detect(&old).unwrap(), LegacyFormat::UnreadGridInputs);
         let first = upgrade_unattended(&old);
         assert!(first.refused.is_empty());
-        let current = step_network::rewrite(&explicit_steps::rewrite(current).unwrap()).unwrap();
+        let current = config_entries::rewrite(
+            &step_network::rewrite(&explicit_steps::rewrite(current).unwrap()).unwrap(),
+        )
+        .unwrap();
         assert_eq!(
             first.done,
             [
                 UNATTENDED[12].what,
                 UNATTENDED[14].what,
-                UNATTENDED[18].what
+                UNATTENDED[18].what,
+                UNATTENDED[20].what
             ]
         );
         assert_eq!(first.text, current);
@@ -1501,7 +1528,8 @@ inputs = ["mail/render_markdown"]
                 UNATTENDED[10].what,
                 UNATTENDED[12].what,
                 UNATTENDED[14].what,
-                UNATTENDED[18].what
+                UNATTENDED[18].what,
+                UNATTENDED[20].what
             ]
         );
         assert_eq!(both.text, current);

@@ -49,6 +49,7 @@ use tokio::sync::Mutex;
 use crate::section::Section;
 use datalib_sql::{sql, sql_id, Sql};
 
+pub mod config_nodes;
 pub(crate) mod contact_records;
 mod nodes;
 mod page;
@@ -5004,6 +5005,9 @@ mod source_cursor_tests {
             .await
             .unwrap()
         };
+        // The workspace is at the source's top, which the index files
+        // under the source's data node.
+        let slack_data = datalib_uri::library::source_data_uuid("s");
         let row = |uuid: &str, name: &str, parent: Option<&str>| {
             (
                 uuid.to_string(),
@@ -5020,7 +5024,7 @@ mod source_cursor_tests {
             [
                 row("chan", "bridge", Some("ws")),
                 row("empty", "holodeck", Some("ws")),
-                row("ws", "Enterprise", None),
+                row("ws", "Enterprise", Some(&slack_data)),
             ]
         );
         assert_eq!(accounts().await, (4, 4), "each node is told of once");
@@ -5035,7 +5039,7 @@ mod source_cursor_tests {
             node_rows().await,
             [
                 row("chan", "bridge", Some("ws")),
-                row("ws", "Enterprise", None)
+                row("ws", "Enterprise", Some(&slack_data))
             ]
         );
         assert_eq!(accounts().await, (2, 2));

@@ -9,3 +9,14 @@ pub const FOLDER: Kind = Kind::new("Folder");
 /// Something a step could not fully do, under the node it is about
 /// (`crate::problem`).
 pub const PROBLEM: Kind = Kind::new("Problem");
+
+/// The rows the grid index makes from the config's entries
+/// (`crate::grid_index::config_nodes`): an area of the Library, a group
+/// that is a source, a comparison or an index, one of its steps, and a
+/// source's data.
+pub const AREA: Kind = Kind::new("Area");
+pub const SOURCE: Kind = Kind::new("Source");
+pub const COMPARISON: Kind = Kind::new("Comparison");
+pub const INDEX: Kind = Kind::new("Index");
+pub const STEP: Kind = Kind::new("Step");
+pub const SOURCE_DATA: Kind = Kind::new("Source Data");

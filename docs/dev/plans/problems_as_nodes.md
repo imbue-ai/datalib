@@ -1,6 +1,6 @@
 # A problem is a node
 
-*Proposal (2026-12-10); steps 1 and 2 of §"Order of work" built, the
+*Proposal (2026-12-10); steps 1 to 3 of §"Order of work" built, the
 rest not. Decided 2026-12-14: everything is a `datalib_node`, the
 config's groups and steps included, indexed and kept current in the
 grid index (§"The config's entries are rows"); Manage keeps reading the
@@ -266,7 +266,11 @@ changes.
 3. **The config's entries are rows of the index**
    (§"The config's entries are rows"): the `config_entries` key and its
    variable in the runner, the rows, the top rows filed under their
-   source's data, and the config upgrade.
+   source's data, and the config upgrade. Built as
+   `grid_index::config_nodes` and `nodes::under_its_source`, with the
+   `Datalib` provider; the Library reads a source's top as the level
+   under its data node. A top row's `place_uuid` stays null, so
+   `at:<source's data>` finds nothing yet.
 4. **Render writes its own problems as nodes**, and its kept documents
    move to their own table.
 5. **Render writes a download's problems as nodes**, and each raw store

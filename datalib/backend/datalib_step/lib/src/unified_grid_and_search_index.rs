@@ -193,6 +193,14 @@ async fn run_unboxed(
     ] {
         progress.metric(name, &[], n as i64);
     }
+    let entries = datalib_step_protocol::ConfigEntries::from_env()
+        .map_err(anyhow::Error::msg)?
+        .unwrap_or_default();
+    let config_rows = datalib_etl_render::grid_index::config_nodes::put(&pool, &entries)
+        .await
+        .context("write the config's groups and steps as rows")?;
+    progress.metric("last_pass_config_rows_changed", &[], config_rows as i64);
+
     // The problems the index recorded itself, the way every step reports
     // what it found: what the Manage row for the index shows.
     let counts = datalib_etl_render::grid_index::own_problem_counts(&pool).await?;

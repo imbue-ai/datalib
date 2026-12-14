@@ -17,7 +17,7 @@ use crate::group::{
     MAX_VALUES,
 };
 use crate::hits::DatalibNodeRef;
-use crate::places::{self, Key, Parent, Place, PlacesPage};
+use crate::places::{self, Key, Place, PlacesPage};
 use crate::problems::{Ids, ProblemsQuery};
 use crate::query::ParsedQuery;
 use crate::repo::{
@@ -1122,28 +1122,23 @@ impl IndexRepo for DoltRepo {
 
     async fn places(
         &self,
-        parent: &Parent,
+        parent: &str,
         after: &Key,
         limit: usize,
     ) -> Result<PlacesPage, RepoError> {
         let Some(mut at) = self.pinned().await? else {
             return Ok(PlacesPage::default());
         };
-        // Audited: `level_sql` is built from literals alone; every value
-        // is bound.
-        let read: Result<Vec<Place>, _> = Sql::dynamic(
-            sql_id!("unified_grid_and_search_index.list_places_under"),
-            places::level_sql(parent),
-        )
-        .query_as()
-        .bind(parent.bound())
-        .bind(&after.sort_key)
-        .bind(&after.uuid)
-        .bind((limit + 1) as i64)
-        .fetch_all(&mut *at.tx)
-        .await;
+        let read: Result<Vec<Place>, _> = places::LEVEL_SQL
+            .query_as()
+            .bind(parent)
+            .bind(&after.sort_key)
+            .bind(&after.uuid)
+            .bind((limit + 1) as i64)
+            .fetch_all(&mut *at.tx)
+            .await;
         let mut read =
-            read.map_err(|e| RepoError::Internal(format!("list the places in {parent:?}: {e}")))?;
+            read.map_err(|e| RepoError::Internal(format!("list the places in {parent}: {e}")))?;
         let docs: Vec<&str> = read
             .iter()
             .filter_map(|p| p.document_uuid.as_deref())
@@ -1212,18 +1207,21 @@ impl IndexRepo for DoltRepo {
             .collect())
     }
 
-    async fn sources_with_places(&self) -> Result<Vec<String>, RepoError> {
+    async fn holding_places(&self, nodes: &[String]) -> Result<Vec<String>, RepoError> {
         let Some(mut at) = self.pinned().await? else {
             return Ok(Vec::new());
         };
-        match places::SOURCES_WITH_PLACES_SQL
+        let nodes = serde_json::to_string(nodes)
+            .map_err(|e| RepoError::Internal(format!("write the nodes as JSON: {e}")))?;
+        match places::HOLDING_PLACES_SQL
             .query_scalar()
+            .bind(nodes)
             .fetch_all(&mut *at.tx)
             .await
         {
             Ok(sources) => Ok(sources),
             Err(e) => Err(RepoError::Internal(format!(
-                "list the sources that hold places: {e}"
+                "list the nodes that hold places: {e}"
             ))),
         }
     }

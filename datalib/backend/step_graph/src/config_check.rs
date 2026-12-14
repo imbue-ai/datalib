@@ -14,6 +14,9 @@ use datalib_config::{
     Severity, StartWhen, StepEntry, StepLocks, Verb,
 };
 
+use datalib_step_protocol::env::DATALIB_DAG_CONFIG_ENTRIES;
+use datalib_step_protocol::{ConfigEntries, ConfigGroup};
+
 use crate::graph::Graph;
 use crate::spec::{Command, StepSpec};
 use crate::ArtifactPath;
@@ -39,13 +42,41 @@ fn resolve(
 ) -> (Vec<StepEntry>, Vec<StepSpec>, Vec<Expansion>) {
     let groups: BTreeSet<&str> = cfg.groups.iter().map(|g| g.id.as_str()).collect();
     let verbs = cfg.verbs_by_program();
+    let entries = config_entries(cfg, universe);
     let (steps, expansions) = expand_inputs(written, universe);
     let specs = written
         .iter()
         .zip(&steps)
-        .map(|(w, s)| spec_of(w, &s.inputs, &groups, &verbs))
+        .map(|(w, s)| {
+            let mut spec = spec_of(w, &s.inputs, &groups, &verbs);
+            if w.config_entries {
+                spec.run
+                    .env
+                    .insert(DATALIB_DAG_CONFIG_ENTRIES.to_string(), entries.clone());
+            }
+            spec
+        })
         .collect();
     (steps, specs, expansions)
+}
+
+/// The config's groups and the steps in `universe`, as the JSON a step
+/// that asks for them is handed. It goes in the step's `env`, which is in
+/// its fingerprint, so a change to either makes the step stale.
+fn config_entries(cfg: &DagConfig, universe: &[&str]) -> String {
+    let entries = ConfigEntries {
+        groups: cfg
+            .groups
+            .iter()
+            .map(|g| ConfigGroup {
+                id: g.id.clone(),
+                name: g.name.clone(),
+                r#type: g.r#type.clone(),
+            })
+            .collect(),
+        steps: universe.iter().map(|id| id.to_string()).collect(),
+    };
+    serde_json::to_string(&entries).expect("the config's entries serialize")
 }
 
 /// The spec of a step the entry rules kept, reading `inputs`: its written
@@ -336,6 +367,76 @@ mod tests {
             "a bumped code_version must change what the step fingerprints to"
         );
         assert_ne!(none.fingerprint_material(), v1.fingerprint_material());
+    }
+
+    /// A step that says `config_entries = true` is handed the groups and
+    /// steps, and renaming a group or adding a step makes it stale; one
+    /// that does not is handed nothing and is not.
+    #[test]
+    fn config_entries_reach_the_step_and_move_its_fingerprint() {
+        let spec = |name: &str, extra_step: &str, asks: bool| {
+            let cfg: DagConfig = toml::from_str(&format!(
+                r#"
+                [[groups]]
+                id = "slack"
+                name = "{name}"
+                type = "slack"
+
+                [[steps]]
+                id = "slack/ingest"
+                command = "ingest"
+                {extra_step}
+
+                [[steps]]
+                id = "index/build"
+                inputs = ["slack/ingest"]
+                command = "build"
+                config_entries = {asks}
+                "#
+            ))
+            .expect("parse");
+            to_specs(&cfg)
+                .expect("to_specs")
+                .into_iter()
+                .find(|s| s.id == "index/build")
+                .expect("the index step")
+        };
+        let handed = |s: &StepSpec| {
+            s.run
+                .env
+                .get(DATALIB_DAG_CONFIG_ENTRIES)
+                .map(|j| serde_json::from_str::<ConfigEntries>(j).expect("entries"))
+        };
+
+        let base = spec("Work", "", true);
+        assert_eq!(
+            handed(&base),
+            Some(ConfigEntries {
+                groups: vec![ConfigGroup {
+                    id: "slack".into(),
+                    name: Some("Work".into()),
+                    r#type: Some("slack".into()),
+                }],
+                steps: vec!["slack/ingest".into(), "index/build".into()],
+            })
+        );
+        let added = "[[steps]]\nid = \"slack/render_markdown\"\ncommand = \"render\"";
+        for (what, other) in [
+            ("a renamed group", spec("Home", "", true)),
+            ("an added step", spec("Work", added, true)),
+        ] {
+            assert_ne!(
+                base.fingerprint_material(),
+                other.fingerprint_material(),
+                "{what} must make the step stale"
+            );
+        }
+        let silent = spec("Work", "", false);
+        assert_eq!(handed(&silent), None);
+        assert_eq!(
+            silent.fingerprint_material(),
+            spec("Home", added, false).fingerprint_material()
+        );
     }
 
     /// Editing `params` changes the argv the runner executes, which is

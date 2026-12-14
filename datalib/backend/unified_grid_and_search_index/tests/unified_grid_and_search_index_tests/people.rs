@@ -15,8 +15,9 @@ use datalib_unified_grid_and_search_index::dolt_repo::{
     SHOWN_SQL,
 };
 use datalib_unified_grid_and_search_index::people::{Counted, People};
-use datalib_unified_grid_and_search_index::places::{Key, Parent};
+use datalib_unified_grid_and_search_index::places::Key;
 use datalib_unified_grid_and_search_index::repo::IndexRepo;
+use datalib_uri::library::source_data_uuid;
 
 use crate::dolt_backend_integration::{unique_db_path, writer};
 use datalib_sql::{test_sql_id, Sql};
@@ -318,7 +319,7 @@ async fn a_conversations_place_carries_its_people() {
     };
 
     let level = repo
-        .places(&Parent::SourceTop("mail".into()), &Key::default(), 10)
+        .places(&source_data_uuid("mail"), &Key::default(), 10)
         .await
         .expect("list the places");
     let by_uuid: BTreeMap<&str, Vec<String>> = level

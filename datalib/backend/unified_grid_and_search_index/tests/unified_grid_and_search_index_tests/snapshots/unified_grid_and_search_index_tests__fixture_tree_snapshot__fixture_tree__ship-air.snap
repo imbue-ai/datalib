@@ -2,6 +2,13 @@
 source: datalib/backend/unified_grid_and_search_index/tests/unified_grid_and_search_index_tests/fixture_tree_snapshot.rs
 expression: text
 ---
-Sensor Timeseries "AirVisual monitors — ship-air"  00000000-0000-88da-b36e-289718ab00fd [document]
-  Sensor Device  00000000-0000-88c0-b6ee-3210db9c4ed5
-  Sensor Device  00000000-0000-8e1d-8ce6-ca9fcdd15aaf
+under 00000000-0000-81db-a20e-8812f4f04165 ()
+Source Data "ship-air"  00000000-0000-8b46-8cd9-4d995370fece [place]
+  Sensor Timeseries "AirVisual monitors — ship-air"  00000000-0000-88da-b36e-289718ab00fd [document]
+    Sensor Device  00000000-0000-88c0-b6ee-3210db9c4ed5
+    Sensor Device  00000000-0000-8e1d-8ce6-ca9fcdd15aaf
+under 00000000-0000-8c04-acc1-f902c45270fc ()
+Source "ship-air"  00000000-0000-8652-902c-6ec4611b00ef [place]
+  Step "ship-air/ingest"  00000000-0000-880b-b32f-f8acb5f618c1
+  Step "ship-air/render_markdown"  00000000-0000-8a98-883f-c04d489f3b3e
+  Step "ship-air/render_time_series"  00000000-0000-8c70-94f8-3fde6fa5fdaf

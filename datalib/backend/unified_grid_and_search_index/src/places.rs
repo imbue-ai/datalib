@@ -1,5 +1,6 @@
-//! A library's tree, a level at a time: the places directly in a place, or
-//! at a source's top, in `(sort_key, uuid)` order, a page past a cursor.
+//! A library's tree, a level at a time: the places directly in a node, in
+//! `(sort_key, uuid)` order, a page past a cursor. A source's top level is
+//! the level under its data node, where the index files it.
 //! A node is its `datalib_nodes` row; every level is read
 //! off `nodes_that_are_places`. What else is in a place is searched, by
 //! [`crate::at_node`].
@@ -15,25 +16,6 @@ use crate::search::SubjectPerson;
 pub struct Key {
     pub sort_key: String,
     pub uuid: String,
-}
-
-/// Whose places a request lists.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Parent {
-    /// A place, by uuid.
-    Node(String),
-    /// A configured source, by id: the places it holds at its top.
-    SourceTop(String),
-}
-
-impl Parent {
-    /// What [`level_sql`] binds as `?1`.
-    pub fn bound(&self) -> &str {
-        match self {
-            Parent::Node(uuid) => uuid,
-            Parent::SourceTop(id) => id,
-        }
-    }
 }
 
 /// One place of a level.
@@ -85,22 +67,17 @@ pub fn page(mut read: Vec<Place>, limit: usize, at: String) -> PlacesPage {
     }
 }
 
-/// A level's places past a key, binding the parent as `?1`, the key as
-/// `?2, ?3` and the limit as `?4`.
-pub fn level_sql(parent: &Parent) -> String {
-    let level = match parent {
-        Parent::Node(_) => "n.parent_uuid = ?1",
-        Parent::SourceTop(_) => "n.parent_uuid IS NULL AND n.source_id = ?1",
-    };
-    format!(
-        "SELECT n.uuid, n.sort_key, n.kind, n.name, n.preview, n.document_uuid, \
-             EXISTS (SELECT 1 FROM datalib_nodes b INDEXED BY nodes_that_are_places \
-                     WHERE b.parent_uuid = n.uuid AND b.is_place = 1) AS places_below \
-         FROM datalib_nodes n INDEXED BY nodes_that_are_places \
-         WHERE {level} AND n.is_place = 1 AND (n.sort_key, n.uuid) > (?2, ?3) \
-         ORDER BY n.sort_key, n.uuid LIMIT ?4"
-    )
-}
+/// A level's places past a key, binding the parent's uuid as `?1`, the
+/// key as `?2, ?3` and the limit as `?4`.
+pub const LEVEL_SQL: Sql = sql!(
+    "unified_grid_and_search_index.list_places_under",
+    "SELECT n.uuid, n.sort_key, n.kind, n.name, n.preview, n.document_uuid, \
+         EXISTS (SELECT 1 FROM datalib_nodes b INDEXED BY nodes_that_are_places \
+                 WHERE b.parent_uuid = n.uuid AND b.is_place = 1) AS places_below \
+     FROM datalib_nodes n INDEXED BY nodes_that_are_places \
+     WHERE n.parent_uuid = ?1 AND n.is_place = 1 AND (n.sort_key, n.uuid) > (?2, ?3) \
+     ORDER BY n.sort_key, n.uuid LIMIT ?4"
+);
 
 /// One node of the tree, by uuid: what a `datalib:node/…` link opens.
 /// Any node, a place or not.
@@ -182,10 +159,11 @@ pub struct Ancestor {
     pub source_id: String,
 }
 
-/// The sources that hold places at their top.
-pub const SOURCES_WITH_PLACES_SQL: Sql = sql!(
-    "unified_grid_and_search_index.list_sources_with_places",
-    "SELECT DISTINCT source_id \
-     FROM datalib_nodes INDEXED BY nodes_that_are_places WHERE parent_uuid IS NULL AND is_place = 1 \
-     ORDER BY source_id"
+/// Which of the nodes bound as a JSON array have a place directly under
+/// them.
+pub const HOLDING_PLACES_SQL: Sql = sql!(
+    "unified_grid_and_search_index.list_nodes_holding_places",
+    "SELECT value FROM json_each(?1) \
+     WHERE EXISTS (SELECT 1 FROM datalib_nodes INDEXED BY nodes_that_are_places \
+                   WHERE parent_uuid = value AND is_place = 1)"
 );

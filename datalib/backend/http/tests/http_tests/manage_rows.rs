@@ -75,6 +75,7 @@ id = "unified_grid_and_search_index"
 [[steps]]
 id = "unified_grid_and_search_index/unified_grid_and_search_index"
 command = "datalib-step run unified_grid_and_search_index"
+config_entries = true
 inputs = ["slack/render_markdown"]
 reads = "pinned"
 

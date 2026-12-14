@@ -11,9 +11,10 @@ use std::sync::Arc;
 
 use datalib_store_dump::open_readonly;
 use datalib_unified_grid_and_search_index::dolt_repo::DoltRepo;
-use datalib_unified_grid_and_search_index::places::{Key, Parent};
+use datalib_unified_grid_and_search_index::places::Key;
 use datalib_unified_grid_and_search_index::query::parse_query;
 use datalib_unified_grid_and_search_index::repo::IndexRepo;
+use datalib_uri::library::source_data_uuid;
 use sqlx::Row;
 
 use crate::dolt_backend_integration::unique_db_path;
@@ -86,8 +87,8 @@ async fn answers(index: &Path, prefix: &str) {
         let mut levels = vec![format!("source:{source}")];
         while let Some(parent) = levels.pop() {
             let of = match parent.strip_prefix("source:") {
-                Some(id) => Parent::SourceTop(id.to_string()),
-                None => Parent::Node(parent.clone()),
+                Some(id) => source_data_uuid(id),
+                None => parent.clone(),
             };
             let page = repo
                 .places(&of, &Key::default(), 10_000)

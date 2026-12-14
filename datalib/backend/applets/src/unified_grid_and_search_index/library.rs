@@ -45,7 +45,7 @@ use datalib_annotations::Label;
 use datalib_contacts::ContactSummary;
 use datalib_handle::Handle;
 use datalib_home::Entry;
-use datalib_unified_grid_and_search_index::places::{Ancestor, Key, Parent, Place};
+use datalib_unified_grid_and_search_index::places::{Ancestor, Key, Place};
 use datalib_unified_grid_and_search_index::search::SubjectPerson;
 use datalib_uri::library::{group_name, source_data_uuid, step_name, Area};
 use datalib_uri::Name;
@@ -936,7 +936,7 @@ pub(super) async fn level_of(
 ) -> anyhow::Result<Vec<Child>> {
     let node = node.of(config);
     if let Some(id) = source_of_data(config, &node) {
-        return Ok(places(level(s, &Parent::SourceTop(id.to_string())).await?));
+        return Ok(places(level(s, &source_data_uuid(id)).await?));
     }
     let running: HashSet<&str> = config.applet_ids().collect();
     let label_count = || async {
@@ -975,7 +975,7 @@ pub(super) async fn level_of(
         Node::Group(id) => {
             let mut out = steps(config.steps_of(&id));
             if !config.is_source(&id) {
-                out.extend(places(level(s, &Parent::SourceTop(id.clone())).await?));
+                out.extend(places(level(s, &source_data_uuid(&id)).await?));
             }
             out
         }
@@ -993,7 +993,7 @@ pub(super) async fn level_of(
             // The index has nothing under a uuid it does not hold, so a
             // node it does not list is asked of the labels.
             None => {
-                let held = places(level(s, &Parent::Node(uuid.clone())).await?);
+                let held = places(level(s, &uuid).await?);
                 if held.is_empty() {
                     let all = all_labels(&s.root).await?.unwrap_or_default();
                     labels(&all, Some(&uuid))
@@ -1081,9 +1081,7 @@ async fn find(
         return Ok((Found::Leaf, None));
     }
     if let Some(id) = config.source_of_data(&uuid) {
-        let holds = !level(s, &Parent::SourceTop(id.to_string()))
-            .await?
-            .is_empty();
+        let holds = !level(s, &source_data_uuid(id)).await?.is_empty();
         return Ok((there(true, holds), None));
     }
     Ok(match kept(s, &uuid).await? {
@@ -1101,14 +1099,22 @@ async fn entries<'a>(
     config: &Sources,
     ids: impl Iterator<Item = &'a str>,
 ) -> anyhow::Result<Vec<GroupEntry>> {
+    let ids: Vec<&str> = ids.collect();
+    let data: Vec<String> = ids.iter().map(|id| source_data_uuid(id)).collect();
     let holding: HashSet<String> = s
         .repo
-        .sources_with_places()
+        .holding_places(&data)
         .await
         .map_err(|e| e.into_anyhow().context("list the sources that hold places"))?
         .into_iter()
         .collect();
-    Ok(group_entries(config, ids, &holding))
+    let holding: HashSet<String> = ids
+        .iter()
+        .zip(&data)
+        .filter(|(_, uuid)| holding.contains(*uuid))
+        .map(|(id, _)| id.to_string())
+        .collect();
+    Ok(group_entries(config, ids.into_iter(), &holding))
 }
 
 /// Every label a person made, read from the Annotations store without
@@ -1152,13 +1158,13 @@ async fn contact(root: &Path, id: &str) -> anyhow::Result<Option<ContactSummary>
 }
 
 /// Every place directly in `parent`, a page at a time.
-async fn level(s: &Index, parent: &Parent) -> anyhow::Result<Vec<Place>> {
+async fn level(s: &Index, parent: &str) -> anyhow::Result<Vec<Place>> {
     let mut out = Vec::new();
     let mut after = Key::default();
     loop {
         let page = s.repo.places(parent, &after, PAGE).await.map_err(|e| {
             e.into_anyhow()
-                .context(format!("list the places in {}", parent.bound()))
+                .context(format!("list the places in {parent}"))
         })?;
         out.extend(page.places);
         match page.after {

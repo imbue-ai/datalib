@@ -4,9 +4,17 @@ expression: source.render()
 ---
 00000000-0000-806a-900d-88ea9826bbb8  People
   title: People
+00000000-0000-80ab-ad96-ef3f5799aa2e  Source
+  title: notion
+00000000-0000-82dc-8bd8-93bd5807b4a4  Step
+  title: notion/ingest
+00000000-0000-8903-8e8c-6ee03503023c  Source Data
+  title: notion
 00000000-0000-891a-a72d-9c6e0397ee97  Notion Database
   title: Crew Manifest
   upstream_id: b1d6e000-1701-4d00-8000-00000000db01
+00000000-0000-89da-949f-6ca27cc37506  Step
+  title: notion/render_markdown
 00000000-0000-83c9-9b62-3a0c19713d6c  Notion Comment Thread
   container: 0b75b842-ba60-8131-881b-f4b981d5c44a
   from: email:geordi.laforge@enterprise.starfleet.invalid

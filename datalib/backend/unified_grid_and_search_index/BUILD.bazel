@@ -106,6 +106,7 @@ rust_test(
         "//datalib/backend/store_dump:datalib_store_dump",
         "//datalib/backend/table:datalib_table",
         "//datalib/backend/time:datalib_time",
+        "//datalib/backend/uri:datalib_uri",
         ":datalib_unified_grid_and_search_index",
         "@datalib_crates//:insta",
         "@datalib_crates//:runfiles",

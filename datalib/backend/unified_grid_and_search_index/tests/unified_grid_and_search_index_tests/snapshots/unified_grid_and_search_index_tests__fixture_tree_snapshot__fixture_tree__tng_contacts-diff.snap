@@ -2,10 +2,14 @@
 source: datalib/backend/unified_grid_and_search_index/tests/unified_grid_and_search_index_tests/fixture_tree_snapshot.rs
 expression: text
 ---
-Address Book "Bridge"  00000000-0000-865f-8ebb-f32b5314f4f0 [place]
-  Contact "Jean-Luc Picard"  00000000-0000-825c-a3c4-1fb84e9bfce6 [document]
-  Contact "Data"  00000000-0000-86be-a0a0-341fa48bbc80 [document]
-  Contact "Worf"  00000000-0000-8195-8ee2-d14cb601f004 [document]
-Address Book "Maquis"  00000000-0000-8c7f-bd43-f865b549e521 [place]
-  Contact "Kalita"  00000000-0000-819d-aad9-cb628fc3bec0 [document]
-  Contact "Ro Laren"  00000000-0000-8429-b938-7d1e51384182 [document]
+under 00000000-0000-8ee8-9712-b65de489b6ba ()
+Comparison "tng_contacts-diff"  00000000-0000-88c0-ae63-e0902158a8a7 [place]
+  Source Data "tng_contacts-diff"  00000000-0000-805f-8ce1-64a75344e9fd [place]
+    Address Book "Bridge"  00000000-0000-865f-8ebb-f32b5314f4f0 [place]
+      Contact "Jean-Luc Picard"  00000000-0000-825c-a3c4-1fb84e9bfce6 [document]
+      Contact "Data"  00000000-0000-86be-a0a0-341fa48bbc80 [document]
+      Contact "Worf"  00000000-0000-8195-8ee2-d14cb601f004 [document]
+    Address Book "Maquis"  00000000-0000-8c7f-bd43-f865b549e521 [place]
+      Contact "Kalita"  00000000-0000-819d-aad9-cb628fc3bec0 [document]
+      Contact "Ro Laren"  00000000-0000-8429-b938-7d1e51384182 [document]
+  Step "tng_contacts-diff/render_markdown"  00000000-0000-88d8-bfa3-aea155c2ffd3

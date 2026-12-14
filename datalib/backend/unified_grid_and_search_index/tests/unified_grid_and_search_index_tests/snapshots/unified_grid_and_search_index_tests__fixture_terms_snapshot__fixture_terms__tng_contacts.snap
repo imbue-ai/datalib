@@ -6,8 +6,16 @@ expression: source.render()
   title: Borg
 00000000-0000-831c-bea4-edecb1e09549  Address Book
   title: Engineering
+00000000-0000-8541-8848-46174f88bf2e  Source Data
+  title: tng_contacts
+00000000-0000-867f-84da-c87fea045886  Step
+  title: tng_contacts/ingest
+00000000-0000-8cbf-a8e9-033506395aac  Step
+  title: tng_contacts/render_markdown
 00000000-0000-8ef3-9b71-8e5cad3e9dff  Address Book
   title: Bridge
+00000000-0000-8f00-ba19-5f2e8f093de5  Source
+  title: tng_contacts
 00000000-0000-8139-9794-990c3029c5e1  Contact
   title: Sonya Gomez
   about: 2025550147

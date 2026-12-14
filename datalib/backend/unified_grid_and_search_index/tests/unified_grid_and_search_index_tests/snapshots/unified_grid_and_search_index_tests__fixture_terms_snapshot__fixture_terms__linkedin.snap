@@ -2,8 +2,16 @@
 source: datalib/backend/unified_grid_and_search_index/tests/unified_grid_and_search_index_tests/fixture_terms_snapshot.rs
 expression: source.render()
 ---
+00000000-0000-813f-91ee-1419bbd07a7c  Source Data
+  title: linkedin
 00000000-0000-8293-b542-994be3103225  People
   title: People
+00000000-0000-8902-aef0-3fe8d6ce86b9  Step
+  title: linkedin/ingest
+00000000-0000-8cd8-a9bf-2e7a0bfed900  Step
+  title: linkedin/render_markdown
+00000000-0000-8d22-88f6-739aa4b9eb73  Source
+  title: linkedin
 00000000-0000-8027-9f1f-73b03617467e  LinkedIn Chat
   title: Jean-Luc Picard, William Riker
   participant: linkedin:jlpicard

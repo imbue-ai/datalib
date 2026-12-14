@@ -2,10 +2,20 @@
 source: datalib/backend/unified_grid_and_search_index/tests/unified_grid_and_search_index_tests/fixture_terms_snapshot.rs
 expression: source.render()
 ---
+00000000-0000-86a7-b93a-96f709b6befa  Source Data
+  title: google-calendar
+00000000-0000-88fe-84f8-c1b6355fa52a  Step
+  title: google-calendar/render_occurrences
+00000000-0000-8b61-9203-368402c5e9cc  Source
+  title: google-calendar
+00000000-0000-8c8a-99d9-1358d1fadf4a  Step
+  title: google-calendar/ingest
 00000000-0000-8d59-a991-50e0ae07f0cd  Calendar
   title: picard@enterprise.starfleet
 00000000-0000-8d5d-b389-62df41fa320d  People
   title: People
+00000000-0000-8d95-b8a7-ddea3436201e  Step
+  title: google-calendar/render_markdown
 00000000-0000-8469-a4a7-5fe4eb1cc14c  Event
   from: email:picard@enterprise.starfleet
   title: Senior staff briefing: the Risa survey

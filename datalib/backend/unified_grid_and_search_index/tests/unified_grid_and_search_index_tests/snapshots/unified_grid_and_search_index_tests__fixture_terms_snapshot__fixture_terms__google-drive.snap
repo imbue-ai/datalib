@@ -6,10 +6,16 @@ expression: source.render()
   title: Geordi's notes
 00000000-0000-8167-860d-903d8716e6b6  Folder
   title: Engineering
+00000000-0000-826a-b210-668b198163bf  Source
+  title: google-drive
+00000000-0000-828b-9a8b-d8ca57046a14  Source Data
+  title: google-drive
 00000000-0000-82bd-b860-59039b8a3969  Folder
   title: Captain's logs
 00000000-0000-8314-854f-902a0d92d117  Folder
   title: Ready room
+00000000-0000-84ff-9eec-4f98d43e3e25  Step
+  title: google-drive/render_markdown
 00000000-0000-853e-9284-51c842a4df55  Folder
   title: My Drive
 00000000-0000-8661-a1c9-d5d483470502  Folder
@@ -18,6 +24,8 @@ expression: source.render()
   title: People
 00000000-0000-8792-b657-5359eab62263  Folder
   title: Stardate 41000s
+00000000-0000-89ba-9d5a-9458dfcb3720  Step
+  title: google-drive/ingest
 00000000-0000-8b11-8d55-f6e87e7b066d  Shared Drive
   title: Enterprise-D Engineering
 00000000-0000-8e49-a26c-54f99a0faf1e  Folder
