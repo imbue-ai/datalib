@@ -101,22 +101,9 @@ export function appletBrowseSource(appletId: string): string | null {
   return null;
 }
 
-/// A place of the Library a search is held to, everything under it:
-/// its `datalib:` name, what it is called, and for a source's data, the
-/// source, whose documents are what the place holds.
-export type Within = { node: string; name: string; source?: string };
-
-/// The source of a search card on `q`, held to `within` when given.
-export function searchSource(q: string, within: Within | null = null): string {
-  const opts = within
-    ? {
-        q,
-        within: within.node,
-        withinName: within.name,
-        ...(within.source ? { withinSource: within.source } : {}),
-      }
-    : { q };
-  return `searchView(${JSON.stringify(opts)})`;
+/// The source of a search card on `q`.
+export function searchSource(q: string): string {
+  return `searchView(${JSON.stringify({ q })})`;
 }
 
 /// What a node card shows, by its `datalib:` name (`datalib:node/<uuid>`):
@@ -128,6 +115,8 @@ export type NodeViewOpts = {
   name?: string | null;
   doc?: string | null;
   source?: string | null;
+  /// The search it opens on; its place's documents when none is given.
+  q?: string | null;
 };
 
 /// The source of a node card.

@@ -65,8 +65,25 @@ describe("a search's tab name", () => {
     const FOLDER = "00000000-0000-8eda-9d79-3ae51e3223b0";
     const place = (value: string, key: string) =>
       (key === "under" || key === "at") && value.endsWith(FOLDER) ? "Off duty" : null;
-    expect(searchTitle(`under:${FOLDER} -at:Off-Duty-${FOLDER} id:${FOLDER}`, place)).toBe(
-      `Search: under:Off duty -at:Off duty id:${FOLDER}`,
+    expect(searchTitle(`-under:${FOLDER} at:Off-Duty-${FOLDER} id:${FOLDER}`, place)).toBe(
+      `Search: -under:Off duty at:Off duty id:${FOLDER}`,
     );
+  });
+
+  /** A pick in the Library writes the place into the query, and the tab
+   *  is still called the place, as a folder is in a file browser. */
+  it("calls a search held to one place the place, after what else it asks", () => {
+    const FOLDER = "00000000-0000-8eda-9d79-3ae51e3223b0";
+    const place = (value: string, key: string) =>
+      (key === "under" && value === FOLDER) || (key === "source" && value === "tng_photos")
+        ? "Off duty"
+        : null;
+    expect(searchTitle(`under:${FOLDER} is:document`, place)).toBe("Off duty");
+    expect(searchTitle(`under:${FOLDER} tactical`, place)).toBe("Search: tactical in Off duty");
+    expect(searchTitle("source:tng_photos is:document", place)).toBe("Off duty");
+    expect(searchTitle(`under:${FOLDER} source:tng_photos`, place)).toBe(
+      "Search: under:Off duty source:Off duty",
+    );
+    expect(searchTitle("source:slack warp", place)).toBe("Search: source:slack warp");
   });
 });

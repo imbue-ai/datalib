@@ -16,31 +16,31 @@ expression: source.render()
   title: Bridge
 00000000-0000-8e44-bda7-30536a46fa1f  Source
   title: tng_calendar
-00000000-0000-80a6-93ad-832002566f74  Recurring Event
-  from: email:laforge@enterprise.test
-  title: Warp core maintenance
-  author: Geordi La Forge
-00000000-0000-81a3-9b5c-946dc4b441a8  Changed Occurrence
-  from: email:brand@starfleet.test
-  title: Starfleet Academy guest lecture: first contact protocols
-  author: Admiral Brand
-00000000-0000-8470-8240-1b4ee2c9889a  Event
-  title: Shore leave on Risa
-00000000-0000-8488-9b56-8b957035e673  Recurring Event
+00000000-0000-828e-9e63-4aa92f03da99  Event
+  title: Dilithium shipment arrives
+00000000-0000-82a9-a690-7f4f0a3db659  Recurring Event
   from: email:picard@enterprise.test
   title: Senior staff briefing
   author: Jean-Luc Picard
-00000000-0000-872d-a4f4-3355175938a9  Recurring Event
-  title: Officers' poker night
-00000000-0000-87f7-ac79-138f8424fdb5  Changed Occurrence
+00000000-0000-8465-ac37-f94ec00c8839  Changed Occurrence
+  from: email:brand@starfleet.test
+  title: Starfleet Academy guest lecture: first contact protocols
+  author: Admiral Brand
+00000000-0000-854d-a3a0-48a8548f84bc  Recurring Event
+  from: email:laforge@enterprise.test
+  title: Warp core maintenance
+  author: Geordi La Forge
+00000000-0000-87fe-acbf-5e8cf9590a0f  Changed Occurrence
   from: email:picard@enterprise.test
   title: Senior staff briefing — Borg incursion
   author: Jean-Luc Picard
-00000000-0000-8899-a213-737545dc9ea2  Event
-  title: Dilithium shipment arrives
-00000000-0000-891b-9146-098a54f0815e  Event
+00000000-0000-8809-b2d8-95faeb21f0ec  Event
   from: email:troi@enterprise.test
   title: Reception for the Klingon delegation
   author: Deanna Troi
-00000000-0000-8eca-8033-c38531904ecf  Recurring Event
+00000000-0000-886c-8da1-d29bed392fdb  Recurring Event
   title: Data's activation day
+00000000-0000-8c23-a41f-562ad94ef8b1  Recurring Event
+  title: Officers' poker night
+00000000-0000-8e84-b1b4-36b2c92cc0a2  Event
+  title: Shore leave on Risa

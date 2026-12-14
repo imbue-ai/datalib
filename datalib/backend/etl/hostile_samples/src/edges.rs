@@ -306,6 +306,7 @@ fn forge(text: &str) -> Result<(String, Pieces)> {
     };
     let cr = ChangeRequest {
         uuid: FIRST.into(),
+        id: 1,
         row_id: "r".into(),
         container: "starfleet/enterprise".into(),
         container_node: None,

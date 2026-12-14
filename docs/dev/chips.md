@@ -469,7 +469,7 @@ page, hidden.
   (`router/cardOfName.ts`): a page opens as its document's card, a row
   of a page as the page at that row, a page with pages below it as its
   node card led by the page, any other node of a source's tree as its
-  node card (`nodeView`, the search held to what is directly in it), and
+  node card (`nodeView`, a search of it and everything under it), and
   a group or a step as its card. A node only the Library makes (a
   folder of *Home*, a person's label) is shown where it lives. In the
   search and problems grids the chip of the row's own document opens

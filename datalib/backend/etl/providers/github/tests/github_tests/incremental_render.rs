@@ -44,6 +44,7 @@ fn build_events(api: &Path, prs: &[(u64, &str)]) {
             datalib_etl_github::ingest::ENTITY_PR,
             k,
             json!({
+                "id": 1_701_000 + num,
                 "number": num,
                 "title": title,
                 "state": "open",

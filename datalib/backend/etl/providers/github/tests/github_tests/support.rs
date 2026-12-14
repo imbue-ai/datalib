@@ -49,7 +49,7 @@ pub fn tape(dir: &Path, prs: &[u64]) -> PathBuf {
         k.insert("pr_number".into(), json!(num));
         let pr = make_record(
             k,
-            json!({"number": num, "title": "Safety protocols", "state": "open"}),
+            json!({"id": 1_701_000 + num, "number": num, "title": "Safety protocols", "state": "open"}),
         );
         diff_and_save(&api, ENTITY_PR, &[pr], &HashMap::new(), |r| r.to_string()).unwrap();
     }

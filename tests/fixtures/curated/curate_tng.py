@@ -70,7 +70,7 @@ def curate(a):
                 "kind": "title",
                 "label": None,
                 "value": "First Officer",
-                "copied_from": {"source_id": "tng_contacts", "key": "Bridge#tng-riker"},
+                "copied_from": {"source_id": "tng_contacts", "key": "tng-riker"},
             },
             {
                 "field_id": "f-riker-plays",

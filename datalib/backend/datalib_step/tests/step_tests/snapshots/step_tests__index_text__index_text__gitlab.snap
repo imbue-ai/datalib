@@ -9,7 +9,7 @@ In: People
 
 # Jean-Luc Picard
 
-=== gitlab 0b75b9f9-4400-887d-bae6-937c2e6ee3a6 Add Earl Grey, hot to replicator menu
+=== gitlab 0b75b9f9-4400-8227-bb36-855c1d6f2a2a Add Earl Grey, hot to replicator menu
 --- chunk 0
 title: Add Earl Grey, hot to replicator menu | text: Source: GitLab
 In: enterprise-d/holodeck (GitLab Project)
@@ -53,7 +53,7 @@ Into: main
 
 Use `enum Tea { EarlGrey, Chamomile, ... }` here rather than a string match — it'll catch typos at compile time.
 
-=== gitlab 0b75bad4-fe00-8155-aa7c-9db9f663482a Holodeck safety interlock regression test
+=== gitlab 0b75bad4-fe00-89aa-b8d6-b64292a15665 Holodeck safety interlock regression test
 --- chunk 0
 title: Holodeck safety interlock regression test | text: Source: GitLab
 In: enterprise-d/holodeck (GitLab Project)

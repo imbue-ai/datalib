@@ -8,7 +8,7 @@ use anyhow::{Context, Result};
 use datalib_contact_schema::{ContactHandle, ContactKind, NormalizedContact};
 use datalib_etl::blob_cas::BlobBundle;
 use datalib_etl::progress::Progress;
-use datalib_etl_chat_common::mrkdwn::{to_commonmark, Dialect, Named};
+use datalib_etl_chat_common::mrkdwn::{Dialect, Named};
 use datalib_etl_chat_common::render::{ChatRenderer, RenderProfile};
 use datalib_etl_chat_common::types::{
     AuthorKind, ItemKind, NamedPerson, NormalizedAttachment, NormalizedChat, NormalizedChatItem,
@@ -30,13 +30,13 @@ use datalib_schema::data_nodes::DataNodeRow;
 use datalib_schema::providers::Provider;
 use serde_json::Value;
 
-use crate::formatted::{as_mrkdwn, mentioned_user};
+use crate::formatted::{mentioned_user, to_markdown};
 use crate::ids;
 use crate::store::{text, Conversation, Member, Message, Shared, Space, Store};
 
 /// Bump when the rendered output changes in a way that must invalidate
 /// stale documents.
-pub const RENDER_VERSION: u32 = 5;
+pub const RENDER_VERSION: u32 = 6;
 
 /// Spaces read at once: a busy space is a great many messages, so far
 /// fewer than the shared page of render units.
@@ -187,7 +187,12 @@ fn build_chat(shared: &Shared, c: &Conversation, source_id: &str) -> NormalizedC
     }
     let named_after = match &space.display {
         Some(_) => Vec::new(),
-        None => b.named_after(&c.messages),
+        None => {
+            c.inputs
+                .read(ACCOUNT, shared.account.as_deref().unwrap_or(WHOLE_TABLE));
+            let me = shared.account.as_deref().and_then(Handle::email);
+            others(b.named_after(&c.messages), me.as_ref())
+        }
     };
     let display = match (&space.display, named_after.is_empty()) {
         (Some(name), _) => name.clone(),
@@ -224,6 +229,16 @@ fn build_chat(shared: &Shared, c: &Conversation, source_id: &str) -> NormalizedC
         account_handles: Vec::new(),
         inputs: c.inputs.declared(),
     }
+}
+
+/// A chat with no name is called by its other people: everyone but the
+/// account, unless the account is all there is.
+fn others(mut people: Vec<NamedPerson>, me: Option<&Handle>) -> Vec<NamedPerson> {
+    let is_me = |p: &NamedPerson| me.is_some() && p.handle.as_ref() == me;
+    if people.iter().any(|p| !is_me(p)) {
+        people.retain(|p| !is_me(p));
+    }
+    people
 }
 
 impl Building<'_> {
@@ -353,7 +368,7 @@ impl Building<'_> {
             return text(raw, "/text").map(|t| escape_md_block(&t));
         };
         let plain = raw.get("text").and_then(Value::as_str).unwrap_or("");
-        Some(to_commonmark(&as_mrkdwn(&formatted, plain), self)).filter(|b| !b.is_empty())
+        Some(to_markdown(&formatted, plain, self)).filter(|b| !b.is_empty())
     }
 
     /// The people the text mentions, where the space says who they are.
@@ -654,6 +669,77 @@ mod tests {
             inputs: Inputs::default(),
         };
         build_chat(&shared(), &c, "src")
+    }
+
+    /// The name a space with no name of its own is given, with these
+    /// members and this account.
+    fn named(members: &[(&str, &str, &str)], account: Option<&str>) -> String {
+        const GROUP: &str = "spaces/AwayTeam01";
+        let mut s = shared();
+        s.spaces.insert(
+            GROUP.into(),
+            Space {
+                name: GROUP.into(),
+                display: None,
+                direct: members.len() == 2,
+            },
+        );
+        s.members.insert(
+            GROUP.into(),
+            members
+                .iter()
+                .map(|(user, name, email)| member(user, name, email))
+                .collect(),
+        );
+        s.account = account.map(String::from);
+        let c = Conversation {
+            space: GROUP.to_string(),
+            messages: Vec::new(),
+            blobs: BlobBundle::default(),
+            inputs: Inputs::default(),
+        };
+        let chat = build_chat(&s, &c, "src");
+        let read_account = chat.inputs.iter().any(|i| i.table == ACCOUNT);
+        assert!(read_account, "the name depends on the account row");
+        chat.display
+    }
+
+    const PICARD: (&str, &str, &str) = (
+        "users/1701",
+        "Jean-Luc Picard",
+        "picard@enterprise.starfleet",
+    );
+    const RIKER: (&str, &str, &str) = ("users/1702", "William Riker", "riker@enterprise.starfleet");
+    const TROI: (&str, &str, &str) = ("users/1703", "Deanna Troi", "troi@enterprise.starfleet");
+
+    /// A direct message or group chat was named after everyone in it,
+    /// the account included, so each of the account's direct messages
+    /// carried its own name beside the other person's.
+    #[test]
+    fn a_space_with_no_name_leaves_the_account_out_of_its_name() {
+        let me = Some("picard@enterprise.starfleet");
+        assert_eq!(named(&[PICARD, RIKER], me), "William Riker");
+        assert_eq!(
+            named(&[PICARD, RIKER, TROI], me),
+            "Deanna Troi, William Riker"
+        );
+    }
+
+    /// With nobody else in it, or no address to know the account by, a
+    /// space is named after everyone rather than after nobody.
+    #[test]
+    fn a_space_names_the_account_when_it_cannot_leave_it_out() {
+        assert_eq!(
+            named(&[PICARD], Some("picard@enterprise.starfleet")),
+            "Jean-Luc Picard"
+        );
+        for account in [None, Some("work")] {
+            assert_eq!(
+                named(&[PICARD, RIKER], account),
+                "Jean-Luc Picard, William Riker",
+                "{account:?}"
+            );
+        }
     }
 
     #[test]

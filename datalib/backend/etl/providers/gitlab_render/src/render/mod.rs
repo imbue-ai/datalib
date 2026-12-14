@@ -39,7 +39,10 @@ pub use parse::parse_api_dir;
 /// v15: the account is one card under the source's `People`, and a
 ///      change request names it nowhere: a change to the profile
 ///      renders that card alone.
-pub const RENDER_VERSION: u32 = 16;
+/// v17: an MR and a note are keyed by GitLab's own `id`, not by the
+///      project's path, so renaming or moving the project keeps every id
+///      in it.
+pub const RENDER_VERSION: u32 = 17;
 
 pub const PROFILE: ForgeProfile = ForgeProfile {
     provider: Provider::Gitlab,

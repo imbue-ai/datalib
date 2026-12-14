@@ -14,7 +14,10 @@ message. A message that changes renders its whole space again.
 
 A space with no name is named after its members, or where it lists none
 (a direct message with a deleted account refuses to), after whoever
-wrote in it. A named space is a document of the kind `Google Chat Space`,
+wrote in it, leaving out the account itself: a direct message is named
+after the other person. The account is known by the address it signed
+in with; with none stored, or with nobody else to name, everyone is
+named. A named space is a document of the kind `Google Chat Space`,
 which `channel:` finds by its name (`channel:"Senior Staff"`), as it
 finds a Slack or Discord channel; a group chat or a direct message is one
 of the kind `Google Chat`, which `channel:` does not find. Every space links to where
@@ -26,9 +29,14 @@ copy of Google Chat renders to the same kinds: a space whose
 
 A message's text comes from its `formattedText`, Google's text with its
 formatting. That is Slack's markup, and chat-common's translator
-(`chat-common/src/mrkdwn.rs`) turns it into markdown for both. Before
-it does, `formatted.rs` rewrites the three things Google writes
-differently:
+(`chat-common/src/mrkdwn.rs`) turns it into markdown for both, but for
+Google's backslash escapes: Google writes a character it shows as typed
+the way CommonMark does, `\!`, `\*`, `\<`, outside code. Slack's markup
+has no escapes, so `formatted.rs` holds each escaped character aside
+through the translation and writes it back as markdown's own `\!`: it
+shows as the character alone and opens no bold, bullet, link or
+mention. Before the translation, `formatted.rs` also rewrites the three
+things Google writes differently:
 
 1. An app writes a link `[label](url)`, and Google draws it as a link;
    it becomes `<url|label>`. Where the message's plain `text` holds the
@@ -97,7 +105,7 @@ naming no clock (`Z`).
 The forward scan is the spaces with a message, a membership, a space
 row or a file edge that changed. Everything else reaches a space
 through what it declared reading: its space row, its members, each
-sender's user row, the membership found in another space (every
+sender's user row, the account for a space with no name, the membership found in another space (every
 membership, for a sender found in none, who may join one later), and
 its files' edges.
 

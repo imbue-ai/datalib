@@ -1,7 +1,8 @@
-//! Contacts entity ids. A vCard `UID` is unique within its addressbook
-//! and an addressbook's label within its account, and the CardDAV
-//! principal is not extracted, so the ids are scoped to the configured
-//! source. No stamp anywhere: a card carries no creation event.
+//! Contacts entity ids. A vCard `UID` is globally unique (RFC 6350), and
+//! Google's resource name is unique in its account, so a card is keyed by
+//! its UID alone: renaming or moving its address book leaves it be. The
+//! CardDAV principal is not extracted, so the ids are scoped to the
+//! configured source. No stamp anywhere: a card carries no creation event.
 
 use datalib_id::{composite_key, IdNamespace, Identity, Minter};
 
@@ -13,14 +14,21 @@ pub const KIND_CATEGORY: &str = "category";
 
 const IDS: Minter = Minter::unstamped(ID_NAMESPACE);
 
-/// vCards with the same UID under the same addressbook collapse into
-/// one contact, whether they came from a sync-collection REPORT or a
-/// `.vcf` file on disk.
-pub fn contact(source_id: &str, addressbook_label: &str, uid: &str) -> Identity {
+/// A card by the `UID` it carries: one contact in whichever of the
+/// source's address books holds it, from a CardDAV collection or a `.vcf`
+/// file alike.
+pub fn contact(source_id: &str, uid: &str) -> Identity {
+    IDS.mint(source_id, KIND_CONTACT, uid.to_string(), None)
+}
+
+/// A card that carries no `UID`, by the one its download made up for it
+/// (from its name, or its place in its file) and the address book it is
+/// in: a made-up id is no one's but that book's.
+pub fn contact_without_uid(source_id: &str, addressbook_id: &str, made_up: &str) -> Identity {
     IDS.mint(
         source_id,
         KIND_CONTACT,
-        composite_key(&[addressbook_label, uid]),
+        composite_key(&[addressbook_id, made_up]),
         None,
     )
 }
@@ -57,7 +65,7 @@ mod tests {
 
     #[test]
     fn natural_key_regenerates_the_uuid() {
-        let got = contact("c", "Personal", "uid-1");
+        let got = contact("c", "uid-1");
         assert_eq!(
             got.uuid,
             entity_id_str(
@@ -76,8 +84,8 @@ mod tests {
     /// file. The id has to survive it, and two cards must stay two ids.
     #[test]
     fn a_uid_carrying_a_hash_still_regenerates_and_stays_distinct() {
-        let a = contact("c", "contacts", "contacts:#10:0");
-        let b = contact("c", "contacts", "contacts:#11:0");
+        let a = contact_without_uid("c", "contacts", "contacts:#10:0");
+        let b = contact_without_uid("c", "contacts", "contacts:#11:0");
         assert_ne!(a.uuid, b.uuid);
         assert_eq!(
             a.uuid,
@@ -85,11 +93,18 @@ mod tests {
         );
     }
 
+    /// A card's own `UID` is the card in every address book of the
+    /// source; a made-up one is only its book's.
     #[test]
-    fn addressbooks_and_sources_separate_one_uid() {
-        let a = contact("c", "Personal", "uid-1");
-        assert_eq!(a.uuid, contact("c", "Personal", "uid-1").uuid);
-        assert_ne!(a.uuid, contact("c", "Work", "uid-1").uuid);
-        assert_ne!(a.uuid, contact("d", "Personal", "uid-1").uuid);
+    fn a_uid_is_one_card_across_books_and_a_made_up_one_is_not() {
+        let a = contact("c", "uid-1");
+        assert_eq!(a.uuid, contact("c", "uid-1").uuid);
+        assert_ne!(a.uuid, contact("d", "uid-1").uuid);
+        let made_up = contact_without_uid("c", "acct!/Personal.vcf", "uid-1");
+        assert_ne!(
+            made_up.uuid,
+            contact_without_uid("c", "acct!/Work.vcf", "uid-1").uuid
+        );
+        assert_ne!(made_up.uuid, a.uuid);
     }
 }

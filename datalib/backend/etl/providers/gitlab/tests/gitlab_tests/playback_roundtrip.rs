@@ -42,6 +42,7 @@ async fn gitlab_synth_playback_extract_roundtrip() {
     let proj = "ns/proj";
     let iid: u64 = 12;
     let mr_raw = json!({
+        "id": 1_701_000 + iid,
         "iid": iid,
         "web_url": format!("https://gitlab.com/{proj}/-/merge_requests/{iid}"),
         "state": "opened",

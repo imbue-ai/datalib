@@ -65,6 +65,9 @@ pub struct ForgeProfile {
 #[derive(Debug, Clone)]
 pub struct ChangeRequest {
     pub uuid: String,
+    /// The forge's own numeric `id` for it, which `uuid` is minted from:
+    /// unlike its number, a renamed or moved repository keeps it.
+    pub id: i64,
     /// Its raw row's id: the render unit key every row of the document shares.
     pub row_id: String,
     /// The repository or project it belongs to.
@@ -477,6 +480,7 @@ mod tests {
         };
         let cr = ChangeRequest {
             uuid: "pr".into(),
+            id: 1701,
             row_id: "pr".into(),
             container: "enterprise-d/warp".into(),
             container_node: Some(Container {

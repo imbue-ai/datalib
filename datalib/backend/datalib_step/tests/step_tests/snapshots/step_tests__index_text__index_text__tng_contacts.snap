@@ -2,18 +2,133 @@
 source: datalib/backend/datalib_step/tests/step_tests/index_text.rs
 expression: text
 ---
-=== tng_contacts 00000000-0000-8139-9794-990c3029c5e1 Sonya Gomez
+=== tng_contacts 00000000-0000-8157-a7ba-42a21cdf8b4b Locutus of Borg
 --- chunk 0
-title: Sonya Gomez | text: Source: Contacts
+title: Locutus of Borg | text: Source: Contacts
+In: Borg (Address Book)
+
+# Locutus of Borg <locutus@unicomplex.borg>
+
+Email:
+
+locutus@unicomplex.borg
+
+Phone Subspace relay: +1-555-FUTILE
+
+=== tng_contacts 00000000-0000-8276-9bea-a6f473151fb5 Worf
+--- chunk 0
+title: Worf | text: Source: Contacts
+In: Bridge (Address Book)
+
+Worf
+
+# Worf <worf@enterprise.starfleet>
+
+Chief of Security · Starfleet — USS Enterprise NCC-1701-D — Security
+
+Email work:
+
+worf@enterprise.starfleet
+
+Phone cell:
+
++1-202-555-0102 <+12025550102>
+
+Note: Son of Mogh. Prefers prune juice.
+
+=== tng_contacts 00000000-0000-82c7-bbdb-5fcf80e4c221 Marie Picard
+--- chunk 0
+title: Marie Picard | text: Source: Contacts
 In: Engineering (Address Book)
 
-# Sonya Gomez
+# Marie Picard <vineyard@labarre.earth>
 
-Engineer
+Email home:
 
-Phone cell: (202) 555-0147
+vineyard@labarre.earth
 
-=== tng_contacts 00000000-0000-8140-88d9-42badf1b195b drone.4.of.12@unimatrix01.borg
+Email home:
+
+marie@labarre.earth
+
+=== tng_contacts 00000000-0000-8499-ad78-bb8716655252 Hugh
+--- chunk 0
+title: Hugh | text: Source: Contacts
+In: Borg (Address Book)
+
+# Hugh <third.of.five@unimatrix01.borg>
+
+Email work:
+
+third.of.five@unimatrix01.borg
+
+Phone work: +1-555-THIRD-OF-5
+
+=== tng_contacts 00000000-0000-85e6-a130-d89f5073821c William T. Riker
+--- chunk 0
+title: William T. Riker | text: Source: Contacts
+In: Bridge (Address Book)
+In: Bridge › Senior Staff (Contact Group)
+
+William T. Riker
+
+# William T. Riker <wriker@enterprise.starfleet>
+
+Commander · Starfleet — USS Enterprise NCC-1701-D
+
+Senior Staff
+
+Email work:
+
+wriker@enterprise.starfleet
+
+Email home:
+
+will.riker@alaska.earth
+
+Email work:
+
+riker@enterprise.starfleet
+
+Phone cell: +1-555-NUMBER-1
+Note: Plays the trombone. Owns a beard.
+
+=== tng_contacts 00000000-0000-85f3-bf8e-989d276e08b4 Geordi La Forge
+--- chunk 0
+title: Geordi La Forge | text: Source: Contacts
+In: Engineering (Address Book)
+
+Geordi La Forge
+
+# Geordi La Forge <glaforge@enterprise.starfleet>
+
+Chief Engineer · Starfleet — USS Enterprise NCC-1701-D — Engineering
+
+Email work:
+
+glaforge@enterprise.starfleet
+
+Email work:
+
+laforge@enterprise.starfleet
+
+Phone work: +1-555-WARP-FAC
+Phone cell: (202) 555-0153
+Note: If we modulate the deflector array we should be able to render this contact correctly.
+
+=== tng_contacts 00000000-0000-867b-9d01-5ebb21deeeac Senior Staff
+--- chunk 0
+title: Senior Staff | text: Source: Contacts
+In: Bridge (Address Book)
+
+# Senior Staff
+
+## Members
+
+- Jean-Luc Picard <jlpicard@enterprise.starfleet>
+- William T. Riker <wriker@enterprise.starfleet>
+
+=== tng_contacts 00000000-0000-898a-99f5-8f27912dbff2 drone.4.of.12@unimatrix01.borg
 --- chunk 0
 title: drone.4.of.12@unimatrix01.borg | text: Source: Contacts
 In: Borg (Address Book)
@@ -24,7 +139,35 @@ Email:
 
 drone.4.of.12@unimatrix01.borg
 
-=== tng_contacts 00000000-0000-81e2-8596-1ee8f9640d13 Jean-Luc Picard
+=== tng_contacts 00000000-0000-8bd8-b054-0b09e0d160eb Sonya Gomez
+--- chunk 0
+title: Sonya Gomez | text: Source: Contacts
+In: Engineering (Address Book)
+
+# Sonya Gomez
+
+Engineer
+
+Phone cell: (202) 555-0147
+
+=== tng_contacts 00000000-0000-8e6b-bd43-c7387538ba4a Robert Picard
+--- chunk 0
+title: Robert Picard | text: Source: Contacts
+In: Engineering (Address Book)
+
+# Robert Picard <vineyard@labarre.earth>
+
+Email home:
+
+vineyard@labarre.earth
+
+Phone home:
+
++33 3 80 55 01 01 <+33380550101>
+
+Note: Keeps the family vineyard at La Barre.
+
+=== tng_contacts 00000000-0000-8e99-bb97-9fc353e35841 Jean-Luc Picard
 --- chunk 0
 title: Jean-Luc Picard | text: Source: Contacts
 In: Bridge (Address Book)
@@ -55,55 +198,7 @@ Phone home: +33-555-LABARRE
 Address work: Ready Room, Deck 1, Saucer Section
 Note: Make it so.
 
-=== tng_contacts 00000000-0000-81ee-8094-7b4bb677da36 Marie Picard
---- chunk 0
-title: Marie Picard | text: Source: Contacts
-In: Engineering (Address Book)
-
-# Marie Picard <vineyard@labarre.earth>
-
-Email home:
-
-vineyard@labarre.earth
-
-Email home:
-
-marie@labarre.earth
-
-=== tng_contacts 00000000-0000-829a-bb9d-4c1b203d3251 Senior Staff
---- chunk 0
-title: Senior Staff | text: Source: Contacts
-In: Bridge (Address Book)
-
-# Senior Staff
-
-## Members
-
-- Jean-Luc Picard <jlpicard@enterprise.starfleet>
-- William T. Riker <wriker@enterprise.starfleet>
-
-=== tng_contacts 00000000-0000-85d8-ac4b-9c4472cee5ea Worf
---- chunk 0
-title: Worf | text: Source: Contacts
-In: Bridge (Address Book)
-
-Worf
-
-# Worf <worf@enterprise.starfleet>
-
-Chief of Security · Starfleet — USS Enterprise NCC-1701-D — Security
-
-Email work:
-
-worf@enterprise.starfleet
-
-Phone cell:
-
-+1-202-555-0102 <+12025550102>
-
-Note: Son of Mogh. Prefers prune juice.
-
-=== tng_contacts 00000000-0000-8acb-9e72-ef58e1a96813 Seven of Nine
+=== tng_contacts 00000000-0000-8f69-a6eb-afbf616013d0 Seven of Nine
 --- chunk 0
 title: Seven of Nine | text: Source: Contacts
 In: Borg (Address Book)
@@ -119,98 +214,3 @@ Email:
 annika.hansen@raven.fed
 
 Phone home: +1-555-TERTIARY
-
-=== tng_contacts 00000000-0000-8b00-b38c-a2a290dad572 William T. Riker
---- chunk 0
-title: William T. Riker | text: Source: Contacts
-In: Bridge (Address Book)
-In: Bridge › Senior Staff (Contact Group)
-
-William T. Riker
-
-# William T. Riker <wriker@enterprise.starfleet>
-
-Commander · Starfleet — USS Enterprise NCC-1701-D
-
-Senior Staff
-
-Email work:
-
-wriker@enterprise.starfleet
-
-Email home:
-
-will.riker@alaska.earth
-
-Email work:
-
-riker@enterprise.starfleet
-
-Phone cell: +1-555-NUMBER-1
-Note: Plays the trombone. Owns a beard.
-
-=== tng_contacts 00000000-0000-8c26-8d0c-160812e0272d Robert Picard
---- chunk 0
-title: Robert Picard | text: Source: Contacts
-In: Engineering (Address Book)
-
-# Robert Picard <vineyard@labarre.earth>
-
-Email home:
-
-vineyard@labarre.earth
-
-Phone home:
-
-+33 3 80 55 01 01 <+33380550101>
-
-Note: Keeps the family vineyard at La Barre.
-
-=== tng_contacts 00000000-0000-8c51-a4b4-dde335468f6c Hugh
---- chunk 0
-title: Hugh | text: Source: Contacts
-In: Borg (Address Book)
-
-# Hugh <third.of.five@unimatrix01.borg>
-
-Email work:
-
-third.of.five@unimatrix01.borg
-
-Phone work: +1-555-THIRD-OF-5
-
-=== tng_contacts 00000000-0000-8d78-9232-e6b0deeebfb7 Geordi La Forge
---- chunk 0
-title: Geordi La Forge | text: Source: Contacts
-In: Engineering (Address Book)
-
-Geordi La Forge
-
-# Geordi La Forge <glaforge@enterprise.starfleet>
-
-Chief Engineer · Starfleet — USS Enterprise NCC-1701-D — Engineering
-
-Email work:
-
-glaforge@enterprise.starfleet
-
-Email work:
-
-laforge@enterprise.starfleet
-
-Phone work: +1-555-WARP-FAC
-Phone cell: (202) 555-0153
-Note: If we modulate the deflector array we should be able to render this contact correctly.
-
-=== tng_contacts 00000000-0000-8f5b-ab9b-f6b9fbf217b5 Locutus of Borg
---- chunk 0
-title: Locutus of Borg | text: Source: Contacts
-In: Borg (Address Book)
-
-# Locutus of Borg <locutus@unicomplex.borg>
-
-Email:
-
-locutus@unicomplex.borg
-
-Phone Subspace relay: +1-555-FUTILE

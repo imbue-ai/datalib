@@ -19,6 +19,9 @@ pub struct NormalizedEvent {
     pub calendar_upstream_id: String,
     /// The zone a floating time on this calendar is in, where known.
     pub calendar_time_zone: Option<String>,
+    /// The other calendars that hold this event, by their datalib ids: it
+    /// is filed under each.
+    pub also_on: Vec<String>,
     /// `datalib_nodes.upstream_id` / `upstream_entity_kind`: exactly what
     /// the provider minted `event_uuid` from.
     pub upstream_id: String,
