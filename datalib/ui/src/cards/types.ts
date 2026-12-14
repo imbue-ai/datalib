@@ -204,7 +204,11 @@ export type ViewLibs = {
   umapView: (opts?: { q?: string; by?: string }) => CardRender;
   // A search's located rows counted in H3 cells on a map; double-click a
   // cell to search it. See cards/PlacesCard.ce.vue.
-  placesView: (opts?: { q?: string }) => CardRender;
+  placesView: (opts?: {
+    q?: string;
+    at?: { lat: number; lng: number };
+    name?: string;
+  }) => CardRender;
   // One source: its row's status and actions, then how it syncs (each
   // step's section, charts over the run, the group's log); a step opens
   // at its section. What it holds is its place, a `nodeView`. See

@@ -30,6 +30,7 @@ import { entities, type EntityView } from "./entities";
 import { timeView } from "@/config/timeView";
 import { copyRichToClipboard, copyToClipboard } from "@/clipboard";
 import { decorateLabels } from "./labelChip";
+import { decoratePlaces } from "./placeChip";
 
 vi.mock("@/clipboard", () => ({
   copyToClipboard: vi.fn(async () => true),
@@ -105,6 +106,10 @@ const LOG: Chip = {
 };
 
 const AWAY: Chip = { ref: { kind: "label", name: "Away team" }, shownAs: "" };
+const FARPOINT: Chip = {
+  ref: { kind: "place", name: "Farpoint Station", lat: -12.5, lon: 130.8 },
+  shownAs: "Farpoint Station",
+};
 const BRIDGE_ID = "0b75b842-ba60-88dd-b090-baf44d88db59";
 const BRIDGE: Chip = {
   ref: { kind: "node", uri: `datalib:node/${BRIDGE_ID}`, doc: null },
@@ -123,7 +128,7 @@ describe("chipMenuOf", () => {
   /** The grid draws a chip's entries in fixed slots of `CHIP_ACTIONS`, so
    *  a menu out of that order would lose entries there. */
   it("lists every kind's entries in the one order", () => {
-    for (const chip of [SLACK, INGEST, RIKER, CONTACT, CARD, LOG, AWAY, BRIDGE]) {
+    for (const chip of [SLACK, INGEST, RIKER, CONTACT, CARD, LOG, AWAY, FARPOINT, BRIDGE]) {
       // A group's or step's Sources row entries sit between its own.
       const ids = chipMenuOf(chip)
         .map((e) => e.id)
@@ -245,6 +250,44 @@ describe("a label chip", () => {
     );
     await runChipAction("copy-name", AWAY, host());
     expect(vi.mocked(copyToClipboard)).toHaveBeenCalledWith("Away team");
+  });
+});
+
+describe("a place chip", () => {
+  /** A `geo:` link a render wrote is a chip the viewer reads back by its
+   *  coordinates, under the name the link gave. */
+  it("is read from the link a render wrote", () => {
+    const p = document.createElement("p");
+    p.innerHTML =
+      'Location: <a href="geo:-12.5,130.8" title="-12.5, 130.8">Farpoint Station</a> and ' +
+      '<a href="geo:-12.5,130.8">-12.5, 130.8</a>';
+    decoratePlaces(p);
+    const [named, bare] = Array.from(p.querySelectorAll<HTMLElement>("a"));
+    expect(chipElAt(named!.querySelector(".chip-text"))).toBe(named);
+    expect(chipOf(named!)).toEqual(FARPOINT);
+    expect(chipOf(bare!)).toEqual({
+      ref: { kind: "place", name: "", lat: -12.5, lon: 130.8 },
+      shownAs: "",
+    });
+    expect(annotationTarget(FARPOINT.ref)).toBeNull();
+  });
+
+  it("opens the map there, searches near it, and copies its coordinates", async () => {
+    const search = vi.fn();
+    const h = host({ search });
+    await runChipAction("open", FARPOINT, h);
+    expect(h.openCard.mock.calls).toEqual([
+      ['placesView({"at":{"lat":-12.5,"lng":130.8},"name":"Farpoint Station"})'],
+    ]);
+    await runChipAction("search", FARPOINT, h);
+    expect(search.mock.calls).toEqual([[chipDragQuery(FARPOINT.ref), "narrow"]]);
+    expect(chipDragQuery(FARPOINT.ref)).toMatch(
+      /^bbox:130\.79\d*,-12\.50\d*,130\.80\d*,-12\.49\d*$/,
+    );
+    await runChipAction("copy-id", FARPOINT, host());
+    expect(vi.mocked(copyToClipboard)).toHaveBeenCalledWith("-12.5, 130.8");
+    await runChipAction("copy-name", FARPOINT, host());
+    expect(vi.mocked(copyToClipboard)).toHaveBeenCalledWith("Farpoint Station");
   });
 });
 

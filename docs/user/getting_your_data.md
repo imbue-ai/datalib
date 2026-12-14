@@ -3663,7 +3663,9 @@ The row then sorts by that date in the grid and search, beside messages
 and photos from the same moment, and a search for its place by H3 cell
 (`place:` or `near:`, see [searching](searching.md)) finds it as it
 finds a photo. The note's own row keeps no date: a note is dated by
-its headings. The lines stay in the page as written. A `date::` that is no date, or a
+its headings. In the app the two lines show as a date and a place you
+can right-click: the place opens on the map, and either searches for
+what is near it. A `date::` that is no date, or a
 `geo:` link that is not a latitude and a longitude, leaves the row
 undated or unplaced and is reported as a problem on the note.
 

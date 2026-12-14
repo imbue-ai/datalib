@@ -99,7 +99,7 @@ use datalib_etl::progress::Progress;
 use datalib_etl::remote_media::Text;
 use datalib_etl_render::grid_index::RenderedDocument;
 use datalib_etl_render::item::{self, Item};
-use datalib_etl_render::message::{chip_link, timestamp_html};
+use datalib_etl_render::message::{chip_link, place_link, timestamp_html};
 use datalib_etl_render::section::{msg_class, ChatFacts, Section};
 use datalib_etl_render::title::{first_line, first_line_name};
 use datalib_schema::datalib_nodes::DatalibNode;
@@ -111,6 +111,7 @@ use datalib_schema::search_terms::{SearchTerm, SearchTermKind};
 
 use crate::types::{
     AuthorKind, ItemKind, NamedPerson, NormalizedChat, NormalizedChatItem, NormalizedDoc,
+    SharedPlace,
 };
 use datalib_etl_render::front_matter::Front;
 use datalib_etl_render::html::{
@@ -735,7 +736,8 @@ fn render_item(profile: &RenderProfile, item: &NormalizedChatItem) -> Section {
             render_attachment(&mut attached, att);
         }
     }
-    let body = [without_blank_edges(&said), attached.trim()]
+    let shared = item.place.as_ref().map(place_line).unwrap_or_default();
+    let body = [without_blank_edges(&said), attached.trim(), &shared]
         .into_iter()
         .filter(|part| !part.is_empty())
         .collect::<Vec<_>>()
@@ -786,6 +788,12 @@ fn render_item(profile: &RenderProfile, item: &NormalizedChatItem) -> Section {
         )
     };
     Section::item(&item.message_uuid, class, message).in_chat(facts)
+}
+
+/// A shared place as its own line: `Live location: [name](geo:…)`.
+fn place_line(p: &SharedPlace) -> String {
+    let what = if p.live { "Live location" } else { "Location" };
+    format!("{what}: {}", place_link(p.name.as_deref(), p.lat, p.lon))
 }
 
 /// `s` without the blank lines before and after it, keeping the indent
@@ -1171,6 +1179,7 @@ fn build_datalib_nodes(
                 .author(row_author(&item.author_display, item.author_kind))
                 .author_handle(item.author_handle.as_ref().map(|h| h.as_str().to_string()))
                 .message_index(Some(idx as i64))
+                .geo(item.place.as_ref().map(|p| (p.lat, p.lon)))
                 .body(text)
                 // Per-message linkout wins; fall back to an attachment's URL.
                 .source_url(
@@ -1421,7 +1430,19 @@ fn message_count(doc: &NormalizedDoc) -> i64 {
     doc.items.iter().filter(|i| i.is_message()).count() as i64
 }
 
+/// What a message says, as search reads it: its text, and the name of a
+/// place it shares.
 fn message_body(item: &NormalizedChatItem) -> String {
+    let said = said_text(item);
+    let place = item.place.as_ref().and_then(|p| p.name.as_deref());
+    match place.map(str::trim).filter(|n| !n.is_empty()) {
+        Some(name) if said.is_empty() => name.to_string(),
+        Some(name) => format!("{said}\n{name}"),
+        None => said,
+    }
+}
+
+fn said_text(item: &NormalizedChatItem) -> String {
     match item.kind {
         ItemKind::Text => item.text.clone().unwrap_or_default(),
         ItemKind::Attachment => item
@@ -1563,6 +1584,7 @@ mod tests {
                 source_ref: None,
                 orphan_reactions: Vec::new(),
                 items: vec![NormalizedChatItem {
+                    place: None,
                     reply_to: None,
                     message_uuid: "33333333-3333-3333-3333-333333333333".to_string(),
                     author_handle: None,
@@ -2275,6 +2297,7 @@ mod tests {
         let profile = test_profile();
         let mut chat = mk_chat();
         chat.render_units[0].items.push(NormalizedChatItem {
+            place: None,
             reply_to: None,
             message_uuid: "55555555-5555-5555-5555-555555555555".to_string(),
             author_handle: None,
@@ -2652,6 +2675,7 @@ mod tests {
 
     fn aside_item(uuid: &str, text: &str) -> NormalizedChatItem {
         NormalizedChatItem {
+            place: None,
             reply_to: None,
             message_uuid: uuid.to_string(),
             author_handle: None,

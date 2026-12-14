@@ -10,7 +10,10 @@ in the raw store ([`../markdown/INGEST.md`](../markdown/INGEST.md)).
   entity kind `note`, no stamp), so an edit keeps it and a rename makes
   a new note, as the store does.
 - **Its title** is the file name without `.md` or `.markdown`, the way
-  Obsidian names a note.
+  Obsidian names a note. A note whose text opens with that title as a
+  `#` heading (`# Volume I` in `Volume I.md`) shows it once: the page's
+  title stands for that heading's line, and the heading keeps its row,
+  so a link to it still opens the note (`note.rs::repeats_title`).
 - **Its front matter** carries `source_path`, the path under the folder.
   That is the fact search's page head reads as `Path:`, so a note is
   found by the folders it is filed in, as a PDF is
@@ -71,8 +74,12 @@ in the raw store ([`../markdown/INGEST.md`](../markdown/INGEST.md)).
   `created_at`; the place is its `h3`. The note's own row takes
   neither: it is a document, and a document is created no later than
   it is modified, which a date a note is about (a stardate, a trip
-  next month) need not be. The lines stay in the
-  page as written. A date the row cannot store is a `created_at`
+  next month) need not be. In the page the `date::` line is drawn as
+  the `<time>` every page writes for a date
+  (`docs/user/rendered_documents.md` § "A time"), and the place line
+  stays as written, already the `geo:` link a place is (§ "A place");
+  the viewer draws both as chips. A `date::` that is no date stays as
+  written. A date the row cannot store is a `created_at`
   problem from the row's builder; a `geo:` link that is not a latitude
   and a longitude on the globe is a `location` problem, and the row has
   no place.

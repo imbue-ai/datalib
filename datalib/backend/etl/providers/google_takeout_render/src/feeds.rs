@@ -112,6 +112,7 @@ pub fn item(
     problems: Vec<Problem>,
 ) -> NormalizedChatItem {
     NormalizedChatItem {
+        place: None,
         reply_to: None,
         message_uuid: id.uuid,
         author_handle: None,

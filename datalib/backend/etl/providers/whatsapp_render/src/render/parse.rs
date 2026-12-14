@@ -17,7 +17,7 @@ use datalib_etl_chat_common::types::{AuthorKind, FileKey, NamedPerson, Recipient
 use datalib_etl_chat_common::unread::{integer_order, is_unread, Marks, ReadMark};
 use datalib_etl_chat_common::{
     ItemKind, NormalizedAttachment, NormalizedChat, NormalizedChatItem, NormalizedDoc,
-    NormalizedReaction,
+    NormalizedReaction, SharedPlace,
 };
 use datalib_etl_render::inputs::Inputs;
 use datalib_etl_whatsapp::schema_raw::WaMediaFileRow;
@@ -763,6 +763,7 @@ fn build_item(
         timestamp,
     );
     NormalizedChatItem {
+        place: body.place,
         reply_to: None,
         message_uuid: id.uuid,
         author_handle,
@@ -886,6 +887,7 @@ struct Body {
     kind: ItemKind,
     text: Option<String>,
     system_note: Option<String>,
+    place: Option<SharedPlace>,
     problem: Option<Problem>,
 }
 
@@ -895,6 +897,7 @@ impl Body {
             kind: ItemKind::Text,
             text: Some(text),
             system_note: None,
+            place: None,
             problem: None,
         }
     }
@@ -904,6 +907,7 @@ impl Body {
             kind: ItemKind::System,
             text: None,
             system_note: Some(note),
+            place: None,
             problem: None,
         }
     }
@@ -924,6 +928,7 @@ fn body_of(
         kind,
         text: text.clone(),
         system_note: None,
+        place: None,
         problem: None,
     };
     if has_attachments {
@@ -932,9 +937,7 @@ fn body_of(
     // A call or a place is known by its own table's row, whatever its type.
     match detail {
         Some(Detail::Call(call)) => return Body::system(call_note(call, &who)),
-        Some(Detail::Location(at)) => {
-            return Body::text(location_text(message_type == LIVE_LOCATION, at))
-        }
+        Some(Detail::Location(at)) => return location_body(message_type == LIVE_LOCATION, at),
         None => {}
     }
     match message_type {
@@ -1009,31 +1012,47 @@ fn clock(secs: i64) -> String {
     }
 }
 
-/// "Location: Ten Forward, Deck 10 (37.8, -122.47)". A live location
-/// shows where its sharing ended, where the backup has that.
-fn location_text(live: bool, at: &Location) -> String {
+/// A place sent: its name and address, and where it is; a live
+/// location where its sharing ended, where the backup has that. A link
+/// the place came with is the message's text. A place the backup holds no
+/// coordinates for is said in words, as WhatsApp shows it.
+fn location_body(live: bool, at: &Location) -> Body {
     let named: Vec<&str> = [at.place_name.as_deref(), at.place_address.as_deref()]
         .into_iter()
         .flatten()
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .collect();
+    let name = (!named.is_empty()).then(|| named.join(", "));
     let (lat, lon) = match (at.final_latitude, at.final_longitude) {
         (Some(lat), Some(lon)) if live => (Some(lat), Some(lon)),
         _ => (at.latitude, at.longitude),
     };
-    let mut out = if live { "Live location" } else { "Location" }.to_string();
-    if !named.is_empty() {
-        out.push_str(": ");
-        out.push_str(&named.join(", "));
+    let url = at.url.as_deref().map(str::trim).filter(|u| !u.is_empty());
+    let (Some(lat), Some(lon)) = (lat, lon) else {
+        let what = if live { "Live location" } else { "Location" };
+        let said: Vec<String> = [name, url.map(str::to_string)]
+            .into_iter()
+            .flatten()
+            .collect();
+        return Body::text(if said.is_empty() {
+            what.to_string()
+        } else {
+            format!("{what}: {}", said.join(" "))
+        });
+    };
+    Body {
+        kind: ItemKind::Text,
+        text: url.map(str::to_string),
+        system_note: None,
+        place: Some(SharedPlace {
+            name,
+            lat,
+            lon,
+            live,
+        }),
+        problem: None,
     }
-    if let (Some(lat), Some(lon)) = (lat, lon) {
-        out.push_str(&format!(" ({lat}, {lon})"));
-    }
-    if let Some(url) = at.url.as_deref().map(str::trim).filter(|u| !u.is_empty()) {
-        out.push_str(&format!(" {url}"));
-    }
-    out
 }
 
 struct ChatHeader {

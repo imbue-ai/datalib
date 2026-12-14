@@ -156,6 +156,39 @@ export function bboxTerm(b: Box): string {
   return `bbox:${r(west)},${r(south)},${r(east)},${r(north)}`;
 }
 
+/// A place the map is opened on, marked with a pin: a place chip's.
+export type Pin = { lat: number; lng: number; name: string };
+
+/// The zoom a pinned place opens at: streets, not the county.
+export const PIN_ZOOM = 14;
+
+/// The pin a card's arguments name, or null for arguments that name no
+/// point on the globe: they came from whoever wrote the card source.
+export function readPin(at: unknown, name: unknown): Pin | null {
+  const p = at as { lat?: unknown; lng?: unknown } | null | undefined;
+  const lat = Number(p?.lat);
+  const lng = Number(p?.lng);
+  if (typeof p?.lat !== "number" || typeof p?.lng !== "number") return null;
+  if (!(Math.abs(lat) <= 90 && Math.abs(lng) <= 180)) return null;
+  return { lat, lng, name: typeof name === "string" ? name : "" };
+}
+
+/// A pin as the one point of a GeoJSON source.
+export function pinGeoJson(pin: Pin | null) {
+  return {
+    type: "FeatureCollection" as const,
+    features: pin
+      ? [
+          {
+            type: "Feature" as const,
+            properties: { name: pin.name },
+            geometry: { type: "Point" as const, coordinates: [pin.lng, pin.lat] },
+          },
+        ]
+      : [],
+  };
+}
+
 /// What the card keeps across a re-run: the search, the view, how much
 /// finer or coarser than the zoom picks. Written only once a person
 /// changed one, so a pristine card keeps clean state and fits its data.

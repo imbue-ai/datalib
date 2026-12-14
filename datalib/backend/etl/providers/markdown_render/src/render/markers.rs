@@ -3,6 +3,8 @@
 //! `date:: 1811-11-26T20:00+00:00`, and Map View's inline location
 //! `[Netherfield](geo:51.8199,-0.1717)`, a `geo:` URI (RFC 5870).
 
+use datalib_etl_render::message::stamp_text_html;
+
 /// What the lines directly under a heading say. `date` is the stamp as
 /// a row stores it, or the text as written when it is no date
 /// ([`stamp`]), so the row's check reports it; `place` is a latitude and
@@ -33,6 +35,42 @@ pub fn read(text: &str) -> Markers {
         }
     }
     found
+}
+
+/// `drawn`, a heading's section, with each `date::` line of the markers
+/// under its heading drawn as the `<time>` every page writes, so the
+/// viewer shows it as a date; a value that is no date stays as written.
+pub fn draw_dates(drawn: &str) -> String {
+    let mut out = String::with_capacity(drawn.len() + 64);
+    let mut lines = drawn.split_inclusive('\n');
+    out.extend(lines.next());
+    let mut in_markers = true;
+    for line in lines {
+        let bare = line.trim_end_matches(['\n', '\r']);
+        let trimmed = bare.trim();
+        if in_markers && !trimmed.is_empty() {
+            if let Some(value) = trimmed.strip_prefix("date::") {
+                if let Some(time) = date_html(value.trim()) {
+                    out.push_str(&time);
+                    out.push_str(&line[bare.len()..]);
+                    continue;
+                }
+            } else if geo_link(trimmed).is_none() {
+                in_markers = false;
+            }
+        }
+        out.push_str(line);
+    }
+    out
+}
+
+/// A `date::` value as a `<time>`: a day as a day, a time as the instant
+/// [`stamp`] makes of it. `None` for a value that is no date.
+fn date_html(value: &str) -> Option<String> {
+    let stamped = stamp(value);
+    let is_day = value.len() == 10 && stamped != value;
+    let html = stamp_text_html(if is_day { value } else { &stamped });
+    html.starts_with("<time").then_some(html)
 }
 
 /// A date as Dataview reads one, made RFC 3339: `1811-11-26`,
@@ -133,6 +171,27 @@ mod tests {
             }
         );
         assert_eq!(read("The ball.\ndate:: 1811-11-26\n"), Markers::default());
+    }
+
+    /// A heading's `date::` line was drawn as its text, so the viewer
+    /// showed `date:: 1811-11-26T20:00+00:00` rather than a date.
+    #[test]
+    fn a_date_line_under_a_heading_is_drawn_as_a_time() {
+        let drawn = draw_dates(
+            "## Chapter 18\n\ndate:: 1811-11-26T20:00+00:00\n[Netherfield](geo:51.82,-0.09)\n\n\
+             The ball.\ndate:: 1811-11-27\n",
+        );
+        assert_eq!(
+            drawn,
+            "## Chapter 18\n\n<time datetime=\"1811-11-26T20:00:00+00:00\" \
+             title=\"1811-11-26 20:00:00 UTC\">Tue Nov 26th, 1811 at 20:00</time>\n\
+             [Netherfield](geo:51.82,-0.09)\n\nThe ball.\ndate:: 1811-11-27\n"
+        );
+        assert!(draw_dates("## A\ndate:: 1811-11-26\n").contains("<time datetime=\"1811-11-26\">"));
+        assert_eq!(
+            draw_dates("## A\ndate:: the 26th\n"),
+            "## A\ndate:: the 26th\n"
+        );
     }
 
     #[test]

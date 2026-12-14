@@ -101,10 +101,12 @@ fn place_of(
 
 /// The note's [`Body`]. A heading's section is boxed under its row's
 /// uuid ([`headings::section_id`]), so a link to the heading opens the
-/// note there.
+/// note there. A note that opens with its title as a `#` heading, as many
+/// do, shows it once: the page's title stands for that heading's line.
 fn cut_body(
     source_id: &str,
     note: &MarkdownFileRow,
+    title: &str,
     body: &str,
     in_note: &Lineage,
     vault: &Vault,
@@ -114,13 +116,28 @@ fn cut_body(
     let mut out = Body::default();
     let pieces = headings::cut(body);
     let last = pieces.len().saturating_sub(1);
+    let mut opening = true;
     for (i, (heading, text)) in pieces.into_iter().enumerate() {
         if text.trim().is_empty() {
             continue;
         }
+        let is_title = opening && heading.is_some() && repeats_title(text, title);
+        opening = false;
         let drawn = rewrite(text.trim_end(), &note.id, vault);
         out.images.extend(drawn.images);
-        let drawn = close_open_blocks(&drawn.text);
+        let drawn = match heading {
+            Some(_) => markers::draw_dates(&drawn.text),
+            None => drawn.text,
+        };
+        let drawn = if is_title {
+            drawn
+                .split_once('\n')
+                .map_or("", |(_, under)| under)
+                .trim_start_matches('\n')
+        } else {
+            &drawn
+        };
+        let drawn = close_open_blocks(drawn);
         let section = match heading {
             None if i == last => Section::unkeyed(format!("{drawn}\n")),
             None => Section::unkeyed(format!("{drawn}\n\n")),
@@ -159,6 +176,12 @@ fn cut_body(
         out.sections.push(section);
     }
     out
+}
+
+/// The piece opens with `# <title>`, the page's own title again.
+fn repeats_title(piece: &str, title: &str) -> bool {
+    let first = piece.lines().next().unwrap_or("").trim_start_matches(' ');
+    first.starts_with("# ") && headings::title(piece) == Some(title)
 }
 
 /// The name a person knows a note by: its file name without `.md`, the
@@ -246,6 +269,7 @@ pub fn render_note(
     let body = cut_body(
         source_id,
         note,
+        &title,
         body.trim_end(),
         &at.below(&node),
         vault,
@@ -607,7 +631,34 @@ mod tests {
                 .h3
         );
         assert!(log.problems.is_empty(), "{:?}", log.problems);
-        assert!(join(&log.sections).contains("date:: 2364-04-13T15:45"));
+        let page = join(&log.sections);
+        assert!(
+            page.contains("<time datetime=\"2364-04-13T15:45:00Z\""),
+            "{page}"
+        );
+        assert!(page.contains("No date here.\ndate:: 2364-05-01"), "{page}");
+    }
+
+    /// A note opening with `# <its file name>` showed its title twice:
+    /// the page's title, then the note's own heading. The heading keeps
+    /// its row, so a link to it still opens the note.
+    #[test]
+    fn a_note_headed_by_its_own_title_shows_it_once() {
+        let titled = |text: &str| {
+            let md = render_note("notes", &note("Volume I.md", text), None, &Vault::default());
+            let page = join(&md.sections);
+            (page.matches("Volume I").count(), md.rows.len())
+        };
+        assert_eq!(
+            titled("# Volume I\n\n## Chapter 1\n\nIt is a truth.\n"),
+            (1, 3)
+        );
+        assert_eq!(
+            titled("---\nauthor: Austen\n---\n\n# Volume I\n\nPreface.\n"),
+            (1, 2)
+        );
+        assert_eq!(titled("Foreword.\n\n# Volume I\n"), (2, 2));
+        assert_eq!(titled("## Volume I\n\nx\n"), (2, 2));
     }
 
     /// A note is a document, which is created no later than its file
