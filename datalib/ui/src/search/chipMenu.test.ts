@@ -1,12 +1,21 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import type { ManageRow } from "@/api";
 import { chipMenu, NOBODY } from "@/cards/contacts";
-import { entityMenu } from "@/cards/entities";
+import { entities, entityMenu, type EntityView } from "@/cards/entities";
 import { fieldChipMenu, toggleNegate } from "./chipMenu";
 import { words } from "./queryText";
 
+/** The group `slack`'s node, as the server names it. */
+const SLACK = "datalib:node/slack-00000000-0000-8472-92f7-c6db09977b76";
+vi.spyOn(entities, "get").mockImplementation((uri) =>
+  uri === SLACK
+    ? ({ row: { kind: "group", id: "slack", node: SLACK } as ManageRow } as EntityView)
+    : undefined,
+);
+
 describe("a chip's menu in the search field", () => {
   it("leads with the field's own entries, then the chip's", () => {
-    const slack = entityMenu("datalib:group/slack", "Work Slack");
+    const slack = entityMenu(SLACK, "Work Slack");
     expect(fieldChipMenu("Work Slack", false, slack).map((e) => e.id)).toEqual([
       "edit-text",
       "toggle-negate",

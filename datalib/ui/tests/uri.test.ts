@@ -5,15 +5,11 @@ import {
   parseContact,
   parseFile,
   parseHandle,
-  parseGroup,
   parseNode,
-  parseStep,
   writeAnnotation,
   writeApplet,
   writeContact,
-  writeGroup,
   writeHandle,
-  writeStep,
   parsePhoto,
   splitLibrary,
   titleSlug,
@@ -33,8 +29,6 @@ type Fixture = {
   title?: string;
   photo?: string;
   node?: string;
-  group?: string;
-  step?: string;
   applet?: string;
   contact?: string;
   annotation?: string;
@@ -54,9 +48,7 @@ describe("datalib names", () => {
       expect(parseNode(name)).toEqual(f.node ?? null);
     });
     const inLibrary = (written: string) => (f.library ? withLibrary(written, f.library) : written);
-    it(`reads ${f.name} as a group, a step or an applet, or none`, () => {
-      expect(parseGroup(name)).toEqual(f.group ?? null);
-      expect(parseStep(name)).toEqual(f.step ?? null);
+    it(`reads ${f.name} as an applet or not`, () => {
       expect(parseApplet(name)).toEqual(f.applet ?? null);
     });
     it(`reads ${f.name} as a contact, a handle, or neither`, () => {
@@ -68,8 +60,6 @@ describe("datalib names", () => {
       expect(parseFile(name)).toEqual(f.file ?? null);
     });
     for (const [id, write] of [
-      [f.group, writeGroup],
-      [f.step, writeStep],
       [f.applet, writeApplet],
       [f.contact, writeContact],
       [f.annotation, writeAnnotation],
@@ -82,17 +72,7 @@ describe("datalib names", () => {
         });
       }
     }
-    if (
-      f.photo ||
-      f.node ||
-      f.group ||
-      f.step ||
-      f.applet ||
-      f.contact ||
-      f.annotation ||
-      f.file ||
-      f.handle
-    ) {
+    if (f.photo || f.node || f.applet || f.contact || f.annotation || f.file || f.handle) {
       it(`reads ${f.name}'s library`, () => {
         expect(split?.library ?? null).toEqual(f.library ?? null);
       });

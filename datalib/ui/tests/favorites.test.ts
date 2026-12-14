@@ -23,6 +23,11 @@ describe("favorites as links in Home", () => {
 
   it("★ is the link that names what is shown", () => {
     expect(favoriteLink([entry(LINK, "bridge", BRIDGE)], BRIDGE)).toBe(LINK);
-    expect(favoriteLink([entry(LINK, "bridge", BRIDGE)], "datalib:group/slack")).toBeNull();
+    expect(
+      favoriteLink(
+        [entry(LINK, "bridge", BRIDGE)],
+        "datalib:node/slack-00000000-0000-8472-92f7-c6db09977b76",
+      ),
+    ).toBeNull();
   });
 });

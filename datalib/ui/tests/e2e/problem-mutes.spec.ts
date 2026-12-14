@@ -16,6 +16,7 @@ import {
   selectRowByUuid,
   SEARCH_MENU,
   type GridApi,
+  entryChip,
 } from "./grid-helpers";
 
 const PROBLEMS = "/applet/unified_grid_and_search_index/problems";
@@ -57,7 +58,7 @@ const needsYou = (page: Page) => page.locator('section[aria-label="Needs you"]')
 const lineOf = (page: Page, source: string) =>
   needsYou(page)
     .locator(".row")
-    .filter({ has: page.locator(`[data-entity="datalib:group/${source}"]`) });
+    .filter({ has: page.locator(entryChip(source)) });
 
 /// Of the sources whose render could not read a record, the one with the
 /// fewest such problems, so its every problem is loaded and selected at

@@ -26,8 +26,8 @@ pub fn chip_link(shown: &str, handle: &Handle) -> String {
     link_with_title(text, &handle.to_uri(), &handle.describe(shown))
 }
 
-/// A chip naming anything else the app resolves — a group, a step — by
-/// its URI (`datalib:group/slack`). The same link shape as a person's:
+/// A chip naming anything else the app resolves by its URI (a contact's
+/// page, `datalib:contact_page/<page>`). The same link shape as a person's:
 /// the text is the name to show until it resolves, the title the hover.
 pub fn entity_link(text: &str, uri: &str, title: &str) -> String {
     link_with_title(text, uri, title)

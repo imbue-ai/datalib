@@ -7,7 +7,7 @@
 // hosts; a card with a grid of its own (`GridCard`) calls this and
 // keeps driving its grid itself.
 import type { Column, Formatter, GroupingFormatterItem } from "@slickgrid-universal/common";
-import { contactFromUri, contactPageFromUri, entityFromUri, handleFromUri } from "./chipLinks";
+import { contactFromUri, contactPageFromUri, handleFromUri } from "./chipLinks";
 import { contactPageCell, type PageAnswer } from "./contactPages";
 import { documentCell } from "./documentChip";
 import { entityCell, type EntityView } from "./entities";
@@ -339,9 +339,11 @@ function identityChip<T>(
   v: Identity,
   chips: SlickColumnOptions<T>["chips"],
 ): HTMLAnchorElement | null {
-  const doc = v.entity ? documentCell(v.entity, v.label, v.icon ?? null, v.detail ?? null) : null;
+  const isEntry = Boolean(v.group || v.step);
+  const doc =
+    v.entity && !isEntry ? documentCell(v.entity, v.label, v.icon ?? null, v.detail ?? null) : null;
   if (doc) return doc;
-  if (chips?.entity && v.entity && entityFromUri(v.entity)) {
+  if (chips?.entity && v.entity && isEntry) {
     return entityCell(v.entity, v.label, chips.entity(v.entity), v.icon ?? null, {
       keepShown: chips.keepLabels === true,
       quiet: chips.quiet === true,

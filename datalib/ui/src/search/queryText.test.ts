@@ -102,8 +102,8 @@ describe("chipWords", () => {
     expect(
       chipWords(q, KEYS).map(({ word, chip }) => [q.slice(word.valueFrom, word.to), chip]),
     ).toEqual([
-      ["slack", { kind: "entity", uri: "datalib:group/slack" }],
-      ["slack/ingest", { kind: "entity", uri: "datalib:step/slack/ingest" }],
+      ["slack", { kind: "entry", entry: { kind: "group", id: "slack" } }],
+      ["slack/ingest", { kind: "entry", entry: { kind: "step", id: "slack/ingest" } }],
     ]);
     expect(chipWords("nope:slack", KEYS)).toEqual([]);
   });

@@ -1,5 +1,6 @@
 import { annotationsSource } from "./annotations";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import { entries, type EntityView } from "./entities";
 import type { LibraryChild } from "@/api";
 import { LIBRARY_AREAS } from "@/generated/libraryAreas";
 import { parseCardSource } from "./cardCall";
@@ -49,13 +50,24 @@ function child(over: Partial<LibraryChild> & { name: string; label: string }): L
 }
 
 const place = treeNode(child({ name: node(PLACE), label: "#bridge", kind: "Slack Channel" }));
+/** The nodes of the group `slack` and its step `slack/ingest`, as the
+ *  server names them. */
+const GROUP = "datalib:node/slack-00000000-0000-8472-92f7-c6db09977b76";
+const STEP = "datalib:node/slack-ingest-00000000-0000-8f3d-98ae-02f20d38848c";
 const source = treeNode(
-  child({ name: "datalib:group/slack", label: "Slack", mark: "slack", has_children: true }),
+  child({ name: GROUP, label: "Slack", mark: "slack", has_children: true, group: "slack" }),
 );
-const step = treeNode(child({ name: "datalib:step/slack/ingest", label: "ingest" }));
+const step = treeNode(child({ name: STEP, label: "ingest", step: "slack/ingest" }));
 const DATA = "00000000-0000-851f-b743-bfa4866ba425";
 const data = treeNode(
-  child({ name: node(DATA), label: "Slack", mark: "slack", source: "slack", has_children: true }),
+  child({
+    name: node(DATA),
+    label: "Slack",
+    mark: "slack",
+    source: "slack",
+    source_node: GROUP,
+    has_children: true,
+  }),
 );
 const manage = treeNode(child({ name: LIBRARY_AREAS.manage, label: "Manage", has_children: true }));
 const home = treeNode(child({ name: HOME, label: "Home", has_children: true }));
@@ -103,17 +115,23 @@ describe("treeNode", () => {
   });
 });
 
+// What `entries` answered for the group and the step by their ids.
+const ANSWERED: Record<string, string> = { "group/slack": GROUP, "step/slack/ingest": STEP };
+vi.spyOn(entries, "get").mockImplementation((key) =>
+  ANSWERED[key] ? ({ row: { node: ANSWERED[key] } } as EntityView) : undefined,
+);
+
 describe("treeChip", () => {
   /** A group and a step are their chips, a place its node's; an area, an
    *  applet, a person's label and a folder of Home are their words. */
   it("draws a group, a step and a place as chips, and the rest as text", () => {
     expect(treeChip(source)).toEqual({
       kind: "group",
-      uri: "datalib:group/slack",
+      uri: GROUP,
       shown: "Slack",
       mark: "slack",
     });
-    expect(treeChip(step)).toMatchObject({ kind: "step", uri: "datalib:step/slack/ingest" });
+    expect(treeChip(step)).toMatchObject({ kind: "step", uri: STEP });
     expect(treeChip(place)).toEqual({
       kind: "node",
       id: PLACE,
@@ -130,9 +148,15 @@ describe("treeChip", () => {
   /** A source's data is its group's chip, so it shows the group's status
    *  and menu; a link to it is too. */
   it("draws a source's data as its group", () => {
-    const group = { kind: "group", uri: "datalib:group/slack", shown: "Slack" };
+    const group = { kind: "group", uri: GROUP, shown: "Slack" };
     expect(treeChip(data)).toEqual({ ...group, mark: "slack" });
-    const toData = { ...link, target: node(DATA), label: "Slack", source: "slack" };
+    const toData = {
+      ...link,
+      target: node(DATA),
+      label: "Slack",
+      source: "slack",
+      sourceNode: GROUP,
+    };
     expect(treeChip(toData)).toEqual({ ...group, mark: null });
     expect(treeChip({ ...toData, gone: true })).toBeNull();
   });
@@ -141,9 +165,9 @@ describe("treeChip", () => {
   it("draws a link as what it names", () => {
     expect(treeChip(link)).toMatchObject({ kind: "node", id: PLACE, name: "#bridge", doc: null });
     expect(treeChip({ ...link, doc: PLACE })).toMatchObject({ kind: "node", doc: PLACE });
-    expect(treeChip({ ...link, target: "datalib:group/slack" })).toMatchObject({
+    expect(treeChip({ ...link, target: GROUP, group: "slack" })).toMatchObject({
       kind: "group",
-      uri: "datalib:group/slack",
+      uri: GROUP,
     });
     expect(treeChip({ ...link, target: LIBRARY_AREAS.manage })).toBeNull();
     expect(treeChip({ ...link, gone: true })).toBeNull();
@@ -265,6 +289,7 @@ describe("a node card's arguments", () => {
    *  name and a source's id gets there. */
   it("takes a node by its name, and a source by its id", () => {
     expect(nodeCardName(node(PLACE))).toBe(node(PLACE));
+    expect(nodeCardName(GROUP)).toBe(GROUP);
     for (const nothing of [PLACE, "datalib:group/slack", "source:slack", "..", 3]) {
       expect(nodeCardName(nothing), String(nothing)).toBeNull();
     }
@@ -284,8 +309,8 @@ describe("Home", () => {
       { op: "move", uuid: LINK, parent: null },
     ]);
     expect(dropOn(folder, [source, step])).toEqual([
-      { op: "link", target: "datalib:group/slack", name: "Slack", parent: FOLDER },
-      { op: "link", target: "datalib:step/slack/ingest", name: "ingest", parent: FOLDER },
+      { op: "link", target: GROUP, name: "Slack", parent: FOLDER },
+      { op: "link", target: STEP, name: "ingest", parent: FOLDER },
     ]);
     expect(dropOn(folder, [folder])).toBeNull();
     expect(dropOn(link, [source])).toBeNull();
@@ -298,12 +323,12 @@ describe("Home", () => {
   });
 
   it("names what a link points at, and reads one a drag carried", () => {
-    expect(nameOf(source)).toBe("datalib:group/slack");
+    expect(nameOf(source)).toBe(GROUP);
     expect(nameOf(link)).toBe(node(PLACE));
     expect(nameOf(folder)).toBe(node(FOLDER));
     expect(linkTargetOf(`# a comment\r\n${node(PLACE)}\r\n`)).toBe(node(PLACE));
     expect(linkTargetOf("datalib:applet/datalib_contacts")).toBe("datalib:applet/datalib_contacts");
-    expect(linkTargetOf("datalib:group/../x")).toBeNull();
+    expect(linkTargetOf("datalib:group/slack"), "a retired name").toBeNull();
     expect(linkTargetOf("https://example.com")).toBeNull();
     expect(linkTargetOf(contact)).toBe(contact);
     expect(
@@ -329,8 +354,8 @@ describe("a thing's canonical location", () => {
    *  a place in the tree, a page by its node, whatever title it carries. */
   it("takes a name of the tree", () => {
     for (const name of [
-      "datalib:group/slack",
-      "datalib:step/slack/ingest",
+      GROUP,
+      STEP,
       CONTACTS_APPLET,
       node(PLACE),
       `datalib:node/Ten-Forward-${PLACE}`,
@@ -340,7 +365,7 @@ describe("a thing's canonical location", () => {
     }
     for (const name of [
       `datalib:doc/${PLACE}`,
-      "datalib:group/../x",
+      "datalib:group/slack",
       "datalib:contact/riker",
       "source:slack",
       "mailto:riker@enterprise.org",
@@ -356,10 +381,9 @@ describe("the tree name of a card", () => {
   it("names what a card shows, and nothing for a card of no one thing", () => {
     expect(treeNameOf(`documentView("${PLACE}", null)`)).toBe(node(PLACE));
     expect(treeNameOf(`nodeView({"node":"${node(PLACE)}"})`)).toBe(node(PLACE));
-    expect(treeNameOf(sourceSource({ group: "slack" }))).toBe("datalib:group/slack");
-    expect(treeNameOf(sourceSource({ group: "slack", step: "slack/ingest" }))).toBe(
-      "datalib:step/slack/ingest",
-    );
+    expect(treeNameOf(sourceSource({ group: "slack" }))).toBe(GROUP);
+    expect(treeNameOf(sourceSource({ group: "slack", step: "slack/ingest" }))).toBe(STEP);
+    expect(treeNameOf(sourceSource({ group: "nowhere" })), "not yet answered").toBeNull();
     expect(treeNameOf(personSource(contactSubject("riker")))).toBe("datalib:contact/riker");
     expect(treeNameOf(SOURCES_CARD)).toBe(LIBRARY_AREAS["manage/sources"]);
     expect(treeNameOf('searchView({"q":"warp"})')).toBeNull();

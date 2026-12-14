@@ -14,7 +14,6 @@ import { writeContact } from "@/uri";
 import { confirmAction } from "@/desktop";
 import { contactSubject, personSource, searchSource } from "./cardSources";
 import { isBrowserClick } from "./chatLink";
-import { uriFromEntity } from "./chipLinks";
 import ChipMenu from "./ChipMenu.ce.vue";
 import ContactEditor from "./ContactEditor.ce.vue";
 import { handleValueOf, holds, valueText, type SourceValue } from "./contactFields";
@@ -59,7 +58,7 @@ import {
   type ChipHost,
   type MenuItem,
 } from "./chipActions";
-import { entities } from "./entities";
+import { entries, entryKey } from "./entities";
 import {
   handleMenu,
   isHandleAction,
@@ -148,7 +147,7 @@ async function ask() {
     await people.ask(modelNow().handles);
     const now = modelNow();
     await people.ask(shownHandles(now));
-    await entities.ask(now.sections.map((x) => sourceUri(x.sourceId)));
+    await entries.ask(now.sections.map((x) => sourceKey(x.sourceId)));
     turnedDown.value = now.mine ? await notTheirs(now.mine.key) : new Set();
     const labelled = now.mine ? await labelsOn(writeContact(now.mine.key)) : null;
     myLabels.value = labelled?.on ?? [];
@@ -173,7 +172,7 @@ const stopContacts = contactsById.subscribe((ids) => {
 const stopPages = contactPages.subscribe((pages) => {
   if (subject.value.kind === "page" && pages.has(subject.value.page)) void ask();
 });
-const stopEntities = entities.subscribe(() => version.value++);
+const stopEntities = entries.subscribe(() => version.value++);
 onUnmounted(() => {
   stopPeople();
   stopContacts();
@@ -235,13 +234,13 @@ longer works for them. <em>Not theirs</em> is remembered, so no agent
 suggests it again.</p>
 `);
 
-function sourceUri(sourceId: string): string {
-  return uriFromEntity("group", sourceId);
+function sourceKey(sourceId: string): string {
+  return entryKey({ kind: "group", id: sourceId });
 }
 
 function sourceLabel(sourceId: string): string {
   void version.value;
-  return entities.get(sourceUri(sourceId))?.label || sourceId;
+  return entries.get(sourceKey(sourceId))?.label || sourceId;
 }
 
 /// The search for everything with them; none for a card with no handle,
@@ -943,7 +942,7 @@ const headPhoto = computed(() => {
     >
       <h2 class="person-source">
         <EntityChip
-          :uri="sourceUri(s.sourceId)"
+          :entry="{ kind: 'group', id: s.sourceId }"
           :shown="s.sourceId"
           quiet
           :open-card="(source) => props.ctx.host.open(source)"
