@@ -1,7 +1,0 @@
----
-source: datalib/backend/unified_grid_and_search_index/tests/unified_grid_and_search_index_tests/fixture_tree_snapshot.rs
-expression: text
----
-under 00000000-0000-8f59-b38d-2e00d97402fb ()
-Index "unified_grid_and_search_index"  00000000-0000-8802-aef5-39ca2eb7f2ca [place]
-  Step "unified_grid_and_search_index/unified_grid_and_search_index"  00000000-0000-8c77-8d52-bca2288f9e0d

@@ -2,21 +2,14 @@
 source: datalib/backend/unified_grid_and_search_index/tests/unified_grid_and_search_index_tests/fixture_tree_snapshot.rs
 expression: text
 ---
-under 00000000-0000-81db-a20e-8812f4f04165 ()
-Source Data "tng_calendar"  00000000-0000-8a50-a6ba-09cb37432cc4 [place]
-  Calendar "Engineering"  00000000-0000-816c-a310-21acba28c500 [place]
-    Recurring Event "Warp core maintenance"  00000000-0000-80a6-93ad-832002566f74 [document]
-    Recurring Event "Data's activation day"  00000000-0000-8eca-8033-c38531904ecf [document]
-    Event "Dilithium shipment arrives"  00000000-0000-8899-a213-737545dc9ea2 [document]
-  Calendar "Bridge"  00000000-0000-8e27-90d0-0cd7d7bffcfe [place]
-    Recurring Event "Senior staff briefing"  00000000-0000-8488-9b56-8b957035e673 [document]
-    Recurring Event "Officers' poker night"  00000000-0000-872d-a4f4-3355175938a9 [document]
-    Changed Occurrence "Senior staff briefing — Borg incursion"  00000000-0000-87f7-ac79-138f8424fdb5 [document]
-    Event "Shore leave on Risa"  00000000-0000-8470-8240-1b4ee2c9889a [document]
-    Event "Reception for the Klingon delegation"  00000000-0000-891b-9146-098a54f0815e [document]
-    Changed Occurrence "Starfleet Academy guest lecture: first contact protocols"  00000000-0000-81a3-9b5c-946dc4b441a8 [document]
-under 00000000-0000-8c04-acc1-f902c45270fc ()
-Source "tng_calendar"  00000000-0000-8e44-bda7-30536a46fa1f [place]
-  Step "tng_calendar/ingest"  00000000-0000-808f-8c7a-0faa48552509
-  Step "tng_calendar/render_occurrences"  00000000-0000-8543-87dc-c1582a9b6c69
-  Step "tng_calendar/render_markdown"  00000000-0000-8a4f-8a4e-e6e3843b3fe5
+Calendar "Engineering"  00000000-0000-816c-a310-21acba28c500 [place]
+  Recurring Event "Warp core maintenance"  00000000-0000-80a6-93ad-832002566f74 [document]
+  Recurring Event "Data's activation day"  00000000-0000-8eca-8033-c38531904ecf [document]
+  Event "Dilithium shipment arrives"  00000000-0000-8899-a213-737545dc9ea2 [document]
+Calendar "Bridge"  00000000-0000-8e27-90d0-0cd7d7bffcfe [place]
+  Recurring Event "Senior staff briefing"  00000000-0000-8488-9b56-8b957035e673 [document]
+  Recurring Event "Officers' poker night"  00000000-0000-872d-a4f4-3355175938a9 [document]
+  Changed Occurrence "Senior staff briefing — Borg incursion"  00000000-0000-87f7-ac79-138f8424fdb5 [document]
+  Event "Shore leave on Risa"  00000000-0000-8470-8240-1b4ee2c9889a [document]
+  Event "Reception for the Klingon delegation"  00000000-0000-891b-9146-098a54f0815e [document]
+  Changed Occurrence "Starfleet Academy guest lecture: first contact protocols"  00000000-0000-81a3-9b5c-946dc4b441a8 [document]

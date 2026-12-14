@@ -1025,7 +1025,7 @@ files = ["*/render_markdown/indexed_markdown.doltlite_db"]
 why = "Once per render pass: the render store's own problems by severity, a few rows beside the documents."
 
 [[scan]]
-statement = "/* sql:etl.render.grid.list_documents_by_source */ SELECT source_id, uuid AS document_uuid FROM datalib_nodes INDEXED BY documents_by_source WHERE is_document = 1 UNION ALL SELECT n.source_id, n.uuid AS document_uuid FROM datalib_nodes n INDEXED BY nodes_by_document WHERE n.document_uuid IS NULL"
+statement = "/* sql:etl.render.grid.list_documents_by_source */ SELECT source_id, uuid AS document_uuid FROM datalib_nodes INDEXED BY documents_by_source WHERE is_document = 1 UNION ALL SELECT n.source_id, n.uuid AS document_uuid FROM datalib_nodes n INDEXED BY nodes_by_document WHERE n.document_uuid IS NULL AND n.provider <> ?1"
 files = ["*/unified_grid_and_search_index/db.sqlite"]
 why = "Reads every row by design: the statement has no WHERE that an index answers. Once a pass, every document and every node in no document the index holds, by source: all of `documents_by_source`, one entry a document, and the rows `nodes_by_document` holds under a null `document_uuid`."
 

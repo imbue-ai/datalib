@@ -16,6 +16,7 @@ import shutil
 import stat
 import subprocess
 import tarfile
+import tomllib
 import zipfile
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
@@ -341,6 +342,44 @@ def step_bindir(workspace: Path, step_bin: Path) -> Path:
 
 
 # ── Curated stores ──────────────────────────────────────────────────
+
+
+def config_entries(config_text: str) -> str:
+    """`DATALIB_DAG_CONFIG_ENTRIES` for a config: what the runner hands a
+    step whose entry says `config_entries = true`, its groups and steps."""
+    config = tomllib.loads(config_text)
+    groups = [
+        {"id": g["id"], "name": g.get("name"), "type": g.get("type")}
+        for g in config.get("groups", [])
+    ]
+    steps = [s["id"] for s in config.get("steps", [])]
+    return json.dumps({"groups": groups, "steps": steps})
+
+
+def index_for_library(
+    step_bin: Path, root: Path, library_text: str, env: dict[str, str]
+) -> None:
+    """Run the index step over `root` once more, handed the groups and
+    steps of the config the library ships with (`library_text`), which
+    has steps the build's own config leaves out (each source's `embed`).
+    The index then holds the config's rows the library's first sync would
+    make, and that sync finds nothing to write. Every source is read
+    unchanged, so the pass costs a diff per source."""
+    config = tomllib.loads(library_text)
+    inputs = [
+        s["id"] for s in config.get("steps", []) if s["id"].endswith("/render_markdown")
+    ]
+    subprocess.run(
+        [str(step_bin), "run", "unified_grid_and_search_index"],
+        env={
+            **env,
+            "DATALIB_DAG_DATA_ROOT": str(root),
+            "DATALIB_DAG_STEP": "unified_grid_and_search_index/unified_grid_and_search_index",
+            "DATALIB_DAG_INPUTS": "\n".join(inputs),
+            "DATALIB_DAG_CONFIG_ENTRIES": config_entries(library_text),
+        },
+        check=True,
+    )
 
 
 def curated_applets(applet_bin: str) -> str:

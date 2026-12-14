@@ -2,14 +2,8 @@
 source: datalib/backend/unified_grid_and_search_index/tests/unified_grid_and_search_index_tests/fixture_tree_snapshot.rs
 expression: text
 ---
-under 00000000-0000-81db-a20e-8812f4f04165 ()
-Source Data "yolink"  00000000-0000-8055-bb0a-99cd7c58347f [place]
-  Sensor Timeseries "YoLink sensors — yolink"  00000000-0000-8bfa-9046-e6e84f594bf2 [document]
-    Sensor Device  00000000-0000-81b2-aa2e-04f4bb40e79c
-    Sensor Device  00000000-0000-8532-b55e-4c829ebad978
-    Sensor Device  00000000-0000-872a-a430-a3e02e00742e
-    Sensor Device  00000000-0000-8b59-84d5-1f5a9303f5f8
-under 00000000-0000-8c04-acc1-f902c45270fc ()
-Source "yolink"  00000000-0000-8b04-9ba8-6700443c7928 [place]
-  Step "yolink/render_time_series"  00000000-0000-889a-afd6-30b0e463c30c
-  Step "yolink/render_markdown"  00000000-0000-8a50-a592-02966c456201
+Sensor Timeseries "YoLink sensors — yolink"  00000000-0000-8bfa-9046-e6e84f594bf2 [document]
+  Sensor Device  00000000-0000-81b2-aa2e-04f4bb40e79c
+  Sensor Device  00000000-0000-8532-b55e-4c829ebad978
+  Sensor Device  00000000-0000-872a-a430-a3e02e00742e
+  Sensor Device  00000000-0000-8b59-84d5-1f5a9303f5f8

@@ -20,26 +20,19 @@ Usage: build_search_index.py <datalib-step> <search_prompts> <model.gguf>
        <out prompts> <out chunks>
 """
 
-import json
 import os
 import shutil
 import sqlite3
 import subprocess
 import sys
 import tempfile
-import tomllib
 from pathlib import Path
 
+# A py_binary's interpreter runs with safe-path on, which leaves this
+# script's own directory off `sys.path`.
+sys.path.insert(0, str(Path(__file__).parent))
 
-def config_entries(config: dict) -> str:
-    """`DATALIB_DAG_CONFIG_ENTRIES` for `config`: what the runner hands a
-    step whose entry says `config_entries = true`."""
-    groups = [
-        {"id": g["id"], "name": g.get("name"), "type": g.get("type")}
-        for g in config.get("groups", [])
-    ]
-    steps = [s["id"] for s in config.get("steps", [])]
-    return json.dumps({"groups": groups, "steps": steps})
+from library_builder import config_entries
 
 
 def main() -> int:
@@ -79,9 +72,7 @@ def main() -> int:
             "DATALIB_DAG_STEP": "unified_grid_and_search_index/unified_grid_and_search_index",
             "DATALIB_DAG_INPUTS": "\n".join(f"{g}/render_markdown" for g in groups),
             "DATALIB_MODELS_NO_FETCH": "1",
-            "DATALIB_DAG_CONFIG_ENTRIES": config_entries(
-                tomllib.loads(Path(config_body).read_text())
-            ),
+            "DATALIB_DAG_CONFIG_ENTRIES": config_entries(Path(config_body).read_text()),
         }
         subprocess.run(
             [step, "run", "unified_grid_and_search_index"], env=env, check=True

@@ -35,6 +35,7 @@ from library_builder import (
     Source,
     config_texts,
     curated_applets,
+    index_for_library,
     stage,
     step_bindir,
     synthesize,
@@ -282,6 +283,7 @@ def main(
         )
         driver.build_config([dag_text])
         driver.sync()
+        index_for_library(Path(step_bin), workspace, library_text, env)
 
         # The curated stores, made through the applets' routes over the
         # library as it will be opened.

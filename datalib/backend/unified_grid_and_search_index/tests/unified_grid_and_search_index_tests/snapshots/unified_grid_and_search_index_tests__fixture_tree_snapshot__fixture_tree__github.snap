@@ -2,23 +2,17 @@
 source: datalib/backend/unified_grid_and_search_index/tests/unified_grid_and_search_index_tests/fixture_tree_snapshot.rs
 expression: text
 ---
-under 00000000-0000-81db-a20e-8812f4f04165 ()
-Source Data "github"  00000000-0000-88d9-a1fd-a7e993b272c1 [place]
-  GitHub Repository "enterprise-d/replicator-firmware"  00000000-0000-889d-ab8c-e960fbf429ce [place]
-    GitHub PR "Recalibrate replicator templates for Earl Grey, hot"  0b75b9f9-4400-87fe-99ef-2db45ad92cb6 [document]
-      GitHub PR Comment  0b75ba4b-a9c0-8e4f-98c7-cd7e6a61a4d3
-      GitHub Review  0b75ba67-2100-8e00-a40a-a94d0cda3e7d
-      GitHub Review Comment  0b75ba67-24e8-805b-9bd2-36cb40a41cb8
-      GitHub Review Comment  0b75ba6b-b4e0-8cd3-a7f1-9a10e37b4091
-    GitHub PR "Add holodeck safety interlock for live phaser fire"  0b75bad4-fe00-82b8-ab37-5a103480b51c [document]
-      GitHub Review  00000000-0000-86d4-a7a0-de5b2dcd8d79
-      GitHub PR Comment  0b75bb27-63c0-8116-b4ff-00bdd74fe630
-      GitHub Review  0b75bb42-db00-8e46-8fa7-79619e17107e
-      GitHub Review Comment  0b75bb42-dee8-86c3-b802-bc72e8807da8
-      GitHub Review Comment  0b75bb42-e2d0-8488-a5a6-2dc5b65a9b3e
-  People "People"  00000000-0000-88a3-940d-76bec0b69460 [place]
-    Contact "Jean-Luc Picard"  00000000-0000-8718-95aa-5ae6c24d83eb [document]
-under 00000000-0000-8c04-acc1-f902c45270fc ()
-Source "github"  00000000-0000-83a1-a1d9-5e937dea3a48 [place]
-  Step "github/ingest"  00000000-0000-84cb-b82d-5a4126617c33
-  Step "github/render_markdown"  00000000-0000-8ffe-94bc-aaf03da2b45c
+GitHub Repository "enterprise-d/replicator-firmware"  00000000-0000-889d-ab8c-e960fbf429ce [place]
+  GitHub PR "Recalibrate replicator templates for Earl Grey, hot"  0b75b9f9-4400-87fe-99ef-2db45ad92cb6 [document]
+    GitHub PR Comment  0b75ba4b-a9c0-8e4f-98c7-cd7e6a61a4d3
+    GitHub Review  0b75ba67-2100-8e00-a40a-a94d0cda3e7d
+    GitHub Review Comment  0b75ba67-24e8-805b-9bd2-36cb40a41cb8
+    GitHub Review Comment  0b75ba6b-b4e0-8cd3-a7f1-9a10e37b4091
+  GitHub PR "Add holodeck safety interlock for live phaser fire"  0b75bad4-fe00-82b8-ab37-5a103480b51c [document]
+    GitHub Review  00000000-0000-86d4-a7a0-de5b2dcd8d79
+    GitHub PR Comment  0b75bb27-63c0-8116-b4ff-00bdd74fe630
+    GitHub Review  0b75bb42-db00-8e46-8fa7-79619e17107e
+    GitHub Review Comment  0b75bb42-dee8-86c3-b802-bc72e8807da8
+    GitHub Review Comment  0b75bb42-e2d0-8488-a5a6-2dc5b65a9b3e
+People "People"  00000000-0000-88a3-940d-76bec0b69460 [place]
+  Contact "Jean-Luc Picard"  00000000-0000-8718-95aa-5ae6c24d83eb [document]

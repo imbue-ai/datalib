@@ -41,7 +41,7 @@ exports_files([
         visibility = ["//visibility:public"],
     )
     for script, imported in [
-        ("build_search_index", []),
+        ("build_search_index", ["library_builder.py"]),
         ("check_build_paths", []),
         ("check_ingested", []),
         ("check_store_shapes", []),
