@@ -3662,7 +3662,9 @@ The ball was a great success…
 The row then sorts by that date in the grid and search, beside messages
 and photos from the same moment, and a search for its place by H3 cell
 (`place:` or `near:`, see [searching](searching.md)) finds it as it
-finds a photo. The note's own row keeps no date: a note is dated by
+finds a photo. A heading with no `date::` has no date of its own, not
+even the file's: when the file was last written says nothing about when
+the heading is about. The note's own row keeps no date: a note is dated by
 its headings. The lines stay in the page as written. A `date::` that is no date, or a
 `geo:` link that is not a latitude and a longitude, leaves the row
 undated or unplaced and is reported as a problem on the note.

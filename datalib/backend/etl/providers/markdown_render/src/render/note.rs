@@ -148,7 +148,6 @@ fn cut_body(
                         .node(&node)
                         .provider(PROVIDER)
                         .source_label(SOURCE_LABEL)
-                        .modified_at(note.modified_at.clone())
                         .created_at(marked.date)
                         .geo(place)
                         .message_index(Some(index as i64))
@@ -614,7 +613,8 @@ mod tests {
     }
 
     /// The `date::` and `[place](geo:…)` lines under a heading date and
-    /// place its row, and the note is dated by its earliest heading.
+    /// place its row, and it sorts by that date, not by when its file was
+    /// last written.
     #[test]
     fn the_lines_under_a_heading_date_and_place_it() {
         let log = render_note(
@@ -632,15 +632,33 @@ mod tests {
         let rows: Vec<_> = log
             .rows
             .iter()
-            .map(|r| (r.name.as_deref(), r.created_at.as_deref(), r.h3.is_some()))
+            .map(|r| {
+                (
+                    r.name.as_deref(),
+                    r.created_at.as_deref(),
+                    r.touched_at.as_deref(),
+                    r.h3.is_some(),
+                )
+            })
             .collect();
+        let file = Some("2364-04-13T15:45:00Z");
         assert_eq!(
             rows,
             vec![
-                (Some("Log"), None, false),
-                (Some("Stardate 41153.7"), Some("2364-04-13T15:45:00Z"), true),
-                (Some("Before"), Some("2364-04-12T09:00:00+01:00"), false),
-                (Some("Undated"), None, false),
+                (Some("Log"), None, file, false),
+                (
+                    Some("Stardate 41153.7"),
+                    Some("2364-04-13T15:45:00Z"),
+                    Some("2364-04-13T15:45:00Z"),
+                    true
+                ),
+                (
+                    Some("Before"),
+                    Some("2364-04-12T09:00:00+01:00"),
+                    Some("2364-04-12T09:00:00+01:00"),
+                    false
+                ),
+                (Some("Undated"), None, None, false),
             ]
         );
         assert_eq!(
