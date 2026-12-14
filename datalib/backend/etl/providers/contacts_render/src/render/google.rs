@@ -54,7 +54,7 @@ pub fn document_of(source_id: &str, table: &str, id: &str) -> Option<String> {
         return None;
     }
     let resource_name = id.split('#').nth(1)?;
-    Some(ids::contact(source_id, ADDRESSBOOK_NAME, resource_name).uuid)
+    Some(ids::contact(source_id, resource_name).uuid)
 }
 
 fn person(
@@ -99,6 +99,7 @@ fn person(
     };
     ParsedContact {
         uid: p.resource_name.clone(),
+        uid_is_its_own: true,
         addressbook: ADDRESSBOOK_NAME.into(),
         addressbook_id: Some(p.addressbook_id.clone()),
         display_name,
@@ -125,6 +126,7 @@ fn person(
 fn label(g: &LoadedGoogleGroup, members: Vec<String>, login: Option<&str>) -> ParsedContact {
     ParsedContact {
         uid: g.resource_name.clone(),
+        uid_is_its_own: true,
         addressbook: ADDRESSBOOK_NAME.into(),
         addressbook_id: Some(g.addressbook_id.clone()),
         display_name: group_name(&g.group),

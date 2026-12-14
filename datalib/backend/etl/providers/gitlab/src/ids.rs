@@ -1,8 +1,9 @@
-//! GitLab entity ids. An MR's `iid` is unique within its project and a
-//! note's id across the instance, so both keys lead with the project.
-//! No account: the login that fetched an MR is not on the MR.
+//! GitLab entity ids. An MR and a note are each keyed by the numeric `id`
+//! GitLab gives it, unique across the instance, not by its project and
+//! `iid`, so a renamed or moved project keeps every id in it. No account:
+//! the login that fetched an MR is not on the MR.
 
-use datalib_id::{composite_key, IdNamespace, Identity};
+use datalib_id::{IdNamespace, Identity};
 use datalib_time::record_stamp_ms;
 
 pub const ID_NAMESPACE: IdNamespace = IdNamespace::Gitlab;
@@ -17,9 +18,8 @@ pub const KIND_PEOPLE: &str = "people";
 /// stores it, so the id carries it.
 fn identity(
     source_id: &str,
-    project: &str,
     entity_kind: &'static str,
-    natural_key: String,
+    id: i64,
     created_at: Option<&str>,
 ) -> Identity {
     Identity::mint(
@@ -27,18 +27,14 @@ fn identity(
         source_id,
         None,
         entity_kind,
-        composite_key(&[project, &natural_key]),
+        id.to_string(),
         created_at.and_then(record_stamp_ms),
     )
 }
 
-pub fn merge_request(
-    source_id: &str,
-    project: &str,
-    iid: u32,
-    created_at: Option<&str>,
-) -> Identity {
-    identity(source_id, project, KIND_MR, iid.to_string(), created_at)
+/// `id` is the MR's own `id`, not its `iid`.
+pub fn merge_request(source_id: &str, id: i64, created_at: Option<&str>) -> Identity {
+    identity(source_id, KIND_MR, id, created_at)
 }
 
 /// `key` is GitLab's numeric id for the project, which a rename or a
@@ -54,8 +50,8 @@ pub fn project(source_id: &str, key: &str) -> Identity {
     )
 }
 
-pub fn note(source_id: &str, project: &str, id: i64, created_at: Option<&str>) -> Identity {
-    identity(source_id, project, KIND_NOTE, id.to_string(), created_at)
+pub fn note(source_id: &str, id: i64, created_at: Option<&str>) -> Identity {
+    identity(source_id, KIND_NOTE, id, created_at)
 }
 
 /// The signed-in user's card, by their handle. No stamp: a card is not
@@ -92,10 +88,7 @@ mod tests {
 
     #[test]
     fn natural_key_regenerates_the_uuid() {
-        for got in [
-            merge_request("gl", "g/p", 17, AT),
-            note("gl", "g/p", 17, None),
-        ] {
+        for got in [merge_request("gl", 170100017, AT), note("gl", 17, None)] {
             assert_eq!(
                 got.uuid,
                 entity_id_str(
@@ -111,23 +104,13 @@ mod tests {
     }
 
     #[test]
-    fn kinds_and_projects_separate_the_same_number() {
-        assert_ne!(
-            merge_request("gl", "g/p", 7, AT).uuid,
-            note("gl", "g/p", 7, AT).uuid
-        );
-        assert_ne!(
-            merge_request("gl", "g/p", 7, AT).uuid,
-            merge_request("gl", "g/q", 7, AT).uuid
-        );
+    fn kinds_separate_the_same_number() {
+        assert_ne!(merge_request("gl", 7, AT).uuid, note("gl", 7, AT).uuid);
     }
 
     #[test]
     fn the_stamp_is_gitlabs_created_at() {
-        assert_eq!(
-            stamp_of(&note("gl", "g/p", 1, AT).uuid),
-            Some(1_700_000_000_000)
-        );
-        assert_eq!(stamp_of(&note("gl", "g/p", 1, Some("")).uuid), None);
+        assert_eq!(stamp_of(&note("gl", 1, AT).uuid), Some(1_700_000_000_000));
+        assert_eq!(stamp_of(&note("gl", 1, Some("")).uuid), None);
     }
 }

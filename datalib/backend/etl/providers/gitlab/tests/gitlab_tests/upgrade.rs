@@ -241,6 +241,7 @@ async fn a_store_opens_with_the_images_its_merge_requests_load_listed() {
         .unwrap();
     let secret = "0123456789abcdef0123456789abcdef";
     let mr = serde_json::json!({
+        "id": 1_701_001,
         "iid": 1,
         "description": format!("Warp field ![shot](/uploads/{secret}/core.png)"),
     });
