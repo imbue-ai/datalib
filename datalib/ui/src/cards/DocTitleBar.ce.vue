@@ -7,16 +7,12 @@ import { computed, ref } from "vue";
 import { healthSnapshot, type DocumentResponse } from "@/api";
 import { iconUrl } from "@/config/icons";
 import ChipMenu from "./ChipMenu.ce.vue";
-import {
-  documentLink,
-  documentMenu,
-  documentTitle,
-  outlinkOf,
-  type DocumentAction,
-} from "./documentMenu";
+import { documentLink, documentMenu, outlinkOf, type DocumentAction } from "./documentMenu";
 
 const props = defineProps<{
   doc: DocumentResponse;
+  /** What the document is called now: a conversation by its people. */
+  title: string;
   revealLabel: string | null;
 }>();
 const emit = defineEmits<{ act: [id: DocumentAction] }>();
@@ -25,10 +21,9 @@ const host = computed(() => ({
   revealLabel: props.revealLabel,
   root: healthSnapshot()?.root ?? null,
 }));
-const title = computed(() => documentTitle(props.doc));
 const tile = computed(() => iconUrl(props.doc.source_ref?.icon));
 const link = computed(() => outlinkOf(props.doc, host.value));
-const entries = computed(() => documentMenu(props.doc, host.value));
+const entries = computed(() => documentMenu(props.doc, host.value, props.title));
 const docLink = computed(() => documentLink(props.doc));
 
 /// Where the menu is open: under the ⋯, its right edge on the button's,

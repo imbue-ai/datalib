@@ -457,10 +457,12 @@
     ]
   },
   "google_chat": {
-    "schema_hash": "ceac67f035910c7a7ae04a9f11ab6a3c0ed7e65f0f8eef8aa419b13631c3c6a8",
-    "schema_version": 0,
+    "schema_hash": "719d3aacce0d9e8c4ceb4ada0f1ec3cb17017ae03065ae34437194e241a50073",
+    "schema_version": 1,
     "shared_schema_version": 6,
     "sql": [
+      "CREATE TABLE account( id TEXT PRIMARY KEY, payload BLOB NULL)",
+      "CREATE TABLE account_bookkeeping( id TEXT PRIMARY KEY, fetched_at_utc TEXT NULL, attempt_count INTEGER NOT NULL, last_attempt_at_utc TEXT NULL, last_error TEXT NULL, volatile_payload BLOB NULL, tz_offset TEXT NULL, held_version TEXT NULL)",
       "CREATE TABLE coverage(scope TEXT NOT NULL, lo TEXT NOT NULL, hi TEXT NOT NULL, PRIMARY KEY(scope, lo))",
       "CREATE TABLE google_chat_attachments( id TEXT PRIMARY KEY, owner_id TEXT NOT NULL, name TEXT NOT NULL, blake3 TEXT NULL, CHECK(blake3 IS NULL OR length(blake3) = 64))",
       "CREATE TABLE google_chat_attachments_bookkeeping( id TEXT PRIMARY KEY, fetched_at_utc TEXT NULL, attempt_count INTEGER NOT NULL, last_attempt_at_utc TEXT NULL, last_error TEXT NULL, volatile_payload BLOB NULL, tz_offset TEXT NULL, held_version TEXT NULL)",

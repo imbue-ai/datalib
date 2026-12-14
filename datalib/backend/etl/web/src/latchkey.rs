@@ -211,6 +211,60 @@ pub async fn renew_by_browser_login(
     Ok(())
 }
 
+/// How long `latchkey services info` may take; it reads only the store.
+const SERVICES_INFO_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// The name of the latchkey account `settings` sends `service`'s requests
+/// as: the one it names, else the one credential latchkey holds for the
+/// service, as `latchkey services info <service> --offline` lists them. A
+/// service whose browser sign-in names its accounts names them by the
+/// address that signed in. `None` when latchkey holds none or several
+/// (every request is then refused), and in a replayed download, which
+/// runs no latchkey.
+pub async fn account_in_use(
+    service: &str,
+    settings: &datalib_source_common::LatchkeySettings,
+) -> anyhow::Result<Option<String>> {
+    if let Some(account) = settings.account() {
+        return Ok(Some(account.to_string()));
+    }
+    if crate::playback::current().is_some() {
+        return Ok(None);
+    }
+    let mut cmd = latchkey_tokio_command()?;
+    cmd.args(["services", "info", service, "--offline"])
+        .stdin(std::process::Stdio::null())
+        .kill_on_drop(true);
+    let output = match tokio::time::timeout(SERVICES_INFO_TIMEOUT, cmd.output()).await {
+        Ok(output) => output?,
+        Err(_) => anyhow::bail!(
+            "latchkey services info {service} did not answer within {}s",
+            SERVICES_INFO_TIMEOUT.as_secs()
+        ),
+    };
+    if !output.status.success() {
+        anyhow::bail!(
+            "latchkey services info {service} exited with {}: {}",
+            output.status,
+            String::from_utf8_lossy(&output.stderr).trim()
+        );
+    }
+    let info: serde_json::Value = serde_json::from_slice(&output.stdout)
+        .map_err(|e| anyhow::anyhow!("latchkey services info {service}: not JSON: {e}"))?;
+    Ok(only_account(&info))
+}
+
+/// The one account `services info` lists credentials for, if it lists
+/// exactly one with a name.
+fn only_account(info: &serde_json::Value) -> Option<String> {
+    let accounts = info.get("credentials")?.as_object()?;
+    let mut names = accounts.keys();
+    match (names.next(), names.next()) {
+        (Some(one), None) if !one.trim().is_empty() => Some(one.clone()),
+        _ => None,
+    }
+}
+
 fn point_at_curl_router(cmd: &mut std::process::Command) {
     let gateway = std::env::var_os(GATEWAY_ENV_VAR);
     // In gateway mode the gateway supplies its own router curl, so a
@@ -236,6 +290,37 @@ fn point_at_curl_router(cmd: &mut std::process::Command) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `services info`'s `credentials`, as latchkey 3.33.0 writes them:
+    /// keyed by the account's name, the default account's being empty.
+    #[test]
+    fn the_account_in_use_is_the_one_credential_listed() {
+        let info = |accounts: &[&str]| {
+            let credentials: serde_json::Map<String, serde_json::Value> = accounts
+                .iter()
+                .map(|a| {
+                    (
+                        a.to_string(),
+                        serde_json::json!({"credentialType": "oauth"}),
+                    )
+                })
+                .collect();
+            serde_json::json!({"type": "built-in", "credentials": credentials})
+        };
+        let picard = "picard@enterprise.starfleet";
+        assert_eq!(only_account(&info(&[picard])).as_deref(), Some(picard));
+        assert_eq!(
+            only_account(&info(&[picard, "riker@enterprise.starfleet"])),
+            None
+        );
+        assert_eq!(only_account(&info(&[])), None);
+        assert_eq!(
+            only_account(&info(&[""])),
+            None,
+            "the default account has no name"
+        );
+        assert_eq!(only_account(&serde_json::json!({"type": "built-in"})), None);
+    }
 
     fn os(value: &str) -> &OsStr {
         OsStr::new(value)

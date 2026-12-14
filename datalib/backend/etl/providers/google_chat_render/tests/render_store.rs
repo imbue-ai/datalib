@@ -93,9 +93,22 @@ async fn download(root: &Path, name: &str, world: &Value, now: IsoOffsetTimestam
     let db = RawDb::open(&db_path_for(&root.join("chat/ingest")))
         .await
         .unwrap();
-    let opts = ingest::FetchOptions::new(db.clone(), now);
+    // Picard signed in by browser, so latchkey names his account by his
+    // address; a replayed download runs no latchkey to ask.
+    let opts = ingest::FetchOptions {
+        latchkey: datalib_etl_web::http::LatchkeySettings {
+            account: Some("picard@enterprise.starfleet".into()),
+        },
+        ..ingest::FetchOptions::new(db.clone(), now)
+    };
     let s = playback::scope(&tape, ingest::fetch(opts)).await.unwrap();
     assert_eq!(s.spaces, 2, "{s:?}");
+    let problems: i64 = datalib_sql::test_sql!("SELECT COUNT(*) FROM problems")
+        .query_scalar()
+        .fetch_one(db.pool())
+        .await
+        .unwrap();
+    assert_eq!(problems, 0, "every request answered");
     let head = commit_run(db.pool(), name)
         .await
         .unwrap()
@@ -110,6 +123,8 @@ struct Rendered {
     inputs: BTreeMap<String, BTreeSet<String>>,
     render: Option<HashSet<String>>,
     people: Vec<Vec<String>>,
+    /// The names of the card marked as the account.
+    account: Vec<Vec<String>>,
 }
 
 fn render_now(root: &Path, range: RawRange<'_>) -> Rendered {
@@ -143,6 +158,11 @@ fn render_now(root: &Path, range: RawRange<'_>) -> Rendered {
     .unwrap();
     let render = s.render.clone();
     let (_, cards) = render::directory("chat", &s.shared);
+    let account = cards
+        .iter()
+        .filter(|c| c.contact.account)
+        .map(|c| c.contact.names.clone())
+        .collect();
     let people = cards.into_iter().map(|c| c.contact.names).collect();
     s.close();
     Rendered {
@@ -150,6 +170,7 @@ fn render_now(root: &Path, range: RawRange<'_>) -> Rendered {
         inputs,
         render,
         people,
+        account,
     }
 }
 
@@ -207,6 +228,7 @@ async fn each_space_is_a_document_and_declares_what_it_read() {
         ],
         "a card for each member, and for the deleted account"
     );
+    assert_eq!(r.account, [vec!["Jean-Luc Picard".to_string()]]);
 }
 
 /// A day on: a new message in the bridge and Riker's new name there
