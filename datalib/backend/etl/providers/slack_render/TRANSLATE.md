@@ -43,11 +43,15 @@ for. A thread's own row names its channel as its parent.
 
 ## People
 
-Everyone Slack listed in `users` has a card, a `Contact` under their
-workspace's `People` (kind `People`, which Slack has no record of): every
-name the profile shows, their Slack user, their email where the scope
-served it, their title and their avatar's address. The account's own
-card is marked as the account, so `me` finds its Slack user and email.
+Everyone Slack listed in `users` has a card, a `Contact` under the
+login workspace's `People` (kind `People`, which Slack has no record of):
+every name the profile shows, their Slack user, their email where the
+scope served it, their title and their avatar's address. A person from
+another organization, such as a Slack Connect partner, is listed with
+their own team's id; their card keeps it in its handle and its id, and
+sits in the same `People`, since the render writes no workspace for
+their team. The account's own card is marked as the account, so `me`
+finds its Slack user and email.
 `People` and every card are one render unit, `people`, which reads
 `users` and `workspaces` whole (`contact_common::emit_directory`): a
 changed profile renders every card again, and a user Slack stops

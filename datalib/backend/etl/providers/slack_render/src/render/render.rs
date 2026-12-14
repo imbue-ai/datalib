@@ -91,7 +91,9 @@ use datalib_schema::providers::Provider;
 /// v30: each chat's render unit is its raw key, not its document uuid.
 /// v31: a workspace's own emoji whose image is held is drawn as that
 ///     image, in a message's text and on its reaction.
-pub const RENDER_VERSION: u32 = 32;
+/// v33: a person Slack lists from another organization is filed in the
+///     login workspace's `People`, not one under a workspace never written.
+pub const RENDER_VERSION: u32 = 33;
 
 pub const SOURCE_LABEL: &str = "Slack";
 
@@ -530,26 +532,32 @@ fn people_of(source_id: &str, team_id: &str) -> DataNodeRow {
 /// What the directory reads, whole.
 pub const PEOPLE_READ: &[&str] = &["users", "workspaces"];
 
-/// Each workspace's `People`, under it, and a card there for everyone
-/// Slack listed in `users`. The account's own card is marked as the
-/// account.
+/// The login workspace's `People`, under it, and a card there for
+/// everyone Slack listed in `users`. A person from another organization
+/// (a Slack Connect partner) is listed with their own team's id, and
+/// their card sits here too: their team's workspace is not one the render
+/// writes. The account's own card is marked as the account; a store that
+/// names no login has no directory.
 pub fn directory(source_id: &str, shared: &Shared) -> (Vec<DataNodeRow>, Vec<ContactDoc>) {
-    let workspace_name = Lookups::new(shared).workspace_name;
-    let places = shared
-        .users
-        .values()
-        .map(|u| u.team_id.as_str())
-        .collect::<BTreeSet<&str>>()
-        .into_iter()
-        .map(|team_id| {
-            let workspace = workspace_node(source_id, team_id, workspace_name.clone());
-            people_of(source_id, team_id).under(&Lineage::top().below(&workspace))
-        })
-        .collect();
-    (places, people_cards(source_id, shared))
+    let Some(login) = &shared.workspace else {
+        return (Vec::new(), Vec::new());
+    };
+    let workspace = workspace_node(
+        source_id,
+        &login.team_id,
+        Lookups::new(shared).workspace_name,
+    );
+    let people = people_of(source_id, &login.team_id).under(&Lineage::top().below(&workspace));
+    let cards = people_cards(source_id, shared, &people);
+    let places = if cards.is_empty() {
+        Vec::new()
+    } else {
+        vec![people]
+    };
+    (places, cards)
 }
 
-fn people_cards(source_id: &str, shared: &Shared) -> Vec<ContactDoc> {
+fn people_cards(source_id: &str, shared: &Shared, people: &DataNodeRow) -> Vec<ContactDoc> {
     let self_user_id = shared
         .workspace
         .as_ref()
@@ -564,7 +572,7 @@ fn people_cards(source_id: &str, shared: &Shared) -> Vec<ContactDoc> {
                 doc_uuid: ids::user(source_id, &user.team_id, &contact.key).uuid,
                 contact,
                 group_label: "People".to_string(),
-                address_book: Some(people_of(source_id, &user.team_id)),
+                address_book: Some(people.clone()),
                 groups: Vec::new(),
                 member_handles: Vec::new(),
                 upstream_account: Some(user.team_id.clone()),
@@ -1376,11 +1384,11 @@ mod tests {
         assert_eq!(thread_title("```Kitchen\nx = 1```", labels), "Kitchen");
     }
 
-    /// Everyone Slack listed gets a card under their workspace's
+    /// Everyone Slack listed gets a card under the login workspace's
     /// `People`, which sits under the workspace; only the account's card
-    /// is the account.
+    /// is the account. A store that names no login has no directory.
     #[test]
-    fn everyone_has_a_card_under_their_workspaces_people() {
+    fn everyone_has_a_card_under_the_workspaces_people() {
         let user = |id: &str, name: &str| super::super::User {
             user_id: id.into(),
             team_id: "T1".into(),
@@ -1432,5 +1440,9 @@ mod tests {
                 ("Will Riker", Some(people.as_str()), false),
             ]
         );
+
+        shared.workspace = None;
+        let (places, cards) = directory("src", &shared);
+        assert!(places.is_empty() && cards.is_empty());
     }
 }
