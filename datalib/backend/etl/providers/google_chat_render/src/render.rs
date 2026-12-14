@@ -317,6 +317,7 @@ impl Building<'_> {
             false => ItemKind::Attachment,
         };
         NormalizedChatItem {
+            place: None,
             message_uuid: id.uuid.clone(),
             reply_to: starter.map(|s| ids::message(self.source_id, s.name(), ms(s.created)).uuid),
             recipients: Vec::new(),

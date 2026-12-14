@@ -205,7 +205,7 @@ those tables has a row for it:
 | --- | --- |
 | has a `message_media` row | an attachment, whatever its type |
 | has a `message_call_log` row (type 90) | a system line: "Missed voice call from Riker", "Video call to Riker, 4:12" |
-| has a `message_location` row (type 5, or 16 for a live location) | a message: "Location: Ten Forward, Deck 10 (37.8, -122.47)" |
+| has a `message_location` row (type 5, or 16 for a live location) | a message: "Location: [Ten Forward, Deck 10](geo:37.8,-122.47)", the place's name and address where it has them and its coordinates otherwise, and a live location where its sharing ended; the message's row is placed there |
 | type 15, deleted | a system line: "Riker deleted a message" |
 | type 99, an album (the media messages after it are its photos) | a system line: "Riker sent an album" |
 | type 7, a system notice | a system line, its text if it has one |

@@ -67,6 +67,10 @@ export const STATUS_GLYPHS: Record<string, string> = {
     "M7 11v2h10v-2H7zm5-9C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm0 18c-4.41 0-8-3.59-8-8s3.59-8 8-8 8 3.59 8 8-3.59 8-8 8z",
 };
 
+/// communication/location_on — a map pin, a place chip's lead.
+export const PLACE_GLYPH =
+  "M12 2C8.13 2 5 5.13 5 9c0 5.25 7 13 7 13s7-7.75 7-13c0-3.87-3.13-7-7-7zm0 9.5c-1.38 0-2.5-1.12-2.5-2.5s1.12-2.5 2.5-2.5 2.5 1.12 2.5 2.5-1.12 2.5-2.5 2.5z";
+
 /// Icons for the buttons beside a filesystem path.
 export const PATH_GLYPHS = {
   // file/folder_open — show where it lives.

@@ -312,7 +312,7 @@ describe("a body's links", () => {
       "mailto:a@x.example",
       "tel:+15550123456",
     ];
-    const chips = ["slack://user?team=T1&id=U2", "datalib:group/slack"];
+    const chips = ["slack://user?team=T1&id=U2", "datalib:group/slack", "geo:51.82,-0.09"];
     const dropped = [
       "sms:+15550123456",
       "callto:picard",
