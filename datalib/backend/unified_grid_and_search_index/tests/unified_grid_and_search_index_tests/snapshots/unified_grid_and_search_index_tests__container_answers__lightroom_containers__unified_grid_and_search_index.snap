@@ -3,8 +3,8 @@ source: datalib/backend/unified_grid_and_search_index/tests/unified_grid_and_sea
 expression: out
 ---
 # the nodes that are not inside a document
-uuid="00000000-0000-8802-aef5-39ca2eb7f2ca" source_id="unified_grid_and_search_index" kind="Index" name="unified_grid_and_search_index" parent_uuid="00000000-0000-8f59-b38d-2e00d97402fb" sort_key="" is_place=1 place_uuid="00000000-0000-8f59-b38d-2e00d97402fb" row_is_document=0 row_provider="datalib" row_source_label="unified_grid_and_search_index"
-uuid="00000000-0000-8c77-8d52-bca2288f9e0d" source_id="unified_grid_and_search_index" kind="Step" name="unified_grid_and_search_index/unified_grid_and_search_index" parent_uuid="00000000-0000-8802-aef5-39ca2eb7f2ca" sort_key="" is_place=0 place_uuid="00000000-0000-8802-aef5-39ca2eb7f2ca" row_is_document=0 row_provider="datalib" row_source_label="unified_grid_and_search_index"
+uuid="00000000-0000-8802-aef5-39ca2eb7f2ca" source_id="unified_grid_and_search_index" kind="Index" name="unified_grid_and_search_index" parent_uuid="00000000-0000-8f59-b38d-2e00d97402fb" sort_key="" is_place=1 place_uuid="00000000-0000-8f59-b38d-2e00d97402fb" row_is_document=0 row_provider="datalib" row_source_label="Datalib"
+uuid="00000000-0000-8c77-8d52-bca2288f9e0d" source_id="unified_grid_and_search_index" kind="Step" name="unified_grid_and_search_index/unified_grid_and_search_index" parent_uuid="00000000-0000-8802-aef5-39ca2eb7f2ca" sort_key="" is_place=0 place_uuid="00000000-0000-8802-aef5-39ca2eb7f2ca" row_is_document=0 row_provider="datalib" row_source_label="Datalib"
 
 # The Library tree's places, level by level
 source:unified_grid_and_search_index

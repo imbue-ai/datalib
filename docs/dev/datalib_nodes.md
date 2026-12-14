@@ -468,8 +468,10 @@ index fills both with the source's data node
 (`datalib_uri::library::source_data_uuid`) as it copies the row. The
 index step, whose entry says `config_entries = true`, also writes a row
 for each area of the Library that holds the config, each group, each
-step and each source's data, with the `Datalib` provider
-(`etl/render/src/grid_index/config_nodes.rs`). A run handed no config
+step and each source's data, with the `Datalib` provider and the
+`source_label` "Datalib", since that is where each of them opens
+(`etl/render/src/grid_index/config_nodes.rs`). A group's rows carry its
+id as `source_id`, so `source:<id>` finds them beside the source's own. A run handed no config
 (`DATALIB_DAG_CONFIG_ENTRIES` unset) leaves those rows as they are.
 
 | row | kind | under |

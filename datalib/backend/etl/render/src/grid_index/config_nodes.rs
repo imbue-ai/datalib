@@ -9,7 +9,7 @@
 //! pass, from what the runner hands it ([`ConfigEntries`]), in a seal of
 //! their own.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 
 use anyhow::{Context, Result};
 use datalib_schema::data_nodes::{DataNodeRow, NOT_INSIDE_A_DOCUMENT};
@@ -26,6 +26,8 @@ use crate::kinds::{AREA, COMPARISON, INDEX, SOURCE, SOURCE_DATA, STEP};
 
 /// The type of a group that compares two of a source's commits.
 const DIFF: &str = "diff";
+/// What a config row opens in, as `source_label` says for every row.
+const LABEL: &str = "Datalib";
 
 /// What a group is, and so where the Library files it. `None` for a group
 /// that runs no step and has no type: it only files applets.
@@ -59,7 +61,7 @@ pub fn rows(entries: &ConfigEntries) -> Vec<DatalibNode> {
             node.parent_uuid = under.map(Area::uuid);
             node.place_uuid = under.map(Area::uuid);
             node.is_place = true;
-            let row = super::nodes::node_row(&node, Provider::Datalib, name.to_string())
+            let row = super::nodes::node_row(&node, Provider::Datalib, LABEL.to_string())
                 .expect("an area makes a row");
             // An area is no source's.
             DatalibNode {
@@ -68,8 +70,8 @@ pub fn rows(entries: &ConfigEntries) -> Vec<DatalibNode> {
             }
         })
         .collect();
-    // Each group that has a row, by id, with what it is called.
-    let mut filed: HashMap<&str, String> = HashMap::new();
+    // Each group that has a row, by id.
+    let mut filed: HashSet<&str> = HashSet::new();
     for g in &entries.groups {
         let Some((kind, area)) = kind_of(g.r#type.as_deref(), running.contains(&g.id)) else {
             continue;
@@ -82,8 +84,8 @@ pub fn rows(entries: &ConfigEntries) -> Vec<DatalibNode> {
             .unwrap_or(&g.id)
             .to_string();
         let group = group_uuid(&g.id);
-        out.push(row(&group, &g.id, kind, &label, &label, area.uuid(), true));
-        filed.insert(&g.id, label.clone());
+        out.push(row(&group, &g.id, kind, &label, area.uuid(), true));
+        filed.insert(&g.id);
         if kind == INDEX {
             continue;
         }
@@ -93,32 +95,16 @@ pub fn rows(entries: &ConfigEntries) -> Vec<DatalibNode> {
             Area::Data.uuid()
         };
         let data = source_data_uuid(&g.id);
-        out.push(row(
-            &data,
-            &g.id,
-            SOURCE_DATA,
-            &label,
-            &label,
-            data_parent,
-            true,
-        ));
+        out.push(row(&data, &g.id, SOURCE_DATA, &label, data_parent, true));
     }
     for step in &entries.steps {
         let Some(g) = group_of(step) else {
             continue;
         };
-        let Some(label) = filed.get(g.as_str()) else {
+        if !filed.contains(g.as_str()) {
             continue;
-        };
-        out.push(row(
-            &step_uuid(step),
-            &g,
-            STEP,
-            step,
-            label,
-            group_uuid(&g),
-            false,
-        ));
+        }
+        out.push(row(&step_uuid(step), &g, STEP, step, group_uuid(&g), false));
     }
     out
 }
@@ -128,7 +114,6 @@ fn row(
     source_id: &str,
     kind: Kind,
     name: &str,
-    source_label: &str,
     parent: String,
     is_place: bool,
 ) -> DatalibNode {
@@ -136,7 +121,7 @@ fn row(
     node.place_uuid = Some(parent.clone());
     node.parent_uuid = Some(parent);
     node.is_place = is_place;
-    super::nodes::node_row(&node, Provider::Datalib, source_label.to_string())
+    super::nodes::node_row(&node, Provider::Datalib, LABEL.to_string())
         .expect("a config entry's node makes a row")
 }
 
@@ -259,8 +244,8 @@ mod tests {
         }
     }
 
-    /// `(uuid, kind, name, parent, source label)` of each row.
-    fn placed(rows: &[DatalibNode]) -> Vec<(String, String, String, String, String)> {
+    /// `(uuid, kind, name, parent)` of each row.
+    fn placed(rows: &[DatalibNode]) -> Vec<(String, String, String, String)> {
         rows.iter()
             .map(|r| {
                 (
@@ -268,7 +253,6 @@ mod tests {
                     r.kind.clone(),
                     r.name.clone().unwrap_or_default(),
                     r.parent_uuid.clone().unwrap_or_default(),
-                    r.source_label.clone(),
                 )
             })
             .collect()
@@ -277,25 +261,19 @@ mod tests {
     #[test]
     fn each_entry_sits_where_the_library_shows_it() {
         let rows = rows(&entries());
-        let row = |uuid: String, kind: &str, name: &str, parent: String, label: &str| {
-            (uuid, kind.into(), name.into(), parent, label.into())
+        let row = |uuid: String, kind: &str, name: &str, parent: String| {
+            (uuid, kind.into(), name.into(), parent)
         };
         let mut want = vec![
-            row(Area::Data.uuid(), "Area", "Data", String::new(), "Data"),
-            row(
-                Area::Manage.uuid(),
-                "Area",
-                "Manage",
-                String::new(),
-                "Manage",
-            ),
+            row(Area::Data.uuid(), "Area", "Data", String::new()),
+            row(Area::Manage.uuid(), "Area", "Manage", String::new()),
         ];
         for (area, name) in [
             (Area::SourcesTable, "Sources"),
             (Area::Comparisons, "Comparisons"),
             (Area::Indexes, "Indexes"),
         ] {
-            want.push(row(area.uuid(), "Area", name, Area::Manage.uuid(), name));
+            want.push(row(area.uuid(), "Area", name, Area::Manage.uuid()));
         }
         want.extend([
             row(
@@ -303,62 +281,49 @@ mod tests {
                 "Source",
                 "Work",
                 Area::SourcesTable.uuid(),
-                "Work",
             ),
             row(
                 source_data_uuid("slack"),
                 "Source Data",
                 "Work",
                 Area::Data.uuid(),
-                "Work",
             ),
             row(
                 group_uuid("slack-diff"),
                 "Comparison",
                 "slack-diff",
                 Area::Comparisons.uuid(),
-                "slack-diff",
             ),
             row(
                 source_data_uuid("slack-diff"),
                 "Source Data",
                 "slack-diff",
                 group_uuid("slack-diff"),
-                "slack-diff",
             ),
-            row(
-                group_uuid("index"),
-                "Index",
-                "index",
-                Area::Indexes.uuid(),
-                "index",
-            ),
+            row(group_uuid("index"), "Index", "index", Area::Indexes.uuid()),
             row(
                 step_uuid("slack/ingest"),
                 "Step",
                 "slack/ingest",
                 group_uuid("slack"),
-                "Work",
             ),
             row(
                 step_uuid("slack-diff/render_markdown"),
                 "Step",
                 "slack-diff/render_markdown",
                 group_uuid("slack-diff"),
-                "slack-diff",
             ),
             row(
                 step_uuid("index/build"),
                 "Step",
                 "index/build",
                 group_uuid("index"),
-                "index",
             ),
         ]);
         assert_eq!(placed(&rows), want);
-        assert!(rows
-            .iter()
-            .all(|r| r.place_uuid == r.parent_uuid && r.provider == Provider::Datalib.as_str()));
+        assert!(rows.iter().all(|r| r.place_uuid == r.parent_uuid
+            && r.provider == Provider::Datalib.as_str()
+            && r.source_label == LABEL));
     }
 
     async fn held_uuids(pool: &SqlitePool) -> Vec<String> {
