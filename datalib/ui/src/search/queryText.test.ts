@@ -9,6 +9,8 @@ const KEYS: SearchKeySpec[] = [
   { key: "author_handle", aliases: ["handle"], values: { kind: "text" }, partial: false },
   { key: "from", aliases: ["author"], values: { kind: "person" }, partial: true },
   { key: "after", aliases: [], values: { kind: "stamp" }, partial: false },
+  { key: "at", aliases: [], values: { kind: "node" }, partial: false },
+  { key: "under", aliases: [], values: { kind: "node" }, partial: false },
 ];
 
 /** `|` marks the cursor. */
@@ -120,6 +122,17 @@ describe("chipWords", () => {
     expect(chipWords(q, KEYS).map(({ chip }) => chip)).toEqual([
       { kind: "person", handle: "email:riker@enterprise.org" },
       { kind: "person", handle: "tel:+12025550101" },
+    ]);
+  });
+
+  /** A node is a chip by the uuid its value ends in, however written; a
+   *  value with none is text, which the search refuses. */
+  it("draws an at: or under: value ending in a uuid as the node's chip", () => {
+    const id = "1701d000-abcd-4e00-a000-0000000000ef";
+    const q = `under:Off-Duty-1701D000ABCD4E00A0000000000000EF -at:${id} under:riker`;
+    expect(chipWords(q, KEYS).map(({ chip }) => chip)).toEqual([
+      { kind: "node", uri: `datalib:node/${id}` },
+      { kind: "node", uri: `datalib:node/${id}` },
     ]);
   });
 });

@@ -1,9 +1,9 @@
 //! The keys that keep a node of the tree and every row under it, however
-//! deep: `node:<uuid>` names the node, `subject:<name>` a
+//! deep: `under:<uuid>` names the node, `subject:<name>` a
 //! document by its name, and `channel:`, `project:`, `org:`,
 //! `account:` and `calendar:` a node of a kind that key finds
 //! (`datalib_schema::kinds::NodeKey`). Every row is a node, so
-//! `node:` takes the uuid of any row; the rows under a node are
+//! `under:` takes the uuid of any row; the rows under a node are
 //! the node itself, the nodes below it and every row of a document among
 //! them ([`walk`]).
 
@@ -27,7 +27,7 @@ pub enum Under {
 /// The key `key` is, when it is one of these.
 pub fn key(key: &str) -> Option<Under> {
     match key {
-        "node" => Some(Under::Id),
+        "under" => Some(Under::Id),
         "subject" => Some(Under::Subject),
         _ => NodeKey::parse(key).map(Under::Key),
     }
@@ -35,7 +35,7 @@ pub fn key(key: &str) -> Option<Under> {
 
 /// The keys, as the search bar names them.
 pub fn names() -> impl Iterator<Item = &'static str> {
-    ["node", "subject"].into_iter().chain(
+    ["under", "subject"].into_iter().chain(
         <NodeKey as strum::VariantArray>::VARIANTS
             .iter()
             .map(|k| k.as_str()),
@@ -116,10 +116,14 @@ pub fn clause(under: Under, value: &str, negate: bool) -> (String, Vec<String>) 
 /// The rows at or under the nodes `start` lists, each with whether it is
 /// inside a document. Below a node the walk takes its children that are
 /// not inside a document, so it reaches every document under a channel
-/// without visiting one message; every row of a document it reached is
-/// then kept by its `document_uuid`. From a start inside a document (a
+/// without visiting one message, and what is filed under it: an album's
+/// photos, a label's threads. Every row of a document it reached is then
+/// kept by its `document_uuid`. From a start inside a document (a
 /// comment, a section) it takes every child, since those are the rows
-/// under it.
+/// under it. A filing is written by the document that holds the node it
+/// files, so the filing says whether that node is inside a document. `UNION`
+/// drops a node reached a second way, so a thread under its account and
+/// filed under three labels is walked once.
 fn walk(start: &str, set: &str, negate: bool) -> String {
     let below = format!(
         "WITH RECURSIVE below(uuid, inside) AS ({start} \
@@ -128,7 +132,10 @@ fn walk(start: &str, set: &str, negate: bool) -> String {
          WHERE (c.document_uuid IS NULL OR c.document_uuid = c.uuid) \
          UNION SELECT c.uuid, c.document_uuid IS NOT NULL AND c.document_uuid != c.uuid \
          FROM datalib_nodes c INDEXED BY nodes_by_parent \
-         JOIN below ON c.parent_uuid = below.uuid WHERE below.inside) \
+         JOIN below ON c.parent_uuid = below.uuid WHERE below.inside \
+         UNION SELECT f.node_uuid, f.node_uuid != f.document_uuid \
+         FROM node_filings f INDEXED BY node_filings_by_under \
+         JOIN below ON f.under_uuid = below.uuid) \
          SELECT uuid FROM below"
     );
     let clause = format!("({set}uuid IN ({below}) OR {set}document_uuid IN ({below}))");
@@ -157,7 +164,8 @@ mod tests {
             "{sql}"
         );
         assert_eq!(key("channel"), Some(Under::Key(NodeKey::Channel)));
-        assert_eq!(key("node"), Some(Under::Id));
+        assert_eq!(key("under"), Some(Under::Id));
+        assert_eq!(key("node"), None);
         assert_eq!(key("project"), Some(Under::Key(NodeKey::Project)));
         assert_eq!(key("org"), Some(Under::Key(NodeKey::Org)));
         assert_eq!(key("calendar"), Some(Under::Key(NodeKey::Calendar)));
