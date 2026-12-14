@@ -29,7 +29,7 @@ import {
   historySource,
   logSource,
   problemsSource,
-  syncDashboardSource,
+  sourceSource,
 } from "./cardSources";
 import { SOURCES_CARD, askSources } from "./sourcesAsk";
 import type { HostCommands } from "./types";
@@ -265,7 +265,7 @@ export function rowActions<R extends ActionRow>(h: RowActionHost<R>) {
   function openDashboard(row: R) {
     const group = row.kind === "group" ? row.id : row.group;
     if (!group) return;
-    h.host.open(syncDashboardSource({ group, step: row.kind === "step" ? row.id : undefined }));
+    h.host.open(sourceSource({ group, step: row.kind === "step" ? row.id : undefined }));
   }
 
   /// Leave for this row's data: one card, the grid, already filtered to

@@ -18,7 +18,9 @@ published from a local machine — the tag is the trigger.
 - Must match the `version = "..."` fields in
   `datalib/backend/dag/BUILD.bazel`,
   `datalib/backend/http/BUILD.bazel` and
-  `datalib/backend/runtime/BUILD.bazel` — asserted by
+  `datalib/backend/runtime/BUILD.bazel`, and `[package].version` in
+  `datalib/backend/step_protocol/Cargo.toml` and
+  `datalib/backend/parent_watch/Cargo.toml` — asserted by
   `//datalib/backend:version_consistency_test`, which names the
   offending file on failure. If that test's `data` list has grown, bump
   every file it checks.
@@ -55,8 +57,9 @@ published from a local machine — the tag is the trigger.
 2. Pick the version by reviewing what's shipping:
    `git log --first-parent v<last>..origin/main --oneline` (find `<last>` with
    `git tag | sort -V | tail -1` — fetch tags first).
-3. Bump all four version fields: `Cargo.toml` and the three
-   `BUILD.bazel`. Then record the raw-store shapes this release leaves
+3. Bump every version field `version_consistency_test` checks:
+   `datalib/backend/Cargo.toml`, the three `BUILD.bazel`, and the
+   `Cargo.toml` of `step_protocol/` and `parent_watch/`. Then record the raw-store shapes this release leaves
    behind, so later builds are tested migrating them: run
    `bazel run //datalib/backend/datalib_step:raw_shapes.update`, and if
    `datalib/backend/datalib_step/raw_shapes/current.json` differs from

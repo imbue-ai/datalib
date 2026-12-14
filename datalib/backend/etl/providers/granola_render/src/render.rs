@@ -230,6 +230,7 @@ pub fn chat_of(
     );
     NormalizedChat {
         id: m.id.clone(),
+        kind: None,
         chat_uuid: id.uuid.clone(),
         containers: Vec::new(),
         filed_under: Vec::new(),

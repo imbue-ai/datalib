@@ -142,8 +142,11 @@ jobs:
   # images and the sample library and nothing else. One leg: the stores are
   # the same bytes on either architecture. The image jobs copy the archive
   # into their build context, and the image unpacks it. The same job builds
-  # the sample library the release publishes (`:sample_library`,
-  # docs/user/sample_library.md), with its sidecar.
+  # the two sample libraries the release publishes, the TNG one
+  # (`:sample_library`) and Elizabeth Bennet's
+  # (`//examples/pride_and_prejudice:library`), each with its sidecar
+  # (docs/user/sample_library.md). Elizabeth Bennet's embeds nothing here:
+  # its vectors are checked in.
   tng-library:
     name: tng-library
     runs-on: ubuntu-24.04
@@ -163,14 +166,17 @@ jobs:
       - name: Build the TNG library
         run: |
           set -euo pipefail
-          bazel build //tests/fixtures:ingested_tng //tests/fixtures/curated:tng //tests/fixtures:sample_library -c opt --build_metadata=ROLE=CI
+          bazel build //tests/fixtures:ingested_tng //tests/fixtures/curated:tng //tests/fixtures:sample_library //examples/pride_and_prejudice:library -c opt --build_metadata=ROLE=CI
           mkdir -p "${RUNNER_TEMP}/tng-library" "${RUNNER_TEMP}/sample-library"
           cp bazel-bin/tests/fixtures/ingested/library.tar \
              bazel-bin/tests/fixtures/ingested/config_body.toml \
              bazel-bin/tests/fixtures/curated/datalib_curated.tar "${RUNNER_TEMP}/tng-library/"
-          cp bazel-bin/tests/fixtures/sample/star_trek_tng_demo_library.zip "${RUNNER_TEMP}/sample-library/"
+          cp bazel-bin/tests/fixtures/sample/star_trek_tng_demo_library.zip \
+             bazel-bin/examples/pride_and_prejudice/pride_and_prejudice_library.zip "${RUNNER_TEMP}/sample-library/"
           cd "${RUNNER_TEMP}/sample-library"
-          sha256sum star_trek_tng_demo_library.zip > star_trek_tng_demo_library.zip.sha256
+          for zip in star_trek_tng_demo_library.zip pride_and_prejudice_library.zip; do
+            sha256sum "${zip}" > "${zip}.sha256"
+          done
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

@@ -66,15 +66,6 @@ fn person(user: &str) -> (&'static str, &'static str) {
     }
 }
 
-/// The OpenID userinfo answer for `user`, whose `sub` is their Chat id.
-pub fn userinfo(user: &str) -> Value {
-    let (name, email) = person(user);
-    let (given, family) = name.split_once(' ').unwrap_or((name, ""));
-    json!({"sub": user.trim_start_matches("users/"), "name": name, "given_name": given,
-           "family_name": family, "picture": "https://lh3.googleusercontent.com/a/x=s96-c",
-           "email": email, "email_verified": true, "hd": "enterprise.starfleet"})
-}
-
 pub fn sender(user: &str) -> Value {
     json!({"name": user, "displayName": person(user).0, "type": "HUMAN",
            "avatarUrl": format!("https://lh3.googleusercontent.com/a/{}", user.len())})
@@ -169,7 +160,6 @@ impl World {
             "contentName": "Warp core schematics", "contentType": "application/vnd.google-apps.document",
             "driveDataRef": {"driveFileId": "1WarpCoreSchematics"}, "source": "DRIVE_FILE"}]);
         let value = json!({
-            "account": userinfo(PICARD),
             "spaces": [
                 space(BRIDGE, Some("Bridge Officers"), at(BRIDGE_MESSAGES as u64 - 1), 3),
                 space(RIKER_DM, None, at(301), 2),

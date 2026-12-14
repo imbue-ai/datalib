@@ -1,8 +1,8 @@
 //! The raw store: one `(id, payload)` table per kind of Google Chat
 //! object, the payload the object as the API sent it less what its
 //! sidecar keeps. A space, a membership and a person are keyed by the
-//! resource name Google gives them, the account by the one Chat names it
-//! by; a message by its space, when it was made and its own id, so a
+//! resource name Google gives them, the account by the name latchkey
+//! gives it; a message by its space, when it was made and its own id, so a
 //! space's messages are one range of the table in the order they were
 //! sent.
 
@@ -152,18 +152,6 @@ pub fn split_space(space: &Value) -> (Value, Option<Value>) {
     split_by(space, &[vec!["lastActiveTime"], vec!["membershipCount"]])
 }
 
-/// The `users/<id>` the Chat API names the person whose OpenID userinfo
-/// answer this is: its `sub` is that id.
-pub fn account_key(userinfo: &Value) -> Option<String> {
-    let sub = userinfo.get("sub")?.as_str()?;
-    (!sub.is_empty() && !sub.contains('/')).then(|| format!("users/{sub}"))
-}
-
-/// The account's picture link, like a member's.
-pub fn split_account(userinfo: &Value) -> (Value, Option<Value>) {
-    split_by(userinfo, &[vec!["picture"]])
-}
-
 /// A picture's link is signed anew from one answer to the next.
 pub fn split_member(member: &Value) -> (Value, Option<Value>) {
     split_by(member, &[vec!["member", "avatarUrl"]])
@@ -202,7 +190,7 @@ pub fn split_message(message: &Value) -> (Value, Option<Value>) {
 
 pub const LADDER: &[Migration] = &[Migration {
     version: 1,
-    name: "account: who is signed in, from Google's OpenID userinfo",
+    name: "account: the latchkey account the download signs in as",
     apply: |conn| {
         Box::pin(async move {
             // Made here rather than by the open, which would clear the

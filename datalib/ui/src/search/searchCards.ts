@@ -30,7 +30,10 @@ export function whatEnterDoes(
   newTab: boolean,
 ): "run" | { within: Within | null } {
   const place = card?.place ?? null;
-  const within = place && keepPlace ? { node: place.node, name: place.name } : null;
+  const within =
+    place && keepPlace
+      ? { node: place.node, name: place.name, ...(place.source ? { source: place.source } : {}) }
+      : null;
   const same = (within?.node ?? null) === (place?.node ?? null);
   return card && !newTab && same && !place?.listing ? "run" : { within };
 }

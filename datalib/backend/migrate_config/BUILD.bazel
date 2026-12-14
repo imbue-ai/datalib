@@ -20,8 +20,8 @@ rust_library(
     visibility = ["//datalib:__subpackages__"],
     deps = [
         "//datalib/backend/config:datalib_config",
-        "//datalib/backend/dag:datalib_dag",
         "//datalib/backend/env:datalib_env",
+        "//datalib/backend/step_graph:datalib_step_graph",
         "@datalib_crates//:anyhow",
         "@datalib_crates//:serde",
         "@datalib_crates//:toml",

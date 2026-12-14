@@ -43,6 +43,10 @@ every search key a photo has (`//tests/fixtures:ingested_lightroom`):
     service's collection,
   * a caption, a creator, a city and country, and GPS on one photo only,
   * ratings 5, 4 and 3, and one photo unrated (NULL),
+  * an `orientation` per photo (Data's is turned, `BC`), and one crop in
+    `Adobe_imageDevelopSettings`, straightened (Picard's), in the Lua
+    table Lightroom keeps develop settings in; the photo's original is
+    drawn with both where Lightroom drew no preview,
   * two photos (Troi's and Worf's) whose camera recorded no time zone:
     `captureTime` is a bare clock reading, as in most real catalogs, and
     no XMP packet here holds a date, so with no `capture_time_zone` the
@@ -68,10 +72,18 @@ SCHEMA = [
         fileFormat NOT NULL DEFAULT 'unset',
         fileHeight,
         fileWidth,
+        orientation,
         pick NOT NULL DEFAULT 0,
         rating,
         rootFile INTEGER NOT NULL DEFAULT 0,
         touchTime NOT NULL DEFAULT 0
+    )
+    """,
+    """
+    CREATE TABLE Adobe_imageDevelopSettings (
+        id_local INTEGER PRIMARY KEY,
+        image INTEGER,
+        text
     )
     """,
     """
@@ -294,12 +306,65 @@ FILES = [
     (14, "FILE-0014-WORF", "worf_tactical", "dng", 1, "IMG_0014.dng"),
 ]
 
-# (id_local, id_global, captureTime, fileFormat, w, h, rating, rootFile)
+# (id_local, id_global, captureTime, fileFormat, w, h, rating, rootFile, orientation)
 IMAGES = [
-    (101, "IMAGE-0101-PICARD", "2364-03-12T09:15:00-07:00", "RAW", 6000, 4000, 5, 11),
-    (102, "IMAGE-0102-DATA", "2364-03-12T09:41:30-07:00", "RAW", 6000, 4000, 4, 12),
-    (103, "IMAGE-0103-TROI", "2364-03-13T20:02:11", "JPG", 4032, 3024, 3, 13),
-    (104, "IMAGE-0104-WORF", "2364-03-14T06:00:00", "RAW", 6000, 4000, None, 14),
+    (
+        101,
+        "IMAGE-0101-PICARD",
+        "2364-03-12T09:15:00-07:00",
+        "RAW",
+        6000,
+        4000,
+        5,
+        11,
+        "AB",
+    ),
+    (
+        102,
+        "IMAGE-0102-DATA",
+        "2364-03-12T09:41:30-07:00",
+        "RAW",
+        6000,
+        4000,
+        4,
+        12,
+        "BC",
+    ),
+    (103, "IMAGE-0103-TROI", "2364-03-13T20:02:11", "JPG", 4032, 3024, 3, 13, "AB"),
+    (104, "IMAGE-0104-WORF", "2364-03-14T06:00:00", "RAW", 6000, 4000, None, 14, "AB"),
+]
+
+# (id_local, image, text): Lightroom's develop settings, a Lua table with
+# one setting a line. Picard's is cropped and straightened; Troi's has
+# settings and keeps every pixel.
+DEVELOP_SETTINGS = [
+    (
+        901,
+        101,
+        (
+            "s = { AILook = {  },\n"
+            "\tCropAngle = 1.28972,\n"
+            "\tCropBottom = 0.892111,\n"
+            "\tCropLeft = 0.305156,\n"
+            "\tCropRight = 0.804776,\n"
+            "\tCropTop = 0.33489,\n"
+            "\tExposure2012 = 0.35,\n"
+            "}\n"
+        ),
+    ),
+    (
+        903,
+        103,
+        (
+            "s = { AILook = {  },\n"
+            "\tCropAngle = 0,\n"
+            "\tCropBottom = 1,\n"
+            "\tCropLeft = 0,\n"
+            "\tCropRight = 1,\n"
+            "\tCropTop = 0,\n"
+            "}\n"
+        ),
+    ),
 ]
 
 # (id_local, id_global, keywordType, lc_name, name, parent). Lightroom roots
@@ -472,8 +537,12 @@ def main(out_path: str) -> None:
         con.executemany(
             "INSERT INTO Adobe_images "
             "(id_local, id_global, captureTime, fileFormat, fileWidth, fileHeight, "
-            " rating, rootFile) VALUES (?,?,?,?,?,?,?,?)",
+            " rating, rootFile, orientation) VALUES (?,?,?,?,?,?,?,?,?)",
             IMAGES,
+        )
+        con.executemany(
+            "INSERT INTO Adobe_imageDevelopSettings (id_local, image, text) VALUES (?,?,?)",
+            DEVELOP_SETTINGS,
         )
         con.executemany(
             "INSERT INTO AgLibraryKeyword "

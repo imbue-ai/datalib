@@ -61,12 +61,11 @@ pub async fn handler(
             Err(e) => return failed(format!("free-text search failed: {e}")),
         }
     };
-    let Some(cells) = datalib_h3_tiles::cells_touching(tile, resolution) else {
+    let Some(ranges) = datalib_h3_tiles::ranges_touching(tile, resolution) else {
         return refuse(format!(
             "tile {z}/{x}/{y} holds too many cells at {resolution}"
         ));
     };
-    let ranges = datalib_h3::merged_ranges(&cells);
     let counts = match s
         .repo
         .cell_counts(&parsed, resolution, Some(&ranges), among.as_deref())

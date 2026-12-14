@@ -196,7 +196,7 @@ mod tests {
         assert_eq!(
             md,
             "| Log |\n| --- |\n| [Stardate 41153.7](https://example.test/log) |\n\
-             | a \\| \\*b\\*<br> c |"
+             | a \\| \\*b\\*<br>c |"
         );
     }
 }

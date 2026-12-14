@@ -1450,6 +1450,769 @@
      "replies": []
     }
    ]
+  },
+  {
+   "entry": {
+    "kind": "drive#file",
+    "id": "1RikerAwayTeamBriefing",
+    "name": "Away team briefing",
+    "mimeType": "application/vnd.google-apps.presentation",
+    "version": "5",
+    "createdTime": "2369-04-08T08:00:00.000Z",
+    "modifiedTime": "2369-04-09T07:30:00.000Z",
+    "ownedByMe": false,
+    "owners": [
+     {
+      "kind": "drive#user",
+      "displayName": "William Riker",
+      "me": false,
+      "permissionId": "riker",
+      "emailAddress": "riker@enterprise.starfleet"
+     }
+    ],
+    "lastModifyingUser": {
+     "kind": "drive#user",
+     "displayName": "William Riker",
+     "me": false,
+     "permissionId": "riker",
+     "emailAddress": "riker@enterprise.starfleet"
+    },
+    "capabilities": {
+     "canEdit": true,
+     "canComment": true,
+     "canReadRevisions": false
+    },
+    "webViewLink": "https://docs.google.com/presentation/d/1RikerAwayTeamBriefing/edit",
+    "trashed": false,
+    "parents": [
+     "1FolderSeniorStaff"
+    ]
+   },
+   "native": {
+    "presentationId": "1RikerAwayTeamBriefing",
+    "title": "Away team briefing",
+    "revisionId": "ALm37-deck-1",
+    "locale": "en",
+    "pageSize": {
+     "width": {
+      "magnitude": 9144000,
+      "unit": "EMU"
+     },
+     "height": {
+      "magnitude": 5143500,
+      "unit": "EMU"
+     }
+    },
+    "slides": [
+     {
+      "objectId": "p1",
+      "pageType": "SLIDE",
+      "pageElements": [
+       {
+        "objectId": "p1_sub",
+        "size": {
+         "width": {
+          "magnitude": 8000000,
+          "unit": "EMU"
+         },
+         "height": {
+          "magnitude": 1000000,
+          "unit": "EMU"
+         }
+        },
+        "transform": {
+         "scaleX": 1,
+         "scaleY": 1,
+         "translateX": 0,
+         "translateY": 2500000,
+         "unit": "EMU"
+        },
+        "shape": {
+         "shapeType": "TEXT_BOX",
+         "text": {
+          "textElements": [
+           {
+            "paragraphMarker": {
+             "style": {}
+            }
+           },
+           {
+            "textRun": {
+             "content": "Farpoint Station, stardate 41153.7\n",
+             "style": {}
+            }
+           }
+          ]
+         },
+         "placeholder": {
+          "type": "SUBTITLE",
+          "parentObjectId": "layout_subtitle"
+         }
+        }
+       },
+       {
+        "objectId": "p1_title",
+        "size": {
+         "width": {
+          "magnitude": 8000000,
+          "unit": "EMU"
+         },
+         "height": {
+          "magnitude": 1000000,
+          "unit": "EMU"
+         }
+        },
+        "transform": {
+         "scaleX": 1,
+         "scaleY": 1,
+         "translateX": 0,
+         "translateY": 1000000,
+         "unit": "EMU"
+        },
+        "shape": {
+         "shapeType": "TEXT_BOX",
+         "text": {
+          "textElements": [
+           {
+            "paragraphMarker": {
+             "style": {}
+            }
+           },
+           {
+            "textRun": {
+             "content": "Away team briefing\n",
+             "style": {}
+            }
+           }
+          ]
+         },
+         "placeholder": {
+          "type": "CENTERED_TITLE",
+          "parentObjectId": "layout_centered_title"
+         }
+        }
+       },
+       {
+        "objectId": "p1_num",
+        "size": {
+         "width": {
+          "magnitude": 8000000,
+          "unit": "EMU"
+         },
+         "height": {
+          "magnitude": 1000000,
+          "unit": "EMU"
+         }
+        },
+        "transform": {
+         "scaleX": 1,
+         "scaleY": 1,
+         "translateX": 0,
+         "translateY": 4800000,
+         "unit": "EMU"
+        },
+        "shape": {
+         "shapeType": "TEXT_BOX",
+         "text": {
+          "textElements": [
+           {
+            "paragraphMarker": {
+             "style": {}
+            }
+           },
+           {
+            "autoText": {
+             "type": "SLIDE_NUMBER",
+             "content": "1",
+             "style": {}
+            }
+           },
+           {
+            "textRun": {
+             "content": "\n",
+             "style": {}
+            }
+           }
+          ]
+         },
+         "placeholder": {
+          "type": "SLIDE_NUMBER",
+          "parentObjectId": "layout_slide_number"
+         }
+        }
+       }
+      ],
+      "slideProperties": {
+       "notesPage": {
+        "objectId": "p1_notes",
+        "pageType": "NOTES",
+        "notesProperties": {
+         "speakerNotesObjectId": "p1_speaker"
+        },
+        "pageElements": [
+         {
+          "objectId": "p1_thumb",
+          "shape": {
+           "shapeType": "RECTANGLE",
+           "placeholder": {
+            "type": "SLIDE_IMAGE"
+           }
+          }
+         },
+         {
+          "objectId": "p1_speaker",
+          "size": {
+           "width": {
+            "magnitude": 8000000,
+            "unit": "EMU"
+           },
+           "height": {
+            "magnitude": 1000000,
+            "unit": "EMU"
+           }
+          },
+          "transform": {
+           "scaleX": 1,
+           "scaleY": 1,
+           "translateX": 0,
+           "translateY": 4000000,
+           "unit": "EMU"
+          },
+          "shape": {
+           "shapeType": "TEXT_BOX",
+           "text": {
+            "textElements": [
+             {
+              "paragraphMarker": {
+               "style": {}
+              }
+             },
+             {
+              "textRun": {
+               "content": "Keep it short; the captain wants us down by 0900.\n",
+               "style": {}
+              }
+             }
+            ]
+           },
+           "placeholder": {
+            "type": "BODY",
+            "parentObjectId": "layout_body"
+           }
+          }
+         }
+        ]
+       }
+      }
+     },
+     {
+      "objectId": "p2",
+      "pageType": "SLIDE",
+      "pageElements": [
+       {
+        "objectId": "p2_photo",
+        "title": "Farpoint Station from orbit",
+        "transform": {
+         "scaleX": 1,
+         "scaleY": 1,
+         "translateX": 5000000,
+         "translateY": 1200000,
+         "unit": "EMU"
+        },
+        "image": {
+         "contentUrl": "https://docs.google.com/slides-images-rt/tng-farpoint",
+         "imageProperties": {}
+        }
+       },
+       {
+        "objectId": "p2_body",
+        "size": {
+         "width": {
+          "magnitude": 8000000,
+          "unit": "EMU"
+         },
+         "height": {
+          "magnitude": 1000000,
+          "unit": "EMU"
+         }
+        },
+        "transform": {
+         "scaleX": 1,
+         "scaleY": 1,
+         "translateX": 0,
+         "translateY": 1200000,
+         "unit": "EMU"
+        },
+        "shape": {
+         "shapeType": "TEXT_BOX",
+         "text": {
+          "textElements": [
+           {
+            "paragraphMarker": {
+             "style": {}
+            }
+           },
+           {
+            "textRun": {
+             "content": "Away team:\n",
+             "style": {}
+            }
+           },
+           {
+            "paragraphMarker": {
+             "style": {},
+             "bullet": {
+              "listId": "list_crew",
+              "nestingLevel": 0,
+              "glyph": "●"
+             }
+            }
+           },
+           {
+            "textRun": {
+             "content": "Commander Riker\n",
+             "style": {}
+            }
+           },
+           {
+            "paragraphMarker": {
+             "style": {},
+             "bullet": {
+              "listId": "list_crew",
+              "nestingLevel": 0,
+              "glyph": "●"
+             }
+            }
+           },
+           {
+            "textRun": {
+             "content": "Lieutenant Commander Data\n",
+             "style": {}
+            }
+           },
+           {
+            "paragraphMarker": {
+             "style": {},
+             "bullet": {
+              "listId": "list_crew",
+              "nestingLevel": 1,
+              "glyph": "○"
+             }
+            }
+           },
+           {
+            "textRun": {
+             "content": "Tricorder sweeps of the lower levels\n",
+             "style": {}
+            }
+           },
+           {
+            "paragraphMarker": {
+             "style": {},
+             "bullet": {
+              "listId": "list_crew",
+              "nestingLevel": 0,
+              "glyph": "●"
+             }
+            }
+           },
+           {
+            "textRun": {
+             "content": "Lieutenant Yar\n",
+             "style": {}
+            }
+           },
+           {
+            "paragraphMarker": {
+             "style": {}
+            }
+           },
+           {
+            "textRun": {
+             "content": "Report to ",
+             "style": {}
+            }
+           },
+           {
+            "textRun": {
+             "content": "Transporter Room 3",
+             "style": {
+              "bold": true
+             }
+            }
+           },
+           {
+            "textRun": {
+             "content": " at 0845.\n",
+             "style": {}
+            }
+           }
+          ]
+         },
+         "placeholder": {
+          "type": "BODY",
+          "parentObjectId": "layout_body"
+         }
+        }
+       },
+       {
+        "objectId": "p2_title",
+        "size": {
+         "width": {
+          "magnitude": 8000000,
+          "unit": "EMU"
+         },
+         "height": {
+          "magnitude": 1000000,
+          "unit": "EMU"
+         }
+        },
+        "transform": {
+         "scaleX": 1,
+         "scaleY": 1,
+         "translateX": 0,
+         "translateY": 300000,
+         "unit": "EMU"
+        },
+        "shape": {
+         "shapeType": "TEXT_BOX",
+         "text": {
+          "textElements": [
+           {
+            "paragraphMarker": {
+             "style": {}
+            }
+           },
+           {
+            "textRun": {
+             "content": "Who goes\n",
+             "style": {}
+            }
+           }
+          ]
+         },
+         "placeholder": {
+          "type": "TITLE",
+          "parentObjectId": "layout_title"
+         }
+        }
+       }
+      ],
+      "slideProperties": {
+       "notesPage": {
+        "objectId": "p2_notes",
+        "pageType": "NOTES",
+        "notesProperties": {
+         "speakerNotesObjectId": "p2_speaker"
+        },
+        "pageElements": [
+         {
+          "objectId": "p2_thumb",
+          "shape": {
+           "shapeType": "RECTANGLE",
+           "placeholder": {
+            "type": "SLIDE_IMAGE"
+           }
+          }
+         },
+         {
+          "objectId": "p2_speaker",
+          "size": {
+           "width": {
+            "magnitude": 8000000,
+            "unit": "EMU"
+           },
+           "height": {
+            "magnitude": 1000000,
+            "unit": "EMU"
+           }
+          },
+          "transform": {
+           "scaleX": 1,
+           "scaleY": 1,
+           "translateX": 0,
+           "translateY": 4000000,
+           "unit": "EMU"
+          },
+          "shape": {
+           "shapeType": "TEXT_BOX",
+           "text": {
+            "textElements": [
+             {
+              "paragraphMarker": {
+               "style": {}
+              }
+             },
+             {
+              "textRun": {
+               "content": "Data has asked to study the station's power grid.\n",
+               "style": {}
+              }
+             }
+            ]
+           },
+           "placeholder": {
+            "type": "BODY",
+            "parentObjectId": "layout_body"
+           }
+          }
+         }
+        ]
+       }
+      }
+     },
+     {
+      "objectId": "p3",
+      "pageType": "SLIDE",
+      "pageElements": [
+       {
+        "objectId": "p3_title",
+        "size": {
+         "width": {
+          "magnitude": 8000000,
+          "unit": "EMU"
+         },
+         "height": {
+          "magnitude": 1000000,
+          "unit": "EMU"
+         }
+        },
+        "transform": {
+         "scaleX": 1,
+         "scaleY": 1,
+         "translateX": 0,
+         "translateY": 300000,
+         "unit": "EMU"
+        },
+        "shape": {
+         "shapeType": "TEXT_BOX",
+         "text": {
+          "textElements": [
+           {
+            "paragraphMarker": {
+             "style": {}
+            }
+           },
+           {
+            "textRun": {
+             "content": "Schedule\n",
+             "style": {}
+            }
+           }
+          ]
+         },
+         "placeholder": {
+          "type": "TITLE",
+          "parentObjectId": "layout_title"
+         }
+        }
+       },
+       {
+        "objectId": "p3_table",
+        "transform": {
+         "scaleX": 1,
+         "scaleY": 1,
+         "translateX": 0,
+         "translateY": 1200000,
+         "unit": "EMU"
+        },
+        "table": {
+         "rows": 3,
+         "columns": 2,
+         "tableRows": [
+          {
+           "rowHeight": {
+            "magnitude": 300000,
+            "unit": "EMU"
+           },
+           "tableCells": [
+            {
+             "location": {},
+             "text": {
+              "textElements": [
+               {
+                "paragraphMarker": {
+                 "style": {}
+                }
+               },
+               {
+                "textRun": {
+                 "content": "Time\n",
+                 "style": {}
+                }
+               }
+              ]
+             }
+            },
+            {
+             "location": {},
+             "text": {
+              "textElements": [
+               {
+                "paragraphMarker": {
+                 "style": {}
+                }
+               },
+               {
+                "textRun": {
+                 "content": "Task\n",
+                 "style": {}
+                }
+               }
+              ]
+             }
+            }
+           ]
+          },
+          {
+           "rowHeight": {
+            "magnitude": 300000,
+            "unit": "EMU"
+           },
+           "tableCells": [
+            {
+             "location": {},
+             "text": {
+              "textElements": [
+               {
+                "paragraphMarker": {
+                 "style": {}
+                }
+               },
+               {
+                "textRun": {
+                 "content": "0900\n",
+                 "style": {}
+                }
+               }
+              ]
+             }
+            },
+            {
+             "location": {},
+             "text": {
+              "textElements": [
+               {
+                "paragraphMarker": {
+                 "style": {}
+                }
+               },
+               {
+                "textRun": {
+                 "content": "Beam down to the mall\n",
+                 "style": {}
+                }
+               }
+              ]
+             }
+            }
+           ]
+          },
+          {
+           "rowHeight": {
+            "magnitude": 300000,
+            "unit": "EMU"
+           },
+           "tableCells": [
+            {
+             "location": {},
+             "text": {
+              "textElements": [
+               {
+                "paragraphMarker": {
+                 "style": {}
+                }
+               },
+               {
+                "textRun": {
+                 "content": "1100\n",
+                 "style": {}
+                }
+               }
+              ]
+             }
+            },
+            {
+             "location": {},
+             "text": {
+              "textElements": [
+               {
+                "paragraphMarker": {
+                 "style": {}
+                }
+               },
+               {
+                "textRun": {
+                 "content": "Meet Groppler Zorn\n",
+                 "style": {}
+                }
+               }
+              ]
+             }
+            }
+           ]
+          }
+         ]
+        }
+       },
+       {
+        "objectId": "p3_rule",
+        "transform": {
+         "scaleX": 1,
+         "scaleY": 1,
+         "translateX": 0,
+         "translateY": 4500000,
+         "unit": "EMU"
+        },
+        "line": {
+         "lineType": "STRAIGHT_CONNECTOR_1",
+         "lineCategory": "STRAIGHT"
+        }
+       }
+      ]
+     }
+    ]
+   },
+   "comments": [
+    {
+     "kind": "drive#comment",
+     "id": "AAAAgrid",
+     "content": "I would like twenty minutes with the power grid.",
+     "author": {
+      "kind": "drive#user",
+      "displayName": "Data",
+      "me": false
+     },
+     "createdTime": "2369-04-09T08:10:00.000Z",
+     "modifiedTime": "2369-04-09T08:10:00.000Z",
+     "resolved": false,
+     "deleted": false,
+     "anchor": "{\"type\":\"slides-element\",\"page\":\"p2\",\"element\":\"p2_body\"}",
+     "quotedFileContent": {
+      "mimeType": "text/html",
+      "value": "Tricorder sweeps of the lower levels"
+     },
+     "replies": [
+      {
+       "kind": "drive#reply",
+       "id": "AAAAgrid-r1",
+       "content": "Granted. Take Yar with you.",
+       "author": {
+        "kind": "drive#user",
+        "displayName": "William Riker",
+        "me": false
+       },
+       "createdTime": "2369-04-09T08:20:00.000Z",
+       "modifiedTime": "2369-04-09T08:20:00.000Z",
+       "deleted": false
+      }
+     ]
+    }
+   ],
+   "revisions": [],
+   "images": {
+    "https://docs.google.com/slides-images-rt/tng-farpoint": "enterprise.png"
+   }
   }
  ],
  "root": {

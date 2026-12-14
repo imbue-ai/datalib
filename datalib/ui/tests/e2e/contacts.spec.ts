@@ -45,7 +45,7 @@ type Row = {
 /// not his rows alone: the grid hides a column whose values are all the
 /// same, so a grid of one author has no Author column to look at.
 async function openMessageBy(page: Page, request: APIRequestContext, handle: string) {
-  const q = `author_handle:"${handle}"`;
+  const q = `from:"${handle}"`;
   const resp = await request.get(
     `/applet/unified_grid_and_search_index/search?q=${encodeURIComponent(q)}&limit=50`,
   );
@@ -54,7 +54,7 @@ async function openMessageBy(page: Page, request: APIRequestContext, handle: str
   const message = rows.find((r) => r.document_uuid && r.message_index != null);
   expect(message, `the fixture must have a message by ${handle}`).toBeTruthy();
   await page.goto(EVERY_ROW);
-  await searchAndAwaitResults(page, `datalib_node_id:${message!.document_uuid}`);
+  await searchAndAwaitResults(page, `node:${message!.document_uuid}`);
   await untilGridLoaded(page);
   await openRowByUuid(page, message!.uuid);
   await widenTheList(page);

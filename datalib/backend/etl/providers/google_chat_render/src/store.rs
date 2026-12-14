@@ -55,20 +55,13 @@ pub struct Member {
     pub email: Option<String>,
 }
 
-/// Who is signed in, as Google's OpenID userinfo answered.
-#[derive(Debug, Clone)]
-pub struct Account {
-    /// `users/<id>`, as the account's memberships name it.
-    pub user: String,
-    pub email: Option<String>,
-    pub name: Option<String>,
-}
-
 /// What every space looks up.
 #[derive(Debug, Default)]
 pub struct Shared {
-    /// `None` before a download has stored one.
-    pub account: Option<Account>,
+    /// The name latchkey gives the account the download signs in as, an
+    /// address for a browser sign-in; `None` before a download has stored
+    /// one.
+    pub account: Option<String>,
     pub spaces: BTreeMap<String, Space>,
     /// Each space's members, by space.
     pub members: BTreeMap<String, Vec<Member>>,
@@ -274,11 +267,7 @@ pub fn text(v: &Value, pointer: &str) -> Option<String> {
 async fn shared(pool: &SqlitePool, unparsed: &mut Vec<Unparsed>) -> Result<Shared> {
     let account = datalib_etl::account::load(pool)
         .await?
-        .map(|(user, v)| Account {
-            user,
-            email: text(&v, "/email"),
-            name: text(&v, "/name"),
-        });
+        .map(|(name, _)| name);
     let mut out = Shared {
         account,
         ..Shared::default()

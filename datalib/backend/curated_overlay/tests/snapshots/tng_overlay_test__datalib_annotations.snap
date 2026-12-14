@@ -6,18 +6,6 @@ expression: dump
 {
   "_datalib_meta": [
     {
-      "key": "datalib_version",
-      "tz_offset": "[redacted]",
-      "value": "[redacted]",
-      "written_at_utc": "[redacted]"
-    },
-    {
-      "key": "doltlite_version",
-      "tz_offset": "[redacted]",
-      "value": "[redacted]",
-      "written_at_utc": "[redacted]"
-    },
-    {
       "key": "schema_hash",
       "tz_offset": "[redacted]",
       "value": "372c72e79994e2fe22bb41061f9893ed469877ecf1e071974e54c23dce62d2a4",

@@ -1,8 +1,8 @@
 //! How much room is left on the volume a data root lives on, and whether
 //! the config's `[disk_space]` floor (`datalib_config::disk_floor`) pauses
-//! the steps. While it does, the loop starts no step
-//! (`supervisor/tick.rs`, `Wait::DiskSpace`); the app's server samples
-//! the same number for the status bar.
+//! the steps. While it does, the runner's loop starts no step; the app's
+//! server samples the same number for the status bar, and `datalib-step`
+//! checks there is room before it rewrites a store.
 
 use std::path::Path;
 

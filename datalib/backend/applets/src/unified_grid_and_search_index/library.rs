@@ -38,8 +38,10 @@ use axum::http::StatusCode;
 use axum::Json;
 use datalib_annotations::Label;
 use datalib_contacts::ContactSummary;
+use datalib_handle::Handle;
 use datalib_home::Entry;
 use datalib_unified_grid_and_search_index::places::{Ancestor, Key, Parent, Place};
+use datalib_unified_grid_and_search_index::search::SubjectPerson;
 use datalib_uri::library::{source_data_uuid, Area};
 use datalib_uri::Name;
 use serde::{Deserialize, Serialize};
@@ -143,6 +145,36 @@ pub struct Child {
     /// source's own labels.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub annotation_label: bool,
+    /// Who a conversation with no name of its own is named after, the
+    /// most active first: its chip is titled by what each is called now.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub people: Vec<NamedPerson>,
+}
+
+/// Someone a node is named after: their handle, which the page asks the
+/// contacts app about, and the name this conversation showed for them.
+/// One with no handle is known by that name alone.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct NamedPerson {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub handle: Option<String>,
+    pub shown: String,
+}
+
+fn named_people(people: &[SubjectPerson]) -> Vec<NamedPerson> {
+    people
+        .iter()
+        .map(|p| match Handle::parse(&p.value) {
+            Some(h) => NamedPerson {
+                handle: Some(h.as_str().to_string()),
+                shown: p.name.clone().unwrap_or_default(),
+            },
+            None => NamedPerson {
+                handle: None,
+                shown: p.value.clone(),
+            },
+        })
+        .collect()
 }
 
 fn node_name(uuid: &str) -> String {
@@ -386,6 +418,7 @@ pub fn places(level: Vec<Place>) -> Vec<Child> {
                 kind: Some(p.kind),
                 has_children: p.places_below,
                 doc: p.document_uuid,
+                people: named_people(&p.named_after),
                 ..Default::default()
             };
             (p.sort_key, child)
@@ -693,6 +726,7 @@ async fn self_of(s: &Index, config: &Sources, node: Node) -> anyhow::Result<Opti
                 kind: Some(n.kind),
                 doc: n.document_uuid,
                 has_children: opens,
+                people: named_people(&n.named_after),
                 ..Default::default()
             }),
         },
@@ -1264,7 +1298,50 @@ mod tests {
             preview: preview.map(str::to_string),
             document_uuid: None,
             places_below: false,
+            named_after: Vec::new(),
         }
+    }
+
+    /// A conversation's place carries who it is named after, in the
+    /// order the index gave, each by handle where it has one and by the
+    /// name shown where it does not.
+    #[test]
+    fn a_conversations_place_carries_its_people() {
+        let mut dm = place("dm", "", Some("+447700900102"), None);
+        dm.named_after = vec![
+            SubjectPerson {
+                value: "tel:+447700900102".into(),
+                name: Some("+447700900102".into()),
+                items: 4,
+            },
+            SubjectPerson {
+                value: "Mr. Collins".into(),
+                name: None,
+                items: 0,
+            },
+        ];
+        let got = places(vec![dm]);
+        assert_eq!(
+            got[0].people,
+            [
+                NamedPerson {
+                    handle: Some("tel:+447700900102".into()),
+                    shown: "+447700900102".into(),
+                },
+                NamedPerson {
+                    handle: None,
+                    shown: "Mr. Collins".into(),
+                },
+            ]
+        );
+        let json = serde_json::to_value(&got[0]).expect("serialize");
+        assert_eq!(
+            json["people"][1],
+            serde_json::json!({"shown": "Mr. Collins"})
+        );
+        assert!(places(vec![place("c", "", Some("bridge"), None)])[0]
+            .people
+            .is_empty());
     }
 
     /// A level keeps the source's order where it gives one, and is by name

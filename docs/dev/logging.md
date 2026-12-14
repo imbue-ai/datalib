@@ -239,7 +239,8 @@ attempt ends, naming the statement that did most of the work and its
 file; under ten million steps in all, that line is `debug` too. A bound
 value can be anything, a secret included, so the line names its shape;
 `DATALIB_SQL_VALUES=1` writes the values in place, for a session on
-one's own library.
+one's own library; add `DATALIB_CHILD_ENV=DATALIB_SQL_VALUES` for it to
+reach the steps and applets too.
 
 **What every statement did is counted under its name.** Every statement
 Datalib runs carries a name (`sql!("runs.count_tables", …)`,
@@ -346,7 +347,7 @@ where a run is a request or a job (or a run an older build recorded).
 **Logs** in the status bar opens it on everything (the picker holds the
 runs, the runner, this server's launch and earlier ones, and the pages
 of the app); with a run picked, a second picker holds its invocations
-(an older build's run: its processes), and a source's Sync tab lists
+(an older build's run: its processes), and a source's card lists
 each step's invocations in the run it shows.
 On the Manage screen, **Show step log** on a step's menu opens its
 newest invocation in the run it served, as does a double-click on a

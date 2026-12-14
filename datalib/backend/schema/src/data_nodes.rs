@@ -27,7 +27,7 @@ pub const TREE_INDEXES: &[&str] = &[
 pub const NOT_INSIDE_A_DOCUMENT: &str = "(document_uuid IS NULL OR document_uuid = uuid)";
 
 /// What a key that walks down the tree (`channel:`, `subject:`,
-/// `datalib_node_id:`) reads: the nodes of a name to start from, each
+/// `node:`) reads: the nodes of a name to start from, each
 /// one's children that are not inside a document, and the rows whose
 /// parent is one of them. In the grid index alone.
 pub const UNDER_INDEXES: &[&str] = &[

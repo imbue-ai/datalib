@@ -4,14 +4,14 @@
 //! so `slots = 1` is a mutex and `slots = N` lets N run at once. The
 //! config declares them (`[[locks]]`) and a step names the ones it holds
 //! (`locks = [...]`); a step that names none holds one default lock
-//! ([`default_for`]). The tick does the accounting (`tick.rs`); the words
+//! ([`default_for`]). The runner's tick does the accounting; the words
 //! a config uses are `datalib_config::locks`. `dag/README.md` § "What
 //! keeps steps apart: locks".
 
 use datalib_config::locks::{Hold, CPU, DEFAULT_LOCKS, NETWORK};
 use datalib_config::LockEntry;
 
-use crate::step::StepSpec;
+use crate::spec::StepSpec;
 
 /// A declared lock.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -53,7 +53,7 @@ pub fn declared(locks: &[LockEntry]) -> Vec<LockSpec> {
 /// The lock a step holds when it names none: `network` for a step that
 /// declares no inputs, `cpu` for any other, a fan-in whose patterns match
 /// nothing yet among them.
-pub fn default_for(spec: &StepSpec) -> &'static str {
+pub fn default_for<R>(spec: &StepSpec<R>) -> &'static str {
     if spec.is_source() {
         NETWORK
     } else {
@@ -62,7 +62,7 @@ pub fn default_for(spec: &StepSpec) -> &'static str {
 }
 
 /// The locks a step holds, by name.
-pub fn held_by(spec: &StepSpec) -> Vec<(String, Hold)> {
+pub fn held_by<R>(spec: &StepSpec<R>) -> Vec<(String, Hold)> {
     match &spec.locks {
         Some(locks) => locks.clone(),
         None => vec![(default_for(spec).to_string(), Hold::Shared)],

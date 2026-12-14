@@ -187,6 +187,7 @@ fn to_chat(
             .into_iter()
             .collect(),
         filed_under: Vec::new(),
+        kind: None,
         chat_uuid: ids::room(source_id, &room.native_room_id).uuid,
         display,
         // `None`, so chat-common derives the same

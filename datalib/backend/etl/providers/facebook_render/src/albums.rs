@@ -86,6 +86,7 @@ fn album(row_id: &str, v: &Value, owner: &Owner) -> NormalizedChat {
         id: id.clone(),
         containers: Vec::new(),
         filed_under: Vec::new(),
+        kind: None,
         chat_uuid: album.uuid.clone(),
         display: name.to_string(),
         title: None,

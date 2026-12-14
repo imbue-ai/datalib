@@ -267,6 +267,7 @@ fn build_chats(
             id: format!("{table}:{conv}"),
             containers: Vec::new(),
             filed_under: Vec::new(),
+            kind: None,
             chat_uuid: conversation.uuid.clone(),
             display,
             title: None,

@@ -32,6 +32,7 @@ use datalib_etl_google_chat_config::{
 use datalib_etl_web::coverage::{self, Span};
 use datalib_etl_web::history_walk::{self as walk, Walk};
 use datalib_etl_web::http::{HttpRequest, LatchkeySettings};
+use datalib_etl_web::latchkey::account_in_use;
 use datalib_etl_web::owed;
 use datalib_etl_web::owed_files::{HeldFiles, SizeLimit};
 use datalib_etl_web::run_ended::{self, RunEnded};
@@ -218,19 +219,20 @@ impl Ctx<'_> {
         Ok(age.is_none_or(|age| age >= every))
     }
 
-    /// Who the account is. A run that cannot ask goes on without it: a
-    /// space's messages do not need it.
+    /// Who the account is: the Chat API never says, so it is the latchkey
+    /// account the requests go out as. A run that cannot learn it goes on
+    /// without it: a space's messages do not need it.
     async fn account(&mut self) -> Result<()> {
-        let Some(userinfo) = self.ask("account", api::account_request()).await? else {
-            return Ok(());
-        };
-        let Some(id) = schema_raw::account_key(&userinfo) else {
-            self.found
-                .listing("account", "Google's userinfo answer names no `sub`");
-            return Ok(());
+        let name = match account_in_use(api::LATCHKEY_SERVICE, &self.opts.latchkey).await {
+            Ok(Some(name)) => name,
+            Ok(None) => return Ok(()),
+            Err(e) => {
+                self.found.listing("account", format!("{e:#}"));
+                return Ok(());
+            }
         };
         let now = self.opts.now.clone();
-        db::write_account(self.writes.tx().await?, &id, &userinfo, &now).await?;
+        db::write_account(self.writes.tx().await?, &name, &now).await?;
         self.writes.wrote(1).await?;
         Ok(())
     }

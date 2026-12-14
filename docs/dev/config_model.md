@@ -224,7 +224,11 @@ package's programs by its path under the data root, in its `command`;
   and runs on this machine only, at about 10 s a picture on four CPU
   cores (`datalib_step/lib/src/embed_images.rs`). What it reads:
   1. **A `lightroom` source:** one preview of each photo, the smallest
-     Lightroom drew at least 1,024 px long, turned as Lightroom shows it.
+     Lightroom drew at least 1,024 px long, turned as Lightroom shows it;
+     where it drew none that long, the photo's original file, cropped
+     and turned as Lightroom shows it, on a mac only
+     (`etl/providers/lightroom/INGEST.md` §"A photo with no large
+     preview").
      **An `apple_photos` source:** the largest JPEG Photos drew of each
      photo in the library its render's `library_path` names, the photo
      as Photos shows it (about 1,000 px long) where Photos drew one,
@@ -446,10 +450,11 @@ A test loads and plans every stanza.
 
 Neither the runner nor the server can read a step's params: they
 belong to its program. So both run the step's command with `--check`
-appended (`step_protocol.md` § Check): `datalib-pipeline check`, `PUT
-/api/config` and `POST /api/config/check` do it for every step whose
-program takes the verb, `datalib-step`'s included
-(`datalib/backend/dag/src/check.rs`). A step that would refuse its
+appended (`step_protocol.md` § Check): `datalib-pipeline check` does it
+for every step whose program takes the verb, `datalib-step`'s included
+(`datalib/backend/dag/src/check.rs`), and `PUT /api/config` and `POST
+/api/config/check` run `datalib-pipeline check <root> --stdin --json` on
+the text before they save it (`datalib/backend/http/src/params_check.rs`). A step that would refuse its
 params is an ordinary `rejected` diagnostic at the misspelled key's
 line: the save is refused and the check exits 2. A warning in its
 outcome line, such as one of the keys below that no longer do anything, is a
@@ -477,8 +482,8 @@ ingest driver only logs the reach.
 
 The rules sit in `datalib/backend/config/src/lib.rs` (`accept_packages`,
 `accept_groups`, `accept_locks`, `accept_programs`, `accept_steps`,
-`accept_applets`) and the runner's
-`datalib/backend/dag/src/graph.rs`; `datalib/backend/config/src/diagnostics.rs`
+`accept_applets`) and the step graph's
+`datalib/backend/step_graph/src/graph.rs`; `datalib/backend/config/src/diagnostics.rs`
 explains the severities. A bad entry is dropped and
 the rest of the file runs. The app shows a dropped entry on its Sources
 row. A `datalib-pipeline` verb that runs the loop (`sync`, `reset`,

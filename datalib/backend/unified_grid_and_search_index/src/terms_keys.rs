@@ -118,12 +118,12 @@ const fn plain(
     }
 }
 
-/// `author:` and `author_handle:` are aliases of `from:`, which reads both
-/// the name and the handle: people typed and saved searches with them.
+/// `author:` is an alias of `from:`, which reads both the name and the
+/// handle.
 pub const TERMS_KEYS: &[TermsKey] = &[
     person(
         "from",
-        &["author", "author_handle"],
+        &["author"],
         Kinds::These(&[Kind::From, Kind::Author]),
     ),
     person("to", &[], Kinds::These(&[Kind::To])),
@@ -382,9 +382,10 @@ mod tests {
 
     #[test]
     fn the_old_author_keys_are_from_now() {
-        for typed in ["from", "author", "author_handle"] {
+        for typed in ["from", "author"] {
             assert_eq!(key(typed).map(|k| k.key), Some("from"), "{typed}");
         }
+        assert_eq!(key("author_handle"), None);
         assert_eq!(key("involves").map(|k| k.key), Some("with"));
         assert_eq!(key("in").map(|k| k.key), Some("label"), "Gmail's `in:sent`");
         assert_eq!(key("channel"), None);

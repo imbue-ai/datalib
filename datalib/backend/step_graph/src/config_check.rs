@@ -1,7 +1,7 @@
 //! A config as the runner runs it: the entries `datalib_config` kept,
 //! turned into [`StepSpec`]s and the [`Graph`] over them, with what the
 //! graph drops added to the file's diagnostics. Reading the file and the
-//! rules for each entry are `datalib_config`'s; this is what the runner
+//! rules for each entry are `datalib_config`'s; this is what the graph
 //! adds.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -15,7 +15,7 @@ use datalib_config::{
 };
 
 use crate::graph::Graph;
-use crate::step::{StepRun, StepSpec};
+use crate::spec::{Command, StepSpec};
 use crate::ArtifactPath;
 
 /// The steps of a config that [`datalib_config::parse`] accepted, as the
@@ -63,7 +63,7 @@ fn spec_of(
     let program_verbs = verbs.get(&argv[0]).cloned().unwrap_or_default();
     let mut spec = StepSpec::new(
         &e.id,
-        StepRun::Subprocess {
+        Command {
             argv,
             env: e.env.clone(),
             params,
@@ -92,6 +92,32 @@ pub fn load_graded(path: &Path) -> Result<(ConfigCheck, PathBuf)> {
     let checked = check_text(&text);
     let root = data_root_of(path, &checked.cfg);
     Ok((checked, root))
+}
+
+/// The config as the loop would run it, or why it cannot.
+pub fn load_config(root: &Path) -> Result<ConfigCheck, String> {
+    load_config_at(root, &datalib_config::root_config_path(root))
+}
+
+/// The config at `path`, for the library at `root`, as the loop would run it, or why it cannot.
+pub fn load_config_at(root: &Path, path: &Path) -> Result<ConfigCheck, String> {
+    if !path.is_file() {
+        return Err(format!(
+            "no config at {} — create one before syncing: in the app's Setup tab, or from \
+             a shell with `datalib-pipeline init {}`, then add a source to it",
+            path.display(),
+            root.display()
+        ));
+    }
+    let (checked, _) = load_graded(path).map_err(|e| format!("{e:#}"))?;
+    if checked.is_fatal() {
+        return Err(format!(
+            "{} is not a config: nothing in it could be read\n{}",
+            path.display(),
+            checked.render(path)
+        ));
+    }
+    Ok(checked)
 }
 
 /// Everything the loader can say about one config text.
@@ -167,7 +193,7 @@ pub fn check_text(text: &str) -> ConfigCheck {
         entries.expansions = expansions;
     }
     let (mut graph, mut graph_diags) = Graph::build_graded(specs, &entries.dropped);
-    graph.locks = crate::supervisor::locks::declared(&entries.cfg.locks);
+    graph.locks = crate::locks::declared(&entries.cfg.locks);
     graph.disk_floor = Some(entries.cfg.disk_space.unwrap_or_default());
 
     // Graph assembly drops more than the entry pass could see — a step whose
@@ -390,12 +416,10 @@ mod tests {
         )
         .unwrap();
         let specs = to_specs(&cfg).unwrap();
-        match &specs[0].run {
-            StepRun::Subprocess { argv, .. } => {
-                assert_eq!(argv, &["sh", "-c", r#"echo "hi there" > custom/out/x.txt"#]);
-            }
-            other => panic!("expected subprocess, got {other:?}"),
-        }
+        assert_eq!(
+            specs[0].run.argv,
+            ["sh", "-c", r#"echo "hi there" > custom/out/x.txt"#]
+        );
     }
 
     #[test]
@@ -425,12 +449,10 @@ mod tests {
 
         let bare = to_specs(&bare).unwrap();
         let named = to_specs(&named).unwrap();
-        match (&bare[0].run, &named[0].run) {
-            (StepRun::Subprocess { argv: a, .. }, StepRun::Subprocess { argv: b, .. }) => {
-                assert_eq!(a, b, "a name must not reach the child's argv")
-            }
-            other => panic!("expected subprocesses, got {other:?}"),
-        }
+        assert_eq!(
+            bare[0].run.argv, named[0].run.argv,
+            "a name must not reach the child's argv"
+        );
         assert_eq!(
             bare[0].fingerprint_material(),
             named[0].fingerprint_material()
@@ -605,10 +627,8 @@ mod tests {
         )
         .unwrap();
         let specs = to_specs(&cfg).unwrap();
-        let StepRun::Subprocess { params, .. } = &specs[0].run else {
-            panic!("expected subprocess");
-        };
-        let params: serde_json::Value = serde_json::from_str(params.as_deref().unwrap()).unwrap();
+        let params = specs[0].run.params.as_deref().unwrap();
+        let params: serde_json::Value = serde_json::from_str(params).unwrap();
         assert_eq!(params["api"]["since"], "2026-06-15");
         assert_eq!(params["api"]["at"], "2026-06-15T10:30:00Z");
     }
@@ -1190,7 +1210,7 @@ inputs = ["*/render"]
         assert!(spec.inputs.is_empty(), "{:?}", spec.inputs);
         assert!(!spec.is_source());
         assert_eq!(
-            crate::supervisor::locks::held_by(spec),
+            crate::locks::held_by(spec),
             [(
                 datalib_config::locks::CPU.to_string(),
                 datalib_config::locks::Hold::Shared
@@ -1497,7 +1517,7 @@ inputs = ["mail/ingest"]
         );
         assert!(check.is_clean(), "{:?}", check.diagnostics);
         let held = |id: &str| {
-            crate::supervisor::locks::held_by(step(&check, id))
+            crate::locks::held_by(step(&check, id))
                 .into_iter()
                 .map(|(name, _)| name)
                 .collect::<Vec<_>>()
@@ -1600,10 +1620,7 @@ inputs = ["mail/ingest"]
 
     fn argv_of(check: &ConfigCheck, id: &str) -> Vec<String> {
         let spec = check.graph.steps.iter().find(|s| s.id == id).unwrap();
-        let StepRun::Subprocess { argv, .. } = &spec.run else {
-            panic!("{:?}", spec.run)
-        };
-        argv.clone()
+        spec.run.argv.clone()
     }
 
     /// A package's program is named by its path under the data root, like

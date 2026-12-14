@@ -188,23 +188,19 @@ pub fn shapes(data_root: &Path) -> BTreeMap<String, BTreeMap<String, String>> {
 }
 
 /// A store's rows with the build that last opened it left out, keyed by
-/// its path under `datalib_curated/`.
+/// its path under `datalib_curated/`. The build's rows go whole, not just
+/// their values: a build that names no commit (a test binary) deletes the
+/// `git_hash` row that a shipped binary then writes back.
 fn without_build(mut dump: Value, redact: bool) -> Value {
     if let Some(Value::Array(meta)) = dump.get_mut("_datalib_meta") {
-        if !redact {
-            meta.retain(|r| !BUILD_KEYS.contains(&r["key"].as_str().unwrap_or_default()));
-        }
+        meta.retain(|r| !BUILD_KEYS.contains(&r["key"].as_str().unwrap_or_default()));
         for r in meta.iter_mut() {
             let Value::Object(m) = r else { continue };
-            let is_build = BUILD_KEYS.contains(&m["key"].as_str().unwrap_or_default());
             for k in ["written_at_utc", "tz_offset"] {
                 match redact {
                     true => m.insert(k.into(), REDACTED.into()),
                     false => m.remove(k),
                 };
-            }
-            if is_build {
-                m.insert("value".into(), REDACTED.into());
             }
         }
     }

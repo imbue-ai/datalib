@@ -5,7 +5,10 @@ load("@rules_rust//rust:defs.bzl", "rust_library", "rust_test")
 # take it. Bazel-only.
 rust_library(
     name = "datalib_photo_schema",
-    srcs = ["src/lib.rs"],
+    srcs = [
+        "src/lib.rs",
+        "src/shown.rs",
+    ],
     crate_name = "datalib_photo_schema",
     edition = "2021",
     visibility = ["//datalib:__subpackages__"],

@@ -199,7 +199,8 @@ reaches its `In:` line on the next keyword pass
 **A picture is embedded as an image, by the node it is of.** A
 source's `embed_images` step reads the pictures the grid index lists
 for it: a Lightroom photo's preview or the JPEG an Apple Photos
-library drew of a photo (`source_photos`), or an image a
+library drew of a photo, else the photo's original drawn turned and
+cropped as its app shows it (`source_photos`), or an image a
 message, an email or a note carries (`row_images`, read from the
 source's blob store, an email's out of the stored message). It hands the model each one's bytes and how to turn them, and
 keeps the vector under the blake3 of those bytes and that turn, in the

@@ -1,6 +1,6 @@
 //! What Datalib relies on the pinned latchkey for, checked against that
-//! package: the scopes a sign-in asks for, where a request's credential
-//! goes, and which service a request goes out under.
+//! package: the scopes a sign-in asks for, and where a request's
+//! credential goes.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -100,23 +100,9 @@ fn a_requests_credential_is_not_on_curls_command_line() {
         .arg(format!("Authorization: Bearer {secret}"));
     run(set, "auth set slack");
 
-    let (argv, config) = send(work.path(), "https://slack.com/api/auth.test");
-    assert!(
-        !argv.contains(secret),
-        "the credential is on curl's command line: {argv}"
-    );
-    assert!(
-        config.contains(secret),
-        "the stand-in curl got neither the credential nor a config file holding it; argv: {argv}"
-    );
-}
-
-/// The arguments a stand-in curl was started with for `url`, and the
-/// config file it inherited.
-fn send(work: &Path, url: &str) -> (String, String) {
-    let argv = work.join("argv");
-    let config = work.join("config");
-    let curl = work.join("curl");
+    let argv = work.path().join("argv");
+    let config = work.path().join("config");
+    let curl = work.path().join("curl");
     std::fs::write(
         &curl,
         format!(
@@ -127,34 +113,57 @@ fn send(work: &Path, url: &str) -> (String, String) {
     )
     .unwrap();
     std::fs::set_permissions(&curl, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
-    let mut request = latchkey(work);
+    let mut request = latchkey(work.path());
     request
         .env("LATCHKEY_CURL", &curl)
-        .args(["curl", "-sS", url]);
-    run(request, &format!("latchkey curl {url}"));
+        .args(["curl", "-sS", "https://slack.com/api/auth.test"]);
+    run(request, "latchkey curl");
+
     let argv = std::fs::read_to_string(&argv).expect("the stand-in curl ran");
-    (argv, std::fs::read_to_string(&config).unwrap_or_default())
+    assert!(
+        !argv.contains(secret),
+        "the credential is on curl's command line: {argv}"
+    );
+    let config = std::fs::read_to_string(&config).unwrap_or_default();
+    assert!(
+        config.contains(secret),
+        "the stand-in curl got neither the credential nor a config file holding it; argv: {argv}"
+    );
 }
 
-/// The Google Chat source learns who is signed in from Google's OpenID
-/// userinfo (`google_chat::ingest::api::USERINFO`), sent with its
-/// `google-chat` credential. A latchkey whose `google-chat` does not
-/// claim that address refuses it as "No service matches URL", which ends
-/// every Google Chat sync as a refused sign-in.
+/// The names of the accounts `services info <service> --offline` lists
+/// credentials for.
+fn accounts(work: &Path, service: &str) -> Vec<String> {
+    let mut info = latchkey(work);
+    info.args(["services", "info", service, "--offline"]);
+    let out = run(info, &format!("services info {service}"));
+    let info: serde_json::Value = serde_json::from_slice(&out).expect("services info is JSON");
+    info["credentials"]
+        .as_object()
+        .map(|c| c.keys().cloned().collect())
+        .unwrap_or_default()
+}
+
+/// A Google Chat download names its account by the one credential
+/// `services info google-chat --offline` lists, keyed by the account's
+/// name (`datalib_etl_web::latchkey::account_in_use`); a credential stored
+/// under no name has none to give.
 #[test]
-fn google_chats_credential_goes_on_the_userinfo_request() {
+fn services_info_lists_google_chats_credentials_by_account() {
     let work = tempfile::tempdir().unwrap();
-    let token = "ya29.a-google-chat-token";
+    assert_eq!(accounts(work.path(), "google-chat"), [] as [String; 0]);
+
+    let picard = "picard@enterprise.starfleet";
     let mut set = latchkey(work.path());
-    set.args(["auth", "set", "google-chat", "-H"])
-        .arg(format!("Authorization: Bearer {token}"));
+    set.args(["--account", picard, "auth", "set", "google-chat", "-H"])
+        .arg("Authorization: Bearer ya29.a-google-chat-token");
     run(set, "auth set google-chat");
-    let (argv, config) = send(
-        work.path(),
-        "https://openidconnect.googleapis.com/v1/userinfo",
-    );
-    assert!(
-        config.contains(token),
-        "the userinfo request went out without google-chat's credential; argv: {argv}"
-    );
+    assert_eq!(accounts(work.path(), "google-chat"), [picard]);
+
+    let unnamed = tempfile::tempdir().unwrap();
+    let mut set = latchkey(unnamed.path());
+    set.args(["auth", "set", "google-chat", "-H"])
+        .arg("Authorization: Bearer ya29.a-google-chat-token");
+    run(set, "auth set google-chat");
+    assert_eq!(accounts(unnamed.path(), "google-chat"), [""]);
 }

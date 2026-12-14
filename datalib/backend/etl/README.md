@@ -832,6 +832,34 @@ value ->> 1 FROM json_each(?))`. A fixed set of two is no exception
 write it and one rule to check: `sql_scans_test` refuses any statement the
 fixture sync runs whose `IN (…)` holds more than one `?`.
 
+SQLite has two more limits that only a long list reaches, each a test in
+`unified_grid_and_search_index_tests/planner_facts.rs`:
+
+- **One statement joins at most 500 `SELECT`s** by `UNION ALL`; the
+  501st is refused ("too many terms in compound SELECT"). The places
+  map's tiles once counted their rows with one `SELECT` per range of
+  cells, and a tile at a fine resolution needed more than 500.
+- **One expression nests at most 1,000 deep**, so a filter of 999 `OR`ed
+  conditions runs and one of 1,000 is refused ("Expression tree is too
+  large"). The `place:`, `near:` and `bbox:` terms write their ranges
+  that way, and each stays in the low hundreds.
+
+So a set of ranges, any number of them, is bound as one JSON array of
+`[first, last]` pairs, read as a table of its own and joined first, so
+that each range is one search of the column's index:
+
+```sql
+WITH spans(span_first, span_last) AS (
+  SELECT json_extract(value, '$[0]'), json_extract(value, '$[1]') FROM json_each(?))
+SELECT count(*) FROM spans CROSS JOIN t WHERE stamp BETWEEN span_first AND span_last
+```
+
+The pairs get column names of their own: `json_each`'s `key`, `value`
+and `path`, joined beside a table's own columns, would make a bare
+column name ambiguous. The fact's test binds 5,000 ranges and checks the
+plan (`unified_grid_and_search_index::db::cell_counts_sql` is the one
+statement written this way).
+
 A `?` run is still right for a multi-row `VALUES`, sized from `chunk.len()`
 in a `.chunks(SQL_CHUNK)` loop (`push_placeholders`). `lint_repo.py`
 check 16 refuses a `?` run sized by anything other than `chunk.len()`. A helper that takes a slice

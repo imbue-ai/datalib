@@ -112,7 +112,7 @@ pub(crate) fn handle_mark(kind: HandleKind) -> &'static str {
         HandleKind::SignalAci => "signal",
         HandleKind::Facebook => "facebook",
         HandleKind::Linkedin => "linkedin",
-        HandleKind::Google => "google_drive",
+        HandleKind::Google => "google",
         HandleKind::Github => "github",
         HandleKind::Gitlab => "gitlab",
         HandleKind::Notion => "notion",
@@ -840,7 +840,7 @@ mod tests {
         assert_eq!(values_of(&keys, "from"), KeyValues::Person);
         assert_eq!(values_of(&keys, "label"), KeyValues::Text);
         let from = keys.iter().find(|k| k.key == "from").unwrap();
-        assert_eq!(from.aliases, ["author", "author_handle"]);
+        assert_eq!(from.aliases, ["author"]);
         for k in &keys {
             let value = match &k.values {
                 KeyValues::Words { words } => words[0],

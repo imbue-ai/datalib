@@ -1,8 +1,8 @@
 //! What a render reads from the `google_drive` raw store at its pin.
 //! Every run reads each file's id, MIME type and parents (not its
 //! payload), which files have a capture, the account, and the folders,
-//! shared drives and file parents. The Docs and Sheets it renders it reads
-//! a page at a time ([`load_page`]): their listing entries, newest
+//! shared drives and file parents. The files it renders it reads a page
+//! at a time ([`load_page`]): their listing entries, newest
 //! captures, parts and comments, each by key. A file's native JSON and its
 //! images are read one file at a time, as it renders.
 
@@ -49,27 +49,26 @@ pub const UNRENDERED: &str = "unrendered_files";
 
 #[derive(Debug, Default)]
 pub struct Listing {
-    /// The Docs and Sheets to render that have a capture, in id order.
+    /// The files to render that have a capture, in id order.
     pub documents: Vec<String>,
-    /// Every other file this run looked at: a deck, a listing entry with
-    /// no payload, a Doc or Sheet not captured yet. None of them is a
-    /// document.
+    /// Every other file this run looked at: a listing entry with no
+    /// payload, a file not captured yet. None of them is a document.
     pub others: Vec<String>,
     /// How many files of each kind the store lists that do not render, in
     /// scope or not, by the last word of the MIME type.
     pub unrendered: BTreeMap<String, usize>,
     /// Every file id the store has a `files` row for, in scope or not.
     pub listed: HashSet<String>,
-    /// The files to render; `None` renders every Doc and Sheet.
+    /// The files to render; `None` renders every one.
     pub render: Option<HashSet<String>>,
     pub places: Places,
-    /// Every Doc and Sheet that renders, in scope or not, with the
+    /// Every file that renders, in scope or not, with the
     /// parents its listing entry names: what the folders a file is in are
     /// worked out from.
     pub all_documents: BTreeMap<String, Vec<String>>,
 }
 
-/// What a page of Docs and Sheets reads, by file id.
+/// What a page of files reads, by file id.
 #[derive(Debug, Default)]
 pub struct FilePage {
     pub entries: HashMap<String, Value>,
@@ -79,8 +78,8 @@ pub struct FilePage {
 }
 
 impl Listing {
-    /// The one row saying what is stored and not searchable: every deck
-    /// of a Drive would otherwise be one row each.
+    /// The one row saying what is stored and not searchable: every such
+    /// file would otherwise be one row each.
     pub fn unrendered_row(&self, source_id: &str, render_version: u32) -> Option<ProblemRow> {
         if self.unrendered.is_empty() {
             return None;
@@ -100,7 +99,7 @@ impl Listing {
                 Reason::DeliberateLoss,
                 None,
                 &format!(
-                    "Not Google Docs or Sheets, so not searchable: {}",
+                    "Not Google Docs, Sheets or Slides, so not searchable: {}",
                     kinds.join(", ")
                 ),
             )

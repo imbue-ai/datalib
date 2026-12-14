@@ -33,6 +33,7 @@ import {
   type MenuItem,
 } from "./chipActions";
 import { entityFromUri } from "./chipLinks";
+import { people } from "./contacts";
 import { entities, entityCell } from "./entities";
 import { nodeCell } from "./nodeChip";
 import {
@@ -121,10 +122,6 @@ function save() {
 
 // ---- opening what is picked ----
 
-// The node last opened from here, so the selection settling on it again
-// opens nothing.
-let opened: string | null = null;
-
 // A pick in the tree waiting for the selection to settle.
 let selecting: ReturnType<typeof setTimeout> | undefined;
 
@@ -132,7 +129,6 @@ let selecting: ReturnType<typeof setTimeout> | undefined;
 /// folder of Home, an area) opens nothing: what it holds is under it here.
 function openNode(opts: Shown) {
   clearTimeout(selecting);
-  opened = opts.node;
   const source = paneSource(opts);
   if (source) props.ctx.host.open(source);
 }
@@ -143,7 +139,7 @@ function openNode(opts: Shown) {
 /// what `entities` says of it, a place's from its own row.
 function chipEl(c: TreeChip | null): HTMLElement | null {
   if (!c) return null;
-  if (c.kind === "node") return nodeCell(c.id, c.name, c.nodeKind, c.doc);
+  if (c.kind === "node") return nodeCell(c.id, c.name, c.nodeKind, c.doc, c.people);
   const view = entities.lookup(c.uri);
   if (c.kind === "group") return entityCell(c.uri, c.shown, view, c.mark);
   // Under its group, a step is called what the Sources table calls it,
@@ -230,7 +226,6 @@ async function locate(name: string) {
   if (!last || !tree) return;
   tree.select(last);
   openNode(shownAt(last, where.open));
-  opened = last.name;
 }
 
 const stopReveal = props.ctx.bus.subscribe(TOPIC_LIBRARY_REVEAL, (payload) => {
@@ -429,6 +424,9 @@ function pick(how: keyof typeof TREE_PICKS, node: TreeNode, chip: HTMLElement | 
 }
 
 const stopEntities = entities.subscribe(() => tree?.redraw());
+// A conversation's chip is titled by its people, as the contacts app
+// calls them now.
+const stopPeople = people.subscribe(() => tree?.redraw());
 
 /// A chip is a link only to be copied: a click on one selects its row.
 function holdLink(ev: Event) {
@@ -450,8 +448,9 @@ onMounted(async () => {
       "the applets, the packages and config.toml.</p>" +
       "<p>Pick something to open it in the tab: a place lists what is " +
       "directly in it, newest first, and the search box at the top then " +
-      "searches it and everything under it; a source shows its card, and a " +
-      "step its part of the card's Sync tab. A right-click shows what else " +
+      "searches it and everything under it. Under <b>Data</b> a source lists " +
+      "its documents the same way; under <b>Manage › Sources</b> it shows how " +
+      "it syncs, and a step its part of that. A right-click shows what else " +
       "you can do with it.</p>" +
       "<p>☆ over a tab adds a link to what it shows to <b>Home › Favorites</b>, " +
       "where you can rename, move or remove it like any other link.</p>",
@@ -471,12 +470,14 @@ onMounted(async () => {
   el.renderLabel = (node, label) => label.append(...rowLabel(node as TreeNode));
   el.dragAndDrop = dragAndDrop;
   // Arrowing through the tree shows each place it stops on, once it stops.
-  // A select with no event is the tree's own (a restored state, `locate`).
+  // A select with no event is the tree's own (a restored state, a refresh,
+  // `locate`): it opens nothing, and leaves a person's pick still waiting.
   el.addEventListener("select", (e) => {
     const { nodes, event } = (e as CustomEvent<{ nodes: TreeNode[]; event?: Event }>).detail;
+    if (!event) return;
     const [node] = nodes;
     clearTimeout(selecting);
-    if (!event || !node || nodeOpts(node).node === opened) return;
+    if (!node) return;
     selecting = setTimeout(() => pick("select", node, null), 120);
   });
   el.addEventListener("open", (e) => {
@@ -529,6 +530,7 @@ onBeforeUnmount(() => {
   clearTimeout(selecting);
   stopReveal();
   stopEntities();
+  stopPeople();
   stopLive?.();
   asking.value?.resolve(null);
 });

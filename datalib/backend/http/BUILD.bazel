@@ -61,6 +61,7 @@ rust_library(
         "src/map_tiles.rs",
         "src/oauth_client.rs",
         "src/packages.rs",
+        "src/params_check.rs",
         "src/plugins.rs",
         "src/probe.rs",
         "src/prometheus.rs",
@@ -89,7 +90,7 @@ rust_library(
     # desktop app's version. Must match [package].version in
     # datalib/backend/Cargo.toml; the
     # //datalib/backend:version_consistency_test asserts that.
-    version = "0.61.0",
+    version = "0.62.0",
     # The rust-embed proc macro reads `$DATALIB_UI_DIST` (env-var
     # interpolation via the `interpolate-folder-path` feature). We
     # point it at the hermetic Bazel-built dist (via `:ui_dist_host`,
@@ -127,12 +128,14 @@ rust_library(
         "//datalib/backend/problem_mutes:datalib_problem_mutes",
         "//datalib/backend/source_common:datalib_source_common",
         "//datalib/backend/parent_watch:datalib_parent_watch",
+        "//datalib/backend/process_memory:datalib_process_memory",
         "//datalib/backend/env:datalib_env",
+        "//datalib/backend/step_graph:datalib_step_graph",
         "//datalib/backend/step_protocol:datalib_step_protocol",
         "//datalib/backend/step_sandbox:datalib_step_sandbox",
         "//datalib/backend/core:datalib_core",
         "//datalib/backend/config:datalib_config",
-        "//datalib/backend/dag:datalib_dag",
+        "//datalib/backend/disk_space:datalib_disk_space",
         "//datalib/backend/fetch:datalib_fetch",
         "//datalib/backend/flock:datalib_flock",
         "//datalib/backend/history:datalib_history",
@@ -238,7 +241,8 @@ rust_test(
         "//datalib/backend/blob_store:datalib_blob_store",
         "//datalib/backend/core:datalib_core",
         "//datalib/backend/config:datalib_config",
-        "//datalib/backend/dag:datalib_dag",
+        "//datalib/backend/disk_space:datalib_disk_space",
+        "//datalib/backend/step_graph:datalib_step_graph",
         "//datalib/backend/etl:datalib_etl",
         "//datalib/backend/etl/render:datalib_etl_render",
         "//datalib/backend/metrics:datalib_metrics",

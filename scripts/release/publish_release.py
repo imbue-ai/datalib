@@ -50,9 +50,13 @@ RUNTIME_TRIPLES = (
 # What CUDA adds (scripts/release/stage_cuda.sh): the module, for these only.
 CUDA_TRIPLES = ("x86_64-unknown-linux-gnu",)
 DMG = "Datalib-aarch64-apple-darwin.dmg"
-# The TNG library, synced, for a person to try the app on
-# (docs/user/sample_library.md); the `tng-library` job builds it.
-SAMPLE_LIBRARY = "star_trek_tng_demo_library.zip"
+# The libraries a person tries the app on (docs/user/sample_library.md):
+# the TNG library, synced, and Elizabeth Bennet's
+# (examples/pride_and_prejudice/); the `tng-library` job builds both.
+SAMPLE_LIBRARIES = (
+    "star_trek_tng_demo_library.zip",
+    "pride_and_prejudice_library.zip",
+)
 IMAGE_DIGEST = "docker-image.digest"
 CUDA_IMAGE_DIGEST = "docker-image-cuda.digest"
 IMAGE_DIGESTS = (IMAGE_DIGEST, CUDA_IMAGE_DIGEST)
@@ -92,7 +96,7 @@ def expected_artifacts() -> dict[str, set[str]]:
         }
     )
     expected["macos-app-dmg"] = with_sidecar(DMG)
-    expected["sample-library"] = with_sidecar(SAMPLE_LIBRARY)
+    expected["sample-library"] = set().union(*map(with_sidecar, SAMPLE_LIBRARIES))
     expected["docker-image-digest"] = {IMAGE_DIGEST}
     expected["docker-image-cuda-digest"] = {CUDA_IMAGE_DIGEST}
     return expected

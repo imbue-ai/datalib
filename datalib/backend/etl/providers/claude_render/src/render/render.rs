@@ -518,6 +518,7 @@ fn build_chat(
         id: conv_uuid.clone(),
         containers,
         filed_under: Vec::new(),
+        kind: None,
         chat_uuid: chat_uuid.clone(),
         display: title.clone(),
         title: Some(title),
@@ -717,6 +718,7 @@ fn build_project_page(
             .into_iter()
             .collect(),
         filed_under: Vec::new(),
+        kind: None,
         chat_uuid: page_uuid.clone(),
         display: name.clone(),
         // Distinguishes a project page from a chat page at a glance;

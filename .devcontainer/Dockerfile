@@ -10,8 +10,9 @@
 # and the libraries two build scripts link, `python3` for the fixture
 # scripts, `rsync` for the e2e wrapper, the stock `sqlite3` CLI for the
 # beeper extract, and Playwright's browsers with their OS libraries.
-# Node and latchkey are here for the person, not the build: the app
-# falls back to `npx -y latchkey@<pin>` for auth.
+# Node and latchkey are here for the person, not the build: a checkout
+# build runs latchkey from a staged runtime (docs/dev/first_time_dev.md),
+# never from the host.
 #
 # Published by `.github/workflows/devcontainer.yml` — on every `v*`
 # tag, and on demand — as

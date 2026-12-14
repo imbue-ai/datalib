@@ -87,8 +87,8 @@ impl View for GridColumn {
         match self {
             GridColumn::Author => Some(("from", "author")),
             GridColumn::AuthorRef => Some(("from", "author_term")),
-            GridColumn::NameRef => Some(("datalib_node_id", "uuid")),
-            GridColumn::AboveRef => Some(("datalib_node_id", "above_uuid")),
+            GridColumn::NameRef => Some(("node", "uuid")),
+            GridColumn::AboveRef => Some(("node", "above_uuid")),
             _ => None,
         }
     }
@@ -157,13 +157,10 @@ mod tests {
             for_column::<GridColumn>("source_ref"),
             Some(("source", "source_id"))
         );
-        assert_eq!(
-            for_column::<GridColumn>("name_ref"),
-            Some(("datalib_node_id", "uuid"))
-        );
+        assert_eq!(for_column::<GridColumn>("name_ref"), Some(("node", "uuid")));
         assert_eq!(
             for_column::<GridColumn>("above_ref"),
-            Some(("datalib_node_id", "above_uuid"))
+            Some(("node", "above_uuid"))
         );
         assert_eq!(for_column::<GridColumn>("score"), None);
         assert_eq!(for_column::<GridColumn>("snippet"), None);

@@ -16,12 +16,13 @@ use anyhow::{Context, Result};
 use datalib_config::Verb;
 
 use crate::events::{Event, EventSink, NoopSink, StepProgress};
-use crate::graph::Graph;
 use crate::step::{
     ArtifactState, FailureKind, StepCtx, StepError, StepId, StepOutcome, StepRun, StepSpec,
     StopSignal,
 };
 use crate::subprocess::Shrink;
+use crate::Graph;
+use datalib_step_graph::Command;
 use datalib_supervisor_store::record::{LastInvocation, LoopState};
 use datalib_supervisor_store::run_state::RunState;
 
@@ -38,10 +39,19 @@ pub(crate) struct Serves {
 /// and its "now".
 pub(crate) fn invocation_env(
     base: &BTreeMap<String, String>,
+    models: &crate::needed_files::Models,
     invocation: &str,
     now: &str,
 ) -> BTreeMap<String, String> {
     let mut env = base.clone();
+    // The folder the runner puts a `needs_file` in, so the step finds it
+    // there (docs/dev/step_protocol.md §"Files a step needs").
+    if let Ok(dir) = &models.dir {
+        env.insert(
+            datalib_runtime::models::MODELS_DIR_ENV.into(),
+            dir.to_string_lossy().into_owned(),
+        );
+    }
     env.insert(
         datalib_step_protocol::env::DATALIB_DAG_INVOCATION_ID.into(),
         invocation.into(),
@@ -309,7 +319,7 @@ impl Runner {
         let data_root = self.data_root.clone();
         let sink = self.sink.clone();
         let invocation = new_invocation_id();
-        let child_env = invocation_env(&self.steps_env(), &invocation, &serves.now);
+        let child_env = invocation_env(&self.steps_env(), &self.models, &invocation, &serves.now);
         sink.emit(&Event::InvocationStart {
             step: spec.id.clone(),
             invocation: invocation.clone(),
@@ -321,12 +331,12 @@ impl Runner {
             reads: BTreeMap::new(),
         });
         async move {
-            let StepRun::Subprocess {
+            let StepRun::Subprocess(Command {
                 argv,
                 env,
                 params,
                 network,
-            } = &spec.run
+            }) = &spec.run
             else {
                 return Err(InvokeError::Failed("not a subprocess step".to_string()));
             };
@@ -818,12 +828,12 @@ pub(crate) async fn invoke(
     }
     let res = match run {
         StepRun::InProcess(f) => f(ctx.clone()).await,
-        StepRun::Subprocess {
+        StepRun::Subprocess(Command {
             argv,
             env,
             params,
             network,
-        } => {
+        }) => {
             crate::subprocess::run_subprocess(
                 argv,
                 env,

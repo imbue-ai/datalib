@@ -11,7 +11,7 @@ use std::sync::{Arc, Mutex, Weak};
 use std::time::Duration;
 
 use app_schema::runs::{Process, ProcessRow};
-use datalib_dag::memory::TreeMemory;
+use datalib_process_memory::TreeMemory;
 use datalib_runs::ProcessLogWriter;
 
 /// The run store's floor between two samples of a step's series, kept here

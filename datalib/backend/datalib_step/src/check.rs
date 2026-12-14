@@ -112,7 +112,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("config.toml");
         std::fs::write(&path, text).unwrap();
-        let (checked, root) = datalib_dag::config_check::load_graded(&path).unwrap();
+        let (checked, root) = datalib_step_graph::config_check::load_graded(&path).unwrap();
         problems(&checked.cfg, &root)
     }
 

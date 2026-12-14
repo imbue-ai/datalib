@@ -2,11 +2,12 @@ load("@bazel_skylib//rules:build_test.bzl", "build_test")
 load("@rules_python//python:defs.bzl", "py_binary", "py_test")
 
 # Elizabeth Bennet's library, made from the story in this folder
-# (README.md). Three actions, as the TNG corpus's search index is made
-# (//tests/fixtures:ingested_tng_search_index): the library and its
-# chunks' prompts, whose inputs change with every build of the step
-# program; the embedding, the slow one, which Bazel runs again only when
-# a prompt or the model changes; and the zip, with the vectors filed.
+# (README.md): the library and its chunks' prompts, whose inputs change
+# with every build of the step program; and the zip, with the vectors of
+# its chunks and its pictures filed from the files checked in here. The
+# zip embeds nothing, so a build whose cache has never seen the library,
+# such as a release's, makes it in minutes. `:vectors` embeds the chunks
+# for `text_vectors.update` and `text_vectors_test` alone.
 
 STORY = glob([
     "*.toml",
@@ -40,6 +41,7 @@ py_binary(
     srcs = [
         "pack_library.py",
         "picture_vectors.py",
+        "text_vectors.py",
     ],
     main = "pack_library.py",
     deps = ["//tests/fixtures:library_builder"],
@@ -114,15 +116,17 @@ genrule(
     tags = ["no-remote-exec"],
 )
 
-# The library a person unzips and opens with the app, its pictures'
-# vectors filed from picture_vectors.tsv (picture_vectors.py).
+# The library a person unzips and opens with the app, its chunks' vectors
+# filed from text_vectors.tsv (text_vectors.py) and its pictures' from
+# picture_vectors.tsv (picture_vectors.py).
 genrule(
     name = "library",
     srcs = [
         "built/library.tar",
         "built/search_chunks.sqlite",
-        "built/vectors.tsv",
+        "built/search_prompts.tsv",
         "picture_vectors.tsv",
+        "text_vectors.tsv",
         "//datalib/backend/datalib_step/lib:fixture_pictures",
         "//datalib/backend/search_index:cache_vectors",
     ],
@@ -132,13 +136,46 @@ genrule(
         "$(execpath :pack_library)",
         "$(execpath built/library.tar)",
         "$(execpath //datalib/backend/search_index:cache_vectors)",
-        "$(execpath built/vectors.tsv)",
+        "$(execpath text_vectors.tsv)",
+        "$(execpath built/search_prompts.tsv)",
         "$(execpath built/search_chunks.sqlite)",
         "$(execpath //datalib/backend/datalib_step/lib:fixture_pictures)",
         "$(execpath picture_vectors.tsv)",
         "$@",
     ]),
     visibility = ["//visibility:public"],
+)
+
+# After a chunk's text or the model changes: rewrites text_vectors.tsv in
+# the checkout from what `:vectors` embedded.
+TEXT_ARGS = [
+    "$(location //datalib/backend/search_index:cache_vectors)",
+    "$(location built/vectors.tsv)",
+]
+
+TEXT_DATA = [
+    "built/vectors.tsv",
+    "//datalib/backend/search_index:cache_vectors",
+]
+
+py_binary(
+    name = "text_vectors.update",
+    srcs = ["text_vectors.py"],
+    args = ["update"] + TEXT_ARGS + [
+        "examples/pride_and_prejudice/text_vectors.tsv",
+    ],
+    data = TEXT_DATA,
+    main = "text_vectors.py",
+)
+
+# Embeds every chunk again and compares with text_vectors.tsv.
+py_test(
+    name = "text_vectors_test",
+    srcs = ["text_vectors.py"],
+    args = ["check"] + TEXT_ARGS + ["$(location text_vectors.tsv)"],
+    data = TEXT_DATA + ["text_vectors.tsv"],
+    main = "text_vectors.py",
+    tags = ["manual"],
 )
 
 # After a picture changes: embeds every picture with the real model and
@@ -183,11 +220,15 @@ py_test(
     tags = ["manual"],
 )
 
-# `manual` keeps `picture_vectors_test` out of `bazel test //...`; this
-# keeps it built there, so it cannot rot unnoticed (scripts/lint_repo.py).
+# `manual` keeps the two `*_vectors_test`s out of `bazel test //...`;
+# this keeps them built there, so they cannot rot unnoticed
+# (scripts/lint_repo.py).
 build_test(
     name = "manual_targets_build",
-    targets = [":picture_vectors_test"],
+    targets = [
+        ":picture_vectors_test",
+        ":text_vectors_test",
+    ],
 )
 
 # The library syncs as a person's would, and a second sync redoes

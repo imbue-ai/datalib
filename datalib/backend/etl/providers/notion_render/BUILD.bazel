@@ -15,6 +15,7 @@ rust_library(
     deps = [
         "//datalib/backend/blob_store:datalib_blob_store",
         "//datalib/backend/etl/contact-common:datalib_etl_contact_common",
+        "//datalib/backend/etl/doc-common:datalib_etl_doc_common",
         "//datalib/backend/etl/providers/notion:datalib_etl_notion",
         "//datalib/backend/etl/providers/notion_config:datalib_etl_notion_config",
         "//datalib/backend/etl/render:datalib_etl_render",
@@ -23,6 +24,7 @@ rust_library(
         "//datalib/backend/schema:datalib_schema",
         "//datalib/backend/uri:datalib_uri",
         "@datalib_crates//:anyhow",
+        "@datalib_crates//:pulldown-cmark",
         "@datalib_crates//:regex",
         "@datalib_crates//:serde_json",
         "@datalib_crates//:tracing",

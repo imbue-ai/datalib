@@ -23,6 +23,24 @@ pub struct LoopState {
     pub steps: BTreeMap<String, StepRow>,
 }
 
+impl LoopState {
+    /// Of `step_ids`, in their order, the steps whose `--prepare` at the
+    /// loop's start reported `needs_rerun` and have not succeeded since,
+    /// turned-off ones aside: what the loop runs after an upgrade's pass,
+    /// and what the app waits on.
+    pub fn rerun_offer<'a>(&self, step_ids: impl IntoIterator<Item = &'a str>) -> Vec<String> {
+        step_ids
+            .into_iter()
+            .filter(|id| {
+                self.steps
+                    .get(*id)
+                    .is_some_and(|st| st.needs_rerun && st.turned_off_by.is_none())
+            })
+            .map(str::to_string)
+            .collect()
+    }
+}
+
 /// What a step did the last time a request reached it: "what happened,
 /// and when", beside [`StepRow`]'s "is it up to date". Its last
 /// invocation, or, when a request found it up to date or blocked and ran

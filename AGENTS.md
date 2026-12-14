@@ -62,7 +62,7 @@ merge conflict waiting to happen.
 - [`datalib/backend/etl/macros/README.md`](datalib/backend/etl/macros/README.md) — the four table derives.
 - [`docs/dev/data_architecture_ingestion.md`](docs/dev/data_architecture_ingestion.md), [`…_practices.md`](docs/dev/data_architecture_ingestion_practices.md) — download: principles, then how to build a provider. A provider's own quirks are in the `INGEST.md` beside its code, where it has one.
 - [`docs/dev/data_architecture_parse_and_render.md`](docs/dev/data_architecture_parse_and_render.md) — render: projection to `DatalibNode` + markdown, incrementality.
-- [`datalib/backend/etl/doc-common/README.md`](datalib/backend/etl/doc-common/README.md) — the one document model a Google Doc or Sheet renders into, and its markdown writer. **Start here** to render a new kind of document (Notion, Office).
+- [`datalib/backend/etl/doc-common/README.md`](datalib/backend/etl/doc-common/README.md) — the one document model a Google Doc, Sheet or Slides deck and a Notion page render into, and its markdown writer. **Start here** to render a new kind of document (Office).
 - [`docs/dev/deleted_upstream.md`](docs/dev/deleted_upstream.md) — `when_deleted_upstream`: keeping your copy of what you deleted upstream for privacy, and how a source offers it.
 - [`docs/dev/latchkey.md`](docs/dev/latchkey.md) — how a web source signs in: the three kinds of latchkey service, who names an account, the keychain, the gateway. Read before touching a sign-in.
 - [`docs/dev/email_download_modes.md`](docs/dev/email_download_modes.md) — JMAP, Gmail API, mbox.
@@ -296,8 +296,12 @@ datalib/
                    `//datalib/backend:bin` stages every shipped binary
                    under its public `datalib-*` name in one directory
                    (`:dist`); build that whenever you need to actually
-                   run a pipeline. `src/config_check.rs` turns a
-                   config's steps into the graph it runs.
+                   run a pipeline.
+    step_graph/    `datalib_step_graph`: a config's steps and the graph
+                   they make, checked (`config_check`), and the locks.
+                   The runner runs that graph; the server,
+                   `datalib-step` and `datalib-migrate-config` read it
+                   to agree with the runner without linking it.
     config/        `datalib_config`: the config file, `config.toml`. Its
                    entries, reading and checking its text, the
                    diagnostics, and editing it as text. The runner, the
@@ -359,6 +363,13 @@ datalib/
                    and linear have no <p>_render.
     etl/sqlite_mirror/ the table-for-table SQLite→doltlite mirror engine.
     table/         `BulkUpsertable`, alone.
+    pipeline_cli/  `datalib_pipeline_cli`: `datalib-pipeline`'s command
+                   line and the config its `init` writes, which
+                   `datalib-step`'s tests check against.
+    disk_space/    `datalib_disk_space`: the free space on a data root's
+                   volume and the `[disk_space]` floor.
+    process_memory/ `datalib_process_memory`: the resident memory of a
+                   process and every process below it.
     sqlite_open/   the options that open one file by its literal path;
                    every open of a store starts here.
     packages/      `datalib_packages`: a package's manifest, the lookup
@@ -530,7 +541,8 @@ programs that happen to live in one repo.** The runner,
 `datalib-pipeline`, names no program at all: everything it does with a
 step comes from the step's config entry and the step protocol
 (`docs/dev/step_protocol.md`), and lint check 23 refuses the string
-`datalib-step` in `datalib/backend/dag/src` outside tests. New
+`datalib-step` in `datalib/backend/dag/src` and in the step graph it
+runs, `datalib/backend/step_graph/src`, outside tests. New
 behaviour is a protocol extension (a config key, a verb, an event or an
 environment variable) that any program may adopt, and the program that
 needs it is then taught to use it.
@@ -1093,7 +1105,10 @@ dep used only under `#[cfg(test)]` goes on the `rust_test`, not the
 library. A dep needed but never named is kept with `use <crate> as _;`.
 
 A first-party crate has no `Cargo.toml`; its `BUILD.bazel` is the whole
-truth. `datalib/backend/Cargo.toml` lists the third-party crates and
+truth. The two exceptions are the crates a Rust step outside the repo
+takes from git, `datalib_step_protocol` and `datalib_parent_watch`:
+each has a `Cargo.toml` for cargo alone, which `//:lint_repo` check 28
+holds to its `BUILD.bazel`. `datalib/backend/Cargo.toml` lists the third-party crates and
 nothing else, for crate_universe, `cargo deny` and `cargo about`. A new
 one goes there and into the `deps` that take it, then
 `tools/repin_cargo.sh`; `//:lint_repo` refuses an entry no `BUILD.bazel`

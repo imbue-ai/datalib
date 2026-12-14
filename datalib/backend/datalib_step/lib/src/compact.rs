@@ -17,7 +17,7 @@ use futures::future::BoxFuture;
 use std::path::Path;
 
 use anyhow::Result;
-use datalib_dag::disk_space::space;
+use datalib_disk_space::space;
 use datalib_source_common::byte_size::human_bytes;
 
 use crate::events::{Emitter, OutputClaim};

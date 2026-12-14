@@ -292,6 +292,7 @@ fn build_chats(
             id: id.clone(),
             containers: Vec::new(),
             filed_under: Vec::new(),
+            kind: None,
             chat_uuid: conversation.uuid,
             display,
             author: None,

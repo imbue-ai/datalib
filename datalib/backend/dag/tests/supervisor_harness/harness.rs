@@ -12,13 +12,13 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use datalib_dag::config_check;
 use datalib_dag::events::FanOutSink;
 use datalib_dag::supervisor::host;
 use datalib_dag::supervisor::loop_host::LoopHost;
 use datalib_dag::supervisor::reload::ConfigFile;
 use datalib_dag::supervisor::tick::RetryPolicy;
 use datalib_dag::{Event, EventSink, Runner};
+use datalib_step_graph::config_check;
 use datalib_supervisor_store::announce::{
     announce, missed_announcements, Listener, CONFIG_CHANGED, FROM_SERVER,
 };
@@ -335,7 +335,8 @@ impl Harness {
                     .reload_from(Arc::new(ConfigFile::new(path)));
                 runner.stop_grace = clocks.stop_grace;
                 runner.backstop = clocks.backstop;
-                if let Err(e) = runner.run_forever(&checked.graph, &store, &run_host).await {
+                let graph = checked.graph.map_run(datalib_dag::StepRun::Subprocess);
+                if let Err(e) = runner.run_forever(&graph, &store, &run_host).await {
                     let _ = run_host.report.send(Seen::Broke(format!("{e:#}")));
                 }
             }

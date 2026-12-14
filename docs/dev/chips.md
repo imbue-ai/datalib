@@ -431,21 +431,33 @@ from the cell alone, and a new search shows the new title.
 **Every node of a source's tree is a chip by its name**, named by its
 `datalib:node/<uuid>` (`ui/src/cards/nodeChip.ts`): a channel, a label,
 a folder, a page, a thread, any node of the tree
-([`datalib_nodes.md`](datalib_nodes.md) § "where a row sits"). Like a
-document's, it has **no resolver**: whoever draws it read the node's
-name and kind from the index, and those change only when its source
-renders again. A node that is also a document (a Notion page, a
-contact group's card) carries the document's uuid beside it, as
-`data-node-doc`.
+([`datalib_nodes.md`](datalib_nodes.md) § "where a row sits"). Whoever
+draws it read the node's name and kind from the index, and those change
+only when its source renders again. A node that is also a document (a
+Notion page, a contact group's card) carries the document's uuid beside
+it, as `data-node-doc`.
 
-- **look**: the name; its kind and its URI on hover.
+A conversation with no name of its own is the exception: its source
+names it by its people's handles (a Messages chat is stored under the
+number it is with), and who those are is live state. Such a node also
+carries who it is named after (`NormalizedChat::named_after`, read from
+its row's `subject` terms, the most active first), and its chip asks
+`people` about each handle as it draws: it is titled by each one's name,
+your contact's where they are on one, else a source's
+(`nodeChip.ts::nodeTitle`), and led by the photo of the one person when
+there is one. It draws again when an answer changes.
+
+- **look**: its title; the name the index gives it, when that differs,
+  its kind and its URI on hover. What it copies is its title.
 - **double-click**: its node card (`nodeView`), the search held to what
   is directly in it, led by its document when it is one.
 - **right-click**: Open “<name>”; Copy ID (the uuid), the name, or Copy
   name and link, a link as a document chip's is.
 
-The Library card draws one for every place in its tree, and as its
-pane's title (§"In a card's own template"). Nothing else does yet. A
+The Library card draws one for every place in its tree, a
+conversation's titled by its people (the tree route sends them as a
+node's `people`), and as its pane's title (§"In a card's own
+template"). Nothing else does yet. A
 render may write a `datalib:node/` link (Notion's breadcrumb names a
 database or a page it does not mirror this way), and the viewer leaves
 it a plain link, which the document card opens beside itself on a
@@ -562,7 +574,7 @@ and no resolver.
 | | a person | a group | a step |
 |---|---|---|---|
 | **click** | nothing (in a grid, it selects the row); the href is never followed | the same | the same |
-| **double-click** | the person card (`personView`): your contact and each source's record of them, the source the chip was seen in first | the source's card (`sourceView`), on its documents | its group's card on Sync, scrolled to the step's section |
+| **double-click** | the person card (`personView`): your contact and each source's record of them, the source the chip was seen in first | the source's card (`sourceView`), how it syncs | its group's card, scrolled to the step's section |
 | **right-click** | `chipMenu`: open the person card; compose mail to an email address; copy the identifier, the name or both; everything with them (`with:`); add them to your contacts, which opens their card | `entityChipMenu`: open its card; then its Sources row's entries — Browse, Sync now or Stop, Turn off or on, Edit settings, Rename, history, Compare, step log, sync dashboard, reveal, copy path, Reset, Remove; then copy the id, the name or both | the same, for the step's row, less Rename and the sync dashboard (the chip's own open is that) |
 | **hover** | the tooltip: who, the identifier, what each source calls them, their other handles | the tooltip: name and id, its type, its status | the same |
 | **copy** | `Will Riker <riker@enterprise.org>` as text, a working `mailto:` link as HTML | `Work Slack (datalib:group/slack)`, and the link | the same |
@@ -674,5 +686,5 @@ where `at:` shows its id; a node
 chip anywhere but the Library card; a document chip in a rendered page (a `datalib:node/` link in
 markdown is not marked as one yet, and would need a resolver for its
 title) or in the search field; a search when a document chip is
-dragged (`datalib_document_id:` could name it); and the title bar's
+dragged (`node:` could name it); and the title bar's
 whole menu on a document chip.

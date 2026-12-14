@@ -191,6 +191,15 @@ steps at once). What happens then:
   gap, not a design.
 - A follower killed hard leaves its request open. The loop runs it to
   the end anyway; nobody waits for the outcome.
+- **To file a request without holding its fate**, pass `--no-follow`:
+  `datalib-pipeline sync` then prints the request's id on stdout and
+  exits 0 at once, and the loop runs the request however the process
+  that filed it ends. A follower's SIGINT or SIGTERM stops its request;
+  a request filed this way is stopped only by `datalib-pipeline stop
+  <config> <id>`. It needs a loop to be running (the app, or a
+  `datalib-pipeline serve`) and is refused, with nothing filed, when
+  none is. `datalib-pipeline status` prints `request <id> ...` while it
+  is open.
 
 ## How fresh is the mirror?
 

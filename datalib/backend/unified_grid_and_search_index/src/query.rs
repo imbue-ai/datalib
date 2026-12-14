@@ -724,12 +724,17 @@ mod tests {
         assert_eq!(q.terms[1].value, "Lightroom Keyword");
     }
 
-    /// `source_id:` and `source_name:`, older spellings of `source:`, are
-    /// gone. A saved query that still names one is refused by name, not
-    /// searched as free text.
+    /// Retired spellings of `source:`, `subject:` and `from:` are gone. A
+    /// saved query that still names one is refused by name, not searched
+    /// as free text.
     #[test]
-    fn the_retired_source_keys_are_refused() {
-        for old in ["source_id:slack", "source_name:slack"] {
+    fn the_retired_keys_are_refused() {
+        for old in [
+            "source_id:slack",
+            "source_name:slack",
+            r#"conversation:"Away team""#,
+            "author_handle:email:bo@example.com",
+        ] {
             let parsed = parse_query(old);
             assert!(parsed.refusal().is_some(), "{parsed:?}");
         }

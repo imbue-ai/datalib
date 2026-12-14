@@ -91,15 +91,11 @@ pub async fn write_spaces(
     write(tx, &rows, &volatile, Stamp::FirstSeen, now).await
 }
 
-/// The OpenID userinfo answer, as the account.
-pub async fn write_account(
-    tx: &mut Tx<'_>,
-    id: &str,
-    userinfo: &Value,
-    now: &IsoOffsetTimestamp,
-) -> Result<()> {
-    let (base, volatile) = split_account(userinfo);
-    datalib_etl::account::write(tx, id, &base, volatile.as_ref(), now).await
+/// The latchkey account the download signs in as, by its name: the
+/// address that signed in, for a browser sign-in.
+pub async fn write_account(tx: &mut Tx<'_>, name: &str, now: &IsoOffsetTimestamp) -> Result<()> {
+    let payload = serde_json::json!({ "latchkey_account": name });
+    datalib_etl::account::write(tx, name, &payload, None, now).await
 }
 
 /// Everyone `messages` name as their sender.

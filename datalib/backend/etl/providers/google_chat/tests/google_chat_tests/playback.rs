@@ -5,6 +5,7 @@ use std::path::Path;
 use datalib_etl::doltlite_raw::commit_run;
 use datalib_etl_google_chat::ingest::{self, db_path_for, schema_raw, FetchSummary, RawDb};
 use datalib_etl_google_chat_config::GoogleChatSync;
+use datalib_etl_web::http::LatchkeySettings;
 use datalib_etl_web::playback;
 use datalib_time::IsoOffsetTimestamp;
 use serde_json::{json, Value};
@@ -23,9 +24,16 @@ pub const TABLES: &[&str] = &[
     "coverage",
 ];
 
+/// The latchkey account the TNG download signs in as: Picard's, named by
+/// the address he signed in with, as latchkey names a browser sign-in.
+pub const PICARDS_SIGN_IN: &str = "picard@enterprise.starfleet";
+
 pub fn options(db: RawDb, sync: GoogleChatSync, now: IsoOffsetTimestamp) -> ingest::FetchOptions {
     ingest::FetchOptions {
         sync,
+        latchkey: LatchkeySettings {
+            account: Some(PICARDS_SIGN_IN.into()),
+        },
         ..ingest::FetchOptions::new(db, now)
     }
 }
@@ -113,14 +121,10 @@ async fn a_first_sync_copies_every_space_and_its_files() {
     assert_eq!(s.files, 1, "{s:?}");
     assert_eq!(problems(&store).await, [] as [&str; 0]);
 
-    let me = payload(&store, "account", PICARD)
+    let me = payload(&store, "account", PICARDS_SIGN_IN)
         .await
         .expect("the account");
-    assert_eq!(me["email"], "picard@enterprise.starfleet");
-    assert!(
-        me.get("picture").is_none(),
-        "the picture link is in the sidecar"
-    );
+    assert_eq!(me, json!({"latchkey_account": PICARDS_SIGN_IN}));
 
     let m = payload(&store, "messages", &key(BRIDGE, 0)).await.unwrap();
     assert_eq!(m["sender"], json!({"name": RIKER, "type": "HUMAN"}));
@@ -175,8 +179,7 @@ async fn a_direct_message_with_a_deleted_account_keeps_its_messages() {
         .is_some());
 }
 
-/// Nothing new: the account is asked for and the spaces are listed, and
-/// nothing else is asked.
+/// Nothing new: the spaces are listed, and nothing else is asked.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_second_sync_with_nothing_new_only_lists() {
     let d = tempfile::tempdir().unwrap();
@@ -184,7 +187,7 @@ async fn a_second_sync_with_nothing_new_only_lists() {
     let tape = World::before().tape(d.path(), "before");
     run(&store, &tape, world::now()).await;
     let s = run(&store, &tape, world::now()).await;
-    assert_eq!((s.walked, s.messages, s.requests), (0, 0, 2), "{s:?}");
+    assert_eq!((s.walked, s.messages, s.requests), (0, 0, 1), "{s:?}");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -218,7 +221,7 @@ async fn a_later_sync_reads_what_is_new_and_the_changes_from_the_feed() {
     // An hour later, nothing is due.
     let soon = datalib_time::parse_with_assumed_utc("2364-06-02T01:00:00Z").unwrap();
     let s = run(&store, &tape, soon).await;
-    assert_eq!((s.walked, s.events, s.requests), (0, 0, 2), "{s:?}");
+    assert_eq!((s.walked, s.events, s.requests), (0, 0, 1), "{s:?}");
 }
 
 /// Last read further back than the feed reaches: the space's messages

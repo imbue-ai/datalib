@@ -3,29 +3,24 @@
 //! local-subprocess) scheduler over disk artifacts — no cluster, no
 //! scheduler service.
 
-pub mod artifact;
 pub mod check;
-pub mod cli;
-pub mod config_check;
-pub mod disk_space;
 pub mod events;
-pub mod graph;
 pub mod heavy_statements;
-pub mod memory;
+mod memory;
 pub mod needed_files;
 mod network_attempts;
 mod problems_relay;
 pub mod runs_sink;
 pub mod scheduler;
 pub mod slow_statements;
-pub mod starter;
 pub mod step;
 pub mod subprocess;
 pub mod supervisor;
 pub mod version;
 
-pub use artifact::ArtifactPath;
+use datalib_step_graph::ArtifactPath;
 pub use events::{Event, EventSink, NdjsonSink, StepProgress};
-pub use graph::Graph;
+/// The graph of steps as the runner runs them.
+pub type Graph = datalib_step_graph::Graph<StepRun>;
 pub use scheduler::Runner;
 pub use step::{ArtifactState, FailureKind, StepCtx, StepError, StepOutcome, StepRun, StepSpec};

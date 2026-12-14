@@ -354,6 +354,7 @@ fn chat_names_shown(chat: &NormalizedChat) -> NormalizedChat {
         id: chat.id.clone(),
         containers: chat.containers.clone(),
         filed_under: chat.filed_under.clone(),
+        kind: chat.kind,
         chat_uuid: chat.chat_uuid.clone(),
         display: without_bidi_controls(&chat.display),
         title: shown(&chat.title),
@@ -922,11 +923,12 @@ fn tree_of(
 ) -> Tree {
     let md = &doc.document_uuid;
     let at = below_all(&chat.containers);
-    let mut chat_node = DataNodeRow::new(&chat.chat_uuid, source_id, profile.chat_kind)
-        .named(Some(chat_name(chat)));
+    let chat_kind = chat.kind.unwrap_or(profile.chat_kind);
+    let mut chat_node =
+        DataNodeRow::new(&chat.chat_uuid, source_id, chat_kind).named(Some(chat_name(chat)));
     // A chat is a place when nothing above it is one, and when a key finds
     // its kind by name: a Claude project's page, in its organization.
-    if profile.chat_kind.key().is_some() || !chat.containers.iter().any(|c| c.is_place) {
+    if chat_kind.key().is_some() || !chat.containers.iter().any(|c| c.is_place) {
         chat_node = chat_node.place();
     }
     let (kind, id) = if *md == chat.chat_uuid {
@@ -949,7 +951,7 @@ fn tree_of(
             inside: in_chat,
         };
     }
-    let mut part = DataNodeRow::new(md, source_id, profile.chat_kind).named(Some(chat_name(chat)));
+    let mut part = DataNodeRow::new(md, source_id, chat_kind).named(Some(chat_name(chat)));
     let (kind, id) = upstream_of(profile, chat, doc);
     part.upstream_entity_kind = Some(kind);
     part.upstream_id = id;
@@ -1092,7 +1094,7 @@ fn build_datalib_nodes(
         DatalibNode::builder()
             .uuid(doc.document_uuid.clone())
             .provider(profile.provider)
-            .kind(profile.chat_kind)
+            .kind(chat.kind.unwrap_or(profile.chat_kind))
             .source_label(profile.source_label.clone())
             .is_document(true)
             .created_at(first_ts)
@@ -1548,6 +1550,7 @@ mod tests {
             id: "100".to_string(),
             containers: Vec::new(),
             filed_under: Vec::new(),
+            kind: None,
             chat_uuid: "11111111-1111-1111-1111-111111111111".to_string(),
             display: "Bridge Crew".to_string(),
             author: None,
@@ -3496,6 +3499,36 @@ mod tests {
         // The message row uses the override, not the profile default.
         assert!(rows.iter().any(|r| r.kind == "LLM Response"));
         assert!(!rows.iter().any(|r| r.kind == "Test Message"));
+    }
+
+    /// A chat's own kind reaches its rendered document, so a key that
+    /// finds it (a named Google Chat space, by `channel:`) finds it by
+    /// name. The renderer's copy of the chat once dropped the kind.
+    #[test]
+    fn a_chat_s_own_kind_is_its_document_s() {
+        let channel = Kind::new("Test Channel").found_by(datalib_schema::kinds::NodeKey::Channel);
+        let mut chat = whole(mk_chat());
+        chat.kind = Some(channel);
+        let mut docs = Vec::new();
+        let mut keep = |doc| {
+            docs.push(doc);
+            Ok(())
+        };
+        render_all(
+            &test_profile(),
+            std::slice::from_ref(&chat),
+            "test",
+            "test/ingest",
+            &HashMap::new(),
+            &Progress::noop(),
+            &mut keep,
+        )
+        .unwrap();
+        let row = docs[0].rows.iter().find(|r| r.is_document).unwrap();
+        assert_eq!(
+            (row.kind.as_str(), row.search_key.as_deref(), row.is_place),
+            ("Test Channel", Some("channel"), true)
+        );
     }
 
     fn test_profile() -> RenderProfile {

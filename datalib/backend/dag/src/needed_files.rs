@@ -175,9 +175,9 @@ mod tests {
         use datalib_supervisor_store::store::Store;
 
         use super::*;
-        use crate::graph::Graph;
         use crate::scheduler::Runner;
         use crate::step::{StepRun, StepSpec};
+        use crate::Graph;
 
         const HELLO_SHA: &str = "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824";
 
@@ -246,12 +246,12 @@ mod tests {
             );
             let mut spec = StepSpec::new(
                 "need/run",
-                StepRun::Subprocess {
+                StepRun::Subprocess(datalib_step_graph::Command {
                     argv: vec!["/bin/sh".into(), "-c".into(), script],
                     env: BTreeMap::new(),
                     params: None,
                     network: datalib_config::Network::None,
-                },
+                }),
             );
             spec.verbs.insert(Verb::Prepare);
             spec

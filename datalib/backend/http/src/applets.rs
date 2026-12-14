@@ -152,6 +152,9 @@ fn base_command(
     cmd.env(ENV_APPLET_ID, &entry.id);
     cmd.env(ENV_APPLET_BASE, format!("/applet/{}/", entry.id));
     cmd.env(ENV_APPLET_SECRET_FILE, secret_file(data_root));
+    if let Some(models) = datalib_runtime::models::models_dir() {
+        cmd.env(datalib_runtime::models::MODELS_DIR_ENV, models);
+    }
     for (k, v) in &entry.env {
         cmd.env(k, v);
     }
@@ -651,7 +654,7 @@ fn config_load_error(data_root: &Path, id: &str) -> Option<String> {
     if !path.exists() {
         return None;
     }
-    let (checked, _) = datalib_dag::config_check::load_graded(&path).ok()?;
+    let (checked, _) = datalib_step_graph::config_check::load_graded(&path).ok()?;
     if let Some(d) = checked
         .diagnostics
         .iter()
@@ -672,7 +675,7 @@ fn load_entries(
     binary_dir: Option<PathBuf>,
 ) -> (Vec<AppletEntry>, Option<PathBuf>) {
     let cfg_path = datalib_config::root_config_path(data_root);
-    match datalib_dag::config_check::load_graded(&cfg_path) {
+    match datalib_step_graph::config_check::load_graded(&cfg_path) {
         Ok((checked, _)) => {
             // Resolve `binary_dir` exactly the way the DAG runner does,
             // so `command = "datalib-applet slack"` finds the same binary
@@ -1324,7 +1327,7 @@ fn watch_sandbox(
 
 fn relay_applet_line(id: &str, line: &str) {
     use app_schema::runs::LogLevel;
-    let Some(e) = datalib_dag::subprocess::parse_envelope(line) else {
+    let Some(e) = datalib_step_protocol::parse_envelope(line) else {
         tracing::info!(applet = %id, "{line}");
         return;
     };

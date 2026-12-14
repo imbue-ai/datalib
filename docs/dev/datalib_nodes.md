@@ -238,8 +238,7 @@ differ. It cannot show that a statement really sorts or walks by the
 column; the reviewer checks that. A value that is only ever matched,
 never shown or sorted, is a search term, not a column: a Notion
 comment's page is a `Container` term its render supplies, and
-`notion_page:` finds the page's rows by walking down from the page's
-node.
+`node:` finds the page's rows by walking down from the page's node.
 
 ## Column conventions
 
@@ -358,8 +357,7 @@ Each is a node above the row (`parent_uuid`, below): a Slack workspace
 and its channel, a Claude organization and its project, an email
 account and its labels, a Google Takeout product, a Facebook inbox. A
 node's kind says which search key finds it (`Kind::found_by`, written
-as the node's `search_key`): `channel:`, `project:`, `org:` (also
-`org_name:`), `account:` and `calendar:` each keep the rows under a node of that
+as the node's `search_key`): `channel:`, `project:`, `org:`, `account:` and `calendar:` each keep the rows under a node of that
 name and key (`unified_grid_and_search_index/src/under_node.rs`). The
 grid's In column reads the nodes above each row's document up
 `parent_uuid` when it reads the row, and stores nothing.
@@ -395,8 +393,8 @@ grid reads beside the row as the last of its In cell. The Name column
 on a conversation's row, where it is named after its people, a chip for
 each; on any other named row, its chip; nothing on a row inside a
 document. No column is a search key: `subject:` finds the document node
-of that name, and `datalib_node_id:` a node by its uuid, each with every
-row under it. Keep only on a Name cell writes `datalib_node_id:` with
+of that name, and `node:` a node by its uuid, each with every
+row under it. Keep only on a Name cell writes `node:` with
 the row's own `uuid`; on an In cell, with the nearest node above, which
 for a row inside a document is that document. `id:` is the row's
 `upstream_id`.
@@ -483,7 +481,7 @@ the place on no page. The Library tree's route lists the places in a place in th
 order ([the route](../user/applets.md#places)), off `nodes_that_are_places`,
 a partial index over the rows with `is_place = 1`, which only the grid
 index has (`data_nodes::TREE_INDEXES`). The keys that walk down the tree
-(`channel:`, `subject:`, `datalib_node_id:`) take any node: a channel, a
+(`channel:`, `subject:`, `node:`) take any node: a channel, a
 thread, a Google Doc's comment. From the nodes a key names, the walk
 goes down through the rows that are not inside a document (a document's
 own row, or a node in no document) off `nodes_outside_documents_by_parent`,

@@ -6,8 +6,8 @@
 
 use std::path::Path;
 
-use crate::graph::Graph;
 use crate::step::StepId;
+use crate::Graph;
 
 /// The steps a prepare pass runs with `--prepare`, producers before what
 /// reads them, so a render's `--prepare` runs after its raw store has

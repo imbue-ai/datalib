@@ -479,7 +479,7 @@ lists its routes itself, at `GET /applet/datalib_annotations/` and in
 |---|---|
 | `GET /photos` | a page of photos and videos, newest taken first |
 | `GET /photo/{uuid}` | one, by the uuid of its row in the grid |
-| `GET /photo/{uuid}/image?size=thumb` or `size=full` | its picture, from the source's own previews, else its original |
+| `GET /photo/{uuid}/image?size=thumb` or `size=full` | its picture, from the source's own previews, else its original drawn turned and cropped as the source shows it (on a mac; elsewhere the original file as it is, when a browser draws its type) |
 | `GET /photo/{uuid}/original` | the file, in byte ranges |
 
 ## `slack`

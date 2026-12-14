@@ -13,8 +13,8 @@ use serde::Serialize;
 use strum::{EnumString, IntoStaticStr, VariantArray};
 
 use crate::{
-    internal, live_progress, supervisor, supervisor_store, AppState, DagStepProgress, DagStepRun,
-    Refusal, RequestView,
+    internal, live_progress, supervisor_store, AppState, DagStepProgress, DagStepRun, Refusal,
+    RequestView,
 };
 
 /// Where a step stands for one request.
@@ -89,7 +89,7 @@ pub fn phase(request: &RequestRow, record: &LoopState, step: Option<&StepRow>) -
 /// The roots, then every step of `graph` downstream of them in
 /// topological order. A root the config no longer names is still listed:
 /// the request may be waiting for a config that has it.
-fn scope(graph: &datalib_dag::Graph, roots: &[String]) -> Vec<(String, bool)> {
+fn scope(graph: &datalib_step_graph::Graph, roots: &[String]) -> Vec<(String, bool)> {
     let known: Vec<usize> = roots
         .iter()
         .filter_map(|r| graph.by_id.get(r).copied())
@@ -117,7 +117,8 @@ pub async fn get(
     let Some(request) = store.request(&id).await.map_err(internal)? else {
         return Err((StatusCode::NOT_FOUND, format!("no request {id}")));
     };
-    let checked = supervisor::load_config(&s.root).map_err(|e| (StatusCode::CONFLICT, e))?;
+    let checked = datalib_step_graph::config_check::load_config(&s.root)
+        .map_err(|e| (StatusCode::CONFLICT, e))?;
     let record = store.load_state().await.map_err(internal)?;
     let mut progress = live_progress(&s.root).await.map_err(crate::unread)?;
     let steps = scope(&checked.graph, &request.roots)
