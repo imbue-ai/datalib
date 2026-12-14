@@ -34,7 +34,9 @@ use links::Vault;
 /// note or a heading by its `datalib:node/…` name.
 /// v7: a heading's `date::` and `[place](geo:…)` lines give
 /// its row a date and a place.
-pub const RENDER_VERSION: u32 = 7;
+/// v8: a heading's row sits under the nearest heading above it of a
+/// higher level, not under its note.
+pub const RENDER_VERSION: u32 = 8;
 
 /// The render unit every folder is emitted under. It reads the notes'
 /// paths whole, so a note added, moved or removed anywhere names it.

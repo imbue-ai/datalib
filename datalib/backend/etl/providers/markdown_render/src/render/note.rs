@@ -65,7 +65,8 @@ pub fn folder_nodes(source_id: &str, note_paths: &[String]) -> Vec<DataNodeRow> 
 /// A note's text cut at its headings: a section for what comes before
 /// its first heading and one for each heading on, each drawn alone with
 /// its links pointed at what they name; a row for each heading, in the
-/// note; and the images the links name, by their BLAKE3.
+/// note, under the nearest heading above it of a higher level; and the
+/// images the links name, by their BLAKE3.
 #[derive(Default)]
 struct Body {
     sections: Vec<Section>,
@@ -111,6 +112,9 @@ fn cut_body(
     problems: &mut Vec<ProblemRow>,
 ) -> Body {
     let mut seen: HashMap<String, usize> = HashMap::new();
+    // The headings whose part of the note has not ended, outermost first:
+    // each one's level and where a heading under it sits.
+    let mut open: Vec<(usize, Lineage)> = Vec::new();
     let mut out = Body::default();
     let pieces = headings::cut(body);
     let last = pieces.len().saturating_sub(1);
@@ -124,16 +128,19 @@ fn cut_body(
         let section = match heading {
             None if i == last => Section::unkeyed(format!("{drawn}\n")),
             None => Section::unkeyed(format!("{drawn}\n\n")),
-            Some(key) => {
-                let nth = seen.entry(key.clone()).or_default();
+            Some(heading) => {
+                let nth = seen.entry(heading.key.clone()).or_default();
                 *nth += 1;
-                let id = headings::section_id(source_id, &note.id, &key, *nth);
+                let id = headings::section_id(source_id, &note.id, &heading.key, *nth);
                 let index = out.headings.len() + 1;
+                open.retain(|(level, _)| *level < heading.level);
+                let parent = open.last().map_or(in_note, |(_, under)| under);
                 let node = DataNodeRow::new(&id.uuid, source_id, crate::kinds::HEADING)
                     .named(headings::title(text).map(str::to_string))
                     .upstream(id.entity_kind, id.natural_key.clone(), None)
                     .sort_key(format!("{index:010}"))
-                    .under(in_note);
+                    .under(parent);
+                open.push((heading.level, parent.below(&node)));
                 let marked = markers::read(text.split_once('\n').map_or("", |(_, under)| under));
                 let place = place_of(marked.place, source_id, note, &id.uuid, problems);
                 out.headings.extend(
@@ -563,6 +570,47 @@ mod tests {
             ]
         );
         assert!(core.problems.is_empty(), "{:?}", core.problems);
+    }
+
+    /// A heading sits under the nearest heading above it of a higher
+    /// level, so `node:` on a chapter keeps its scenes.
+    #[test]
+    fn a_heading_sits_under_the_heading_above_it() {
+        let log = render_note(
+            "notes",
+            &note(
+                "Log.md",
+                "Before.\n# Volume\n## Chapter 1\nOne.\n### 1.2 Later\nLater.\n\
+                 #### 1.2.1 Detail\n## Chapter 2\nTwo.\n# Appendix\n### Loose\n",
+            ),
+            None,
+            &Vault::default(),
+        );
+        let tree: Vec<_> = log.rows[1..]
+            .iter()
+            .map(|r| {
+                let parent = log
+                    .rows
+                    .iter()
+                    .find(|p| Some(&p.uuid) == r.parent_uuid.as_ref())
+                    .and_then(|p| p.name.as_deref());
+                (r.name.as_deref(), parent, r.document_uuid.as_deref())
+            })
+            .collect();
+        let doc = Some(log.document_uuid.as_str());
+        assert_eq!(
+            tree,
+            vec![
+                (Some("Volume"), Some("Log"), doc),
+                (Some("Chapter 1"), Some("Volume"), doc),
+                (Some("1.2 Later"), Some("Chapter 1"), doc),
+                (Some("1.2.1 Detail"), Some("1.2 Later"), doc),
+                (Some("Chapter 2"), Some("Volume"), doc),
+                (Some("Appendix"), Some("Log"), doc),
+                (Some("Loose"), Some("Appendix"), doc),
+            ]
+        );
+        assert!(log.problems.is_empty(), "{:?}", log.problems);
     }
 
     /// The `date::` and `[place](geo:…)` lines under a heading date and

@@ -3740,7 +3740,11 @@ undated or unplaced and is reported as a problem on the note.
 - **Each heading starts a section of the page and is a row of its
   own**, kind `Heading`, named by its text, with a 🔗 that copies a
   link to it. Only `#` headings do; text underlined with `===` or `---`
-  starts none.
+  starts none. A heading's row is under the nearest heading above it
+  with fewer `#`s, or under the note when there is none, so `node:` on a
+  `##` heading finds it and every `###` heading under it. A heading's
+  row holds its text up to the next heading, whatever that heading's
+  level.
 - **A link in a note** to another note is `datalib:node/<uuid>`, that
   note's page, or for a heading the heading's own row; to an image,
   its key in the blob store,
