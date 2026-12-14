@@ -1022,3 +1022,77 @@ async fn a_notes_sections_are_found_by_their_words_dates_and_places() {
         "{q}"
     );
 }
+
+/// A Google Doc and a Notion page are found heading by heading: a phrase
+/// in one heading's part finds that heading's row, and `under:` on a
+/// heading keeps the headings below it, and in a Doc the comment thread
+/// made in its part.
+#[tokio::test]
+async fn a_docs_and_a_pages_headings_are_found_by_their_words() {
+    let root = fixture_root();
+    let s = index_over(root.path()).await;
+    let heading = |source: &'static str, name: &'static str| {
+        let s = &s;
+        async move {
+            let q = format!("source:{source} kind:Heading");
+            let rows = search(s, &q, None, 100, None).await.rows;
+            rows.iter()
+                .find(|r| r.name.as_deref() == Some(name))
+                .map(|r| r.uuid.clone())
+                .unwrap_or_else(|| panic!("no heading {name:?} in {source}: {rows:?}"))
+        }
+    };
+    let away = heading("google-drive", "Away team").await;
+    let overview = heading("notion", "Mission Overview").await;
+    let roster = heading("notion", "Crew Roster").await;
+    let alpha = heading("notion", "Alpha shift").await;
+    let found = |r: &SearchResponse| -> BTreeSet<String> {
+        assert_eq!(search_error(r), None);
+        r.rows.iter().map(|row| row.uuid.clone()).collect()
+    };
+
+    for (q, section) in [
+        ("source:google-drive \"Away team protocols\"", &away),
+        ("source:notion \"bridge handoff\"", &roster),
+        ("source:notion \"Cardassian envoy\"", &alpha),
+    ] {
+        let hit = search_part(&s, q, Part::Words, 0, 100).await;
+        assert_eq!(found(&hit), BTreeSet::from([section.clone()]), "{q}");
+    }
+
+    let under = |uuid: &str| format!("under:{uuid}");
+    let kinds = |r: &SearchResponse| -> BTreeSet<(String, Option<String>)> {
+        r.rows
+            .iter()
+            .map(|row| (row.kind.clone(), row.name.clone()))
+            .collect()
+    };
+    let in_away = search(&s, &under(&away), None, 100, None).await;
+    assert_eq!(
+        kinds(&in_away),
+        BTreeSet::from([
+            ("Heading".to_string(), Some("Away team".to_string())),
+            (
+                "Google Doc Comment".to_string(),
+                Some("Phaser on stun".to_string())
+            ),
+        ]),
+    );
+    let in_overview = search(&s, &under(&overview), None, 100, None).await;
+    let names: BTreeSet<_> = in_overview
+        .rows
+        .iter()
+        .filter_map(|r| r.name.clone())
+        .collect();
+    assert_eq!(
+        names,
+        [
+            "Mission Overview",
+            "Crew Roster",
+            "Standing Orders",
+            "Reference Material"
+        ]
+        .map(String::from)
+        .into(),
+    );
+}

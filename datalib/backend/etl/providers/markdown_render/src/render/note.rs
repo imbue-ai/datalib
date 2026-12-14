@@ -1,8 +1,9 @@
 //! One note as its document and its grid row.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::BTreeSet;
 use std::path::Path;
 
+use datalib_etl_doc_common::outline::{outline_of, HeadingNodes};
 use datalib_etl_markdown::ingest::schema_raw::MarkdownFileRow;
 use datalib_etl_render::front_matter::Front;
 use datalib_etl_render::grid_index::RenderedDocument;
@@ -114,12 +115,20 @@ fn cut_body(
     vault: &Vault,
     problems: &mut Vec<ProblemRow>,
 ) -> Body {
-    let mut seen: HashMap<String, usize> = HashMap::new();
-    // The headings whose part of the note has not ended, outermost first:
-    // each one's level and where a heading under it sits.
-    let mut open: Vec<(usize, Lineage)> = Vec::new();
     let mut out = Body::default();
     let pieces = headings::cut(body);
+    let outline = outline_of(
+        pieces
+            .iter()
+            .enumerate()
+            .filter_map(|(i, (heading, text))| {
+                let level = u8::try_from(heading.as_ref()?.level).ok()?;
+                Some((i, level, headings::title(text)?.to_string()))
+            }),
+    );
+    let nodes = HeadingNodes::new(outline, source_id, in_note, |h| {
+        headings::section_id(source_id, &note.id, &h.key, h.nth)
+    });
     let last = pieces.len().saturating_sub(1);
     for (i, (heading, text)) in pieces.into_iter().enumerate() {
         if text.trim().is_empty() {
@@ -142,26 +151,15 @@ fn cut_body(
         let drawn = rewrite(shown.trim_end(), &note.id, vault);
         out.images.extend(drawn.images);
         let drawn = close_open_blocks(&drawn.text);
-        let section = match heading {
+        let section = match nodes.starting_at(i) {
             None if i == last => Section::unkeyed(format!("{drawn}\n")),
             None => Section::unkeyed(format!("{drawn}\n\n")),
-            Some(heading) => {
-                let nth = seen.entry(heading.key.clone()).or_default();
-                *nth += 1;
-                let id = headings::section_id(source_id, &note.id, &heading.key, *nth);
+            Some(node) => {
                 let index = out.headings.len() + 1;
-                open.retain(|(level, _)| *level < heading.level);
-                let parent = open.last().map_or(in_note, |(_, under)| under);
-                let node = DataNodeRow::new(&id.uuid, source_id, crate::kinds::HEADING)
-                    .named(headings::title(text).map(str::to_string))
-                    .upstream(id.entity_kind, id.natural_key.clone(), None)
-                    .sort_key(format!("{index:010}"))
-                    .under(parent);
-                open.push((heading.level, parent.below(&node)));
-                let place = place_of(marked.place, source_id, note, &id.uuid, problems);
+                let place = place_of(marked.place, source_id, note, &node.uuid, problems);
                 out.headings.extend(
                     DatalibNode::builder()
-                        .node(&node)
+                        .node(node)
                         .provider(PROVIDER)
                         .source_label(SOURCE_LABEL)
                         .created_at(marked.date)
@@ -172,7 +170,7 @@ fn cut_body(
                         .build_or_record(source_id, &note.id, RENDER_VERSION, problems),
                 );
                 Section::boxed(
-                    &id.uuid,
+                    &node.uuid,
                     msg_class(PROVIDER, &[PAGE_PART]),
                     &format!("{drawn}\n"),
                 )
