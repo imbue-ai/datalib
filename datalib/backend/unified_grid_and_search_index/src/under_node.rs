@@ -5,7 +5,10 @@
 //! (`datalib_schema::kinds::NodeKey`). Every row is a node, so
 //! `under:` takes the uuid of any row; the rows under a node are
 //! the node itself, the nodes below it and every row of a document among
-//! them ([`walk`]).
+//! them ([`rows_under`]). The index gives a source's top rows its data,
+//! the node the Library names a source by, as their parent, so `under:`
+//! its uuid keeps every row of the source, whether or not the index holds
+//! a row for it.
 
 use datalib_schema::data_nodes::NOT_INSIDE_A_DOCUMENT;
 use datalib_schema::kinds::NodeKey;
@@ -63,10 +66,6 @@ pub fn names_sql(under: Under) -> Option<Sql> {
     }
 }
 
-/// Whether a row is inside a document, as a column of a start: a walk
-/// goes on through the rows inside a document only from such a start.
-const INSIDE: &str = "document_uuid IS NOT NULL AND document_uuid != uuid";
-
 /// The rows under the nodes `under` and `value` name, as one clause over
 /// `datalib_nodes` and the values it binds.
 /// `*` starts from every node of the key's sort, so it keeps the rows under
@@ -75,70 +74,74 @@ const INSIDE: &str = "document_uuid IS NOT NULL AND document_uuid != uuid";
 pub fn clause(under: Under, value: &str, negate: bool) -> (String, Vec<String>) {
     if value == ANY_VALUE {
         let start = match under {
-            Under::Id => {
-                format!("SELECT uuid, 0 FROM datalib_nodes WHERE {NOT_INSIDE_A_DOCUMENT}")
-            }
-            Under::Subject => "SELECT uuid, 0 FROM datalib_nodes WHERE is_document = 1".to_string(),
+            Under::Id => format!("SELECT uuid FROM datalib_nodes WHERE {NOT_INSIDE_A_DOCUMENT}"),
+            Under::Subject => "SELECT uuid FROM datalib_nodes WHERE is_document = 1".to_string(),
             Under::Key(key) => format!(
-                "SELECT uuid, 0 FROM datalib_nodes \
+                "SELECT uuid FROM datalib_nodes \
                  WHERE {NOT_INSIDE_A_DOCUMENT} AND search_key = '{}'",
                 key.as_str()
             ),
         };
-        return (walk(&start, "+", negate), Vec::new());
+        return (rows_under(&start, None, "+", negate), Vec::new());
     }
     let (start, bound) = match under {
-        Under::Id => (
-            format!(
-                "SELECT uuid, {INSIDE} FROM datalib_nodes \
-                 INDEXED BY sqlite_autoindex_datalib_nodes_1 WHERE uuid = ?"
-            ),
-            vec![value.to_string()],
-        ),
+        Under::Id => ("?".to_string(), vec![value.to_string()]),
         Under::Subject => (
             format!(
-                "SELECT uuid, 0 FROM datalib_nodes INDEXED BY nodes_outside_documents_by_name \
+                "SELECT uuid FROM datalib_nodes INDEXED BY nodes_outside_documents_by_name \
                  WHERE name = ? AND {NOT_INSIDE_A_DOCUMENT} AND is_document = 1"
             ),
             vec![value.to_string()],
         ),
         Under::Key(key) => (
             format!(
-                "SELECT uuid, 0 FROM datalib_nodes INDEXED BY nodes_outside_documents_by_name \
+                "SELECT uuid FROM datalib_nodes INDEXED BY nodes_outside_documents_by_name \
                  WHERE name = ? AND search_key = ? AND {NOT_INSIDE_A_DOCUMENT}"
             ),
             vec![value.to_string(), key.as_str().to_string()],
         ),
     };
-    (walk(&start, "", negate), [bound.clone(), bound].concat())
+    // Only a uuid can name a row inside a document.
+    let inside = (under == Under::Id).then_some("?");
+    let times = if inside.is_some() { 4 } else { 3 };
+    (
+        rows_under(&start, inside, "", negate),
+        std::iter::repeat_n(bound, times).flatten().collect(),
+    )
 }
 
-/// The rows at or under the nodes `start` lists, each with whether it is
-/// inside a document. Below a node the walk takes its children that are
-/// not inside a document, so it reaches every document under a channel
-/// without visiting one message, and what is filed under it: an album's
-/// photos, a label's threads. Every row of a document it reached is then
-/// kept by its `document_uuid`. From a start inside a document (a
-/// comment, a section) it takes every child, since those are the rows
-/// under it. A filing is written by the document that holds the node it
-/// files, so the filing says whether that node is inside a document. `UNION`
-/// drops a node reached a second way, so a thread under its account and
-/// filed under three labels is walked once.
-fn walk(start: &str, set: &str, negate: bool) -> String {
-    let below = format!(
-        "WITH RECURSIVE below(uuid, inside) AS ({start} \
-         UNION SELECT c.uuid, 0 FROM datalib_nodes c \
-         INDEXED BY nodes_outside_documents_by_parent JOIN below ON c.parent_uuid = below.uuid \
-         WHERE (c.document_uuid IS NULL OR c.document_uuid = c.uuid) \
-         UNION SELECT c.uuid, c.document_uuid IS NOT NULL AND c.document_uuid != c.uuid \
-         FROM datalib_nodes c INDEXED BY nodes_by_parent \
-         JOIN below ON c.parent_uuid = below.uuid WHERE below.inside \
-         UNION SELECT f.node_uuid, f.node_uuid != f.document_uuid \
-         FROM node_filings f INDEXED BY node_filings_by_under \
-         JOIN below ON f.under_uuid = below.uuid) \
-         SELECT uuid FROM below"
+/// The rows at or under the nodes `start` lists. What is not inside a
+/// document is read off `node_descendants`, which has every node and
+/// document under each node above it, filings and a source's top node
+/// included, and every row of a document found there is kept by its
+/// `document_uuid`. What is inside a document is reached from the rows of
+/// it filed under one of those nodes (an email filed under a label), or
+/// from `inside`, a start that names such a row (a comment, a section),
+/// and takes every row below it.
+fn rows_under(start: &str, inside: Option<&str>, set: &str, negate: bool) -> String {
+    let at_or_below =
+        format!("SELECT a.node_uuid FROM node_descendants a WHERE a.ancestor_uuid IN ({start})");
+    let inside_start = inside.map_or(String::new(), |start| {
+        format!(
+            "SELECT uuid FROM datalib_nodes INDEXED BY sqlite_autoindex_datalib_nodes_1 \
+             WHERE uuid IN ({start}) AND document_uuid IS NOT NULL AND document_uuid != uuid \
+             UNION "
+        )
+    });
+    let inside_rows = format!(
+        "WITH RECURSIVE inside(uuid) AS ({inside_start}\
+         SELECT f.node_uuid FROM node_descendants a \
+         JOIN node_filings f INDEXED BY node_filings_by_under ON f.under_uuid = a.node_uuid \
+         WHERE a.ancestor_uuid IN ({start}) AND f.node_uuid != f.document_uuid \
+         UNION SELECT c.uuid FROM datalib_nodes c INDEXED BY nodes_by_parent \
+         JOIN inside ON c.parent_uuid = inside.uuid) \
+         SELECT uuid FROM inside"
     );
-    let clause = format!("({set}uuid IN ({below}) OR {set}document_uuid IN ({below}))");
+    let clause = format!(
+        "({set}document_uuid IN ({at_or_below}) \
+         OR ({set}document_uuid IS NULL AND {set}uuid IN ({at_or_below})) \
+         OR {set}uuid IN ({inside_rows}))"
+    );
     // A row in no document compares as null, which is not under the node.
     if negate {
         format!("NOT COALESCE({clause}, 0)")
@@ -151,7 +154,7 @@ fn walk(start: &str, set: &str, negate: bool) -> String {
 mod tests {
     use super::*;
 
-    /// Every placeholder has its value, the walk read twice.
+    /// Every placeholder has its value, the start read in each arm.
     #[test]
     fn a_clause_binds_each_placeholder() {
         for under in [Under::Id, Under::Subject, Under::Key(NodeKey::Channel)] {

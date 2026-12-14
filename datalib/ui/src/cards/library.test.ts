@@ -186,13 +186,15 @@ describe("what a node shows beside the tree", () => {
   });
 
   /** A source's data and its group opened the same pair, its documents
-   *  and its card, so Data and Manage › Sources meant the same thing. */
+   *  and its card, so Data and Manage › Sources meant the same thing. Its
+   *  documents are what is under its node, as a place's are: `source:`
+   *  was a second way to say where a search looks. */
   it("opens a source's data as its documents, its group and a step as its card", () => {
     const slack = nodeSource({
       node: node(DATA),
       name: "Slack",
-      source: "slack",
-      q: "source:slack is:document",
+      doc: null,
+      q: `under:${DATA} is:document`,
     });
     expect(opens(data)).toBe(slack);
     expect(opens({ ...link, target: node(DATA), source: "slack", label: "Slack" })).toBe(slack);
@@ -263,7 +265,7 @@ describe("what a node shows beside the tree", () => {
 
   it("searches a place and everything under it, or a source's whole data", () => {
     expect(placeTerm({ node: node(PLACE), name: "bridge" })).toBe(`under:${PLACE}`);
-    expect(placeTerm({ node: node(DATA), name: "Slack", source: "slack" })).toBe("source:slack");
+    expect(placeTerm({ node: node(DATA), name: "Slack" })).toBe(`under:${DATA}`);
   });
 
   /** Picking a place in the Library dropped the search on screen and
@@ -277,8 +279,8 @@ describe("what a node shows beside the tree", () => {
     expect(placeQuery(bridge, `at:${FOLDER} source:slack is:document -under:${LINK}`)).toBe(
       `under:${PLACE} is:document -under:${LINK}`,
     );
-    const slack = { node: node(DATA), name: "Slack", source: "slack" };
-    expect(placeQuery(slack, `under:${FOLDER} warp`)).toBe("source:slack warp");
+    const slack = { node: node(DATA), name: "Slack" };
+    expect(placeQuery(slack, `source:gmail under:${FOLDER} warp`)).toBe(`under:${DATA} warp`);
     expect(parseCardSource(paneSource(nodeOpts(place), "warp") ?? "").args[0]).toMatchObject({
       q: `under:${PLACE} warp`,
     });
@@ -291,7 +293,6 @@ describe("what a node shows beside the tree", () => {
     expect(holdsPlace(`under:${PLACE} warp`, bridge)).toBe(true);
     expect(holdsPlace("warp", bridge)).toBe(false);
     expect(holdsPlace(`at:${PLACE} warp`, bridge)).toBe(false);
-    expect(holdsPlace("source:slack", { ...bridge, source: "slack" })).toBe(true);
   });
 
   it("reads the place a search is in, and only one", () => {
@@ -307,17 +308,15 @@ describe("what a node shows beside the tree", () => {
 
 describe("a node card's arguments", () => {
   /** A node card's arguments go into a search: nothing but a node's
-   *  name and a source's id gets there. */
-  it("takes a node by its name, and a source by its id", () => {
+   *  name gets there. */
+  it("takes a node by its name", () => {
     expect(nodeCardName(node(PLACE))).toBe(node(PLACE));
     expect(nodeCardName(GROUP)).toBe(GROUP);
     for (const nothing of [PLACE, "datalib:group/slack", "source:slack", "..", 3]) {
       expect(nodeCardName(nothing), String(nothing)).toBeNull();
     }
-    expect(nodeCardProps({ node: node(DATA), source: "slack" }).source).toBe("slack");
     expect(() => nodeCardProps({ node: PLACE })).toThrow(/name/);
     expect(() => nodeCardProps({ node: node(PLACE), doc: "../x" })).toThrow(/uuid/);
-    expect(() => nodeCardProps({ node: node(DATA), source: "source:.." })).toThrow(/source/);
     expect(() => nodeCardProps({ node: node(PLACE), q: 3 as unknown as string })).toThrow(/text/);
   });
 });

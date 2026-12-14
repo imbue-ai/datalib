@@ -169,3 +169,12 @@ pub const HOLDING_PLACES_SQL: Sql = sql!(
      WHERE EXISTS (SELECT 1 FROM datalib_nodes INDEXED BY nodes_that_are_places \
                    WHERE parent_uuid = value AND is_place = 1)"
 );
+
+/// How many rows are below each of a set of nodes, at any depth, read off
+/// `node_counts`: its `items` less the node's own row, which a node with a
+/// row counts in its `own`. A node the table does not name is left out.
+pub const ITEMS_BELOW_SQL: Sql = sql!(
+    "unified_grid_and_search_index.read_items_below",
+    "SELECT node_uuid, items - (own > 0) FROM node_counts \
+      WHERE node_uuid IN (SELECT value FROM json_each(?))"
+);

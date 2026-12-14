@@ -187,6 +187,11 @@ pub struct Child {
     /// search held to it, or its document.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub indexed: bool,
+    /// How many rows of the index are below it, at any depth: what
+    /// `under:` it finds besides itself. Absent for a node the index
+    /// holds nothing below.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub items: Option<i64>,
 }
 
 /// Someone a node is named after: their handle, which the page asks the
@@ -617,8 +622,34 @@ pub async fn handler(
 ) -> Result<Json<Response>, Refusal> {
     let config = Sources::read(&s.root);
     let node = node_of(p.node.as_deref())?.of(&config);
-    let children = level_of(&s, &config, node, true).await.map_err(failed)?;
+    let mut children = level_of(&s, &config, node, true).await.map_err(failed)?;
+    count_below(&s, &mut children).await.map_err(failed)?;
     Ok(Json(Response { children }))
+}
+
+/// Give each child that is a node the index counts how many rows are below
+/// it.
+async fn count_below(s: &Index, children: &mut [Child]) -> anyhow::Result<()> {
+    let uuids: Vec<Option<String>> = children
+        .iter()
+        .map(|c| match Name::parse(&c.name) {
+            Some(Name::Node { id }) => Some(id),
+            _ => None,
+        })
+        .collect();
+    let asked: Vec<String> = uuids.iter().flatten().cloned().collect();
+    if asked.is_empty() {
+        return Ok(());
+    }
+    let below = s
+        .repo
+        .items_below(&asked)
+        .await
+        .map_err(|e| e.into_anyhow().context("count the rows below each child"))?;
+    for (child, uuid) in children.iter_mut().zip(uuids) {
+        child.items = uuid.and_then(|u| below.get(&u).copied());
+    }
+    Ok(())
 }
 
 #[derive(Debug, Serialize)]

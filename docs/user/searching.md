@@ -209,9 +209,10 @@ Slack message is `<channel>#<ts>`, a GitHub comment
 the rows whose source id is that value, and nothing else.
 
 `under:` takes the id Datalib gave anything in the Library (a
-channel, a thread, a conversation, a page, a folder, an album) and keeps
-it and everything under it, however deep, over every month of a chat;
-Keep only on a Name cell writes it. What is filed in a place is under
+source's data, a channel, a thread, a conversation, a page, a folder, an
+album) and keeps it and everything under it, however deep, over every
+month of a chat; Keep only on a Name cell writes it. `under:` a source's
+data keeps what `source:` does. What is filed in a place is under
 it, and under every place above it: `under:` a folder of albums keeps
 the photos in each album, and `under:` a keyword the photos of the
 keywords inside it, as Lightroom shows a collection set or a parent

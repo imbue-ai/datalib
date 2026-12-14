@@ -50,7 +50,7 @@ tree.viewState = saved;                 // optional, from an earlier `tree.viewS
 tree.dataSource = {
   // null asks for the top level
   async getChildren(node) {
-    return [{ id, label, icon, kind, description, hasChildren }];
+    return [{ id, label, icon, kind, description, count, hasChildren }];
   },
 };
 tree.addEventListener('select', (e) => e.detail.nodes);
@@ -58,7 +58,8 @@ tree.addEventListener('viewstatechange', () => save(tree.viewState));
 ```
 
 `icon` is an image URL drawn before the label, at 16 pixels; `kind`
-and `description` are drawn after it, quieter. `viewState` is
+and `description` are drawn after it, quieter; `count`, a number, is
+drawn at the row's right edge with its digits grouped. `viewState` is
 `{ expanded, focus, selection, scrollTop }`, the first
 three lists of node ids. `select` fires as the selection moves;
 `open`, with the node, on a double-click or Enter; and `menu`, with the

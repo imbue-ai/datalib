@@ -838,8 +838,8 @@ mod tests {
         let (by_id, by_id_params) =
             build_where(&parse_query("under:1701d000-abcd-4e00-a000-0000000000ef"));
         assert_eq!((&sql, &params), (&by_id, &by_id_params));
-        assert!(sql.contains("WITH RECURSIVE below"), "{sql}");
-        assert_eq!(params, ["1701d000-abcd-4e00-a000-0000000000ef"; 2]);
+        assert!(sql.contains("node_descendants"), "{sql}");
+        assert_eq!(params, ["1701d000-abcd-4e00-a000-0000000000ef"; 4]);
     }
 
     /// A pasted uuid keeps its row and its document's rows through `rows`,

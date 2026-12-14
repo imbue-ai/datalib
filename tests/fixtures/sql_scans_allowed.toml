@@ -178,6 +178,56 @@ files = ["*/unified_grid_and_search_index/db.sqlite"]
 why = "Once per index pass: `search_sources` holds one row per source."
 
 [[scan]]
+statement = "/* sql:etl.render.counts.count_own */ INSERT INTO temp.counts_own (uuid, was, now) SELECT k.uuid, coalesce(c.own, 0), CASE WHEN n.uuid IS NULL THEN 0 WHEN n.document_uuid IS NULL THEN 1 ELSE (SELECT count(*) FROM datalib_nodes d INDEXED BY nodes_by_document WHERE d.document_uuid = n.uuid) END FROM temp.counts_candidates k LEFT JOIN datalib_nodes n INDEXED BY sqlite_autoindex_datalib_nodes_1 ON n.uuid = k.uuid LEFT JOIN node_counts c ON c.node_uuid = k.uuid WHERE n.uuid IS NULL OR n.document_uuid IS NULL OR n.document_uuid = n.uuid"
+files = ["*/unified_grid_and_search_index/db.sqlite"]
+why = "Reads this follow's own staging table, `temp.counts_candidates`, whole by design; each row's node and count are seeks."
+
+[[scan]]
+statement = "/* sql:etl.render.counts.give_own_change */ INSERT INTO node_counts (node_uuid, own, items) SELECT a.ancestor_uuid, 0, sum(o.now - o.was) FROM temp.counts_own o CROSS JOIN node_descendants a INDEXED BY node_descendants_by_node WHERE a.node_uuid = o.uuid GROUP BY a.ancestor_uuid ON CONFLICT (node_uuid) DO UPDATE SET items = items + excluded.items"
+files = ["*/unified_grid_and_search_index/db.sqlite"]
+why = "Reads this follow's own staging table, `temp.counts_own`, whole by design; each node's ancestors are a seek on `node_descendants_by_node`."
+
+[[scan]]
+statement = "/* sql:etl.render.counts.keep_changed_own */ DELETE FROM temp.counts_own WHERE now = was"
+files = ["*/unified_grid_and_search_index/db.sqlite"]
+why = "Reads this follow's own staging table, `temp.counts_own`, whole by design."
+
+[[scan]]
+statement = "/* sql:etl.render.counts.note_own_lowered */ INSERT OR IGNORE INTO temp.counts_touched (uuid) SELECT uuid FROM temp.counts_own WHERE now < was"
+files = ["*/unified_grid_and_search_index/db.sqlite"]
+why = "Reads this follow's own staging table, `temp.counts_own`, whole by design."
+
+[[scan]]
+statement = "/* sql:etl.render.counts.set_own */ INSERT INTO node_counts (node_uuid, own, items) SELECT uuid, now, 0 FROM temp.counts_own WHERE true ON CONFLICT (node_uuid) DO UPDATE SET own = excluded.own"
+files = ["*/unified_grid_and_search_index/db.sqlite"]
+why = "Reads this follow's own staging table, `temp.counts_own`, whole by design; each node is a seek on `node_counts`."
+
+[[scan]]
+statement = "/* sql:etl.render.counts.stage_candidates */ INSERT OR IGNORE INTO temp.counts_candidates (uuid) SELECT uuid FROM temp.descendants_touched UNION SELECT n.document_uuid FROM datalib_nodes n INDEXED BY sqlite_autoindex_datalib_nodes_1 WHERE n.uuid IN (SELECT uuid FROM temp.descendants_touched) AND n.document_uuid IS NOT NULL"
+files = ["*/unified_grid_and_search_index/db.sqlite"]
+why = "Reads this follow's own staging table, `temp.descendants_touched`, whole by design; each row's document is a seek."
+
+[[scan]]
+statement = "/* sql:etl.render.descendants.find_moved */ INSERT OR IGNORE INTO temp.descendants_redo (uuid) SELECT node_uuid FROM (SELECT node_uuid, ancestor_uuid FROM temp.descendants_fresh EXCEPT SELECT a.node_uuid, a.ancestor_uuid FROM node_descendants a INDEXED BY node_descendants_by_node WHERE a.node_uuid IN (SELECT uuid FROM temp.descendants_touched)) UNION SELECT node_uuid FROM (SELECT a.node_uuid, a.ancestor_uuid FROM node_descendants a INDEXED BY node_descendants_by_node WHERE a.node_uuid IN (SELECT uuid FROM temp.descendants_touched) EXCEPT SELECT node_uuid, ancestor_uuid FROM temp.descendants_fresh)"
+files = ["*/unified_grid_and_search_index/db.sqlite"]
+why = "Reads this follow's own staging tables, `temp.descendants_fresh` and `temp.descendants_touched`, whole by design; `node_descendants` is read by seeks on the rows touched."
+
+[[scan]]
+statement = "/* sql:etl.render.descendants.is_empty_beside_rows */ SELECT NOT EXISTS (SELECT 1 FROM node_descendants) AND EXISTS (SELECT 1 FROM datalib_nodes)"
+files = ["*/unified_grid_and_search_index/db.sqlite"]
+why = "Once per index pass; each `EXISTS` stops at the first row it finds."
+
+[[scan]]
+statement = "/* sql:etl.render.descendants.note_walked */ INSERT OR IGNORE INTO temp.descendants_walked (uuid) SELECT uuid FROM temp.descendants_from"
+files = ["*/unified_grid_and_search_index/db.sqlite"]
+why = "Reads this follow's own staging table, `temp.descendants_from`, whole by design."
+
+[[scan]]
+statement = "/* sql:etl.render.descendants.walk_touched */ INSERT INTO temp.descendants_from (uuid) SELECT uuid FROM temp.descendants_touched"
+files = ["*/unified_grid_and_search_index/db.sqlite"]
+why = "Reads this follow's own staging table, `temp.descendants_touched`, whole by design."
+
+[[scan]]
 statement = "/* sql:etl.render.terms.keep_dropped_values_still_used */ DELETE FROM temp.dropped WHERE EXISTS (SELECT 1 FROM terms t WHERE t.val_id = dropped.val_id)"
 files = ["*/unified_grid_and_search_index/db.sqlite"]
 why = "Reads this pass's own staging table, `temp.dropped`, whole by design."

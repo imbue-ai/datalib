@@ -177,6 +177,7 @@ async fn apply_run(write_lock: &WriteLock, run: &[&RenderedDocument]) -> Result<
     put_datalib_nodes(conn, write_lock, kept, &documents).await?;
     put_edges(conn, kept, &documents).await?;
     put_filings(conn, kept, &documents).await?;
+    write_lock.note_documents(kept.iter().map(|md| md.document_uuid.clone()));
     put_contacts(conn, store, kept, &documents).await?;
     put_photos(conn, kept, &documents).await?;
     put_images(conn, kept, &documents).await?;
@@ -333,6 +334,11 @@ pub(super) async fn write_datalib_nodes(
         return Ok(());
     }
     let moved_uuids: Vec<String> = moved.iter().map(|r| r.uuid.clone()).collect();
+    write_lock.note_documents(
+        moved
+            .iter()
+            .filter_map(|r| owners.get(&r.uuid).map(|(_, md)| md.clone())),
+    );
     sql!(
         "etl.render.grid.delete_moved_datalib_nodes",
         "DELETE FROM datalib_nodes WHERE uuid IN (SELECT value FROM json_each(?))"

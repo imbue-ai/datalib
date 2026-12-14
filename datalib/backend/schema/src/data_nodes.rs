@@ -26,20 +26,45 @@ pub const TREE_INDEXES: &[&str] = &[
 /// never visits a document's messages one by one.
 pub const NOT_INSIDE_A_DOCUMENT: &str = "(document_uuid IS NULL OR document_uuid = uuid)";
 
-/// What a key that walks down the tree (`channel:`, `subject:`,
-/// `under:`) reads: the nodes of a name to start from, each
-/// one's children that are not inside a document, and the rows whose
-/// parent is one of them. In the grid index alone.
+/// What a key that keeps the rows under a node (`channel:`, `subject:`,
+/// `under:`) reads besides [`DESCENDANTS_DDL`]: the nodes of a name to start
+/// from, and the rows inside a document under a row of it. In the grid
+/// index alone.
 pub const UNDER_INDEXES: &[&str] = &[
     "CREATE INDEX IF NOT EXISTS nodes_outside_documents_by_name \
      ON datalib_nodes (name, search_key, uuid) \
      WHERE (document_uuid IS NULL OR document_uuid = uuid)",
-    "CREATE INDEX IF NOT EXISTS nodes_outside_documents_by_parent \
-     ON datalib_nodes (parent_uuid, uuid) \
-     WHERE (document_uuid IS NULL OR document_uuid = uuid)",
     "CREATE INDEX IF NOT EXISTS nodes_by_parent \
      ON datalib_nodes (parent_uuid, touched_at_utc, is_document, uuid, source_id)",
 ];
+
+/// Each node beside every row not inside a document that is under it, at
+/// any depth, itself included: a row is under its parent and its parent's
+/// parent, and what it is filed under and what is above that. A source's
+/// top rows have its data (`datalib_uri::library::source_data_uuid`) as
+/// their parent in the index, so every node of a source is under it. A thread
+/// under its account and filed under three labels is under each of them.
+/// `under:` reads what is under a node as one range of it. In the grid index alone; its writer keeps it
+/// as it writes rows (`etl/render/src/grid_index/descendants.rs`).
+pub const DESCENDANTS_DDL: &str = "CREATE TABLE IF NOT EXISTS node_descendants (\
+     ancestor_uuid TEXT NOT NULL, node_uuid TEXT NOT NULL, \
+     PRIMARY KEY (ancestor_uuid, node_uuid)) WITHOUT ROWID";
+
+/// What the writer reads the nodes above a node by, when the node moves
+/// or goes. Never dropped for a large write, which reads it.
+pub const DESCENDANTS_BY_NODE: &str = "CREATE INDEX IF NOT EXISTS node_descendants_by_node \
+     ON node_descendants (node_uuid, ancestor_uuid)";
+
+/// How many rows each node of [`DESCENDANTS_DDL`] holds, kept beside it.
+/// `own` is the rows that are the node's: its own row and, for a
+/// document, every row inside it; 0 for a node with no row (a source's
+/// top). `items` is the `own` of every node it is an ancestor of, itself
+/// included: the rows `under:` the node finds, but for a row inside a
+/// document filed apart from its document, which no source writes. The
+/// Library's tree shows `items` less the node's own row.
+pub const COUNTS_DDL: &str = "CREATE TABLE IF NOT EXISTS node_counts (\
+     node_uuid TEXT NOT NULL PRIMARY KEY, own INTEGER NOT NULL, items INTEGER NOT NULL) \
+     WITHOUT ROWID";
 
 /// What `at:<node>` reads a place's rows off, newest first and from the
 /// index alone, as the indexes of the search's own keys are. In the grid

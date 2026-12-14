@@ -12,7 +12,7 @@
 use std::collections::HashSet;
 
 use anyhow::{Context, Result};
-use datalib_schema::data_nodes::{DataNodeRow, NOT_INSIDE_A_DOCUMENT};
+use datalib_schema::data_nodes::DataNodeRow;
 use datalib_schema::datalib_nodes::DatalibNode;
 use datalib_schema::kinds::Kind;
 use datalib_schema::providers::Provider;
@@ -129,23 +129,15 @@ fn row(
 /// under an area (the groups, the data, the areas under *Manage*), and
 /// what is under that (a group's steps, a comparison's data). Walking no
 /// further keeps a source's own rows out of the read.
-static HELD: std::sync::LazyLock<Sql> = std::sync::LazyLock::new(|| {
-    Sql::dynamic(
-        datalib_sql::sql_id!("etl.render.grid.list_config_rows"),
-        // Constant text: the condition is the partial index's own.
-        format!(
-            "WITH top AS (SELECT uuid FROM datalib_nodes \
-                 INDEXED BY nodes_outside_documents_by_parent \
-                 WHERE parent_uuid IN (SELECT value FROM json_each(?1)) \
-                   AND {NOT_INSIDE_A_DOCUMENT} AND provider = ?2) \
-             SELECT uuid FROM top \
-             UNION ALL \
-             SELECT uuid FROM datalib_nodes INDEXED BY nodes_outside_documents_by_parent \
-              WHERE parent_uuid IN (SELECT uuid FROM top) \
-                AND {NOT_INSIDE_A_DOCUMENT} AND provider = ?2"
-        ),
-    )
-});
+const HELD: Sql = sql!(
+    "etl.render.grid.list_config_rows",
+    "WITH top AS (SELECT uuid FROM datalib_nodes INDEXED BY nodes_by_parent \
+         WHERE parent_uuid IN (SELECT value FROM json_each(?1)) AND provider = ?2) \
+     SELECT uuid FROM top \
+     UNION ALL \
+     SELECT uuid FROM datalib_nodes INDEXED BY nodes_by_parent \
+      WHERE parent_uuid IN (SELECT uuid FROM top) AND provider = ?2"
+);
 
 async fn held(conn: &mut SqliteConnection) -> Result<Vec<String>> {
     let tops: Vec<String> = AREAS.iter().map(|(a, _, _)| a.uuid()).collect();
@@ -188,12 +180,12 @@ pub async fn put(pool: &SqlitePool, entries: &ConfigEntries) -> Result<usize> {
         .context("delete the config's rows it no longer has")?;
         write_lock.note_gone(deleted);
         super::page::write_datalib_nodes(conn, write_lock, &rows).await?;
-        let changed = write_lock.take_changed();
-        if !changed.is_empty() {
-            crate::search_terms::write_rows(conn, &changed, |_, _| {}).await?;
+        let changed = write_lock.changed_rows();
+        if changed > 0 {
+            super::follow_changes(conn, write_lock, |_, _| {}).await?;
             super::bump_generation(conn).await?;
         }
-        anyhow::Ok(changed.len())
+        anyhow::Ok(changed)
     }
     .await;
     match written {
@@ -369,5 +361,44 @@ mod tests {
         let mut want: Vec<String> = rows(&fewer).into_iter().map(|r| r.uuid).collect();
         want.sort();
         assert_eq!(held_uuids(&pool).await, want);
+    }
+
+    async fn below(pool: &SqlitePool, ancestor: &str) -> Vec<String> {
+        test_sql!("SELECT node_uuid FROM node_descendants WHERE ancestor_uuid = ? ORDER BY 1")
+            .query_scalar()
+            .bind(ancestor)
+            .fetch_all(pool)
+            .await
+            .unwrap()
+    }
+
+    /// The config's rows are written outside a source's pass, so `put`
+    /// keeps `node_descendants` itself: without it `under:` a group would
+    /// find none of its steps, and a group taken out would leave its pairs.
+    #[tokio::test]
+    async fn a_groups_steps_are_below_it() {
+        let td = tempfile::tempdir().unwrap();
+        let pool = super::super::open_index(&td.path().join("db.sqlite"))
+            .await
+            .expect("open_index");
+        let all = entries();
+        put(&pool, &all).await.unwrap();
+        let mut slack = vec![group_uuid("slack"), step_uuid("slack/ingest")];
+        slack.sort();
+        assert_eq!(below(&pool, &group_uuid("slack")).await, slack);
+        let manage = below(&pool, &Area::Manage.uuid()).await;
+        assert!(manage.contains(&step_uuid("index/build")), "{manage:?}");
+
+        let mut fewer = all.clone();
+        fewer.groups.retain(|g| g.id != "slack");
+        fewer.steps.retain(|s| !s.starts_with("slack/"));
+        put(&pool, &fewer).await.unwrap();
+        assert_eq!(
+            below(&pool, &group_uuid("slack")).await,
+            Vec::<String>::new()
+        );
+        let manage = below(&pool, &Area::Manage.uuid()).await;
+        assert!(!manage.contains(&step_uuid("slack/ingest")), "{manage:?}");
+        super::super::close_index(pool).await.unwrap();
     }
 }

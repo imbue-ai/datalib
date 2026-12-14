@@ -8,6 +8,8 @@ declare module "vs-tree" {
     icon?: string;
     kind?: string;
     description?: string;
+    /** Drawn at the row's right edge, its digits grouped. */
+    count?: number;
     hasChildren: boolean;
   };
   export type VsTreeViewState = {

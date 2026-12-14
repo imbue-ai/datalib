@@ -540,9 +540,69 @@ async fn an_image_an_email_carries_is_read_from_its_message() {
     assert_eq!(
         held[&key("e2")].embedded,
         Err(format!(
-            "{step}'s blob store holds no message email_blobs/M2 with a part {part}"
+            "{step}'s blob store holds no message email_blobs/M2"
         ))
     );
+}
+
+/// A JMAP download stored Fastmail's `.eml`s typed `text/plain`, so no
+/// picture in one was read, and each was filed saying so. Once the raw
+/// store's ladder types the message as one (`BlobCas::retype`), the next
+/// run reads the picture: an unread one is filed as `NO_PICTURE`, and
+/// looked for again.
+#[tokio::test]
+async fn an_image_in_a_message_stored_as_text_is_read_once_it_is_typed_as_one() {
+    let root = tempfile::tempdir().unwrap();
+    let step = "mail/ingest";
+    std::fs::create_dir_all(root.path().join(step)).unwrap();
+    let cas_path = root.path().join(step).join(datalib_blob_store::BLOBS_DB);
+    let cas = datalib_etl::blob_cas::BlobCas::open(&cas_path)
+        .await
+        .unwrap();
+    let jpeg = turned_jpeg(6, 480);
+    let eml = cas
+        .put(&email_with(&jpeg), Some("text/plain; charset=utf-8"))
+        .await
+        .unwrap();
+    test_sql!("INSERT INTO refs (edge, ref, blake3) VALUES ('email_blobs', 'M1', ?)")
+        .query()
+        .bind(&eml)
+        .execute(cas.pool())
+        .await
+        .unwrap();
+    cas.close().await;
+    let part = blake3::hash(&jpeg).to_hex().to_string();
+    carry_parts(
+        root.path(),
+        step,
+        &[("thread", "e1", &part, Some(("email_blobs", "M1")))],
+    )
+    .await;
+    let fake = Fake::default();
+    let key = ("e1".to_string(), part.clone());
+
+    let done = run(root.path(), &fake).await;
+    assert!(fake.taken().is_empty());
+    assert_eq!((done.embedded, done.not_embedded), (0, 1));
+    let held = filed(root.path()).await;
+    assert_eq!(held[&key].render, NO_PICTURE);
+    assert_eq!(
+        held[&key].embedded,
+        Err(format!(
+            "{step}'s blob store holds email_blobs/M1 as text/plain; charset=utf-8, \
+             not message/rfc822, so no part of it is read"
+        ))
+    );
+
+    let cas = datalib_etl::blob_cas::BlobCas::open(&cas_path)
+        .await
+        .unwrap();
+    assert_eq!(cas.retype(&[eml], "message/rfc822").await.unwrap(), 1);
+    cas.close().await;
+    let again = run(root.path(), &fake).await;
+    assert_eq!(fake.taken(), [(jpeg, 6)]);
+    assert_eq!((again.embedded, again.not_embedded), (1, 0));
+    assert!(filed(root.path()).await[&key].embedded.is_ok());
 }
 
 // The decisions, each over values.
@@ -812,9 +872,9 @@ fn a_blob_is_read_by_its_size_and_turn() {
         blake3: "ab".into(),
         part_of: None,
     };
-    let read = |bytes: Option<Vec<u8>>| blob_read("blob:ab".into(), &row, bytes);
+    let read = |bytes: Vec<u8>| blob_read("blob:ab".into(), &row, InStore::Bytes(bytes));
     assert_eq!(
-        read(None),
+        blob_read("blob:ab".into(), &row, InStore::Nothing),
         Read::Unread {
             why: "chat/ingest's blob store holds no bytes under ab".into(),
             render: NO_PICTURE.into(),
@@ -827,30 +887,42 @@ fn a_blob_is_read_by_its_size_and_turn() {
         }),
         ..row.clone()
     };
+    let why = |found| match blob_read("blob:ab".into(), &part, found) {
+        Read::Unread { why, render } if render == NO_PICTURE => why,
+        other => panic!("{other:?} is not filed as no picture"),
+    };
     assert_eq!(
-        blob_read("blob:ab".into(), &part, None),
-        Read::Unread {
-            why: "chat/ingest's blob store holds no message email_blobs/M1 with a part ab".into(),
-            render: NO_PICTURE.into(),
-        }
+        why(InStore::Nothing),
+        "chat/ingest's blob store holds no message email_blobs/M1"
     );
-    assert_eq!(read(Some(turned_jpeg(1, ICON_SIDE as u16))), Read::TooSmall);
+    assert_eq!(
+        why(InStore::NoPart(datalib_blob_store::NoPart::NoSuchPart)),
+        "chat/ingest's message email_blobs/M1 has no part ab"
+    );
+    assert_eq!(
+        why(InStore::NoPart(datalib_blob_store::NoPart::NotAMessage {
+            content_type: Some("text/plain; charset=utf-8".into())
+        })),
+        "chat/ingest's blob store holds email_blobs/M1 as text/plain; charset=utf-8, \
+         not message/rfc822, so no part of it is read"
+    );
+    assert_eq!(read(turned_jpeg(1, ICON_SIDE as u16)), Read::TooSmall);
     for not_an_icon in [
         jpeg(1, ICON_SIDE as u16 + 1, 1),
         jpeg(1, 1, ICON_SIDE as u16 + 1),
         b"no header says its size".to_vec(),
     ] {
-        assert!(matches!(read(Some(not_an_icon)), Read::Bytes(_)));
+        assert!(matches!(read(not_an_icon), Read::Bytes(_)));
     }
     let at_floor = turned_jpeg(1, ICON_SIDE as u16 + 1);
-    let Read::Bytes(upright) = read(Some(at_floor.clone())) else {
+    let Read::Bytes(upright) = read(at_floor.clone()) else {
         panic!("a blob at the floor is read");
     };
     assert_eq!(
         (upright.render.as_str(), upright.orientation, upright.bytes),
         ("blob:ab", 1, at_floor)
     );
-    let Read::Bytes(sideways) = read(Some(turned_jpeg(6, ICON_SIDE as u16 + 1))) else {
+    let Read::Bytes(sideways) = read(turned_jpeg(6, ICON_SIDE as u16 + 1)) else {
         panic!("a turned blob is read");
     };
     assert_eq!(sideways.orientation, 6);
