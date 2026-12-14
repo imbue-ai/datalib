@@ -1,15 +1,16 @@
 //! A problem as a node: something a step could not fully do, filed under
 //! the node it is about (`docs/dev/plans/problems_as_nodes.md`). Its row
-//! is built here and nowhere else, so every writer spells its kind, its
-//! id and its severity one way.
+//! is built here and nowhere else, so every writer spells its kind and
+//! its id one way. Its severity is not on the row: it is a column of the
+//! problem's own table, keyed by the row's uuid (the plan's §"A problem's
+//! own table").
 
 use datalib_schema::datalib_nodes::{DatalibNode, DatalibNodeError};
 use datalib_schema::providers::Provider;
-use datalib_schema::search_terms::{SearchTerm, SearchTermKind};
 
 use crate::kinds::PROBLEM;
 
-/// Whether something was lost. A problem's `severity:` term.
+/// Whether something was lost.
 #[derive(
     Debug,
     Clone,
@@ -81,7 +82,7 @@ impl ProblemNode {
         document_uuid: Option<&str>,
     ) -> Result<DatalibNode, DatalibNodeError> {
         let upstream = self.upstream.as_ref();
-        let mut row = DatalibNode::builder()
+        DatalibNode::builder()
             .uuid(self.uuid())
             .provider(provider)
             .kind(PROBLEM)
@@ -95,12 +96,7 @@ impl ProblemNode {
             .upstream_entity_kind(upstream.map(|u| u.entity_kind.clone()))
             .upstream_id(upstream.map(|u| u.id.clone()))
             .upstream_account(upstream.and_then(|u| u.account.clone()))
-            .build()?;
-        row.set_supplied_terms([SearchTerm::new(
-            SearchTermKind::Severity,
-            self.severity.as_str(),
-        )]);
-        Ok(row)
+            .build()
     }
 }
 
@@ -130,8 +126,7 @@ mod tests {
         assert_eq!(Severity::parse("info"), None);
     }
 
-    /// The row is a `Problem` under its parent, named by its message, and
-    /// answers to `severity:`.
+    /// The row is a `Problem` under its parent, named by its message.
     #[test]
     fn a_problem_is_a_row_under_what_it_is_about() {
         let p = problem();
@@ -140,10 +135,6 @@ mod tests {
         assert_eq!(row.uuid, p.uuid());
         assert_eq!(row.parent_uuid.as_deref(), Some(p.parent_uuid.as_str()));
         assert_eq!(row.name.as_deref(), Some(p.message.as_str()));
-        assert_eq!(
-            row.supplied_terms().unwrap(),
-            [SearchTerm::new(SearchTermKind::Severity, "error")]
-        );
         let again = ProblemNode {
             message: "Could not fetch the message: HTTP 504".into(),
             ..problem()

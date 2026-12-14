@@ -4,7 +4,10 @@
 rest not. Decided 2026-12-14: everything is a `datalib_node`, the
 config's groups and steps included, indexed and kept current in the
 grid index (§"The config's entries are rows"); Manage keeps reading the
-config itself for now. Decided with Thad on 2026-12-10:
+config itself for now. Decided 2026-12-14: what only a problem has
+(its severity, its code, the step that found it) is a column of a table
+of its own keyed by the problem's uuid, not a search term
+(§"A problem's own table"). Decided with Thad on 2026-12-10:
 a problem is a row of `datalib_nodes` under the node it is about; a
 download's problems reach the tree through render (§"Who writes a
 problem"), not by the download minting node uuids; steps and groups
@@ -66,8 +69,11 @@ A problem is a `datalib_nodes` row whose columns say:
 | what happened, for a person | `name`, so the grid's preview shows it |
 | the upstream record, where the parent is a container | `upstream_entity_kind`, `upstream_id`, `upstream_account` |
 | when first seen, when last changed | `created_at`, `modified_at` |
-| error or warning | a search term, `severity:error` or `severity:warning` |
 | the source | `source_id`, as on every row |
+
+What only a problem has, error or warning, the code and the step that
+found it, is not on the row; it is in the problem's own table
+(§"A problem's own table").
 
 Its **uuid** is minted (`docs/dev/entity_ids.md`) from the parent's
 uuid, the id of the step that found it, and a short code the writer
@@ -84,6 +90,47 @@ problem. Each writer of an `info` row today (`chat-common/src/findings.rs`,
 `calendar-common`, the Slack, Google Drive, WhatsApp, Beeper and Discord
 renders, Perseus, Google Takeout's coverage, `not_read.rs`,
 `network_attempts.rs`) decides whether it is a warning or nothing.
+
+## A problem's own table
+
+`datalib_nodes` holds what every row has. What only one kind of row
+has goes in a table of that kind, keyed by the row's uuid, beside it:
+for a problem, `problem_nodes`.
+
+| column | what |
+|---|---|
+| `uuid` | the problem's row in `datalib_nodes` |
+| `severity` | `error` or `warning` (`datalib_etl_render::problem::Severity`) |
+| `code` | what went wrong, as the writer names it: `fetch_failed` |
+| `step_id` | the step that found it: `slack/ingest` |
+
+The render store keeps the same table, written with the problem's row,
+and the grid index copies it with the rows, as it copies `source_photos`
+today. (The name is `problem_nodes` because every store already has a
+`problems` table, until step 9 deletes it.)
+
+**Why not search terms.** A photo's camera is a search term
+(`camera:`), and a problem's severity was going to be one too. A term
+fits a fact a row has several of or matches in part: a message's
+recipients, a photo's keywords. A problem has exactly one severity,
+compared whole. As a term it matched differently from the problems
+grid's own `severity:` column key, so one key name meant two things in
+two grids, and "Keep only" had to know which grid it was in to decide
+whether to quote. As a column it is one key, matched whole, that a
+statement can compare, count and sort by.
+
+**A column key over a kind's table.** No key reads such a table today:
+`source_photos` and `contact_records` are read only to draw a row. The
+query layer gains a column key whose column is in a kind's table: the
+statement joins the table by `uuid`, and a row with no row in that
+table does not match. The value counts under the search bar count it
+like any column, and the grid draws its cell from the same join.
+`severity:` is the first such key; `code:` and the step follow the same
+way. Other kinds' facts that are one per row (a photo's camera and
+lens) could move to the same shape later; that is not this plan.
+
+**The problems grid** is then the main grid searching `kind:Problem`,
+with the table's columns shown, rather than a grid of its own.
 
 ## Which node
 
@@ -165,8 +212,8 @@ A node's count is its problems and every problem below it: one search,
 `kind:Problem under:<uuid>`, for a node of a source's tree, a source's
 data or a step. A source's Manage row counts both halves of it, its
 records and its steps' runs, as `kind:Problem source:<id>`. The
-count is that search's rows, counted by `severity` with the value counts
-the search bar already makes, so a count and the list a double-click
+count is that search's rows, counted by `severity:` (a column of
+`problem_nodes`) with the value counts the search bar already makes, so a count and the list a double-click
 opens cannot disagree. `datalib-http` reads no grid-index rows
 (`AGENTS.md` §"Three programs, one repo"), so the Manage rows and
 "Needs you" ask the `unified_grid_and_search_index` applet for these
@@ -213,7 +260,8 @@ sends `problem` lines naming a node (its own step's when it knows no
 better), a severity, a code and a message, and the runner keeps them in
 one plain SQLite file, `system/problems.sqlite`. A run that succeeds
 replaces that step's rows; a run that fails only adds and updates. The
-grid index copies the file's rows into `data_nodes` with the rest.
+grid index copies the file's rows into `data_nodes` and
+`problem_nodes` with the rest.
 
 ## Mutes are annotations
 
@@ -258,26 +306,29 @@ changes.
 1. **Steps and groups get node uuids**, and `datalib:node/` opens them.
    Useful alone: a chip or a *Home* link can name a step by uuid.
 2. **The `Problem` kind and its id recipe**; nothing writes one yet.
-   Built as `datalib_etl_render::problem` (the row, its `severity`
-   term), `datalib_id::problem_node_id` and the `severity:` key. The
-   count under a node waits for step 3. A node emitted on its own
-   (`DataNodeRow`) carries no terms and no stamps, so steps 5 and 6,
-   which file problems under a container or a step, give it those.
+   Built as `datalib_etl_render::problem` (the row and its
+   `Severity`) and `datalib_id::problem_node_id`. The count under a
+   node waits for steps 3 and 4. A node emitted on its own
+   (`DataNodeRow`) carries no stamps, so steps 6 and 7, which file
+   problems under a container or a step, give it those.
 3. **The config's entries are rows of the index**
    (§"The config's entries are rows"): the `config_entries` key and its
    variable in the runner, the rows, the top rows filed under their
    source's data, and the config upgrade.
-4. **Render writes its own problems as nodes**, and its kept documents
+4. **A problem's own table, and a key over it** (§"A problem's own
+   table"): `problem_nodes` in the render store and the grid index, and
+   the column key that joins a kind's table, `severity:` first.
+5. **Render writes its own problems as nodes**, and its kept documents
    move to their own table.
-5. **Render writes a download's problems as nodes**, and each raw store
+6. **Render writes a download's problems as nodes**, and each raw store
    gets its rung. The shared download helpers (`record_object_error`,
    `RunProblems`) change once; which container each source names comes
    per source, starting with the 11 that have `item_of_entity`.
-6. **The other steps and the runner** send the new `problem` line, kept
+7. **The other steps and the runner** send the new `problem` line, kept
    in `system/problems.sqlite`.
-7. **The Manage counts, "Needs you", the banner and the grid** read the
+8. **The Manage counts, "Needs you", the banner and the grid** read the
    nodes; mutes become annotations.
-8. **Delete** what §"What goes" lists, and rewrite
+9. **Delete** what §"What goes" lists, and rewrite
    `etl/README.md` §"Problems stay in the step that found them",
    `docs/dev/step_protocol.md` §"Problems: what you could not do" and
    `problem_mutes/README.md` to match.

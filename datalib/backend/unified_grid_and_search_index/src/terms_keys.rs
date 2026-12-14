@@ -180,8 +180,6 @@ pub const TERMS_KEYS: &[TermsKey] = &[
     plain("lens", &[], &[Kind::Lens]),
     // `time_zone:unknown`: a photo read as UTC for want of a zone.
     plain("time_zone", &[], &[Kind::TimeZone]),
-    // `severity:error`, `severity:warning`: a problem's.
-    plain("severity", &[], &[Kind::Severity]),
 ];
 
 /// The terms key a person typed, by its name or an alias.
