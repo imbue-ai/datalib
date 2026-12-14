@@ -3,8 +3,8 @@
 *Proposal (2026-12-10); steps 1 and 2 of §"Order of work" built, the
 rest not. Decided 2026-12-14: everything is a `datalib_node`, the
 config's groups and steps included, indexed and kept current in the
-grid index, and the UI is served where the nodes are, by the index
-applet; how is not yet written here. Decided with Thad the same day:
+grid index; how is not yet written here. Whether Manage then reads
+them from the index applet is open. Decided with Thad the same day:
 a problem is a row of `datalib_nodes` under the node it is about; a
 download's problems reach the tree through render (§"Who writes a
 problem"), not by the download minting node uuids; steps and groups
