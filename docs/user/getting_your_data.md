@@ -2766,6 +2766,7 @@ file with a long history then fetches every revision.
 ### Reading the copy
 
 - One rendered document per Google Doc, from its newest stored version: the text as markdown (headings, lists, tables, images linked to the stored bytes, suggestions as `<ins>`/`<del>`), with each comment thread folded in after the paragraph it was made on. One per Google Sheet: each tab a table of what its cells show, the first row as the header. Decks render nothing.
+- Each heading in a Doc is a row of its own, kind `Heading`, named by its text. Its row is under the nearest heading above it with a lower level (`HEADING_2` under `HEADING_1`; `TITLE` counts as level 1), or under the Doc when there is none, so `under:` on a heading finds it and the headings below it. A heading's row holds its text up to the next heading, whatever that heading's level, and a link to it opens the Doc there. A heading is known by the id Google Docs gives it, so renaming it keeps its row and the links to it. A comment thread made on text in a heading's part is under that heading. A heading has no date or place of its own. A Sheet's tabs and a deck's slides are not rows.
 - Grid rows: a Doc has kind `Google Doc`, a Sheet `Google Sheet`; each comment and each reply has kind `Google Doc Comment` or `Google Sheet Comment`. Each row's `source_url` opens the file in Google Docs or Sheets; a comment's opens that comment.
 - Each Doc and Sheet sits under its folders, named, from `My Drive` or its shared drive down. A Doc in several folders sits in the one with the lowest folder id and is filed under the others, and under each folder a shortcut to it is in. A Doc in no folder the account can see (most Docs shared with it) sits in the folder its shortcut is in.
 - No time series and no occurrences.
@@ -3747,7 +3748,7 @@ undated or unplaced and is reported as a problem on the note.
   own**, kind `Heading`, named by its text, with a 🔗 that copies a
   link to it. Only `#` headings do; text underlined with `===` or `---`
   starts none. A heading's row is under the nearest heading above it
-  with fewer `#`s, or under the note when there is none, so `node:` on a
+  with fewer `#`s, or under the note when there is none, so `under:` on a
   `##` heading finds it and every `###` heading under it. A heading's
   row holds its text up to the next heading, whatever that heading's
   level.
@@ -3890,6 +3891,7 @@ rows.
 ### Reading the copy
 
 - One rendered document per page: its title, the path of pages and databases it sits under, then its body; a page with no body (most database rows) shows its properties as a table instead. A page in Notion's trash says so under its title. Grid kind `Notion Page`.
+- Each heading in a page body is a row of its own, kind `Heading`, named by its text. Its row is under the nearest heading above it with fewer `#`s, or under the page when there is none, so `under:` on a heading finds it and the headings below it. A heading's row holds its text up to the next heading, whatever that heading's level, and a link to it opens the page there. A heading has no date or place of its own. A heading is known by its text, so renaming it makes a new row, and a link to the old one finds nothing. Cause: Datalib's implementation (the store keeps a page's body as Notion's markdown, which names no block).
 - One rendered document per comment discussion, separate from its page: the quoted text it was made on, then each comment. Grid kind `Notion Comment Thread` for the thread and `Notion Comment` for each comment.
 - The Library tree holds every page under the pages and databases above it. A database, or a page roots mode places and does not mirror, is a place there with no document of its own, shown when a mirrored page is under it.
 - No time series and no occurrences.

@@ -45,7 +45,8 @@ fn native() -> Value {
                   "documentTab": {
                       "body": {"content": [
                           {"paragraph": {"elements": [{"textRun": {"content": "Captain's log\n"}}],
-                                         "paragraphStyle": {"namedStyleType": "HEADING_1"}}},
+                                         "paragraphStyle": {"namedStyleType": "HEADING_1",
+                                                            "headingId": "h.log"}}},
                           {"paragraph": {"elements": [
                               {"textRun": {"content": "We have reached Farpoint. "}},
                               {"inlineObjectElement": {"inlineObjectId": "kix.enterprise"}},
@@ -300,6 +301,27 @@ async fn a_doc_in_the_store_renders_with_its_image_and_its_thread() {
         "a Doc holds no folder: {:?}",
         md.rows
     );
+
+    // A heading is a row in the Doc, and a comment thread sits in the
+    // heading whose part it was made on.
+    let log = md
+        .rows
+        .iter()
+        .find(|r| r.kind == "Heading")
+        .unwrap_or_else(|| panic!("no heading: {:?}", md.rows));
+    assert_eq!(log.name.as_deref(), Some("Captain's log"));
+    assert_eq!(log.parent_uuid.as_deref(), Some(md.rows[0].uuid.as_str()));
+    assert_eq!(log.document_uuid, Some(md.document_uuid.clone()));
+    let thread = md
+        .rows
+        .iter()
+        .find(|r| r.kind == "Google Doc Comment")
+        .expect("the thread");
+    assert_eq!(thread.parent_uuid.as_deref(), Some(log.uuid.as_str()));
+    assert!(
+        join(&md.sections).contains(&format!("data-section-uuid=\"{}\"", log.uuid)),
+        "the heading's part is boxed under its row"
+    );
     let listed = listing.places.containers("drive", &listing.all_documents);
     let mut places: Vec<(&str, Option<&str>)> = listed
         .iter()
@@ -369,6 +391,7 @@ async fn a_doc_in_the_store_renders_with_its_image_and_its_thread() {
         kinds,
         vec![
             ("Google Doc", Some("email:picard@enterprise.test")),
+            ("Heading", None),
             ("Google Doc Comment", Some("google:name/Geordi La Forge")),
         ]
     );
@@ -483,7 +506,10 @@ fn a_doc_sits_in_its_folder_and_its_threads_inside_it() {
     .unwrap();
     // kind, name, is a place, parent
     type Role<'a> = (&'a str, Option<&'a str>, bool, Option<&'a str>);
-    let nodes: Vec<_> = md.rows.iter().take(2).collect();
+    // The Doc's heading is a row of its own; this thread quotes nothing,
+    // so it sits in the Doc rather than in the heading.
+    let rows: Vec<_> = md.rows.iter().filter(|r| r.kind != "Heading").collect();
+    let nodes: Vec<_> = rows.iter().take(2).collect();
     let roles: Vec<Role> = nodes
         .iter()
         .map(|n| {
@@ -497,7 +523,7 @@ fn a_doc_sits_in_its_folder_and_its_threads_inside_it() {
         .collect();
     let folder = ids::folder("drive", "0BridgeLogs").uuid;
     let file = md.document_uuid.as_str();
-    let thread = md.rows[1].uuid.as_str();
+    let thread = rows[1].uuid.as_str();
     assert_eq!(
         roles,
         vec![
@@ -511,8 +537,7 @@ fn a_doc_sits_in_its_folder_and_its_threads_inside_it() {
         ]
     );
     assert_eq!(nodes[1].uuid, thread);
-    let at: Vec<(Option<&str>, Option<&str>, Option<&str>)> = md
-        .rows
+    let at: Vec<(Option<&str>, Option<&str>, Option<&str>)> = rows
         .iter()
         .map(|r| {
             (
@@ -671,4 +696,51 @@ async fn a_doc_a_page_renders_what_one_page_does() {
         assert_eq!(render(&alone, file), render(&whole, file));
     }
     db.close().await;
+}
+
+/// A Doc stored before its headings carried a `headingId` renders: its
+/// headings are no rows, and one problem says so. Two problems, one per
+/// heading, shared an id and failed the render store's write.
+#[test]
+fn headings_with_no_heading_id_are_one_problem() {
+    let entry = json!({
+        "id": DOC, "name": "Captain's log, supplemental", "mimeType": store::DOC_MIME,
+    });
+    let heading = |text: &str| {
+        json!({"paragraph": {"elements": [{"textRun": {"content": text}}],
+                             "paragraphStyle": {"namedStyleType": "HEADING_1"}}})
+    };
+    let native = json!({
+        "tabs": [{"tabProperties": {"tabId": "t.0", "title": "Tab 1"},
+                  "documentTab": {"body": {"content": [heading("Bridge\n"), heading("Engineering\n")]}}}]
+    });
+    let md = render_file(
+        "drive",
+        &FileInput {
+            file_id: DOC,
+            entry: &entry,
+            capture: &store::Capture {
+                id: CaptureRow::id_for(DOC, "12"),
+                parts: Vec::new(),
+            },
+            native: Ok(&native),
+            blob_step: "drive/ingest",
+            comments: &[],
+            places: &tree::Places::default(),
+        },
+        &Inputs::default(),
+    )
+    .unwrap();
+    assert!(md.rows.iter().all(|r| r.kind != "Heading"), "{:?}", md.rows);
+    let unkeyed: Vec<_> = md
+        .problems
+        .iter()
+        .filter(|p| p.field.as_deref() == Some("headingId"))
+        .collect();
+    assert_eq!(unkeyed.len(), 1, "{:?}", md.problems);
+    assert!(
+        unkeyed[0].sample.starts_with("2 heading(s)"),
+        "{:?}",
+        unkeyed[0]
+    );
 }

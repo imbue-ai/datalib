@@ -69,6 +69,7 @@
             }
            ],
            "paragraphStyle": {
+            "headingId": "h.captainslog",
             "namedStyleType": "TITLE"
            }
           }
@@ -129,6 +130,7 @@
             }
            ],
            "paragraphStyle": {
+            "headingId": "h.awayteam",
             "namedStyleType": "HEADING_2"
            }
           }

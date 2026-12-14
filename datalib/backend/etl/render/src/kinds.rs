@@ -5,3 +5,7 @@ use datalib_schema::kinds::Kind;
 
 /// A folder on disk or in a drive: PDF's and Google Drive's alike.
 pub const FOLDER: Kind = Kind::new("Folder");
+
+/// A heading in a note or a page, and the part of it the heading opens:
+/// Markdown's, Notion's and a Google Doc's alike.
+pub const HEADING: Kind = Kind::new("Heading");
