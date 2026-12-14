@@ -3,8 +3,8 @@
 *Proposal (2026-12-10); steps 1 and 2 of §"Order of work" built, the
 rest not. Decided 2026-12-14: everything is a `datalib_node`, the
 config's groups and steps included, indexed and kept current in the
-grid index; how is not yet written here. Whether Manage then reads
-them from the index applet is open. Decided with Thad the same day:
+grid index (§"The config's entries are rows"); Manage keeps reading the
+config itself for now. Decided with Thad on 2026-12-10:
 a problem is a row of `datalib_nodes` under the node it is about; a
 download's problems reach the tree through render (§"Who writes a
 problem"), not by the download minting node uuids; steps and groups
@@ -122,17 +122,52 @@ nodes on their ladders.
 A step id names the tree it writes, and changing one is already a
 migration, so the uuid is as stable as anything keyed on it.
 
+### The config's entries are rows
+
+The Library draws a group, a step and a source's data from the config
+each time it is asked; until they are rows of the grid index, no search
+starts from them. The index holds a row for each:
+
+| node | uuid | parent | kind |
+|---|---|---|---|
+| a source's data | `source_data_uuid(id)` | *Data* | `Data` |
+| a group | `group_uuid(id)` | its area: *Manage › Sources*, *Comparisons* or *Indexes* | `Source`, `Comparison` or `Index` |
+| a step | `step_uuid(id)` | its group | `Step` |
+
+Each carries its group's id as `source_id`. A source's data and its
+group are named by the group's name, a step by its id.
+
+A render store's top rows have no parent, since a renderer knows
+nothing above its source. The index puts them under their source's
+data node as it copies them, so `under:<source's data>` reaches every
+record, and a source's top level in the Library is the level under that
+node, read like any other (`places::Parent::SourceTop` goes).
+
+**How the index step learns the config.** The config need not live in
+the data root (`datalib-pipeline sync <config.toml>`), so the step
+cannot read it. A step whose entry says `config_entries = true` gets the
+config's groups and steps as JSON in `DATALIB_DAG_CONFIG_ENTRIES`, and
+the runner adds that JSON to the step's fingerprint: adding, removing
+or renaming a group or a step makes it stale, and the next sync runs
+it. Until then search answers from the config as of the last index
+pass, while the Library and Manage, which read the config, are current
+at once. `datalib-http`'s config upgrade adds the key to the index
+step's entry, and the starter config writes it.
+
+**Not yet:** the Library and Manage reading groups and steps from the
+index rather than the config. Manage has to work before a new library's
+first index pass and while an upgrade rebuilds the index, which the
+index cannot promise; that is its own decision.
+
 ## The count under a node
 
-A node's count is its problems and every problem below it: the walk
-down `parent_uuid` that `node:` already makes (#2241), with
-`kind:problem`. Above a source's top nodes the Library adds them up by
-`source_id`, and a step's or group's by the step ids under it.
-
-A source's Manage row counts both halves of it: under its data node
-(the records) and under its group's node (its steps' runs). The count
-and the list a double-click opens are one query over one table, so
-they cannot disagree. `datalib-http` reads no grid-index rows
+A node's count is its problems and every problem below it: one search,
+`kind:Problem under:<uuid>`, for a node of a source's tree, a source's
+data or a step. A source's Manage row counts both halves of it, its
+records and its steps' runs, as `kind:Problem source:<id>`. The
+count is that search's rows, counted by `severity` with the value counts
+the search bar already makes, so a count and the list a double-click
+opens cannot disagree. `datalib-http` reads no grid-index rows
 (`AGENTS.md` §"Three programs, one repo"), so the Manage rows and
 "Needs you" ask the `unified_grid_and_search_index` applet for these
 counts, as #2247 option B describes. `counted.rs`, its cache and the
@@ -225,22 +260,24 @@ changes.
 2. **The `Problem` kind and its id recipe**; nothing writes one yet.
    Built as `datalib_etl_render::problem` (the row, its `severity`
    term), `datalib_id::problem_node_id` and the `severity:` key. The
-   count under a node waits for the config's entries to be nodes of the
-   index (below): until a group, a step and a source's data are rows,
-   no search starts from them. A node emitted on its own (`DataNodeRow`)
-   carries no terms and no stamps, so steps 4 and 5, which file
-   problems under a container or a step, give it those.
-3. **Render writes its own problems as nodes**, and its kept documents
+   count under a node waits for step 3. A node emitted on its own
+   (`DataNodeRow`) carries no terms and no stamps, so steps 5 and 6,
+   which file problems under a container or a step, give it those.
+3. **The config's entries are rows of the index**
+   (§"The config's entries are rows"): the `config_entries` key and its
+   variable in the runner, the rows, the top rows filed under their
+   source's data, and the config upgrade.
+4. **Render writes its own problems as nodes**, and its kept documents
    move to their own table.
-4. **Render writes a download's problems as nodes**, and each raw store
+5. **Render writes a download's problems as nodes**, and each raw store
    gets its rung. The shared download helpers (`record_object_error`,
    `RunProblems`) change once; which container each source names comes
    per source, starting with the 11 that have `item_of_entity`.
-5. **The other steps and the runner** send the new `problem` line, kept
+6. **The other steps and the runner** send the new `problem` line, kept
    in `system/problems.sqlite`.
-6. **The Manage counts, "Needs you", the banner and the grid** read the
+7. **The Manage counts, "Needs you", the banner and the grid** read the
    nodes; mutes become annotations.
-7. **Delete** what §"What goes" lists, and rewrite
+8. **Delete** what §"What goes" lists, and rewrite
    `etl/README.md` §"Problems stay in the step that found them",
    `docs/dev/step_protocol.md` §"Problems: what you could not do" and
    `problem_mutes/README.md` to match.
