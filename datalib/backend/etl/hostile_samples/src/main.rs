@@ -303,6 +303,7 @@ fn chat_common() -> Result<Vec<Document>> {
         id: "hostile-chat".into(),
         containers: Vec::new(),
         filed_under: Vec::new(),
+        kind: None,
         chat_uuid: "00000000-0000-8000-8000-0000000000c1".into(),
         display: f.hostile("chat display"),
         title: Some(f.hostile("chat title")),

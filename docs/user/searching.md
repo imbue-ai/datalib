@@ -172,8 +172,10 @@ id for the page, not Datalib's, so it goes after `id:` instead.
 `channel:` and `subject:` find things by name and keep everything under
 them, however deep. `channel:bridge` keeps every Slack or Discord
 channel named `bridge` (written without its `#`), its threads, their
-messages and their reactions; a calendar or an address book of that
-name is no channel (`calendar:` finds a calendar). `subject:` keeps a
+messages and their reactions; `channel:"Senior Staff"` keeps a named
+Google Chat space of that name and its messages. A Google Chat group
+chat or direct message is no channel, and nor is a calendar or an
+address book of that name (`calendar:` finds a calendar). `subject:` keeps a
 document of that name and every row in it: a thread, a conversation, a
 page and its comments. A Slack
 thread, and a Notion comment thread, is named for its first line.

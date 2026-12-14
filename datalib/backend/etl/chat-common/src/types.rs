@@ -411,6 +411,10 @@ pub struct NormalizedChat {
     /// Stable per-chat UUID minted by the provider. Same value across
     /// every render unit of this chat.
     pub chat_uuid: String,
+    /// Its documents' kind, where it is not `RenderProfile::chat_kind`: a
+    /// named Google Chat space, which `channel:` finds, beside the direct
+    /// messages and group chats it does not. `None` → `chat_kind`.
+    pub kind: Option<datalib_schema::kinds::Kind>,
     /// The nodes above the chat, top first: a Slack thread's workspace and
     /// channel. They only say where the chat sits; the source emits each
     /// on its own (`RenderCtx::emit_node`). Empty for a chat with nothing

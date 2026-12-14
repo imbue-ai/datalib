@@ -22,6 +22,16 @@ expression: source.render()
   title: Enterprise-D Engineering
 00000000-0000-8e49-a26c-54f99a0faf1e  Folder
   title: Warp core
+00000000-0000-82ba-9f1d-9e3d360751f4  Google Slides
+  from: email:riker@enterprise.starfleet
+  title: Away team briefing
+  author: William Riker
+0b759b1c-43c0-8828-ba1d-b980d2955a3c  Google Slides Comment
+  from: google:name/Data
+  author: Data
+0b759b25-6b80-8790-9a08-05e67e0d6c17  Google Slides Comment
+  from: google:name/William Riker
+  author: William Riker
 00000000-0000-8555-8237-96f7d7563dd9  Contact
   title: Jean-Luc Picard
   about: Jean-Luc Picard

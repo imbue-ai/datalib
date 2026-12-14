@@ -84,6 +84,7 @@ const ANSWERS = new Map([
   [INGEST_NODE, answer("step", "slack/ingest", INGEST_NODE)],
 ]);
 vi.spyOn(entities, "get").mockImplementation((uri) => ANSWERS.get(uri));
+vi.spyOn(entities, "ask").mockResolvedValue();
 
 const SLACK: Chip = { ref: { kind: "entity", uri: SLACK_NODE }, shownAs: "slack" };
 const INGEST: Chip = {

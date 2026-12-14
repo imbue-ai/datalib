@@ -1,6 +1,5 @@
-//! A Doc and a Sheet written into a real raw store the way the download
-//! writes them,
-//! then read back and rendered: the store reads (JSONB payloads, the
+//! A Doc, a Sheet and a deck written into a real raw store the way the
+//! download writes them, then read back and rendered: the store reads (JSONB payloads, the
 //! gzipped native JSON in the CAS, the image parts) are what the unit
 //! tests cannot reach.
 
@@ -23,6 +22,8 @@ use std::collections::HashMap;
 const DOC: &str = "1PicardLogSupplemental";
 const SHEET: &str = "1LaForgeDutyRoster";
 const DECK: &str = "1RikerAwayTeamBriefing";
+const FORM: &str = "1CrusherSickbayForm";
+const DECK_IMAGE: &str = "/slides/0/pageElements/0/image/contentUrl";
 const IMAGE_POINTER: &str = "/tabs/0/documentTab/inlineObjects/kix.enterprise/\
     inlineObjectProperties/embeddedObject/imageProperties/contentUri";
 /// The smallest PNG: its signature and an empty IHDR are enough for the
@@ -148,16 +149,37 @@ async fn a_doc_in_the_store_renders_with_its_image_and_its_thread() {
         }],
         Vec::new(),
     );
+    let deck_native = json!({"presentationId": DECK, "title": "Away team", "slides": [
+        {"pageElements": [{"objectId": "i", "title": "Farpoint Station", "image": {}}]}]});
     let deck = capture(
         DECK,
         "application/vnd.google-apps.presentation",
+        vec![
+            Part {
+                name: native_part(DECK),
+                body: put(
+                    gzip(deck_native.to_string().as_bytes()).unwrap(),
+                    "application/gzip",
+                )
+                .await,
+            },
+            Part {
+                name: image_part(DECK, DECK_IMAGE),
+                body: put(PNG.to_vec(), "image/png").await,
+            },
+        ],
+        Vec::new(),
+    );
+    let form = capture(
+        FORM,
+        "application/vnd.google-apps.form",
         Vec::new(),
         Vec::new(),
     );
     let mut tx = db.pool().begin().await.unwrap();
     store_captures(
         &mut tx,
-        &[&doc, &sheet, &deck],
+        &[&doc, &sheet, &deck, &form],
         &datalib_time::IsoOffsetTimestamp::now_local(),
     )
     .await
@@ -186,15 +208,15 @@ async fn a_doc_in_the_store_renders_with_its_image_and_its_thread() {
         .unwrap()
         .expect("committed");
     let listing = store::load(&db, RawRange::cold()).await.unwrap();
-    // The deck renders nothing, and one problem row says so.
+    // The form renders nothing, and one problem row says so.
     let row = listing.unrendered_row("drive", 1).unwrap();
     assert_eq!(row.scope_key, "unrendered_files:all");
     assert_eq!(
         row.sample,
-        "Not Google Docs or Sheets, so not searchable: 1 presentation"
+        "Not Google Docs, Sheets or Slides, so not searchable: 1 form"
     );
-    assert_eq!(listing.documents, vec![SHEET, DOC], "a Sheet renders");
-    assert_eq!(listing.others, vec![DECK]);
+    assert_eq!(listing.documents, vec![SHEET, DOC, DECK]);
+    assert_eq!(listing.others, vec![FORM]);
     let account = store::account(&db)
         .await
         .unwrap()
@@ -227,6 +249,33 @@ async fn a_doc_in_the_store_renders_with_its_image_and_its_thread() {
         sheet_text.contains("| Shift | Officer |\n| --- | --- |\n| Alpha | La Forge |\n"),
         "{sheet_text}"
     );
+    let deck_capture = &page.captures[DECK];
+    let deck_native = store::native(&db, DECK, deck_capture)
+        .await
+        .unwrap()
+        .unwrap();
+    let deck_md = render_file(
+        "drive",
+        &FileInput {
+            file_id: DECK,
+            entry: &page.entries[DECK],
+            capture: deck_capture,
+            native: Ok(&deck_native),
+            blob_step: "drive/ingest",
+            comments: &[],
+            places: &listing.places,
+        },
+        &Inputs::default(),
+    )
+    .unwrap();
+    assert_eq!(deck_md.rows[0].kind.as_str(), "Google Slides");
+    let deck_text = join(&deck_md.sections);
+    assert!(
+        deck_text
+            .contains("# Slide 1\n\n![Farpoint Station](/data/drive/ingest/ref/capture_parts/"),
+        "{deck_text}"
+    );
+    assert!(deck_md.problems.is_empty(), "{:?}", deck_md.problems);
     let capture = &page.captures[DOC];
     let native = store::native(&db, DOC, capture).await.unwrap().unwrap();
     let inputs = Inputs::default();

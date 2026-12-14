@@ -10,3 +10,6 @@ pub const GOOGLE_DOC_COMMENT: Kind = Kind::new("Google Doc Comment");
 
 pub const GOOGLE_SHEET: Kind = Kind::new("Google Sheet");
 pub const GOOGLE_SHEET_COMMENT: Kind = Kind::new("Google Sheet Comment");
+
+pub const GOOGLE_SLIDES: Kind = Kind::new("Google Slides");
+pub const GOOGLE_SLIDES_COMMENT: Kind = Kind::new("Google Slides Comment");

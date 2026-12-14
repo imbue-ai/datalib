@@ -478,7 +478,14 @@ export type LibraryChild = {
   group?: string;
   /// The step of the config this node is, or a link names, by its id.
   step?: string;
+  /// Who a conversation with no name of its own is named after, the most
+  /// active first: by handle, and the name it showed for each.
+  people?: NamedPerson[];
 };
+
+/// Someone a node is named after; one with no handle is known by the name
+/// shown alone.
+export type NamedPerson = { handle?: string; shown: string };
 
 /// What lies directly under one node of the Library tree, whatever kind
 /// it is; `null` asks for the top.

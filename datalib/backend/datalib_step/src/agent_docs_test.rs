@@ -206,7 +206,7 @@ fn every_datalib_step_and_datalib_dag_command_in_the_docs_parses() {
         // The binary adds `--version` at run time, with its stamped version.
         (
             "datalib-pipeline",
-            datalib_dag::cli::Cli::command().version("stamped"),
+            datalib_pipeline_cli::cli::Cli::command().version("stamped"),
         ),
     ] {
         let commands = datalib_agent_docs::commands_running(program);

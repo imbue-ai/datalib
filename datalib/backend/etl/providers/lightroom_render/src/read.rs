@@ -8,13 +8,14 @@ use anyhow::{Context, Result};
 use sqlx::sqlite::SqlitePool;
 use sqlx::Row;
 
-use datalib_photo_schema::{Person, Place, Rect};
+use datalib_photo_schema::{Crop, Person, Place, Rect};
 use datalib_sql::{sql, sql_id, Sql};
 
 /// The tables render reads, all of them whole: a change to any one
 /// renders the catalog again.
 pub const TABLES: &[&str] = &[
     "Adobe_images",
+    "Adobe_imageDevelopSettings",
     "Adobe_AdditionalMetadata",
     "Adobe_variablesTable",
     "AgLibraryFile",
@@ -167,6 +168,11 @@ pub struct ImageRow {
     pub filed: Vec<Filed>,
     pub xmp: Option<Vec<u8>>,
     pub duration: Option<String>,
+    /// How Lightroom turns the stored pixels: a code such as `BC`
+    /// (`datalib_lightroom_previews::exif_orientation`).
+    pub orientation: Option<String>,
+    /// The crop of its develop settings; `None` when it keeps every pixel.
+    pub crop: Option<Crop>,
 }
 
 pub async fn load(pool: &SqlitePool) -> Result<Catalog> {
@@ -227,6 +233,9 @@ pub async fn load(pool: &SqlitePool) -> Result<Catalog> {
     if has("AgVideoInfo") {
         load_video(pool, &mut images).await?;
     }
+    if has("Adobe_imageDevelopSettings") {
+        load_crops(pool, &mut images).await?;
+    }
     let catalog_path = if has("Adobe_variablesTable") {
         sql!(
             "lightroom_render.read_last_scanned_catalog_path",
@@ -279,6 +288,7 @@ async fn load_images(pool: &SqlitePool) -> Result<BTreeMap<i64, ImageRow>> {
                 CAST(i.pick AS REAL) AS pick, CAST(i.colorLabels AS TEXT) AS color_label, \
                 CAST(i.fileFormat AS TEXT) AS file_format, \
                 CAST(i.fileWidth AS REAL) AS width, CAST(i.fileHeight AS REAL) AS height, \
+                CAST(i.orientation AS TEXT) AS orientation, \
                 CAST(i.copyName AS TEXT) AS copy_name, \
                 CAST(f.id_global AS TEXT) AS file_uuid, CAST(f.baseName AS TEXT) AS base_name, \
                 CAST(f.extension AS TEXT) AS extension, \
@@ -311,6 +321,7 @@ async fn load_images(pool: &SqlitePool) -> Result<BTreeMap<i64, ImageRow>> {
                 file_format: non_empty(r.get("file_format")),
                 width: r.get("width"),
                 height: r.get("height"),
+                orientation: non_empty(r.get("orientation")),
                 copy_name: non_empty(r.get("copy_name")),
                 file_uuid: r.get("file_uuid"),
                 base_name: r.get("base_name"),
@@ -841,6 +852,57 @@ async fn load_video(pool: &SqlitePool, images: &mut BTreeMap<i64, ImageRow>) -> 
     Ok(())
 }
 
+async fn load_crops(pool: &SqlitePool, images: &mut BTreeMap<i64, ImageRow>) -> Result<()> {
+    let rows = sql!(
+        "lightroom_render.list_develop_settings",
+        "SELECT CAST(image AS INTEGER) AS image, CAST(text AS TEXT) AS text \
+           FROM Adobe_imageDevelopSettings"
+    )
+    .query()
+    .fetch_all(pool)
+    .await
+    .context("read Adobe_imageDevelopSettings")?;
+    for r in rows {
+        let text: Option<String> = r.get("text");
+        if let (Some(image), Some(text)) = (images.get_mut(&r.get::<i64, _>("image")), text) {
+            image.crop = crop_of(&text);
+        }
+    }
+    Ok(())
+}
+
+/// The crop in a photo's develop settings, the Lua table Lightroom keeps
+/// them in (`s = { … CropLeft = 0.19, … }`, one setting a line); `None`
+/// when it keeps every pixel unturned. Lightroom leaves out an edge at
+/// its default (`CropTop` at 0, `CropRight` at 1), so a missing one is
+/// that.
+pub fn crop_of(settings: &str) -> Option<Crop> {
+    let value = |name: &str, default: f64| -> f64 {
+        settings
+            .lines()
+            .find_map(|line| {
+                let (key, value) = line.trim().split_once(" = ")?;
+                (key == name).then(|| value.trim_end_matches(',').parse().ok())?
+            })
+            .unwrap_or(default)
+    };
+    let crop = Crop {
+        left: value("CropLeft", 0.0),
+        top: value("CropTop", 0.0),
+        right: value("CropRight", 1.0),
+        bottom: value("CropBottom", 1.0),
+        angle_degrees: value("CropAngle", 0.0),
+    };
+    let whole = Crop {
+        left: 0.0,
+        top: 0.0,
+        right: 1.0,
+        bottom: 1.0,
+        angle_degrees: 0.0,
+    };
+    (crop != whole).then_some(crop)
+}
+
 fn non_empty(s: Option<String>) -> Option<String> {
     s.map(|s| s.trim().to_string()).filter(|s| !s.is_empty())
 }
@@ -848,6 +910,37 @@ fn non_empty(s: Option<String>) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A real catalog's settings leave out an edge at its default: this
+    /// crop's top is 0 and its bottom 1. Settings with no crop, or the
+    /// whole picture, keep every pixel.
+    #[test]
+    fn a_crop_is_read_with_its_missing_edges_at_their_defaults() {
+        let settings = "s = { AILook = {  },\n\tCropLeft = 0.191265,\n\tCropRight = 0.804775,\n\tExposure2012 = 0.35,\n}\n";
+        assert_eq!(
+            crop_of(settings),
+            Some(Crop {
+                left: 0.191265,
+                top: 0.0,
+                right: 0.804775,
+                bottom: 1.0,
+                angle_degrees: 0.0,
+            })
+        );
+        assert_eq!(
+            crop_of("s = { AILook = {  },\n\tExposure2012 = 0.35,\n}\n"),
+            None
+        );
+        assert_eq!(
+            crop_of("s = {\n\tCropAngle = 0,\n\tCropBottom = 1,\n\tCropLeft = 0,\n}\n"),
+            None
+        );
+        assert_eq!(
+            crop_of("s = {\n\tCropAngle = -2.5,\n}\n").map(|c| c.angle_degrees),
+            Some(-2.5),
+            "a straightened picture with no crop is a crop"
+        );
+    }
 
     use datalib_sql::{test_sql, test_sql_id, Sql};
     /// A collection inside a set is named by its path; the quick

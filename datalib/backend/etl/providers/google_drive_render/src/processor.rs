@@ -109,8 +109,8 @@ fn emit_people(ctx: &RenderCtx<'_>, account: Option<&Account>) -> Result<()> {
     )
 }
 
-/// The folders and the account's card, then the Docs and Sheets a page at
-/// a time, each page's render units declared before the next is read.
+/// The folders and the account's card, then the files a page at a time,
+/// each page's render units declared before the next is read.
 async fn render_all(db: &RawDb, ctx: &RenderCtx<'_>, blob_step: &str) -> Result<String> {
     let head = db.pin().map(|p| p.commit().to_string());
     let listing = store::load(db, ctx.raw_range()).await?;

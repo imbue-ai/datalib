@@ -629,7 +629,7 @@ mod tests {
     use super::*;
 
     /// What `datalib-pipeline init` writes: comments, and no entry.
-    const EMPTY: &str = datalib_dag::starter::STARTER_CONFIG;
+    const EMPTY: &str = datalib_pipeline_cli::starter::STARTER_CONFIG;
 
     /// Each append kept the previous file as `<file>.bak`, so three in a
     /// row left only the state before the third, and the starter config

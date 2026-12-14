@@ -1,0 +1,27 @@
+# For a step written in Rust outside this repo, which takes this crate
+# from git to stop when the runner is gone (docs/dev/step_protocol.md
+# §"fd 3: the runner's pipe, if you want it"):
+#
+#   [dependencies]
+#   datalib_parent_watch = { git = "https://github.com/imbue-ai/datalib", tag = "vX.Y.Z" }
+#
+# Bazel builds the crate here, and runs its tests; this manifest is for
+# cargo alone. `//:lint_repo` check 28 holds it to BUILD.bazel, and
+# `//datalib/backend:version_consistency_test` its version to the
+# project's.
+
+[package]
+name = "datalib_parent_watch"
+version = "0.62.0"
+edition = "2021"
+rust-version = "1.83"
+license = "MIT"
+description = "Exit when the process that started this one is gone, for a step of Datalib's"
+repository = "https://github.com/imbue-ai/datalib"
+publish = false
+autobins = false
+autotests = false
+
+# Its own workspace, so cargo never takes it for a member of the one
+# datalib/backend/Cargo.toml declares.
+[workspace]

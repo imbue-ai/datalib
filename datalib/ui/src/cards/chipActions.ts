@@ -430,6 +430,16 @@ export function openChip(
     void cardOfName({ kind: "node", id }).then((source) => source && openCard(source));
     return true;
   }
+  if (ref.kind === "entity") {
+    // Which group or step the node is comes from `entities`, which may not
+    // have answered yet for a chip drawn a moment ago.
+    justOpened.value = null;
+    void entities.ask([ref.uri]).then(() => {
+      const source = entityCardSource(ref.uri);
+      if (source) openCard(source);
+    });
+    return true;
+  }
   const source = chipCardSource(ref, seenIn, shownAs);
   if (!source) return false;
   const person = ref.kind === "person" || ref.kind === "contact" || ref.kind === "page";

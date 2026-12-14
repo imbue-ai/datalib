@@ -26,7 +26,6 @@ rust_library(
         # events.rs). Keeps the timestamp format identical to the rest of
         # the tree's logs; the binary already depended on it.
         "//datalib/backend/app_schema:app_schema",
-        "//datalib/backend/cli_help:datalib_cli_help",
         "//datalib/backend/config:datalib_config",
         "//datalib/backend/disk_space:datalib_disk_space",
         "//datalib/backend/embedding_models:datalib_embedding_models",
@@ -45,7 +44,6 @@ rust_library(
         "//datalib/backend/supervisor_store:datalib_supervisor_store",
         "//datalib/backend/time:datalib_time",
         "@datalib_crates//:anyhow",
-        "@datalib_crates//:clap",
         "@datalib_crates//:futures",
         "@datalib_crates//:libc",
         "@datalib_crates//:process-wrap",
@@ -101,6 +99,7 @@ rust_binary(
         "//datalib/backend/metrics:datalib_metrics",
         "//datalib/backend/step_graph:datalib_step_graph",
         "//datalib/backend/parent_watch:datalib_parent_watch",
+        "//datalib/backend/pipeline_cli:datalib_pipeline_cli",
         "//datalib/backend/runs:datalib_runs",
         "//datalib/backend/source_common:datalib_source_common",
         "//datalib/backend/sql_work:datalib_sql_work",

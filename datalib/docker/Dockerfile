@@ -277,8 +277,10 @@ RUN DATALIB_NO_FETCH=1 datalib-step pull-models \
 # Every first-use fetch datalib makes (the embedding model, the Node
 # runtime, a package) is refused under this switch, naming what was
 # missing.
-# `-e DATALIB_NO_FETCH=0` lets it fetch (docs/dev/docker.md).
-ENV DATALIB_NO_FETCH=1
+# `-e DATALIB_NO_FETCH=0` lets it fetch (docs/dev/docker.md). The server
+# and the runner hand it to a step or an applet only where
+# DATALIB_CHILD_ENV names it.
+ENV DATALIB_NO_FETCH=1 DATALIB_CHILD_ENV=DATALIB_NO_FETCH
 
 # Entrypoint shim that bootstraps `LATCHKEY_ENCRYPTION_KEY` from a
 # per-bind-mount key file before exec'ing the user's command. See the

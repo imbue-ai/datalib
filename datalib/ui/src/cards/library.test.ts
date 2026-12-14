@@ -7,6 +7,7 @@ import { parseCardSource } from "./cardCall";
 import {
   contactSubject,
   contactsSource,
+  documentSource,
   nodeSource,
   personSource,
   searchSource,
@@ -14,10 +15,12 @@ import {
   timeSeriesSource,
 } from "./cardSources";
 import { SOURCES_CARD } from "./sourcesAsk";
+import { whatEnterDoes } from "@/search/searchCards";
 import {
   CONTACTS_APPLET,
   HOME,
   dropOn,
+  leadOf,
   nodeCardName,
   isTreeName,
   linkTargetOf,
@@ -25,6 +28,7 @@ import {
   nodeCardProps,
   nodeOpts,
   paneSource,
+  placeTerm,
   scopeOf,
   shownAt,
   underOf,
@@ -134,6 +138,7 @@ describe("treeChip", () => {
       name: "#bridge",
       nodeKind: "Slack Channel",
       doc: null,
+      people: [],
     });
     for (const text of [manage, home, contacts, label, folder]) {
       expect(treeChip(text), text.label).toBeNull();
@@ -181,15 +186,21 @@ describe("what a node shows beside the tree", () => {
     expect(parseCardSource(opens(page) ?? "").args[0]).toMatchObject({ doc: PLACE });
   });
 
-  /** A source's data shows its card on its documents; its group, which
-   *  is its config and state, the same card on the Sync tab. */
-  it("opens a source's data on its documents, its group and a step on the Sync tab", () => {
-    expect(opens(data)).toBe(sourceSource({ group: "slack" }));
-    expect(opens({ ...link, target: node(DATA), source: "slack" })).toBe(
-      sourceSource({ group: "slack" }),
-    );
-    expect(opens(source)).toBe(sourceSource({ group: "slack", tab: "sync" }));
-    expect(opens(step)).toBe(sourceSource({ group: "slack", step: "slack/ingest", tab: "sync" }));
+  /** A source's data and its group opened the same pair, its documents
+   *  and its card, so Data and Manage › Sources meant the same thing. */
+  it("opens a source's data as its documents, its group and a step as its card", () => {
+    const slack = nodeSource({ node: node(DATA), name: "Slack", source: "slack" });
+    expect(opens(data)).toBe(slack);
+    expect(opens({ ...link, target: node(DATA), source: "slack", label: "Slack" })).toBe(slack);
+    expect(leadOf(slack)).toBeNull();
+    expect(opens(source)).toBe(sourceSource({ group: "slack" }));
+    expect(opens(step)).toBe(sourceSource({ group: "slack", step: "slack/ingest" }));
+  });
+
+  it("leads a place with the document it is", () => {
+    expect(leadOf(nodeSource({ node: node(PLACE), doc: PLACE }))).toBe(documentSource(PLACE));
+    expect(leadOf(nodeSource({ node: node(PLACE) }))).toBeNull();
+    expect(leadOf(searchSource("warp"))).toBeNull();
   });
 
   it("opens Manage's entries as the Sources table, its packages and the config", () => {
@@ -246,12 +257,23 @@ describe("what a node shows beside the tree", () => {
     expect(shownAt(place, undefined)).toEqual(nodeOpts(place));
   });
 
-  it("searches a place or a source", () => {
+  it("searches a place, everything under it, or a source's whole data", () => {
     expect(scopeOf(node(PLACE))).toBe(`at:${PLACE}`);
+    expect(underOf(node(PLACE))).toBe(`node:${PLACE}`);
+    const slack = { node: node(DATA), name: "Slack", source: "slack" };
+    expect(placeTerm({ ...slack, listing: true })).toBe("source:slack");
+    expect(placeTerm({ ...slack, listing: false })).toBe("source:slack");
+    expect(placeTerm({ node: node(PLACE), name: "bridge", listing: true })).toBe(`at:${PLACE}`);
   });
 
-  it("searches from a place everything under it, however deep", () => {
-    expect(underOf(node(PLACE))).toBe(`node:${PLACE}`);
+  /** A search from a source's data held to its group's name, whose crumbs
+   *  then read Manage › Sources rather than Data. */
+  it("keeps a source's data by its node, with the source beside it", () => {
+    const within = { node: node(DATA), name: "Slack", source: "slack" };
+    const q = searchSource("warp", within);
+    expect(withinOf(q)).toBe(node(DATA));
+    expect(parseCardSource(q).args[0]).toMatchObject({ withinSource: "slack" });
+    expect(whatEnterDoes({ place: { ...within, listing: true } }, true, false)).toEqual({ within });
   });
 
   it("reads the place a search is held to, and only a name", () => {
@@ -263,18 +285,18 @@ describe("what a node shows beside the tree", () => {
 });
 
 describe("a node card's arguments", () => {
-  /** A node card takes a node by its name; a layout saved by Datalib 0.56
-   *  to 0.58 named it as a bare uuid, and that tab still opens, read as
-   *  the name; nothing that could leave the search does. */
-  it("takes a name, and reads what an older build saved", () => {
+  /** A node card's arguments go into a search: nothing but a node's
+   *  name and a source's id gets there. */
+  it("takes a node by its name, and a source by its id", () => {
     expect(nodeCardName(node(PLACE))).toBe(node(PLACE));
     expect(nodeCardName(GROUP)).toBe(GROUP);
-    expect(nodeCardName(PLACE)).toBe(node(PLACE));
-    for (const nothing of ["source:slack", "source:..", "..", "datalib:group/slack", 3]) {
+    for (const nothing of [PLACE, "datalib:group/slack", "source:slack", "..", 3]) {
       expect(nodeCardName(nothing), String(nothing)).toBeNull();
     }
-    expect(nodeCardProps({ node: PLACE }).node).toBe(node(PLACE));
-    expect(() => nodeCardProps({ node: PLACE, doc: "../x" })).toThrow(/uuid/);
+    expect(nodeCardProps({ node: node(DATA), source: "slack" }).source).toBe("slack");
+    expect(() => nodeCardProps({ node: PLACE })).toThrow(/name/);
+    expect(() => nodeCardProps({ node: node(PLACE), doc: "../x" })).toThrow(/uuid/);
+    expect(() => nodeCardProps({ node: node(DATA), source: "source:.." })).toThrow(/source/);
   });
 });
 

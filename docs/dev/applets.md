@@ -460,7 +460,7 @@ adding an applet is a subcommand plus a module.
 
 - `photos` reads the `NormalizedPhoto` each render stored in the grid
   index, and says where a picture came from in `X-Datalib-Image-From`
-  (`original` when no preview served). Its component's metadata says
+  (`original` when it drew or served the original, not a preview). Its component's metadata says
   `"serves": ["photo"]`, which is how the UI finds the applet to draw a
   `datalib:photo/…` name with: the grid's and the search list's
   thumbnails come from its `/photo/{uuid}/image`, and a photo's

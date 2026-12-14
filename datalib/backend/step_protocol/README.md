@@ -17,6 +17,20 @@ trait, with no derive macros; it has no Datalib dependency. Datalib's
 runner reads a step's stdout with it, and `datalib-step`, the step
 program Datalib ships, writes its own with it.
 
+## Taking it from outside the repo
+
+Bazel builds the crate here; a step in its own cargo project takes it
+from git, at the tag of the Datalib release it runs under:
+
+```toml fragment
+[dependencies]
+datalib_step_protocol = { git = "https://github.com/imbue-ai/datalib", tag = "vX.Y.Z" }
+```
+
+Its version is that release's. Cargo clones the whole repository to
+find it, about 100 MB, once per machine. `datalib_parent_watch` (below)
+is taken the same way.
+
 ## A whole step
 
 The step below is built as `:minimal_step` and run under the real
@@ -160,7 +174,8 @@ spelling.
   step a pipe on the descriptor `DATALIB_PARENT_PIPE` names, and
   end-of-file on it means the runner is gone. The descriptor is only
   read; a step's lines go on stdout. `datalib_parent_watch`
-  (`exit_with_parent`) watches it, with no dependencies.
+  (`exit_with_parent`) watches it, with no dependencies, and is taken
+  from git like this crate.
 - **Signals.** On a stop the runner sends SIGINT to the step's process
   group and SIGKILL fifteen seconds later (`step_protocol.md`
   §"Signals"). Rust's standard library cannot install a signal handler,
