@@ -370,7 +370,9 @@ mod tests {
     }
 
     /// A pass over the same config writes nothing, so the generation
-    /// stays; a group taken out of the config takes its rows with it.
+    /// stays, though the sources' pass in between read none of the groups
+    /// (an area belongs to no source, and a source may render nothing); a
+    /// group taken out of the config takes its rows with it.
     #[tokio::test]
     async fn a_pass_writes_what_changed_and_deletes_what_went() {
         let td = tempfile::tempdir().unwrap();
@@ -379,6 +381,16 @@ mod tests {
             .expect("open_index");
         let all = entries();
         assert_eq!(put(&pool, &all).await.unwrap(), rows(&all).len());
+        super::super::build_grid_index_for(
+            &pool,
+            td.path(),
+            &[],
+            |_: &str| {},
+            None,
+            &datalib_etl::stop::StopFlag::new(),
+        )
+        .await
+        .unwrap();
         assert_eq!(put(&pool, &all).await.unwrap(), 0);
 
         let mut fewer = all.clone();

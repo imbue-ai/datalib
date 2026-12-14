@@ -137,7 +137,9 @@ pub const NODE_SQL: Sql = sql!(
 
 /// One node and every node above it, its own first, then its parent, up to
 /// the top of its source: each by uuid, whether it is a place, and its
-/// source. Each step up is one read of the table's key.
+/// source. Each step up is one read of the table's key. The walk stops
+/// below the rows the index makes from the config (provider `?2`, the
+/// `datalib` one), which the Library lays out from the config itself.
 pub const ANCESTORS_SQL: Sql = sql!(
     "unified_grid_and_search_index.read_node_ancestors",
     "WITH RECURSIVE up(uuid, parent_uuid, is_place, source_id, depth) AS ( \
@@ -147,7 +149,7 @@ pub const ANCESTORS_SQL: Sql = sql!(
          UNION ALL \
          SELECT n.uuid, n.parent_uuid, n.is_place, n.source_id, up.depth + 1 \
          FROM datalib_nodes n INDEXED BY sqlite_autoindex_datalib_nodes_1 JOIN up ON n.uuid = up.parent_uuid \
-         WHERE up.depth < 64) \
+         WHERE up.depth < 64 AND n.provider <> ?2) \
      SELECT uuid, is_place, source_id FROM up ORDER BY depth"
 );
 

@@ -462,15 +462,20 @@ A Notion page this source does not mirror, above one it does, is still
 a document: its text says its content is not here.
 
 **Above a source, the index adds the config.** A renderer knows nothing
-above its source, so a row at a source's top has no parent in its render
-store; the grid index files it under the source's data node
-(`datalib_uri::library::source_data_uuid`) as it copies it. The index
-step, whose entry says `config_entries = true`, also writes a row for
-each group, each step and each source's data, with the `Datalib`
-provider (`etl/render/src/grid_index/config_nodes.rs`):
+above its source, so a row at a source's top has no parent, and one
+with no place above it no `place_uuid`, in its render store; the grid
+index fills both with the source's data node
+(`datalib_uri::library::source_data_uuid`) as it copies the row. The
+index step, whose entry says `config_entries = true`, also writes a row
+for each area of the Library that holds the config, each group, each
+step and each source's data, with the `Datalib` provider
+(`etl/render/src/grid_index/config_nodes.rs`). A run handed no config
+(`DATALIB_DAG_CONFIG_ENTRIES` unset) leaves those rows as they are.
 
 | row | kind | under |
 |---|---|---|
+| *Data*, *Manage* | `Area` | nothing |
+| *Sources*, *Comparisons*, *Indexes* | `Area` | *Manage* |
 | a group that is a source | `Source` | *Manage › Sources* |
 | a comparison | `Comparison` | *Manage › Comparisons* |
 | an index | `Index` | *Manage › Indexes* |
@@ -479,7 +484,8 @@ provider (`etl/render/src/grid_index/config_nodes.rs`):
 
 So `under:` from any of them keeps everything below it. The Library
 still draws these levels from the config, and Manage reads the config
-itself.
+itself; a node's path in the Library walks up its rows only as far as
+its source's data (`places::ANCESTORS_SQL`).
 
 What a source emits is its own to say, and the choice follows what a
 person sees upstream. Email lists every account and mailbox, an empty

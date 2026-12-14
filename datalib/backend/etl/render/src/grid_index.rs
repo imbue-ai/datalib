@@ -2753,14 +2753,15 @@ async fn load_source(
 
 /// Every document and every node in no document the index holds, read
 /// once a pass: the work grows with the whole index, not with what
-/// changed.
+/// changed. Not the rows made from the config (provider `?1`), which no
+/// render store holds ([`config_nodes`]).
 const INDEXED_DOCUMENTS: Sql = sql!(
     "etl.render.grid.list_documents_by_source",
     "SELECT source_id, uuid AS document_uuid FROM datalib_nodes INDEXED BY documents_by_source \
       WHERE is_document = 1 \
      UNION ALL SELECT n.source_id, n.uuid AS document_uuid \
       FROM datalib_nodes n INDEXED BY nodes_by_document \
-      WHERE n.document_uuid IS NULL"
+      WHERE n.document_uuid IS NULL AND n.provider <> ?1"
 );
 
 async fn load_document_uuids_by_source(
@@ -2768,6 +2769,7 @@ async fn load_document_uuids_by_source(
 ) -> Result<HashMap<String, HashSet<String>>> {
     let rows = INDEXED_DOCUMENTS
         .query()
+        .bind(Provider::Datalib.as_str())
         .fetch_all(pool)
         .await
         .context("load_document_uuids_by_source")?;

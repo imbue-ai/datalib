@@ -1181,6 +1181,7 @@ impl IndexRepo for DoltRepo {
         places::ANCESTORS_SQL
             .query_as()
             .bind(uuid)
+            .bind(datalib_schema::providers::Provider::Datalib.as_str())
             .fetch_all(&mut *at.tx)
             .await
             .map_err(|e| RepoError::Internal(format!("read the nodes above {uuid}: {e}")))

@@ -554,6 +554,9 @@ EXPECTED_PROVIDERS = frozenset(
         "granola",
         # File-backed: a Photos library, its albums, people and photos.
         "apple_photos",
+        # Not a source: the rows the index makes from the config, for the
+        # Library's areas, each group and step, and each source's data.
+        "datalib",
     }
 )
 
@@ -2147,14 +2150,16 @@ class IngestedTngPipelineTest(unittest.TestCase):
         )
         # A diff keeps the tree of what it compares, pruned to what
         # changed: every parent its rows and nodes name is one of its own
-        # nodes.
+        # nodes. The rows the index makes from the config (provider
+        # `datalib`) hang from the Library's areas instead.
         for group in DIFF_GROUPS:
             self.assertGreater(
                 int(
                     self._scalar(
                         self._index_db,
                         "SELECT COUNT(*) FROM datalib_nodes "
-                        f"WHERE source_id = '{group}' AND parent_uuid IS NOT NULL;",
+                        f"WHERE source_id = '{group}' AND parent_uuid IS NOT NULL "
+                        "AND provider <> 'datalib';",
                     )
                 ),
                 0,
@@ -2165,6 +2170,7 @@ class IngestedTngPipelineTest(unittest.TestCase):
                     self._index_db,
                     "SELECT c.kind || '|' || c.uuid || '|' || c.parent_uuid FROM datalib_nodes c "
                     f"WHERE c.source_id = '{group}' AND c.parent_uuid IS NOT NULL "
+                    "AND c.provider <> 'datalib' "
                     "AND NOT EXISTS (SELECT 1 FROM datalib_nodes n "
                     "WHERE n.uuid = c.parent_uuid "
                     "AND n.source_id = c.source_id) "
@@ -2182,7 +2188,7 @@ class IngestedTngPipelineTest(unittest.TestCase):
                 "SELECT source_id || '|' || kind || '|' || name || '|' "
                 "|| diff_status FROM datalib_nodes "
                 f"WHERE source_id IN ({_sql_in(DIFF_GROUPS)}) AND document_uuid IS NULL "
-                "ORDER BY 1;",
+                "AND provider <> 'datalib' ORDER BY 1;",
             ),
             [
                 "slack-diff|Slack Channel|bridge|modified",
@@ -2255,10 +2261,17 @@ class IngestedTngPipelineTest(unittest.TestCase):
             "render units that emitted nothing in any source of their type",
         )
         # A data node no document holds a row for has a row of its own
-        # (`document_uuid` null) in its render store as in the index.
+        # (`document_uuid` null) in its render store as in the index. The
+        # index's rows made from the config (provider `datalib`) are in
+        # no store.
         self.assertEqual(
             sum(stores.values()),
-            int(self._scalar(self._index_db, "SELECT COUNT(*) FROM datalib_nodes;")),
+            int(
+                self._scalar(
+                    self._index_db,
+                    "SELECT COUNT(*) FROM datalib_nodes WHERE provider <> 'datalib';",
+                )
+            ),
             "the stores and the index must hold the same number of rows — "
             f"per-source: {stores}",
         )
@@ -2273,7 +2286,8 @@ class IngestedTngPipelineTest(unittest.TestCase):
             int(
                 self._scalar(
                     self._index_db,
-                    "SELECT COUNT(*) FROM datalib_nodes WHERE document_uuid IS NULL;",
+                    "SELECT COUNT(*) FROM datalib_nodes WHERE document_uuid IS NULL "
+                    "AND provider <> 'datalib';",
                 )
             ),
             0,

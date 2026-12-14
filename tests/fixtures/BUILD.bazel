@@ -666,6 +666,7 @@ genrule(
     srcs = [
         "ingested/rendered.tar",
         "ingested/backend_index.sqlite",
+        "ingested/config_body.toml",
         "//datalib/backend/datalib_step:datalib_step",
         "//datalib/backend/search_index:search_prompts",
         "//third-party/embedding_models:embeddinggemma",
@@ -687,6 +688,7 @@ genrule(
         "$(execpath //third-party/embedding_models:embeddinggemma)",
         "$(execpath ingested/rendered.tar)",
         "$(execpath ingested/backend_index.sqlite)",
+        "$(execpath ingested/config_body.toml)",
         "$(execpath ingested/search_index.sqlite)",
         "$(execpath ingested/search_prompts.tsv)",
         "$(execpath ingested/search_chunks.sqlite)",

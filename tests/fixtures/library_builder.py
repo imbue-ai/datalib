@@ -219,12 +219,15 @@ def config_texts(
     groups = [s.id for s in sources] + [e.id for e in extra_groups]
     has_series = any(s.type in TIME_SERIES_TYPES for s in sources)
     grid_list = '"*/render_markdown"'
-    grid_step = step(
-        "unified_grid_and_search_index",
-        "unified_grid_and_search_index",
-        run("unified_grid_and_search_index"),
-        "pinned",
-        "index",
+    grid_step = (
+        step(
+            "unified_grid_and_search_index",
+            "unified_grid_and_search_index",
+            run("unified_grid_and_search_index"),
+            "pinned",
+            "index",
+        )
+        + "\nconfig_entries = true"
     )
     blocks.append(
         f"""[[groups]]
