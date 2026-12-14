@@ -1510,6 +1510,11 @@ files = ["*/ingest/entities.doltlite_db"]
 why = "A render with no cursor to diff from (the first, or after a reset or a new render version) renders every note. Later renders read the notes they render by key (`markdown.list_notes_named`)."
 
 [[scan]]
+statement = "/* sql:markdown.list_notes_with_ids */ SELECT id, text FROM markdown_files WHERE instr(text, '{') > 0 OR instr(text, '^') > 0 OR instr(text, 'id:') > 0 ORDER BY id"
+files = ["*/ingest/entities.doltlite_db"]
+why = "Once per render pass: the ids every note that may give one gives (markdown_render TRANSLATE.md §\"Ids\"), which a link inside a note is resolved by. It reads every note's text to find the few that hold an id's mark; no index can answer a substring."
+
+[[scan]]
 statement = "/* sql:markdown.list_note_paths */ SELECT id FROM markdown_files ORDER BY id"
 files = ["*/ingest/entities.doltlite_db"]
 why = "Once per render pass: every note's path, which a link inside a note is resolved against (markdown_render TRANSLATE.md §\"Links\"). Keys only, no text."

@@ -3684,8 +3684,8 @@ it by the id instead, which a rename or a move keeps:
 ---
 id: 20241105-netherfield
 ---
-## The Netherfield ball {#ball}
-## Mr. Darcy's letter ^letter
+#### The Netherfield ball {#ball}
+#### Mr. Darcy's letter ^letter
 ```
 
 - `id:` in a note's properties is its id. Dendron and several
