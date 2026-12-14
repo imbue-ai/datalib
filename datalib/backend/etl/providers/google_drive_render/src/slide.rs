@@ -61,6 +61,7 @@ impl Cx<'_> {
         self.out.blocks.push(Block::Heading {
             level: 1,
             content: heading,
+            id: None,
         });
         for (at, el) in &elements {
             if !is_title(el) {

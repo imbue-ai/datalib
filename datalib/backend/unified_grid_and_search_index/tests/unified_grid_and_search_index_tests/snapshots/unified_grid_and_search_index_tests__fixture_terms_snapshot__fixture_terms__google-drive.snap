@@ -42,6 +42,8 @@ expression: source.render()
   from: email:picard@enterprise.starfleet
   title: Captain's log, stardate 41153.7
   author: Jean-Luc Picard
+00000000-0000-8825-a2ec-2e03acc38399  Heading
+00000000-0000-8b97-9b85-64fe34e15219  Heading
 0b75a070-6680-8cc2-9ce1-272f21bcee82  Google Doc Comment
   from: google:name/Geordi La Forge
   author: Geordi La Forge
@@ -61,6 +63,8 @@ expression: source.render()
   from: email:laforge@enterprise.starfleet
   title: Engineering notes
   author: Geordi La Forge
+00000000-0000-8b94-af79-f99e802efa97  Heading
+00000000-0000-8f6a-8896-df95e0919716  Heading
 00000000-0000-8947-9ca8-1a7d7d56b53b  Google Sheet
   from: email:guinan@enterprise.starfleet
   title: Ten Forward stores

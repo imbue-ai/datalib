@@ -17,7 +17,17 @@ suggestions inline:
 - **Headings.** The `TITLE` and `HEADING_1` styles are `#`, and
   `HEADING_2` to `HEADING_6` are `##` to `######`. A `SUBTITLE` is an
   italic line. A Doc with more than one tab gets a `#` heading per tab,
-  named for it; child tabs follow their parent.
+  named for it; child tabs follow their parent. Each heading of a Doc
+  is a `Heading` row under the heading above it with a lower level
+  (doc-common's `outline`), its part of the Doc up to the next heading
+  boxed under that row, and a comment thread made in that part sits
+  under it. Its uuid is minted from the file's id, its tab's `tabId` and
+  the paragraph's `headingId` (`ids::heading`), which Docs keeps through
+  edits to the heading's text, so a renamed heading keeps its row and a
+  link to it; a tab's own heading is keyed by the `tabId` alone. A
+  heading with no `headingId` is drawn but is no row, and one problem on
+  the Doc says how many there are. A Sheet's or a deck's headings are
+  not rows.
 - **Text.** Bold, italic, strikethrough, superscript, subscript and
   links stay. A run set in a monospace font (Courier New, Roboto Mono,
   Consolas and the like) is inline code, and a run of paragraphs set

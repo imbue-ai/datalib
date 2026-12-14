@@ -48,11 +48,18 @@ expression: source.render()
   title: Incident Log: Stardate 47988.1
   author: Jean-Luc Picard
   upstream_id: b1d6e000-1701-4d00-8000-000000000003
+00000000-0000-8860-8bec-d594da8bd919  Heading
+00000000-0000-8ab6-91e8-624df2c3b927  Heading
+00000000-0000-8f34-a804-daa16cf21b9f  Heading
 0b75b842-ba60-8131-881b-f4b981d5c44a  Notion Page
   from: email:jean-luc.picard@enterprise.starfleet.invalid
   title: Bridge Operations Handbook
   author: Jean-Luc Picard
   upstream_id: b1d6e000-1701-4d00-8000-000000000001
+00000000-0000-8653-832e-dde5a4a00f56  Heading
+00000000-0000-89b0-ac67-a26cf62846e7  Heading
+00000000-0000-8c1c-9518-3d0a39725be1  Heading
+00000000-0000-8cef-9151-390118cee6b0  Heading
 0b75b842-ba60-8762-85f7-b824beed758c  Notion Page
   from: email:jean-luc.picard@enterprise.starfleet.invalid
   title: Data
@@ -63,6 +70,9 @@ expression: source.render()
   title: Shift Roster
   author: Jean-Luc Picard
   upstream_id: b1d6e000-1701-4d00-8000-000000000002
+00000000-0000-884c-8be2-6497edee4665  Heading
+00000000-0000-8995-a6df-2d3c40bc6ad4  Heading
+00000000-0000-899b-b2ed-e7f09a058c55  Heading
 0b75b842-ba60-8e12-a1f2-ba266bb62c1b  Notion Page
   title: Starfleet Command
   upstream_id: b1d6e000-1701-4d00-8000-000000000005
