@@ -97,6 +97,9 @@ pub enum SearchTermKind {
     /// The lens that took the row, as its source names it: a photo's. What
     /// `lens:` finds it by.
     Lens = 25,
+    /// `error` or `warning`, on a problem's row: whether what the step
+    /// could not do lost something. What `severity:` finds it by.
+    Severity = 26,
 }
 
 impl SearchTermKind {
@@ -147,7 +150,8 @@ impl SearchTermKind {
             | SearchTermKind::TimeZone
             | SearchTermKind::Collection
             | SearchTermKind::Camera
-            | SearchTermKind::Lens => false,
+            | SearchTermKind::Lens
+            | SearchTermKind::Severity => false,
         }
     }
 }

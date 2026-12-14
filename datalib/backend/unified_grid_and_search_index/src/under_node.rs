@@ -5,7 +5,8 @@
 //! (`datalib_schema::kinds::NodeKey`). Every row is a node, so
 //! `node:` takes the uuid of any row; the rows under a node are
 //! the node itself, the nodes below it and every row of a document among
-//! them ([`walk`]).
+//! them ([`walk`]). A node with no row of its own, a step's or a group's,
+//! keeps the rows filed under it.
 
 use datalib_schema::data_nodes::NOT_INSIDE_A_DOCUMENT;
 use datalib_schema::kinds::NodeKey;
@@ -88,12 +89,14 @@ pub fn clause(under: Under, value: &str, negate: bool) -> (String, Vec<String>) 
         return (walk(&start, "+", negate), Vec::new());
     }
     let (start, bound) = match under {
+        // The uuid itself, row or not: a step's or a group's node has no
+        // row, and every row filed under it (its problems) is under it.
         Under::Id => (
             format!(
-                "SELECT uuid, {INSIDE} FROM datalib_nodes \
-                 INDEXED BY sqlite_autoindex_datalib_nodes_1 WHERE uuid = ?"
+                "SELECT ?, COALESCE((SELECT {INSIDE} FROM datalib_nodes \
+                 INDEXED BY sqlite_autoindex_datalib_nodes_1 WHERE uuid = ?), 1)"
             ),
-            vec![value.to_string()],
+            vec![value.to_string(), value.to_string()],
         ),
         Under::Subject => (
             format!(

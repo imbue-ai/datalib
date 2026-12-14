@@ -11,6 +11,7 @@ mod fixture_vectors;
 mod people;
 mod places;
 mod planner_facts;
+mod problem_counts;
 mod problems_work;
 mod search_index;
 mod search_keys;

@@ -24,6 +24,7 @@ mod models;
 mod mutes;
 mod people_list;
 mod places;
+mod problem_counts;
 mod problems;
 mod results;
 #[cfg(test)]
@@ -273,6 +274,7 @@ fn routes() -> Router<Index> {
         .route("/library/children", get(library::handler))
         .route("/library/node", get(library::node_handler))
         .route("/library/path", get(library::path_handler))
+        .route("/library/problems", post(problem_counts::handler))
         .route("/library/folder", post(home::folder))
         .route("/library/link", post(home::link))
         .route("/library/rename", post(home::rename))

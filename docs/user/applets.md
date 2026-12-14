@@ -103,6 +103,7 @@ has the parameters.
 | `GET /library/children?node=` | what lies directly under one node of the Library tree, whatever kind it is ([below](#the-library-tree)) |
 | `GET /library/node?node=` | one node of the Library tree itself, as its parent's level lists it; 404 for one the library does not have |
 | `GET /library/path?node=` | where a node lives, its canonical path: `{"path": […], "open"?}`, the nodes to open from the top down to it ([below](#the-library-tree)) |
+| `POST /library/problems` | `{"nodes": […]}`: for each node of the Library tree, by its name, how many problems are under it, `{nodes: {<name>: {query, errors, warnings}}}`, and the search that lists them ([below](#the-library-tree)) |
 | `POST /library/folder`, `/link`, `/rename`, `/move`, `/remove` | change *Home*, your folders and the links in them ([below](#home)) |
 | `POST /people` | `{"handles": […]}`: every source's record of each handle, best first |
 | `POST /said_by_sources` | `{"targets": […]}`: `{said: {<target>: [{kind, value, source_id}]}}`, what the sources said of each document, message or photo that a person's annotations say too: its labels, keywords, stars and pick, read off the index's terms |
@@ -180,6 +181,14 @@ Three routes read the Library tree, and each takes a node by its
 - `GET /library/node?node=`: the node itself, as its parent's level
   lists it, as `{"node": … }`; 404 for one the library does not have;
 - `GET /library/path?node=`: where it lives (below).
+
+`POST /library/problems` takes several nodes by name, `{"nodes": […]}`,
+and answers for each the problems under it, errors and warnings apart,
+with `query`, the search whose rows they are: `kind:Problem node:<uuid>`
+for a node of a source's tree or a step, `kind:Problem source:<id>` for a
+group, its records' problems and its runs' alike, and for a source's data
+the group's less what is filed under the group and its steps. A node
+nothing can be filed under (an area, an applet, a contact) is left out.
 
 A node is named one of these ways:
 

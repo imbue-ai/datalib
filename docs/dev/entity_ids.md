@@ -169,6 +169,15 @@ words for a person to read, `datalib:node/slack-ingest-<uuid>`; a reader
 goes by the uuid alone. The server writes these names, and the UI only
 reads them.
 
+A **problem**, something a step could not fully do, is a node under the
+node it is about (`datalib_etl_render::problem`). Its id
+(`datalib_id::problem_node_id`) is minted the same way, kind `problem`,
+from the parent's uuid, the id of the step that found it and a short
+code the writer picks (`fetch_failed`), joined as a composite key. The
+message is not in it, so a failure that comes back with other words is
+the same problem. It carries no stamp: its `created_at` is when it was
+first seen, which the recipe cannot know.
+
 ### The one id a person mints
 
 A contact in the contacts app is keyed by `contact_id`, a random v4.

@@ -158,6 +158,15 @@ pub trait IndexRepo: Send + Sync {
         by_name: bool,
     ) -> Result<Vec<(String, u64)>, RepoError>;
 
+    /// How many of the rows `query` keeps hold each value of a term of
+    /// `kind`: a node's problems by `severity`. Empty before the first
+    /// index pass writes the terms.
+    async fn term_counts_among(
+        &self,
+        query: &ParsedQuery,
+        kind: datalib_schema::search_terms::SearchTermKind,
+    ) -> Result<Vec<(String, u64)>, RepoError>;
+
     /// [`IndexRepo::value_counts`], over the problems.
     async fn problem_value_counts(
         &self,

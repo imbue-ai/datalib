@@ -1,7 +1,7 @@
 # A problem is a node
 
-*Proposal (2026-12-10); step 1 of §"Order of work" built, the rest
-not. Decided with Thad the same day:
+*Proposal (2026-12-10); steps 1 and 2 of §"Order of work" built, the
+rest not. Decided with Thad the same day:
 a problem is a row of `datalib_nodes` under the node it is about; a
 download's problems reach the tree through render (§"Who writes a
 problem"), not by the download minting node uuids; steps and groups
@@ -220,7 +220,15 @@ changes.
 1. **Steps and groups get node uuids**, and `datalib:node/` opens them.
    Useful alone: a chip or a *Home* link can name a step by uuid.
 2. **The `Problem` kind, its id recipe and the count under a node** in
-   the grid applet; nothing writes one yet.
+   the grid applet; nothing writes one yet. Built as
+   `datalib_etl_render::problem` (the row, its `severity` term),
+   `datalib_id::problem_node_id`, the `severity:` key, `node:` keeping
+   what is filed under a node with no row (a step's), and
+   `POST /library/problems`, which counts each node's problems as the
+   rows of one search and answers that search with them. A node emitted
+   on its own (`DataNodeRow`) carries no terms and no stamps, so steps 4
+   and 5, which file problems under a container or a step, give it
+   those, or write such a problem as a row by other means.
 3. **Render writes its own problems as nodes**, and its kept documents
    move to their own table.
 4. **Render writes a download's problems as nodes**, and each raw store
