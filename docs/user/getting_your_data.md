@@ -3662,8 +3662,12 @@ The ball was a great success…
 The row then sorts by that date in the grid and search, beside messages
 and photos from the same moment, and a search for its place by H3 cell
 (`place:` or `near:`, see [searching](searching.md)) finds it as it
-finds a photo. The note's own row keeps no date: a note is dated by
-its headings. The lines stay in the page as written. A `date::` that is no date, or a
+finds a photo. A heading with no `date::` has no date of its own, not
+even the file's: when the file was last written says nothing about when
+the heading is about. The note's own row keeps no date: a note is dated by
+its headings. The page shows the date as a date, which you can hover
+for the exact time or drag into the search bar, and the place's link as
+written. A `date::` that is no date, or a
 `geo:` link that is not a latitude and a longitude, leaves the row
 undated or unplaced and is reported as a problem on the note.
 
@@ -3731,7 +3735,8 @@ undated or unplaced and is reported as a problem on the note.
 
 - **One document per note**, with one grid row of kind `Note` and
   `source_label` `Markdown`. Its title is the file name without `.md`
-  or `.markdown`; its front matter carries `source_path` (the path
+  or `.markdown`, and a `#` heading the note opens with that says the
+  same is not shown again; its front matter carries `source_path` (the path
   under the folder) and `modified_at`. The grid row's `source_url` is a
   `file://` link to the note on disk, or a `datalib:file/<path>` link
   when `fswalk.path` names the folder relative to the library, and its
@@ -3740,7 +3745,11 @@ undated or unplaced and is reported as a problem on the note.
 - **Each heading starts a section of the page and is a row of its
   own**, kind `Heading`, named by its text, with a 🔗 that copies a
   link to it. Only `#` headings do; text underlined with `===` or `---`
-  starts none.
+  starts none. A heading's row is under the nearest heading above it
+  with fewer `#`s, or under the note when there is none, so `node:` on a
+  `##` heading finds it and every `###` heading under it. A heading's
+  row holds its text up to the next heading, whatever that heading's
+  level.
 - **A link in a note** to another note is `datalib:node/<uuid>`, that
   note's page, or for a heading the heading's own row; to an image,
   its key in the blob store,

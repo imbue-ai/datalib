@@ -7,6 +7,7 @@ import type { KeyValues, SearchKeySpec } from "@/api";
 import { handleKind } from "@/cards/contacts";
 import { parseStamp } from "@/cards/dates";
 import { entryKey, type ConfigEntry } from "@/cards/entities";
+import { uuidAtEnd, writeNode } from "@/uri";
 
 export type Word = {
   /** The word as typed: `[from, to)` of the query. */
@@ -147,12 +148,13 @@ export function keyNamed(keys: SearchKeySpec[], typed: string): SearchKeySpec | 
   return keys.find((k) => k.key === typed || k.aliases.includes(typed));
 }
 
-/** What a chip names: a source, group or step by its config id, or a
- *  person by their handle. */
+/** What a chip names: a source, group or step by its config id, a
+ *  person by their handle, or a node by its `datalib:node/<uuid>`. */
 export type ChipRef =
   | { kind: "entry"; entry: ConfigEntry }
   | { kind: "person"; handle: string }
-  | { kind: "contact"; id: string };
+  | { kind: "contact"; id: string }
+  | { kind: "node"; uri: string };
 
 /** The prefix of a person value naming one of your contacts:
  *  `from:contact:<id>`. Mirrors `terms_keys::CONTACT`. */
@@ -167,12 +169,16 @@ export function chipKey(chip: ChipRef): string {
       return chip.handle;
     case "contact":
       return chip.id;
+    case "node":
+      return chip.uri;
   }
 }
 
 /** The chip a value of a key with these values names; null for a value
  *  drawn as text. A person's value is a chip only when it is a handle as
- *  `datalib_handle` spells it: anything else matches in part. */
+ *  `datalib_handle` spells it: anything else matches in part. A node's
+ *  (`at:`, `under:`) is one when it ends in a uuid, as the search reads
+ *  it. */
 export function chipFor(values: KeyValues, value: string): ChipRef | null {
   switch (values.kind) {
     case "source":
@@ -183,6 +189,10 @@ export function chipFor(values: KeyValues, value: string): ChipRef | null {
     case "person":
       if (value.startsWith(CONTACT)) return { kind: "contact", id: value.slice(CONTACT.length) };
       return handleKind(value) ? { kind: "person", handle: value } : null;
+    case "node": {
+      const id = uuidAtEnd(value);
+      return id ? { kind: "node", uri: writeNode(id) } : null;
+    }
     default:
       return null;
   }

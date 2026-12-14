@@ -391,12 +391,15 @@ The search field (`ui/src/search/`) draws the value of a term whose key
 names a source, a group or a step (`source:slack`, the log's
 `step:slack/ingest`) as that entity's chip, and a person key's value
 that is a handle (`from:email:riker@enterprise.org`) as the person's
-chip, and one that names a contact (`from:contact:<id>`) as the
-contact's, in the text where it was typed; its menu draws the values it
+chip, one that names a contact (`from:contact:<id>`) as the
+contact's, and an `at:` or `under:` value that ends in a uuid
+(`queryText.ts::chipFor`, reading it as the search does) as that node's
+chip, in the text where it was typed; its menu draws the values it
 offers the same way. The chip is a CodeMirror widget whose DOM is
-`entityCell`'s, `chipCell`'s or `contactCell`'s, resolved through
-`entities`, `people` or `contactsById` and redrawn when one answers;
-the query text under it is unchanged. The field's host includes `chip.css`.
+`entityCell`'s, `chipCell`'s, `contactCell`'s or `nodeCell`'s, resolved
+through `entities`, `people`, `contactsById` or `nodes` and redrawn when
+one answers; a node shows the value as typed until `nodes` answers. The
+query text under it is unchanged. The field's host includes `chip.css`.
 
 Its clicks are a text field's: a click selects the chip whole, and a
 double-click opens it as text to edit, the one place a double-click
@@ -712,10 +715,8 @@ A new kind of *handle* is a person and goes through
 ## Not built
 
 A system event as a chip ("Worf joined the channel"), which needs each
-provider to carry the handle on its system events; a search for
-everything beneath a node at any depth (a node chip's "Everything in":
-`at:` is what is directly in it); a place's chip in the search field,
-where `at:` shows its id; a node chip in a rendered page (a
-`datalib:node/` link in markdown is not marked as one yet) or in the
-search field; a search when a node chip is dragged (`node:` could name
-it); and the title bar's whole menu on a document's chip.
+provider to carry the handle on its system events; a node chip's
+"Everything in", a search `under:` it; a node chip in a rendered page (a
+`datalib:node/` link in markdown is not marked as one yet); a search
+when a node chip is dragged (`under:` could name it); and the title
+bar's whole menu on a document's chip.

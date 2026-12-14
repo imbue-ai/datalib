@@ -259,7 +259,7 @@ describe("what a node shows beside the tree", () => {
 
   it("searches a place, everything under it, or a source's whole data", () => {
     expect(scopeOf(node(PLACE))).toBe(`at:${PLACE}`);
-    expect(underOf(node(PLACE))).toBe(`node:${PLACE}`);
+    expect(underOf(node(PLACE))).toBe(`under:${PLACE}`);
     const slack = { node: node(DATA), name: "Slack", source: "slack" };
     expect(placeTerm({ ...slack, listing: true })).toBe("source:slack");
     expect(placeTerm({ ...slack, listing: false })).toBe("source:slack");

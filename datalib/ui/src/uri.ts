@@ -19,6 +19,32 @@ export function isUuid(id: unknown): id is string {
 
 const UUID_LEN = 36;
 
+const HEX32 = /^[0-9a-f]{32}$/i;
+
+/** `s` when it is a whole uuid, dashed or 32 bare hex digits, in either
+ *  case: lowercase with dashes. Mirrors `datalib_uuid_text::canonical`. */
+function canonicalUuid(s: string): string | null {
+  const hex = isUuid(s) ? s.replace(/-/g, "") : HEX32.test(s) ? s : null;
+  if (hex === null) return null;
+  const h = hex.toLowerCase();
+  return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}`;
+}
+
+/** The uuid a word ends in, lowercase with dashes: a bare one, or the last
+ *  part of a slug or a link (`Shift-Roster-<id>`, `…/p/<id>?pvs=4`), as an
+ *  `at:` or `under:` value is read. Mirrors `datalib_uuid_text::at_end`. */
+export function uuidAtEnd(word: string): string | null {
+  let w = word.trim().split(/[?#]/)[0]!;
+  if (w.endsWith("/")) w = w.slice(0, -1);
+  for (const len of [UUID_LEN, 32]) {
+    const at = w.length - len;
+    if (at < 0 || (at > 0 && w[at - 1] !== "-" && w[at - 1] !== "/")) continue;
+    const id = canonicalUuid(w.slice(at));
+    if (id) return id;
+  }
+  return null;
+}
+
 // What may stand before a node's uuid: anything up to a dash, but a
 // character that would end the path or start another part of the link.
 const SLUG = /^[^/?#]*-$/;
