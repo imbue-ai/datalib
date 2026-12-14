@@ -283,6 +283,10 @@ pub struct NormalizedChatItem {
     /// Drawn as one line under the item. `None` for an item that heads
     /// no thread, and for every provider without such a count.
     pub replies: Option<Replies>,
+    /// A place the item shares (a pinned location, a live location), drawn
+    /// after its text as a `geo:` link and kept on its row, so the map and
+    /// `place:` find it. `None` for an item that shares none.
+    pub place: Option<SharedPlace>,
     /// What the provider could not do with this item while normalizing
     /// it — a stamp upstream sent that would not parse, a field left
     /// empty for want of a shape. Each becomes a `problems` row on the
@@ -298,6 +302,18 @@ impl NormalizedChatItem {
     pub fn is_message(&self) -> bool {
         !self.is_aside && !matches!(self.kind, ItemKind::System)
     }
+}
+
+/// A place a message shares, where its source says.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct SharedPlace {
+    /// What the source calls it (a place's name and address), if anything.
+    pub name: Option<String>,
+    pub lat: f64,
+    pub lon: f64,
+    /// A live location, at where its sharing ended where the source
+    /// keeps that, else where it began.
+    pub live: bool,
 }
 
 /// How many replies a thread has upstream, against how many the mirror

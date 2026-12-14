@@ -736,6 +736,7 @@ impl ChatBuild {
             self.replies.push((self.items.len(), target));
         }
         self.items.push(NormalizedChatItem {
+            place: None,
             reply_to: None,
             message_uuid: message_uuid(source_id, &guid, date_ms),
             author_handle,

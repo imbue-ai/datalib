@@ -1,7 +1,7 @@
 # Chips: a link the app resolves, drawn as what it names
 
 A **chip** is how Datalib shows something inline: a person, a source
-group, a pipeline step, a document, a date, a label. It has a name, a picture or
+group, a pipeline step, a document, a date, a place, a label. It has a name, a picture or
 a mark, and behind it a stable identifier the app looks up to learn what
 that thing is *now*: the contact a person linked, the name the config
 gives a group today, whether a step is running. A chip is drawn the same
@@ -9,7 +9,7 @@ in a rendered document, a grid cell and the run log, with the same
 tooltip, right-click menu, double-click and copied text.
 
 What a document promises any viewer (the link a person is written as,
-the `<time>` a date is) is
+the `<time>` a date is, the `geo:` link a place is) is
 [showing a rendered document in your app](../user/rendered_documents.md);
 this page is how Datalib's own viewer keeps it, and where to start to add
 a kind of chip or a place that draws them. What makes a *person* who
@@ -20,7 +20,7 @@ they are (handles, each source's record, the contacts app) is
 
 | word | means |
 |---|---|
-| **entity** | what a chip names: a person (by a handle), a group, a step, a document, a node, a date, a label |
+| **entity** | what a chip names: a person (by a handle), a group, a step, a document, a node, a date, a place, a label |
 | **chip link** | how a chip is written down: a markdown link with a title (below) |
 | **entity URI** | the href, which names the entity (see [The link](#the-link)) |
 | **resolver** | the one place in the page that asks the server what an entity is now, for one kind of entity |
@@ -585,9 +585,40 @@ it has no menu there.
 
 **Any chip in a document drags as its search.** `chipDragQuery` gives
 what a chip stands for in a search bar — everything with a person or a
-contact, a group's documents, a date's day — and the document puts it on
+contact, a group's documents, a date's day, what is near a place — and the document puts it on
 the drag as plain text, which the search field takes like anything
 typed. A step names no search and drags as a link.
+
+## A place
+
+**Every place in a document is a chip too.** A render writes one as a
+link to a `geo:` URI (RFC 5870), `[Longbourn House](geo:51.82,-0.09
+"51.82, -0.09")`, named where its source names it and by its
+coordinates otherwise ([the contract](../user/rendered_documents.md#a-place)).
+`datalib_etl_render::message::place_link` writes it; a Markdown note's
+own `geo:` links are already the form. `decoratePlaces` in
+`ui/src/cards/placeChip.ts` draws each `geo:` link whose coordinates it
+can read as a chip, marked `data-geo="<lat>,<lon>"`. Like a date, its href
+is the whole of where it is, so there is no resolver. The sanitizer
+admits the `geo:` scheme.
+
+- **look**: a pin, then the name the link gave, or the coordinates
+  where it gave none; the name and the coordinates on hover. A link's
+  text is only what its writer called the place, so the coordinates are
+  always there and everything the chip does goes by the href.
+- **double-click**: the places map (`placesView({at, name})`), centred
+  on it at street level with a red dot on it.
+- **right-click**: Show on the map; copy its coordinates
+  (`51.82, -0.09`) or its name; everything within 1 km, a `bbox:` around it, since
+  the UI has no H3 to write a `near:` cell with.
+- **drag**: that `bbox:` search.
+- **click**: nothing, with a modifier too: a `geo:` href is never
+  followed.
+
+Who writes one: chat-common for a place a message shares
+(`NormalizedChatItem::place`, drawn after its text as `Location:` or
+`Live location:` and kept as the message row's `geo`), which WhatsApp
+fills; a Markdown note's author.
 
 ## A label
 
@@ -618,8 +649,9 @@ annotated: a person, a contact, a contact's page, a group, a step, a
 document, a node (`chipActions.ts::annotationTarget`). It opens the
 Annotations card on the thing (`annotationsView({target, name})`): its
 labels, stars, thumbs up or down and comments, what is said of it
-drawn with ✊, and what its source said of it beside, without. A date
-and a label a source drew have none: a source's label is the source's.
+drawn with ✊, and what its source said of it beside, without. A date,
+a place and a label a source drew have none: a source's label is the
+source's.
 
 **A group or step chip's menu is its row of the Sources table.**
 `/api/entities` answers each with its `row`, and the menu is built as
@@ -697,14 +729,14 @@ A new kind of *handle* is a person and goes through
 - The resolver: `resolver.test.ts` (one request per pass, kept answers,
   `dropAnswers` and stale answers, revalidating, failures).
 - The rules: `contacts.test.ts`, `entities.test.ts`,
-  `nodeChip.test.ts`, `dates.test.ts`, and
+  `nodeChip.test.ts`, `dates.test.ts`, `placeChip.test.ts`, and
   `chipActions.test.ts` (one menu order for every kind, and where each
   entry lands).
 - The endpoints: `http_tests::entities_answer_a_chip_for_a_group_and_a_step`,
   and `applet_unittests`'s
   `nodes_are_answered_by_name_as_the_tree_answers_one`.
-- The writers: `etl_render_unittests` (`chip_link`), chat-common's
-  header and reactor tests.
+- The writers: `etl_render_unittests` (`chip_link`, `place_link`),
+  chat-common's header and reactor tests, WhatsApp's location test.
 - End to end: `problems-grid.spec.ts` (a problem's Document chip),
   `chip-menu.spec.ts` (a person in a document),
   `grid-chips.spec.ts` (the Author and Source cells), `contacts.spec.ts` (two handles linked to one contact,

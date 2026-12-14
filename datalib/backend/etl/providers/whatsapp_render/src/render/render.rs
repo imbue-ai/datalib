@@ -53,7 +53,9 @@ use super::parse::{ChatRow, Dropped, Msgstore};
 ///      and a type render does not know is a system line and a problem,
 ///      never an empty message.
 /// v22: each chat's render unit is its raw key, not its document uuid.
-pub const RENDER_VERSION: u32 = 22;
+/// v23: a location is a `geo:` link, and its message's row is placed
+///      there.
+pub const RENDER_VERSION: u32 = 23;
 
 pub(crate) const SOURCE_LABEL: &str = "WhatsApp";
 
@@ -426,7 +428,7 @@ where
 mod tests {
     use super::*;
     use datalib_etl::doltlite_raw::{commit_run, has_dolt_extensions, open_migrating};
-    use datalib_etl_chat_common::NormalizedChat;
+    use datalib_etl_chat_common::{NormalizedChat, SharedPlace};
 
     /// The raw store as the download opens it, its ladder climbed.
     async fn open_doltlite(
@@ -1052,12 +1054,8 @@ mod tests {
                     Some("+17015550101 deleted a message")
                 ),
                 (ItemKind::System, None, Some("You deleted a message")),
-                (
-                    ItemKind::Text,
-                    Some("Location: Starfleet Academy, Presidio, San Francisco (37.8, -122.47)"),
-                    None
-                ),
-                (ItemKind::Text, Some("Live location (37.81, -122.48)"), None),
+                (ItemKind::Text, None, None),
+                (ItemKind::Text, None, None),
                 (
                     ItemKind::System,
                     None,
@@ -1066,6 +1064,28 @@ mod tests {
                 (ItemKind::Text, Some("Photo, not in this backup"), None),
                 (ItemKind::System, None, Some("+17015550101 sent an album")),
             ]
+        );
+        let places: Vec<Option<SharedPlace>> = items.iter().map(|i| i.place.clone()).collect();
+        let place = |name: Option<&str>, lat, lon, live| {
+            Some(SharedPlace {
+                name: name.map(str::to_string),
+                lat,
+                lon,
+                live,
+            })
+        };
+        assert_eq!(
+            places[5..7],
+            [
+                place(
+                    Some("Starfleet Academy, Presidio, San Francisco"),
+                    37.8,
+                    -122.47,
+                    false
+                ),
+                place(None, 37.81, -122.48, true),
+            ],
+            "a live location is where its sharing ended"
         );
         let problems: Vec<(usize, Reason)> = items
             .iter()

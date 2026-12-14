@@ -218,6 +218,7 @@ fn chat(provider: Provider, format: TextFormat, text: String) -> Result<(String,
         remote_media: None,
     };
     let item = |uuid: &str, author: &str, text: String| NormalizedChatItem {
+        place: None,
         reply_to: None,
         message_uuid: uuid.to_string(),
         author_handle: None,
