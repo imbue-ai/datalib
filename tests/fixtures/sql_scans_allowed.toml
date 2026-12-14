@@ -178,6 +178,26 @@ files = ["*/unified_grid_and_search_index/db.sqlite"]
 why = "Once per index pass: `search_sources` holds one row per source."
 
 [[scan]]
+statement = "/* sql:etl.render.ancestors.find_moved */ INSERT OR IGNORE INTO temp.ancestors_redo (uuid) SELECT node_uuid FROM (SELECT node_uuid, ancestor_uuid FROM temp.ancestors_fresh EXCEPT SELECT a.node_uuid, a.ancestor_uuid FROM node_ancestors a INDEXED BY node_ancestors_by_node WHERE a.node_uuid IN (SELECT uuid FROM temp.ancestors_touched)) UNION SELECT node_uuid FROM (SELECT a.node_uuid, a.ancestor_uuid FROM node_ancestors a INDEXED BY node_ancestors_by_node WHERE a.node_uuid IN (SELECT uuid FROM temp.ancestors_touched) EXCEPT SELECT node_uuid, ancestor_uuid FROM temp.ancestors_fresh)"
+files = ["*/unified_grid_and_search_index/db.sqlite"]
+why = "Reads this follow's own staging tables, `temp.ancestors_fresh` and `temp.ancestors_touched`, whole by design; `node_ancestors` is read by seeks on the rows touched."
+
+[[scan]]
+statement = "/* sql:etl.render.ancestors.is_empty_beside_rows */ SELECT NOT EXISTS (SELECT 1 FROM node_ancestors) AND EXISTS (SELECT 1 FROM datalib_nodes)"
+files = ["*/unified_grid_and_search_index/db.sqlite"]
+why = "Once per index pass; each `EXISTS` stops at the first row it finds."
+
+[[scan]]
+statement = "/* sql:etl.render.ancestors.note_walked */ INSERT OR IGNORE INTO temp.ancestors_walked (uuid) SELECT uuid FROM temp.ancestors_from"
+files = ["*/unified_grid_and_search_index/db.sqlite"]
+why = "Reads this follow's own staging table, `temp.ancestors_from`, whole by design."
+
+[[scan]]
+statement = "/* sql:etl.render.ancestors.walk_touched */ INSERT INTO temp.ancestors_from (uuid) SELECT uuid FROM temp.ancestors_touched"
+files = ["*/unified_grid_and_search_index/db.sqlite"]
+why = "Reads this follow's own staging table, `temp.ancestors_touched`, whole by design."
+
+[[scan]]
 statement = "/* sql:etl.render.terms.keep_dropped_values_still_used */ DELETE FROM temp.dropped WHERE EXISTS (SELECT 1 FROM terms t WHERE t.val_id = dropped.val_id)"
 files = ["*/unified_grid_and_search_index/db.sqlite"]
 why = "Reads this pass's own staging table, `temp.dropped`, whole by design."
