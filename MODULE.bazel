@@ -309,6 +309,7 @@ SAMPLE_LIBRARIES = [
     ("0.59.0", "ba864c2c83a54491ab855939f5878bbff1811e87b5f62887c4a788b5e2c2be84"),
     ("0.60.0", "9464ce305eef91fdcbd609ffa7f18e58bc94eff8921df40e2cb129f8b6bfe7af"),
     ("0.61.0", "385e5dde72d772e200a6aead3db44f38a33ab6200f2bee78fb8db3f15b628f0e"),
+    ("0.62.0", "6b7a96934183947ac1f90c62ed0c644ce8afb65cc9284bf0d6acf03f643e6323"),
 ]
 
 [
