@@ -1511,8 +1511,9 @@ class IngestedTngPipelineTest(unittest.TestCase):
         # name and address; the address an AI
         # chat's account names, tied to its "Me"; the address a Takeout's
         # Chat, a Drive, a LinkedIn export or a Granola account names as its
-        # owner; the address latchkey names Google Chat's sign-in by; the
-        # owner of Notion's token; the number
+        # owner; the address latchkey names Google Chat's sign-in by, with
+        # the account id its card holds; the owner of Notion's token; the
+        # number
         # an SMS backup's sent MMS came from. A card marks the account
         # (Slack, Discord, Beeper, GitHub, GitLab, Google Chat, Google
         # Drive, Notion);
@@ -1537,6 +1538,7 @@ class IngestedTngPipelineTest(unittest.TestCase):
                 "gitlab|gitlab:gitlab.com/jlpicard",
                 "google-calendar|email:picard@enterprise.starfleet",
                 "google-chat|email:picard@enterprise.starfleet",
+                "google-chat|google:id/110000000000000001701",
                 "google-drive|email:picard@enterprise.starfleet",
                 "google-takeout|email:picard@enterprise.starfleet",
                 "granola|email:picard@enterprise.starfleet",
