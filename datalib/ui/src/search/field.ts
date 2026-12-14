@@ -48,6 +48,7 @@ import { dateCell } from "@/cards/dates";
 import { timeView, type TimeView } from "@/config/timeView";
 import { watch } from "vue";
 import { entries, entryCell } from "@/cards/entities";
+import { nodeCell, nodes, onNodeChipsMoved, titleOfNode } from "@/cards/nodeChip";
 import { fieldChipMenu, toggleNegate, type FieldMenuId } from "./chipMenu";
 import {
   chipFor,
@@ -184,22 +185,30 @@ function answerOf(chip: ChipRef): unknown {
       const look = contactLook("", contact);
       return `${look.text}\n${look.photo ?? ""}`;
     }
+    case "node": {
+      // What it draws also moves with the people it is named after or by.
+      const facts = nodes.lookup(chip.uri);
+      return facts ? nodeCell(chip.uri, facts.label)?.outerHTML : undefined;
+    }
   }
 }
 
 /// A chip as every surface draws it (docs/dev/chips.md), from what is
-/// known now. `shown` is the value as typed, or a contact's name.
+/// known now. `shown` is the value as typed, or a contact's name; a node
+/// shows it until `nodes` answers.
 function chipDom(chip: ChipRef, shown: string): HTMLAnchorElement {
   const a =
     chip.kind === "entry"
       ? entryCell(chip.entry, shown, null)
       : chip.kind === "person"
         ? chipCell(chip.handle, "", people.get(chip.handle))
-        : contactCell(
-            chip.id,
-            shown.startsWith(CONTACT) ? "a contact" : shown,
-            contactsById.get(chip.id),
-          );
+        : chip.kind === "node"
+          ? nodeCell(chip.uri, shown)!
+          : contactCell(
+              chip.id,
+              shown.startsWith(CONTACT) ? "a contact" : shown,
+              contactsById.get(chip.id),
+            );
   // A chip's href is never followed (docs/dev/chips.md § "Clicks").
   a.addEventListener("click", (e) => e.preventDefault());
   a.draggable = false;
@@ -296,10 +305,17 @@ const chips = ViewPlugin.fromClass(
           view.dispatch({ effects: redraw.of(null) });
         }
       };
+      const nodeMoved = () => {
+        const shown = chipWords(view.state.doc.toString(), view.state.field(keysField));
+        if (shown.some(({ chip }) => chip.kind === "node")) {
+          view.dispatch({ effects: redraw.of(null) });
+        }
+      };
       this.unsubscribe = [
         entries.subscribe(answered),
         people.subscribe(answered),
         contactsById.subscribe(answered),
+        onNodeChipsMoved(nodeMoved),
         watch(timeView, () => view.dispatch({ effects: redraw.of(null) })),
       ];
     }
@@ -341,8 +357,10 @@ const menuField = StateField.define<number | null>({
 /// A field chip as `chipActions` takes it: a group or step by its node,
 /// once `entries` has said what that is, standing for the value typed;
 /// a person, shown in no document here, goes by the name their sources
-/// give them. Null for a group or step not yet answered.
+/// give them; a node by its title. Null for a group or step not yet
+/// answered.
 function asChip(chip: ChipRef, value: string): Chip | null {
+  if (chip.kind === "node") return { ref: chip, shownAs: titleOfNode(chip.uri, value) };
   if (chip.kind !== "entry") return { ref: chip, shownAs: "" };
   const node = entries.get(chipKey(chip))?.row?.node;
   return node ? { ref: { kind: "entity", uri: node }, shownAs: value } : null;
