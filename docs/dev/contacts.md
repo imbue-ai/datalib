@@ -332,8 +332,8 @@ Two producers write them:
   knows files their cards under one `People` place (kind `People`,
   `contact_common::people_node`), which it emits once and which has no
   record upstream: LinkedIn's connections, Facebook's friends, Slack's
-  users (one `People` per workspace), Discord's users, Signal's
-  recipients (number and ACI together), WhatsApp's address book
+  users (one `People`, under the login's workspace), Discord's users,
+  Signal's recipients (number and ACI together), WhatsApp's address book
   (`JidNames::directory`) and Beeper's participants (names, numbers and
   addresses, the avatar the app cached). A source whose directory is
   read whole renders it as one render unit
