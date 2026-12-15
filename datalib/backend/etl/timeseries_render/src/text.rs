@@ -8,7 +8,7 @@ pub fn iso(ms: i64) -> Option<String> {
 
 pub fn short(ms: i64) -> Option<String> {
     datalib_time::IsoOffsetTimestamp::from_unix_millis(ms)
-        .map(|t| t.inner().format("%Y-%m-%d %H:%M").to_string())
+        .map(|t| t.wall().strftime("%Y-%m-%d %H:%M").to_string())
 }
 
 pub fn short_ts(ms: i64) -> String {

@@ -30,7 +30,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use anyhow::{anyhow, bail, Context, Result};
 use async_trait::async_trait;
-use chrono::{Duration, NaiveDate};
+use jiff::civil::Date;
+use jiff::{SignedDuration, ToSpan};
 use serde_json::Value;
 use sqlx::{Sqlite, Transaction};
 use tracing::info;
@@ -148,7 +149,7 @@ pub struct FetchOptions {
     pub api: GarminApi,
     /// The run's local calendar date: the last day every walk reaches,
     /// and the date every row this run fetches is stamped with.
-    pub today: NaiveDate,
+    pub today: Date,
     pub progress: Progress,
     pub control: DownloadControl,
     pub sealer: Option<Sealer>,
@@ -211,27 +212,37 @@ struct Account {
     profile_pk: Option<String>,
 }
 
-pub fn date(s: &str) -> Result<NaiveDate> {
-    NaiveDate::parse_from_str(s, "%Y-%m-%d").with_context(|| format!("date {s:?}"))
+pub fn date(s: &str) -> Result<Date> {
+    datalib_time::parse_day(s).with_context(|| format!("date {s:?}"))
 }
 
-fn ymd(d: NaiveDate) -> String {
-    d.format("%Y-%m-%d").to_string()
+fn ymd(d: Date) -> String {
+    datalib_time::format_day(d)
+}
+
+pub const fn days(n: i64) -> SignedDuration {
+    SignedDuration::from_hours(24 * n)
+}
+
+fn days_or_max(n: i64) -> SignedDuration {
+    n.checked_mul(24)
+        .and_then(SignedDuration::try_from_hours)
+        .unwrap_or(SignedDuration::MAX)
 }
 
 /// The first day the walks cover: the configured `since`, else the
 /// default recorded by the first run, else a year before today. Taken
 /// afresh each run, a year before today would move a day a day.
-fn window_start(configured: Option<&str>, recorded: Option<&str>, today: NaiveDate) -> String {
+fn window_start(configured: Option<&str>, recorded: Option<&str>, today: Date) -> String {
     configured
         .or(recorded)
         .map(str::to_string)
-        .unwrap_or_else(|| ymd(today - Duration::days(DEFAULT_SINCE_DAYS)))
+        .unwrap_or_else(|| ymd(today - days(DEFAULT_SINCE_DAYS)))
 }
 
 /// Today, or the configured `until` when it is earlier: a window that
 /// ends in the past stays that window, run after run.
-fn walk_end(today: NaiveDate, until: Option<&str>) -> Result<NaiveDate> {
+fn walk_end(today: Date, until: Option<&str>) -> Result<Date> {
     Ok(match until {
         Some(u) => date(u)?.min(today),
         None => today,
@@ -242,9 +253,8 @@ fn walk_end(today: NaiveDate, until: Option<&str>) -> Result<NaiveDate> {
 /// final: the watch syncs late and Garmin recomputes, so a day is asked
 /// for again until `refresh` days after it, and never settles while it
 /// is still that day.
-fn settles_on(day: NaiveDate, refresh: Duration) -> NaiveDate {
-    day.checked_add_signed(refresh.max(Duration::days(1)))
-        .unwrap_or(NaiveDate::MAX)
+fn settles_on(day: Date, refresh: SignedDuration) -> Date {
+    day.checked_add(refresh.max(days(1))).unwrap_or(Date::MAX)
 }
 
 /// The days of a window as the calendar lists them, oldest first, keyed
@@ -257,17 +267,17 @@ struct Calendar {
 }
 
 fn calendar(
-    since: NaiveDate,
-    end: NaiveDate,
-    today: NaiveDate,
-    refresh: Duration,
+    since: Date,
+    end: Date,
+    today: Date,
+    refresh: SignedDuration,
     id: impl Fn(&str) -> String,
 ) -> Calendar {
     let mut out = Calendar {
         settled: Vec::new(),
         unsettled: Vec::new(),
     };
-    for day in since.iter_days().take_while(|day| *day <= end) {
+    for day in since.series(1.day()).take_while(|day| *day <= end) {
         let settles = settles_on(day, refresh);
         let listed = Listed::new(id(&ymd(day)), Some(ymd(settles.min(today))));
         if settles <= today {
@@ -283,7 +293,7 @@ fn calendar(
 /// `held` does not cover, or the start of the refresh window when that is
 /// earlier. The listing takes a start and runs to the present, so one
 /// walk from there covers every gap above it too.
-fn listing_start(want: &Span, held: &[Span], refresh_from: NaiveDate) -> Result<NaiveDate> {
+fn listing_start(want: &Span, held: &[Span], refresh_from: Date) -> Result<Date> {
     let lowest_gap = coverage::gaps(want, held)
         .first()
         .map(|gap| date(&gap.lo))
@@ -313,7 +323,7 @@ async fn walk_account(opts: FetchOptions, found: RunProblems) -> Result<FetchSum
     }
     let since = date(&since_str)?;
     let end = walk_end(opts.today, api.until.as_deref())?;
-    let refresh = Duration::try_days(api.refresh_days()).unwrap_or(Duration::MAX);
+    let refresh = days_or_max(api.refresh_days());
     let client = GarminClient::new(opts.latchkey);
     let mut s = FetchSummary::default();
     let progress = &opts.progress;
@@ -386,11 +396,11 @@ struct Walk<'a> {
     client: &'a GarminClient,
     account: &'a Account,
     api: &'a GarminApi,
-    since: NaiveDate,
+    since: Date,
     /// The last day this run walks: today, or `until` when it is earlier.
-    end: NaiveDate,
-    today: NaiveDate,
-    refresh: Duration,
+    end: Date,
+    today: Date,
+    refresh: SignedDuration,
     sealer: Option<&'a Sealer>,
     progress: &'a Progress,
     stop: &'a StopFlag,
@@ -777,7 +787,7 @@ impl Walk<'_> {
         let mut no_id = Vec::new();
         let mut complete = true;
         while chunk_start <= self.end && !self.stopping() {
-            let chunk_end = (chunk_start + Duration::days(WEIGHT_CHUNK_DAYS - 1)).min(self.end);
+            let chunk_end = (chunk_start + days(WEIGHT_CHUNK_DAYS - 1)).min(self.end);
             let path = format!(
                 "/weight-service/weight/range/{}/{}?includeAll=true",
                 ymd(chunk_start),
@@ -810,7 +820,7 @@ impl Walk<'_> {
                     self.listing_failed(s, "weight", &why);
                 }
             }
-            chunk_start = chunk_end + Duration::days(1);
+            chunk_start = chunk_end + days(1);
         }
         // A chunk that did not list leaves the window unenumerated: no
         // prune.
@@ -831,10 +841,7 @@ impl Walk<'_> {
     async fn activities(&self, s: &mut FetchSummary) -> Result<()> {
         let want = Span::new(ymd(self.since), ymd(self.end));
         let held = coverage::held(self.db.pool(), ACTIVITIES_SCOPE).await?;
-        let refresh_from = self
-            .end
-            .checked_sub_signed(self.refresh)
-            .unwrap_or(NaiveDate::MIN);
+        let refresh_from = self.end.checked_sub(self.refresh).unwrap_or(Date::MIN);
         let start = listing_start(&want, &held, refresh_from)?;
         let start_date = ymd(start);
         let Listing {
@@ -884,7 +891,7 @@ impl Walk<'_> {
         // got, and neither prunes nor counts as having looked.
         let enumerated = incomplete.is_none().then(|| Enumerated {
             covered: Span::new(start_date.clone(), ymd(self.end)),
-            prune_from: format!("{} 00:00:00", ymd(start + Duration::days(1))),
+            prune_from: format!("{} 00:00:00", ymd(start + days(1))),
         });
         s.activities_pruned = self
             .db
@@ -1464,7 +1471,7 @@ mod tests {
     #[test]
     fn a_day_is_listed_at_the_date_it_is_final_from() {
         let d = |s| date(s).unwrap();
-        let week = Duration::days(7);
+        let week = days(7);
         let today = d("2369-04-15");
         let cal = calendar(
             d("2369-04-06"),
@@ -1489,7 +1496,7 @@ mod tests {
                 Listed::new("2369-04-10", Some("2369-04-15")),
             ]
         );
-        let same_day = calendar(today, today, today, Duration::zero(), str::to_string);
+        let same_day = calendar(today, today, today, SignedDuration::ZERO, str::to_string);
         assert!(same_day.settled.is_empty());
         assert_eq!(
             same_day.unsettled,
@@ -1510,14 +1517,11 @@ mod tests {
     #[test]
     fn a_refresh_window_past_the_end_of_the_calendar_never_settles() {
         let day = date("2369-04-01").unwrap();
-        for days in [99_999_999, i64::MAX] {
-            let refresh = Duration::try_days(days).unwrap_or(Duration::MAX);
-            assert_eq!(settles_on(day, refresh), NaiveDate::MAX, "{days}");
+        for n in [99_999_999, i64::MAX] {
+            let refresh = days_or_max(n);
+            assert_eq!(settles_on(day, refresh), Date::MAX, "{n}");
         }
-        assert_eq!(
-            settles_on(day, Duration::days(3)),
-            date("2369-04-04").unwrap()
-        );
+        assert_eq!(settles_on(day, days(3)), date("2369-04-04").unwrap());
     }
 
     /// The listing starts at the lowest date nobody has listed — a

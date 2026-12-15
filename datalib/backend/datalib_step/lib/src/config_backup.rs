@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 /// Writes `text` beside `path` as `<file>.<UTC time>.bak`, owner-only, and
 /// returns where. Never replaces a backup already there.
 pub fn keep(path: &Path, text: &str) -> std::io::Result<PathBuf> {
-    let stamp = chrono::Utc::now().format("%Y%m%dT%H%M%S%.3fZ");
+    let stamp = jiff::Timestamp::now().strftime("%Y%m%dT%H%M%S%.3fZ");
     for n in 1.. {
         let mut name = path.as_os_str().to_owned();
         name.push(format!(".{stamp}"));

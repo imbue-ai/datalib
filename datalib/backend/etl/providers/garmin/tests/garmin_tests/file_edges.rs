@@ -230,7 +230,7 @@ async fn a_wellness_bundle_fetched_before_its_day_was_over_is_fetched_again() {
     a.spec["today"] = "2369-04-14".into();
     a.spec["wellness"] = serde_json::json!({"2369-04-14": "the 14th, by noon"});
     a.resynthesize();
-    let s1 = a.run_on(TODAY.pred_opt().unwrap()).await;
+    let s1 = a.run_on(TODAY.yesterday().unwrap()).await;
     assert_eq!((s1.errors, s1.wellness_files), (0, 1), "{}", s1.line());
 
     a.spec["today"] = "2369-04-15".into();

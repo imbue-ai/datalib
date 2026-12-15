@@ -6,7 +6,6 @@
 
 use std::collections::BTreeMap;
 
-use chrono::{Duration, LocalResult, NaiveDate, NaiveDateTime, NaiveTime};
 use datalib_etl_render::blocks::{
     em, joined, name, para, strong, text as plain, typed, Block, Inline,
 };
@@ -21,7 +20,10 @@ use datalib_schema::data_nodes::{DataNodeRow, Lineage};
 use datalib_schema::datalib_nodes::DatalibNode;
 use datalib_schema::problems::{Outcome, Problem, ProblemRow, Scope, Severity, Stage};
 use datalib_schema::providers::Provider;
-use datalib_time::{IsoOffsetTimestamp, NamedZone};
+use datalib_time::{IsoOffsetTimestamp, LocalResult, NamedZone};
+use jiff::civil::{Date, DateTime, Time};
+use jiff::tz::Offset;
+use jiff::SignedDuration;
 use serde_json::Value;
 
 use crate::categories;
@@ -37,28 +39,28 @@ const SOURCE_LABEL: &str = "Baby Connect";
 
 /// When an entry was logged for: its day (`Pdt`) and its clock time
 /// (`Utm`, `HHMM`), a reading with no zone.
-pub fn wall_clock(entry: &Value) -> Option<NaiveDateTime> {
+pub fn wall_clock(entry: &Value) -> Option<DateTime> {
     let pdt = entry.get("Pdt")?.as_u64()?;
     let utm = entry.get("Utm").and_then(Value::as_u64).unwrap_or(0);
-    let day = NaiveDate::from_ymd_opt(
-        2000 + (pdt / 10000) as i32,
-        (pdt / 100 % 100) as u32,
-        (pdt % 100) as u32,
-    )?;
-    let time = NaiveTime::from_hms_opt((utm / 100) as u32, (utm % 100) as u32, 0)?;
-    Some(day.and_time(time))
+    let day = Date::new(
+        i16::try_from(2000 + pdt / 10000).ok()?,
+        (pdt / 100 % 100) as i8,
+        (pdt % 100) as i8,
+    )
+    .ok()?;
+    let time = Time::new(i8::try_from(utm / 100).ok()?, (utm % 100) as i8, 0, 0).ok()?;
+    Some(day.to_datetime(time))
 }
 
 /// The moment a clock reading names in `zone`. In the hour the clocks
 /// go back it is the first of the two; in the hour they skip, the reading
 /// an hour later, which is what the clock on the wall showed.
-pub fn in_zone(wall: &NaiveDateTime, zone: &NamedZone) -> Option<IsoOffsetTimestamp> {
-    match zone.from_local(wall) {
-        LocalResult::Single(t) | LocalResult::Ambiguous(t, _) => t.try_into().ok(),
-        LocalResult::None => match zone.from_local(&(*wall + Duration::hours(1))) {
-            LocalResult::Single(t) | LocalResult::Ambiguous(t, _) => t.try_into().ok(),
-            LocalResult::None => None,
-        },
+pub fn in_zone(wall: &DateTime, zone: &NamedZone) -> Option<IsoOffsetTimestamp> {
+    match zone.from_local(*wall) {
+        LocalResult::None => zone
+            .from_local(wall.checked_add(SignedDuration::from_hours(1)).ok()?)
+            .earliest(),
+        found => found.earliest(),
     }
 }
 
@@ -69,8 +71,8 @@ fn entry_time(entry: &Value, zone: Option<&NamedZone>) -> Option<String> {
     match zone {
         Some(zone) => Some(in_zone(&wall, zone)?.to_rfc3339_secs()),
         None => {
-            let ms = wall.and_utc().timestamp_millis();
-            Some(IsoOffsetTimestamp::from_unix_millis(ms)?.to_rfc9557_secs())
+            let at = Offset::UTC.to_timestamp(wall).ok()?;
+            Some(IsoOffsetTimestamp::from_timestamp(at).to_rfc9557_secs())
         }
     }
 }
@@ -144,7 +146,7 @@ pub fn build(
     if zone.is_none() {
         out.problems.push(assumed_utc(source_id, &id.uuid));
     }
-    let mut by_day: BTreeMap<Option<NaiveDate>, Vec<(&String, &Value)>> = BTreeMap::new();
+    let mut by_day: BTreeMap<Option<Date>, Vec<(&String, &Value)>> = BTreeMap::new();
     for (eid, e) in entries {
         inputs.read("entries", eid);
         by_day
@@ -154,7 +156,7 @@ pub fn build(
     }
     for (day, list) in by_day {
         let heading = match day {
-            Some(d) => Inline::Time(d.format("%Y-%m-%d").to_string()),
+            Some(d) => Inline::Time(datalib_time::format_day(d)),
             None => plain("Undated"),
         };
         let heading = Block::Heading(2, vec![heading]);

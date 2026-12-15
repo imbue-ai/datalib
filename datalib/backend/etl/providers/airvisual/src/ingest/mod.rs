@@ -239,7 +239,7 @@ async fn read_clock(
     .fetch_optional(&mut **tx)
     .await?;
     if let Some((wall_ms, source_file)) = newest {
-        let now_ms = chrono::Utc::now().timestamp_millis();
+        let now_ms = jiff::Timestamp::now().as_millisecond();
         trouble.extend(clock::ahead_of_now(
             model.real_ms(&source_file, wall_ms),
             now_ms,
@@ -1181,7 +1181,7 @@ mod tests {
     #[tokio::test]
     async fn a_reading_in_the_future_is_a_row() {
         let e = env().await;
-        let now_s = chrono::Utc::now().timestamp();
+        let now_s = jiff::Timestamp::now().as_second();
         std::fs::write(
             e.root.join("202609_AirVisual_values.txt"),
             format!("{HEADER}{}", line(now_s, "1.0", "425")),

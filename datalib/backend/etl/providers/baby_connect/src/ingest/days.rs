@@ -2,9 +2,12 @@
 //! `YYYY-MM-DD` in the store's coverage, and `YYMMDD` as a number on the
 //! wire and in an entry's `Pdt`.
 
-use chrono::{Datelike, Duration, NaiveDate};
 use datalib_etl_web::coverage::Span;
+use jiff::civil::Date;
+use jiff::SignedDuration;
 use serde_json::Value;
+
+const ONE_DAY: SignedDuration = SignedDuration::from_hours(24);
 
 /// The `Kid` a day's request names: the one child's id when there is
 /// one, else `0` for every child, as the web page asks.
@@ -20,29 +23,29 @@ pub fn kid_param(kids: &[Value]) -> String {
 }
 
 /// A child's birthday as the home page writes it, `M/D/YYYY`.
-pub fn birthday(kid: &Value) -> Option<NaiveDate> {
+pub fn birthday(kid: &Value) -> Option<Date> {
     let s = kid.get("BDay")?.as_str()?;
-    NaiveDate::parse_from_str(s.trim(), "%m/%d/%Y").ok()
+    Date::strptime("%m/%d/%Y", s.trim()).ok()
 }
 
-pub fn day(s: &str) -> Option<NaiveDate> {
-    NaiveDate::parse_from_str(s.get(..10)?, "%Y-%m-%d").ok()
+pub fn day(s: &str) -> Option<Date> {
+    datalib_time::parse_day(s.get(..10)?)
 }
 
-pub fn key(d: NaiveDate) -> String {
-    d.format("%Y-%m-%d").to_string()
+pub fn key(d: Date) -> String {
+    datalib_time::format_day(d)
 }
 
 /// The day as Baby Connect writes it. Its years are two digits, counted
 /// from 2000, as the web page's `getTSForDay` counts them.
-pub fn pdt(d: NaiveDate) -> u32 {
-    let years = (d.year() - 2000).rem_euclid(100) as u32;
-    years * 10000 + d.month() * 100 + d.day()
+pub fn pdt(d: Date) -> u32 {
+    let years = (i32::from(d.year()) - 2000).rem_euclid(100) as u32;
+    years * 10000 + d.month() as u32 * 100 + d.day() as u32
 }
 
 /// The days of `[from, to]` the walk owes: every one no held span
 /// covers, oldest first.
-pub fn owed(from: NaiveDate, to: NaiveDate, held: &[Span]) -> Vec<NaiveDate> {
+pub fn owed(from: Date, to: Date, held: &[Span]) -> Vec<Date> {
     let mut out = Vec::new();
     let mut d = from;
     while d <= to {
@@ -50,7 +53,7 @@ pub fn owed(from: NaiveDate, to: NaiveDate, held: &[Span]) -> Vec<NaiveDate> {
         if !held.iter().any(|s| s.lo <= k && k <= s.hi) {
             out.push(d);
         }
-        d += Duration::days(1);
+        d += ONE_DAY;
     }
     out
 }
@@ -58,16 +61,16 @@ pub fn owed(from: NaiveDate, to: NaiveDate, held: &[Span]) -> Vec<NaiveDate> {
 /// Whether a day read whole may be recorded as read for good. The last
 /// two days may still be written to, by a parent who logs the night's
 /// feeds the next morning, so they are read again by every run.
-pub fn may_record_as_read(d: NaiveDate, today: NaiveDate) -> bool {
-    d < today - Duration::days(1)
+pub fn may_record_as_read(d: Date, today: Date) -> bool {
+    d < today - ONE_DAY
 }
 
 /// The span that records `d` as read. Spans merge only where they
 /// overlap, so when a stored span already covers the day before `d`,
 /// the span starts at that day: a run of days stays one span, not a row
 /// per day.
-pub fn span_for(d: NaiveDate, held: &[Span]) -> Span {
-    let eve = key(d - Duration::days(1));
+pub fn span_for(d: Date, held: &[Span]) -> Span {
+    let eve = key(d - ONE_DAY);
     let lo = if held.iter().any(|s| s.lo <= eve && eve <= s.hi) {
         eve
     } else {
@@ -89,7 +92,7 @@ pub struct DayEntries {
 
 /// `None` when the answer holds no `list` of entries at all: that says
 /// nothing about the day, so it is not a day with nothing logged.
-pub fn entries_of(answer: &Value, d: NaiveDate) -> Option<DayEntries> {
+pub fn entries_of(answer: &Value, d: Date) -> Option<DayEntries> {
     let want = pdt(d) as u64;
     let mut out = DayEntries::default();
     for e in answer.get("list")?.as_array()? {
@@ -130,7 +133,7 @@ mod tests {
     use super::*;
     use serde_json::json;
 
-    fn d(s: &str) -> NaiveDate {
+    fn d(s: &str) -> Date {
         day(s).unwrap()
     }
 

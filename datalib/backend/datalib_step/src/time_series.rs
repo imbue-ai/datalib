@@ -316,7 +316,7 @@ mod tests {
                 since: Some("2369-04-01".into()),
                 ..Default::default()
             },
-            today: chrono::NaiveDate::from_ymd_opt(2369, 4, 15).unwrap(),
+            today: datalib_etl_garmin::ingest::date("2369-04-15").unwrap(),
             progress: Progress::noop(),
             control: Default::default(),
             sealer: None,
