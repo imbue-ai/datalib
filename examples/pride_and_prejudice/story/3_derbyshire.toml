@@ -927,6 +927,9 @@ title = "Our wedding, and Jane's"
 place = "longbourn_church"
 organizer = "elizabeth"
 attendees = ["elizabeth", "darcy", "jane", "bingley", "mr_bennet", "mrs_bennet", "mary", "kitty", "mr_gardiner", "mrs_gardiner", "georgiana", "charlotte"]
+# She wrote to Mr. Darcy in a style so abusive that for a while all
+# intercourse was at an end.
+declined = ["lady_catherine"]
 notes = "Happy for all her maternal feelings was the day on which Mrs. Bennet got rid of her two most deserving daughters."
 
 [[beat]]

@@ -85,9 +85,9 @@ place, `datalib_problem_mutes`:
    While a step is running, its `.doltlite_db` stores are not opened:
    a store being written changes at every seal, so every refresh would
    reopen it, and reopening a large store during a sync has taken
-   seconds (`docs/dev/doltlite.md` §"Not yet measured"). The open does
-   not hold up the writer's `COMMIT` (§"Locks and writers" there); what
-   it costs is the refresh's time. Its count is then the
+   seconds (`docs/dev/plans/doltlite_unmeasured.md`). The open does not
+   hold up the writer's `COMMIT` (`docs/dev/doltlite.md` §"Locks and
+   writers"); what it costs is the refresh's time. Its count is then the
    whole-store `problems{severity=…}` it last reported in this run (a
    download sends it at each seal, a render at each checkpoint) less
    the rows of it that the last count found muted; before its first

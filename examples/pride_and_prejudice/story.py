@@ -37,7 +37,13 @@ class Person:
     name: str
     given: str
     family: str
+    # What Elizabeth calls them, where it is not their given name: Papa,
+    # Mama, Kitty.
+    nickname: str | None
     emails: list[str]
+    # When each address after the first took over from the one before it:
+    # Charlotte's and Lydia's married addresses.
+    email_since: dict[str, datetime]
     tel: str | None
     title: str | None
     org: str | None
@@ -56,6 +62,21 @@ class Person:
     @property
     def first_email(self) -> str:
         return self.emails[0]
+
+    def email_on(self, at: datetime) -> str:
+        """The address they wrote from, and were written to at, on `at`."""
+        current = self.emails[0]
+        for address in self.emails[1:]:
+            since = self.email_since.get(address)
+            if since is None:
+                raise SystemExit(f"{self.id}: `{address}` has no `email_since` time")
+            if at >= _aware(since, f"cast.toml `{self.id}`"):
+                current = address
+        return current
+
+    @property
+    def known_as(self) -> str:
+        return self.nickname or self.given
 
 
 @dataclass
@@ -211,7 +232,9 @@ def load(root: Path = HERE) -> Story:
             name=p["name"],
             given=p.get("given", p["name"].split()[0]),
             family=p.get("family", p["name"].split()[-1]),
+            nickname=p.get("nickname"),
             emails=p.get("emails", []),
+            email_since=p.get("email_since", {}),
             tel=p.get("tel"),
             title=p.get("title"),
             org=p.get("org"),

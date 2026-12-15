@@ -11,8 +11,11 @@ use std::time::Instant;
 use anyhow::{Context, Result};
 use datalib_etl::progress::Progress;
 use datalib_etl::stop::StopFlag;
-use datalib_etl_render::grid_index::{build_grid_index_for, open_index, IndexProgress};
+use datalib_etl_render::grid_index::{
+    build_grid_index_for, config_nodes, open_index, IndexProgress,
+};
 use datalib_schema::problems::{metric_label, Severity, METRIC};
+use datalib_step_protocol::ConfigEntries;
 use serde::Deserialize;
 
 use crate::events::{Emitter, OutputClaim};
@@ -133,13 +136,20 @@ pub fn run<'a>(
     emitter: &'a Emitter,
     stop: &'a StopFlag,
 ) -> BoxFuture<'a, Result<Vec<OutputClaim>>> {
-    Box::pin(run_unboxed(data_root, env, params, now, emitter, stop))
+    Box::pin(async move {
+        let entries = ConfigEntries::from_env().map_err(anyhow::Error::msg)?;
+        run_with_config(data_root, env, params, entries.as_ref(), now, emitter, stop).await
+    })
 }
 
-async fn run_unboxed(
+/// The step over the config `entries` names. Handed none (an entry without
+/// `config_entries = true`, or a run by hand), it leaves the config's rows
+/// as they are.
+pub(crate) async fn run_with_config(
     data_root: &Path,
     env: &StepEnv,
     params: &Params,
+    entries: Option<&ConfigEntries>,
     now: Option<&str>,
     emitter: &Emitter,
     stop: &StopFlag,
@@ -157,19 +167,19 @@ async fn run_unboxed(
     let sources = crate::index_steps::groups_from_inputs(&render_inputs);
     tracing::debug!(sources = %sources.join(", "), "the render stores the graph names");
     let progress = emitter.progress();
-    let summary = build_grid_index_for(
-        &pool,
-        data_root,
-        &sources,
-        Loading {
-            progress: &progress,
-            inputs: &render_inputs,
-        },
-        now,
-        stop,
-    )
-    .await
-    .context("stack the per-source render stores")?;
+    let loading = || Loading {
+        progress: &progress,
+        inputs: &render_inputs,
+    };
+    let mut config_rows = 0;
+    if let Some(entries) = entries {
+        config_rows += config_nodes::write(&pool, entries, &loading())
+            .await
+            .context("write the config's groups and steps as rows")?;
+    }
+    let summary = build_grid_index_for(&pool, data_root, &sources, loading(), now, stop)
+        .await
+        .context("stack the per-source render stores")?;
     tracing::info!(
         // `read` is the one that says whether the cursors are working:
         // it is how many documents were pulled out of the per-source
@@ -199,19 +209,16 @@ async fn run_unboxed(
     ] {
         progress.metric(name, &[], n as i64);
     }
-    // Handed no config (an entry without `config_entries = true`, or a run
-    // by hand), the step leaves the config's rows as they are.
-    let entries = datalib_step_protocol::ConfigEntries::from_env().map_err(anyhow::Error::msg)?;
-    if let Some(entries) = &entries {
-        let config_rows = datalib_etl_render::grid_index::config_nodes::put(&pool, entries)
+    if let Some(entries) = entries {
+        config_rows += config_nodes::drop_gone(&pool, entries)
             .await
-            .context("write the config's groups and steps as rows")?;
+            .context("delete the rows of groups and steps the config no longer has")?;
         progress.metric("last_pass_config_rows_changed", &[], config_rows as i64);
     }
     // After the config's rows, which a problem about a run is under.
     if !stop.requested() {
         let started = Instant::now();
-        let filed = datalib_etl_render::grid_index::problem_filing::file(&pool, entries.as_ref())
+        let filed = datalib_etl_render::grid_index::problem_filing::file(&pool, entries)
             .await
             .context("file the steps' problems under what they are about")?;
         tracing::info!(
@@ -420,10 +427,11 @@ mod tests {
                 "ten-forward/render_markdown".into(),
             ],
         };
-        run(
+        run_with_config(
             td.path(),
             &env,
             &Params::default(),
+            None,
             None,
             &Emitter::to_writer("test".into(), printed.clone()),
             &StopFlag::new(),

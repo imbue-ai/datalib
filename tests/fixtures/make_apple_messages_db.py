@@ -371,9 +371,13 @@ def main(out_path: str, content: ChatDb = TNG) -> None:
 def write(con: sqlite3.Connection, db: ChatDb) -> None:
     for stmt in SCHEMA:
         con.execute(stmt)
+    # Messages records the region a number was dialled in.
     con.executemany(
-        "INSERT INTO handle (ROWID, id, country, service) VALUES (?, ?, 'US', 'iMessage')",
-        db.handles,
+        "INSERT INTO handle (ROWID, id, country, service) VALUES (?, ?, ?, 'iMessage')",
+        [
+            (r, ident, "GB" if ident.startswith("+44") else "US")
+            for r, ident in db.handles
+        ],
     )
     con.executemany(
         "INSERT INTO chat (ROWID, guid, style, state, account_id, chat_identifier, "

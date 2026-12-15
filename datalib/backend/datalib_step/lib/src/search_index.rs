@@ -932,6 +932,7 @@ mod tests {
     use datalib_search_index::chunk::four_bytes_a_token;
 
     use datalib_sql::test_sql;
+    use datalib_step_protocol::{ConfigEntries, ConfigGroup};
     const GROUP: &str = "ten-forward";
 
     /// A second source, beside `GROUP`.
@@ -1301,6 +1302,14 @@ mod tests {
 
     /// The index step over these render inputs, as the runner runs it.
     async fn index_step(root: &Path, groups: &[&str]) -> Result<Vec<crate::events::OutputClaim>> {
+        index_step_with(root, groups, None).await
+    }
+
+    async fn index_step_with(
+        root: &Path,
+        groups: &[&str],
+        entries: Option<&ConfigEntries>,
+    ) -> Result<Vec<crate::events::OutputClaim>> {
         let env = crate::source::StepEnv {
             step: "unified_grid_and_search_index/unified_grid_and_search_index".into(),
             group: "unified_grid_and_search_index".into(),
@@ -1312,15 +1321,77 @@ mod tests {
                 .map(|g| format!("{g}/render_markdown"))
                 .collect(),
         };
-        crate::unified_grid_and_search_index::run(
+        crate::unified_grid_and_search_index::run_with_config(
             root,
             &env,
             &crate::unified_grid_and_search_index::Params::default(),
+            entries,
             Some("2026-01-01T00:00:00+00:00"),
             &crate::events::Emitter::new("test".into()),
             &StopFlag::new(),
         )
         .await
+    }
+
+    /// The config's nodes are above every document. Written after the
+    /// documents, they moved each one, so a build from nothing placed the
+    /// whole library under its ancestors twice.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_build_from_nothing_places_each_document_once() {
+        let td = tempfile::tempdir().unwrap();
+        let root = td.path();
+        one_doc(root, GROUP, "d-tea", "Tea, Earl Grey");
+        let entries = ConfigEntries {
+            groups: vec![ConfigGroup {
+                id: GROUP.into(),
+                name: None,
+                r#type: Some("test".into()),
+            }],
+            steps: vec![format!("{GROUP}/render_markdown")],
+        };
+        let db = layout::grid_index_db(root);
+        let grid = datalib_etl_render::grid_index::open_index(&db)
+            .await
+            .unwrap();
+        for ddl in [
+            test_sql!("CREATE TABLE test_taken_back (node_uuid TEXT NOT NULL)"),
+            test_sql!(
+                "CREATE TRIGGER test_note_taken_back AFTER DELETE ON node_descendants \
+                 BEGIN INSERT INTO test_taken_back VALUES (old.node_uuid); END"
+            ),
+        ] {
+            ddl.query().execute(&grid).await.unwrap();
+        }
+        datalib_etl_render::grid_index::close_index(grid)
+            .await
+            .unwrap();
+
+        index_step_with(root, &[GROUP], Some(&entries))
+            .await
+            .unwrap();
+
+        let grid = datalib_etl_render::grid_index::open_index(&db)
+            .await
+            .unwrap();
+        let above: Vec<String> =
+            test_sql!("SELECT ancestor_uuid FROM node_descendants WHERE node_uuid = 'd-tea'")
+                .query_scalar()
+                .fetch_all(&grid)
+                .await
+                .unwrap();
+        assert!(
+            above.contains(&datalib_uri::library::Area::Data.uuid()),
+            "{above:?}"
+        );
+        let taken_back: Vec<String> = test_sql!("SELECT node_uuid FROM test_taken_back")
+            .query_scalar()
+            .fetch_all(&grid)
+            .await
+            .unwrap();
+        assert_eq!(taken_back, Vec::<String>::new());
+        datalib_etl_render::grid_index::close_index(grid)
+            .await
+            .unwrap();
     }
 
     /// A source added to the config is an input of the index step before
