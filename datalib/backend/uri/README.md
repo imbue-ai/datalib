@@ -10,8 +10,6 @@ tested against the same cases,
 [`ui/tests/uri-fixtures.json`](../../ui/tests/uri-fixtures.json), so a
 case one side reads differently fails a test.
 
-The design, and what is still proposed, is in
-[`docs/dev/plans/datalib_uris.md`](../../../docs/dev/plans/datalib_uris.md).
 The chips that draw a name in the app are in
 [`docs/dev/chips.md`](../../../docs/dev/chips.md).
 

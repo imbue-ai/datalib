@@ -1,6 +1,6 @@
 # Claude.ai conversations and projects over its web API, signed in through
 # latchkey's `claude-ai` service with your browser's `sessionKey` cookie
-# (see "Claude" in getting_your_data.md). An empty `api` table mirrors every
+# (see docs/user/sources/claude.md). An empty `api` table mirrors every
 # conversation in every org.
 [[groups]]
 id = "claude"
