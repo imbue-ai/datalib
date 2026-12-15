@@ -83,6 +83,21 @@ fn the_words_leave_out_what_says_nothing() {
     assert_eq!(words(&said).text, "Orders exe\n\nWhere · Risa");
 }
 
+/// A column of numbers is set to the right, with their unit or without;
+/// one with words in it, and a fact beside its name, are not.
+#[test]
+fn a_column_of_numbers_is_set_to_the_right() {
+    let row = |cells: [&str; 3]| cells.map(|c| vec![text(c)]).to_vec();
+    let table = Block::Table(vec![
+        row(["Deck", "Median gap", "Who"]),
+        row(["10", "5.0m", "Guinan"]),
+        row(["36", "12.5 cr", "4 cadets"]),
+    ]);
+    let rule = |b: Block| draw(&[b]).lines().nth(1).unwrap().to_string();
+    assert_eq!(rule(table), "| ---: | ---: | --- |");
+    assert_eq!(rule(facts([("Decks", vec![text("42")])])), "| --- | --- |");
+}
+
 /// A value round-trips through the store: one block of typed text or of
 /// someone's markdown as its text, anything else as JSON.
 #[test]

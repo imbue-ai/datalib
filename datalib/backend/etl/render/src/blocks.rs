@@ -400,20 +400,20 @@ fn draw_block(block: &Block) -> String {
     }
 }
 
-/// Whether column `n` holds nothing but numbers under its header, which
-/// are set to the right.
+/// Whether column `n` holds nothing but numbers under its header, each
+/// with a short unit at most (`5.0m`), which are set to the right.
 fn numbers(rows: &[Vec<Vec<Inline>>], n: usize) -> bool {
     let number = |cell: &[Inline]| match cell {
         [Inline::Text(s)] => {
-            s.starts_with(|c: char| c.is_ascii_digit() || "+-".contains(c))
-                && s.chars()
-                    .all(|c| c.is_ascii_digit() || "+-.,:% ".contains(c))
+            let unit = s.trim_start_matches(|c: char| c.is_ascii_digit() || "+-.,: ".contains(c));
+            unit.len() < s.len() && unit.chars().count() <= 3
         }
         _ => false,
     };
+    let headed = rows.first().is_some_and(|header| !header.is_empty());
     let cells = rows.iter().skip(1).filter_map(|r| r.get(n));
     let mut cells = cells.filter(|c| !c.is_empty()).peekable();
-    cells.peek().is_some() && cells.all(|c| number(c))
+    headed && cells.peek().is_some() && cells.all(|c| number(c))
 }
 
 /// What the `n`th item of a list opens with.
