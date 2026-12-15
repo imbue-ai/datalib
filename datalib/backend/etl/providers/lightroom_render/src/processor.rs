@@ -26,8 +26,8 @@ use crate::tree;
 
 /// The render unit the folders, keywords and collections are emitted
 /// under, read from their tables whole. Each photo is a render unit of
-/// its own, keyed by its `id_global` (`lightroom/INGEST.md` §
-/// "Rendering").
+/// its own, keyed by its `id_global` (`docs/user/sources/lightroom.md`
+/// §"Limitations").
 const CONTAINERS: &str = "containers";
 
 pub fn plan_render(

@@ -6,17 +6,30 @@
 Keeps a record of every entry — path, kind, size, blake3 hash;
 download-only, nothing is rendered.
 
-Nothing but a path. The scan is incremental, keyed on mtime, size and
-inode, so a rescan of a big tree is fast, and it stays read-only
-against its input unless you turn `stamp` on. Query the record in the
-source's raw store.
+`fswalk.path` is the folder to scan, and the only setting a source
+needs. `stamp` (default false) lets the scan write an id into each
+folder whose `.file_inventory.toml` asks for one; otherwise it only
+reads.
+
+A `.file_inventory.toml` in any scanned folder sets options for that
+folder and everything below it; a file deeper down overrides what it
+inherits. It can be committed with the tree, so its rules travel with
+it. Its keys:
+
+- `ignore`: gitignore-style patterns to leave out; they add up down the
+  tree. Default: none.
+- `stamp_me_with_uuid`: with `stamp` on, give this folder and the ones
+  below it an id. Default false; `false` in a deeper file turns it off
+  for that subtree.
+- `identity`: the id the scan wrote. A folder that has one is not
+  stamped again; delete the table by hand to stamp it anew.
 
 ### Limitations
 
 - **The copy records what each entry is, not when it changed or who owns it.** A row holds the path, whether it is a file or a symbolic link, its size and a hash of its bytes; there is no modified time, creation time, permission, owner or extended attribute. Cause: Datalib's own implementation (the `files` and `dirs` tables have no such columns; the walk reads those values only to decide whether to re-hash a file). Nothing in the config changes it. The commit history of the store is the only record of when a scan saw a change.
 - **Only regular files, folders and symbolic links are recorded.** Sockets, named pipes and device files are skipped without a problem row. Cause: Datalib's own implementation. Nothing changes it.
 - **Symbolic links are not followed.** A link is one `files` row with `kind = 'symlink'`; its `symlink_target` is the link's text, its `size` is the length of that text, and its `blake3` hashes the text, not the file it points to. Cause: Datalib's own implementation. Nothing changes it.
-- **Hidden files and folders are included.** Unlike the `markdown` source, a name starting with a dot (`.git`, `.DS_Store`) is recorded like any other. The only thing left out by default is the options file `.file_inventory.toml` itself. To leave entries out, list gitignore-style patterns under `ignore` in a `.file_inventory.toml` in the scanned folder (none by default).
+- **Hidden files and folders are included.** Unlike the `markdown` source, a name starting with a dot (`.git`, `.DS_Store`) is recorded like any other. The only thing left out by default is the options file `.file_inventory.toml` itself. `ignore` leaves entries out.
 - **The scan follows folders onto other disks.** A folder that is a mount point of another volume is walked like any other folder, so a tree that contains a mounted disk records that disk too. Cause: Datalib's own implementation (the walk has no same-device check). Nothing in the config changes it; an `ignore` pattern for the mount point leaves it out.
 - **A file or folder whose name is not valid UTF-8 is not recorded.** It becomes an error row in `problems` instead. Cause: Datalib's own implementation (every row is keyed by its path as text). Nothing changes it.
 - **Making an `ignore` rule narrower does not bring the newly allowed entries back until their folder changes.** If you remove a pattern from an existing `.file_inventory.toml`, the files it used to hide stay missing from the copy, with no error, until something is added to, removed from or renamed in the folder that holds them. A pattern that is added takes effect on the next scan. Cause: Datalib's own implementation, a known bug pinned by a test (an unchanged folder's list of children is taken from this computer's cache of the last scan). Touching the folder, or deleting the cache file (below), makes the next scan list it again.
@@ -28,20 +41,15 @@ source's raw store.
 - **A scan cannot be stopped part way, and a scan that is killed keeps nothing.** The walk does not check for a stop request, and the store is committed once, at the end. A scan killed before it finishes leaves the copy as the previous scan left it. Cause: Datalib's own implementation. Nothing changes it.
 - **`since` has no effect.** Every scan covers the whole tree, whatever its files' dates. Cause: Datalib's own implementation.
 - **`scan_meta.case_sensitive` and `scan_meta.inode_stable` are guesses, not measurements.** `case_sensitive` is 0 on macOS and 1 everywhere else, whatever the volume is formatted as; `inode_stable` is always 1. Cause: Datalib's own implementation (marked as a heuristic in the code). Don't rely on either column.
-- **With `stamp = true`, the scan writes into the folder it reads.** Each folder whose `.file_inventory.toml` (or a parent's) sets `stamp_me_with_uuid = true` gets an `[identity]` table with a new id written into that file, which rewrites the file and drops any comments in it. Off unless `stamp` is set (false by default). Copying a stamped folder copies its id, so two folders can carry the same `identity_uuid`.
+- **With `stamp = true`, the scan writes into the folder it reads.** Each folder whose `.file_inventory.toml` (or a parent's) sets `stamp_me_with_uuid = true` gets an `[identity]` table with a new id written into that file, which rewrites the file and drops any comments in it. Off unless `stamp` is set. Copying a stamped folder copies its id, so two folders can carry the same `identity_uuid`.
 
 ### Reading the copy
 
-`file_inventory` renders no documents and has no nodes; the Manage screen counts its files. Everything is in the raw store, `<data_root>/<group id>/ingest/entities.doltlite_db`: `files` has one row per file or symbolic link, `dirs` one per folder (the scan root is the row whose `id` is the empty string), and `scan_meta` one row naming the root that was scanned.
-
-- **An `id` is a path relative to the scan root**, with `/` between parts and no leading `/`. The absolute path is `scan_meta.abs_path || '/' || id`.
-- **`blake3` is 32 raw bytes, not text.** Compare it as is, or show it with `hex(blake3)`, which prints uppercase hex; `lower(hex(blake3))` matches the hashes other sources store as text.
-- **A folder's `blake3` covers everything below it**, by name, kind and content, so two folders with equal `blake3` hold identical trees, even under different names. Its `size` and `entries` count everything below it, not only its direct children.
-- **What changed in the last scan** is the store's diff between its last two commits (`dolt_diff_dirs('HEAD^1', 'HEAD')`, then `dolt_diff_files`). A scan that found nothing changed makes no commit, so the newest commit's date is when something last changed, not when the tree was last scanned.
+`file_inventory` renders no documents and has no nodes; the Manage screen counts its files. Everything is in the raw store.
 
 ## The raw store
 
-`file_inventory` keeps no upstream payload: there is no `payload` column on any table. Each row is what the scan learned from the filesystem for one entry under the scan root (`fswalk.path`): its path, kind, size and the blake3 hash of its contents. The store has no `blobs.sqlite`; it hashes bytes and never stores them.
+The raw store is `<data_root>/<group id>/ingest/entities.doltlite_db`. `file_inventory` keeps no upstream payload: there is no `payload` column on any table. Each row is what the scan learned from the filesystem for one entry under the scan root (`fswalk.path`): its path, kind, size and the blake3 hash of its contents. The store has no `blobs.sqlite`; it hashes bytes and never stores them.
 
 Every scan walks the whole tree, rewrites a row for each entry it finds and deletes the rows of entries it did not find. Rewriting an unchanged row is no change to the store, so each commit is exactly what changed on disk since the last scan, besides the scan's own `sync_runs` row, and a scan of an unchanged tree commits only that row. `files`, `dirs` and `scan_meta` hold the tree as of the last scan; earlier states are earlier commits.
 
@@ -55,6 +63,8 @@ Every scan walks the whole tree, rewrites a row for each entry it finds and dele
 | the source's id (its group) | `scan_meta.id` |
 | a folder's breadcrumb id from its `.file_inventory.toml` | `dirs.identity_uuid` |
 | a file's blake3 hash, as lowercase hex | `lower(hex(files.blake3))` |
+
+An `id` has no leading `/`; the absolute path is `scan_meta.abs_path || '/' || id`. `hex(blake3)` prints uppercase; `lower(hex(blake3))` matches the hashes other sources store as text.
 
 **Files with the same contents** (the same bytes under two or more paths):
 
@@ -96,7 +106,7 @@ SELECT identity_uuid, count(*) AS n, group_concat(id, ' | ') AS folders
 HAVING count(*) > 1;
 ```
 
-**What the last scan changed**, folders first. Each folder row names a folder that anything changed under:
+**What the last scan changed**, folders first, then `dolt_diff_files` the same way for the files. Each folder row names a folder that anything changed under:
 
 ```sql
 SELECT diff_type, from_id, to_id, to_entries, to_size_bytes

@@ -3,30 +3,32 @@
 The ingest step of a `discord` group mirrors what one Discord account
 can read into `<data_root>/<group>/ingest/entities.doltlite_db`, with
 the blob CAS beside it: the channels, threads and forum posts of the
-servers its config names, and the account's direct messages.
+servers its config names, and the account's direct messages. How to
+sign in, the options, what is left out, and each table's columns are on
+the source's page,
+[`docs/user/sources/discord.md`](../../../../../docs/user/sources/discord.md)
+(`datalib-step help discord`); this file is how the download works.
 
 Discord's API calls a server a *guild*; the tables keep Discord's
 words, and everything a person sees says "server".
 
 ## Auth, and what Discord says about it
 
-The download signs in as a person, not as a bot. `latchkey auth browser
-discord` opens Discord's own login and keeps the session token the app
-got; every request goes out as `latchkey curl`, which puts that token on
-it ([`latchkey.md`](/docs/dev/latchkey.md)).
+The download signs in as a person, not as a bot: latchkey's browser
+sign-in keeps the session token Discord's own login gave the app, and
+every request goes out as `latchkey curl`, which puts that token on it
+([`latchkey.md`](/docs/dev/latchkey.md)).
 
-**Discord forbids this.** Its support article "Automated user accounts
-(self-bots)" says that automating a user account outside its bot API is
-forbidden and can get the account terminated. A bot token is the way it
-allows, and it cannot do what this source is for: a bot sees only the
-servers whose admin adds it and never a person's direct messages, and
-the endpoint that lists a channel's threads for a user answers a bot
-403. So the wizard says the risk before the sign-in, and the download
-stays as small as it can: it only ever sends `GET`s, its API requests go
-one at a time, and a conversation with nothing new costs none, but for
-its refresh-window re-read ([Edits, reactions and
-deletions](#edits-reactions-and-deletions)). It sends
-curl's own user agent and no header pretending to be the app.
+**Discord forbids this**, in its support article "Automated user
+accounts (self-bots)"; the page says what that risks. A bot token
+cannot do what this source is for, and besides what the page says, the
+endpoint that lists a channel's threads for a user answers a bot 403.
+So the wizard says the risk before the sign-in, and the download stays
+as small as it can: it only ever sends `GET`s, its API requests go one
+at a time, and a conversation with nothing new costs none, but for its
+refresh-window re-read ([Edits, reactions and
+deletions](#edits-reactions-and-deletions)). It sends curl's own user
+agent and no header pretending to be the app.
 
 ## API surface used
 
@@ -48,54 +50,24 @@ other host.
 
 ## The store
 
-Every table is `(id, payload)` plus a `<table>_bookkeeping` sidecar, and
-every key is Discord's own id, a *snowflake*: a 64-bit number whose top
-42 bits are the milliseconds since 2015, unique across the service.
-
-| table | key | holds |
-|---|---|---|
-| `account` | user id | the signed-in account, one row, with its email and phone number |
-| `users` | user id | everyone a stored message or direct message names |
-| `guilds` | server id | the servers copied |
-| `account_memberships` | server id | the account's own membership: its roles |
-| `roles` | role id | each copied server's roles |
-| `channels` | channel id | channels, categories, threads, direct messages |
-| `messages` | `{channel}#{message}` | messages |
-| `discord_attachments` | `{message key}#{file id}` | the edge from a message to a file's bytes |
-| `coverage` | scope, `lo` | what has been read (below) |
-
-A message's key holds its id padded to 20 digits, because ids have been
-17, 18 and 19 digits long: a conversation's messages are one range of
-the table, in the order they were sent.
+Every table is `(id, payload)` plus a `<table>_bookkeeping` sidecar,
+keyed by Discord's own ids; the page has the tables and why a message's
+key pads its id.
 
 ### What is kept out of the content
 
 Discord fills in people's current profiles wherever it names them, and
 signs a file's links anew each day. Left in the payload, a person
 changing their banner would be an edit to every message they ever wrote.
-So the sidecar's `volatile_payload` takes (`schema_raw.rs`):
-
-- a message's copies of who it names, down to their ids. Who they are
-  is in `users`. A webhook's author stays whole: its name is the
-  message's own, and is nowhere else.
-- `referenced_message` (the message it answers) and `thread` (the one it
-  started), which are records of their own.
-- a file's links, and what Discord works out of a file or a preview
-  later (`content_scan_version`, `placeholder`).
-- a channel's newest message and its counts, and whether a thread is
-  archived just now.
-
-Three lists that come in no order are sorted: a server's `features`
-(seen in another order on every request), a message's `mention_roles`
-and `mentions`, a channel's `permission_overwrites`.
+So the sidecar's `volatile_payload` takes those, and `referenced_message`
+and `thread`, which are records of their own; the lists are in
+`schema_raw.rs`, and the page names them. A server's `features` is
+sorted because it came in another order on every request.
 
 ## Which conversations a run reads
 
-`servers` names servers, by name or id; `all_servers` takes them all;
-neither takes none. `channels` narrows them to channels named by id,
-name, link or category. `dms` and `dm_conversations` do the same for
-direct messages. A name Discord does not have is a `config:` problem,
-and costs only itself.
+The page has the options that choose them. A name in them Discord
+does not have is a `config:` problem, and stops nothing else.
 
 Of a server's channels, text, announcement, voice and stage channels
 hold messages; text and announcement channels, forums and media channels
@@ -109,11 +81,8 @@ channel the account cannot read is never asked for.
 
 **Threads.** `threads/search` answers a channel's threads, archived or
 not, by newest message, 25 at a time. It is asked for each channel and
-forum at most every `list_every_hours` (6), down to where an earlier
-listing reached. A thread started since shows with the message that
-started it, so it is read on the same run; a new message in an older
-thread waits for the next listing. A private thread is listed only to
-someone in it.
+forum at most every `list_every_hours`, down to where an earlier
+listing reached.
 
 ## What a run still owes
 
@@ -159,15 +128,12 @@ run, and the files after it go on.
 
 ## Edits, reactions and deletions
 
-Discord lists none of them. A run re-reads the trailing
-`refresh_window_days` (7) of each conversation that holds a message that
-new, at most every `refresh_every_minutes` (360). A run that reads the
-whole window for the first time has refreshed it too. What it returns
-replaces what is stored; a stored message inside the stretch that it
-does not return was deleted, and goes, with its files' edges, in that
-page's transaction. A message edited or deleted after it left the window
-stays as it was last read. History keeps what a prune took
-([`doltlite.md`](/docs/dev/doltlite.md)).
+Discord lists none of them; the page has the refresh window that
+re-reads them. A run that reads the whole window for the first time has
+refreshed it too. What the re-read returns replaces what is stored; a
+stored message inside the stretch that it does not return was deleted,
+and goes, with its files' edges, in that page's transaction. History
+keeps what a prune took ([`doltlite.md`](/docs/dev/doltlite.md)).
 
 ## When part of a sync fails
 
@@ -178,21 +144,6 @@ for threads, the object holding one) it should be. One the account may not read 
 gone (404) is a warning: asking again would be answered the same. A
 refused credential ends the run. A 429 is waited out, by its
 `Retry-After` or the `retry_after` in its body, whichever is longer.
-
-## What it does not do
-
-- **Who reacted.** A message counts its reactions and says whether one
-  is the account's own. Who else reacted is a request per emoji per
-  message.
-- **Read state.** Discord tells only its app, over the gateway, how far
-  the account has read.
-- **Server nicknames.** A message carries its author's profile, not the
-  name they go by on that server.
-- **A channel, thread or server that is deleted** stays as it was: its
-  conversation is no longer listed, and nothing says why.
-- **A direct message closed in the app** leaves the account's list, and
-  is read again when a message opens it.
-- Pins, calls, events, emoji and sticker pictures.
 
 ## Checked against the live API
 
@@ -211,15 +162,6 @@ Against one account in two servers:
 Not yet seen live: a 429, a webhook's or an app's message, a forward, a
 poll, a private thread, a group direct message, a channel hidden from
 the account. Their shapes are from Discord's reference.
-
-## Looking at it
-
-```sh
-datalib-doltlite -readonly <root>/discord/ingest/entities.doltlite_db \
-  "SELECT channel_id, COUNT(*) FROM messages GROUP BY 1 ORDER BY 2 DESC LIMIT 10"
-datalib-doltlite -readonly <root>/discord/ingest/entities.doltlite_db \
-  "SELECT scope, lo, hi FROM coverage WHERE scope LIKE 'history:%'"
-```
 
 ## Sample data
 

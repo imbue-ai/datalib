@@ -4,8 +4,7 @@
 
 `type = "apple_messages"` — reads the Messages app's own `chat.db` on a
 Mac, or a copy of it (`messages.path`). Mirrors iMessage and SMS chats
-with tapbacks; attachments are listed by name, their bytes are not
-copied.
+with tapbacks, table for table with the database's history.
 
 Point it at the folder, `~/Library/Messages`, or at a `chat.db` file
 directly. An iPhone backup's `3d0d7e5fb2ce288813306e4d4636395e047a3d28`
@@ -15,21 +14,24 @@ Datalib access (Cmd-Shift-G in the dialog reaches it). Choosing
 `chat.db` alone is not enough, because the database's `chat.db-wal`
 sits beside it and has to be read too. From a terminal, the terminal needs
 Full Disk Access (System Settings → Privacy & Security); an ingest that
-reports "Operation not permitted" is missing that, not the file.
+reports "Operation not permitted" is missing that, not the file, and
+`sudo` does not help. Finder has that access, so a copy dragged out in
+Finder works when the terminal has none.
 
-The whole database is mirrored table for table with its history, and
-rows are only ever added, so a message deleted on the Mac stays in the
-copy.
-Every chat renders as one page, however long it runs.
+`include_tables` (every table unless set), `exclude_tables` and
+`exclude_columns` take globs that narrow what is copied; `skip_churn`
+(on) leaves out what the app rewrites on its own; `snapshot` (on) reads
+a `VACUUM INTO` copy of the live file; `gc` (off) runs `dolt_gc()` at
+the start of each sync.
 
 ### Limitations
 
 - **A message deleted on the Mac, or let go by "Keep messages", stays in
   the copy and keeps showing on its chat's page.** Cause: Datalib's own
-  implementation, on purpose. The store is upserted (each table's rows
-  are written by their key and none is ever removed), because Messages
-  deletes old messages when "Keep messages" is set to 30 days or a year
-  and keeping them is the reason to mirror the database. A deletion is
+  implementation, on purpose (see "Nothing is ever removed" under "The
+  raw store"): Messages deletes old messages when "Keep messages" is set
+  to 30 days or a year, and keeping them is the reason to mirror the
+  database. A deletion is
   never noticed and `when_deleted_upstream` is not offered. Nothing
   changes it.
 - **Nothing older than what `chat.db` holds on this Mac is in the copy.**
@@ -72,11 +74,11 @@ Every chat renders as one page, however long it runs.
   from others are marked as sent to you (`to:me`); your own carry no
   recipients. Cause: Datalib's implementation. Nothing changes it.
 - **The copy is only as fresh as the last sync, and the app's own
-  bookkeeping is left out by default.** `skip_churn` (on by default)
-  leaves out the app's counters and settings, the Spotlight and CloudKit
-  work queues, the cloud-sync tombstone tables (`sync_*`, `unsynced_*`)
-  and every `index_state` column. Cause: Datalib's implementation; with
-  it off, every sync makes a new commit even when nobody messaged.
+  bookkeeping is left out by default.** `skip_churn` leaves out the
+  app's counters and settings, the Spotlight and CloudKit work queues,
+  the cloud-sync tombstones and every `index_state` column (listed under
+  "The raw store"). Cause: Datalib's implementation; with it off, every
+  sync makes a new commit even when nobody messaged.
   `recoverable_message_part` (the "recently deleted" text) is kept.
 - **If the snapshot of the live database fails, the copy may be torn,
   and only the log says so.** Datalib reads `chat.db` through a
@@ -93,24 +95,6 @@ message (a group event, such as someone added or the group renamed, is a
 message too, drawn as a note), and one `Messages Tapback` per
 tapback. Nothing is rendered as time series or occurrences.
 
-The raw store, `<data_root>/<source id>/ingest/entities.doltlite_db`, is
-`chat.db` itself, table for table: `message`, `chat`, `handle`,
-`attachment` and the join tables `chat_message_join`, `chat_handle_join`
-and `message_attachment_join`, under Apple's own names.
-
-- **Me**: `message.is_from_me = 1`. A message from someone else names
-  them by `message.handle_id` → `handle.ROWID`, whose `id` is the phone
-  number or address.
-- **A chat's messages** are the `message` rows that `chat_message_join`
-  puts in it (`chat_id` → `chat.ROWID`, `message_id` → `message.ROWID`).
-  The upstream identity is the guid: `chat.guid` for a chat,
-  `message.guid` for a message.
-- **The text** is usually NULL in `message.text`; the body is the
-  archived `attributedBody` blob, which SQL cannot decode. Read bodies
-  from the rendered document, not the raw store.
-- **Dates** in `message.date` are nanoseconds since 2001-01-01 UTC
-  (seconds in a database from before about 2011); `0` means no date.
-
 ## The raw store
 
 The store holds a copy of the Messages app's `chat.db`, the SQLite file
@@ -118,7 +102,11 @@ on a Mac at `~/Library/Messages/chat.db`, **table for table, with no
 tables of its own**. Every table `chat.db` has is mirrored under its own
 name and with its own columns, as Apple's schema has them on the Mac it
 was read from, so the tables differ between macOS versions;
-`.tables` and `.schema <table>` in `datalib-doltlite` list them. There
+`.tables` and `.schema <table>` in `datalib-doltlite` list them. The
+messages are in `message`, `chat`, `handle`, `attachment` and the join
+tables `chat_message_join`, `chat_handle_join` and
+`message_attachment_join`; a `message` row is a message, a tapback or a
+group event. There
 is no `payload` column: each row is the row `chat.db` had. Besides the
 mirrored tables the store has only the shared `problems`, `sync_runs`
 and `sync_scope_state`.
@@ -130,8 +118,6 @@ settings (`_SqliteDatabaseProperties`, `kvtable`), the work queues
 (`index_state_metrics`, `message_processing_task`, `persistent_tasks`,
 `scheduled_messages_pending_cloudkit_delete`), the tables named
 `sync_*` and `unsynced_*`, and every `index_state` column are left out.
-`include_tables`, `exclude_tables` and `exclude_columns` narrow it
-further.
 
 **Keys.** Each table is keyed as `chat.db` declares it: by `ROWID` for
 `message`, `chat`, `handle` and `attachment`. A table with no declared
@@ -152,7 +138,7 @@ earlier version of a row.
 
 | you have | it is in the mirror as |
 |---|---|
-| a chat's guid (`iMessage;-;+1…` for a one-to-one chat, `iMessage;+;chat…` for a group) | `chat.guid` |
+| a chat's guid (`iMessage;-;+1…` for a one-to-one chat, `iMessage;+;chat…` for a group) | `chat.guid`; `chat.display_name` is a group's name, empty for a one-to-one chat |
 | a message's guid | `message.guid` |
 | a phone number or Apple ID address | `handle.id` |
 | a tapback's target | `message.associated_message_guid`, as `p:<part>/<guid>` or `bp:<guid>` |
@@ -181,9 +167,10 @@ SELECT m.guid,
 ```
 
 `text` is NULL for most messages written since macOS Ventura; the body
-is in `attributedBody`, an encoded blob SQL cannot read. The
-`sent_utc` arithmetic assumes nanoseconds; a database from before about
-2011 stores seconds.
+is in `attributedBody`, an encoded blob SQL cannot read, so read bodies
+from the rendered document. `message.date` is nanoseconds since
+2001-01-01 UTC, and `0` means no date; a database from before about
+2011 stores seconds, which the `sent_utc` arithmetic does not handle.
 
 Who is in each chat:
 

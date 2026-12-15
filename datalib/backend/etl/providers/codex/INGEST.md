@@ -2,8 +2,12 @@
 
 The `codex` source mirrors the rollouts Codex CLI keeps on this machine
 — every thread run in the terminal, `codex exec`, or an IDE extension
-— into a raw store. How a thread reads is in
-[`TRANSLATE.md`](../codex_render/TRANSLATE.md). It has one ingest method:
+— into a raw store. Where it reads, what is left out, and each table's
+columns are on the source's page,
+[`docs/user/sources/codex.md`](../../../../../docs/user/sources/codex.md)
+(`datalib-step help codex`); this file is how the download works. How a
+thread reads is in [`TRANSLATE.md`](../codex_render/TRANSLATE.md). It
+has one ingest method:
 
 | method table               | reads                                      | needs credentials |
 |----------------------------|--------------------------------------------|-------------------|
@@ -17,8 +21,6 @@ with turns and a diff, not a line-per-event log.
 ## What is on disk
 
 The Codex home (what Codex calls `CODEX_HOME`) holds the files below.
-The source reads `~/.codex` unless `sessions.path` names another; it
-does not read the `CODEX_HOME` variable itself.
 
 ```
 sessions/YYYY/MM/DD/rollout-<timestamp>-<thread id>.jsonl   one file per thread
@@ -89,49 +91,20 @@ rollout file with its own thread id, naming its parent in
 Two tables of content, with no bookkeeping sidecar (a live thread's file
 is re-read whole on every sync, and an unchanged row is no change;
 [doltlite.md § Diffs](/docs/dev/doltlite.md#diffs)), and the two edge
-tables `claude_code` has:
+tables `claude_code` has.
 
-- `transcripts` — one row per rollout. `id` is the thread id. The
-  payload is what the file says about the thread as a whole: the
-  fields off `session_meta`, the models the turns ran on, the title,
-  the first and last timestamps, the counts by line type and by item
-  type. Promoted columns: `parent_thread_id`, `cwd`, `git_branch`,
-  `title`, `started_at`, `updated_at`, `rel_path`.
-- `records` — one row per line, every type. `id` is `<thread id>#<line
-  number>`; the payload is the line as written. Promoted:
-  `transcript_id` and `line_no` (its order). Everything else is
-  `payload->>'$.type'` and `payload->>'$.payload.type'`.
-
-**An image's bytes are in the blob store**, `blobs.sqlite` beside the
-entities store, not in its line. Codex writes an image as a
-`data:<type>;base64,…` URL: the `image_url` of an `input_image` item, in
-a prompt or in a tool's output (`view_image`), and again in the `images`
-list of the prompt's `user_message` event. The download decodes each one
-and writes `{"datalib_ref": …, "media_type": …}` in the URL's place, the
-ref being `<line id>/image<n>`; `record_blobs` maps each ref to its
-bytes' hash, as
-[`claude_code`](../claude_code/INGEST.md#what-the-store-holds)'s does;
+**An image's bytes are in the blob store**, mapped by `record_blobs` as
+[`claude_code`](../claude_code/INGEST.md#what-the-store-holds)'s are;
 `ingest/images.rs` is the one place that knows where Codex puts an
-image. A URL that is not base64 data, or whose base64 does not decode,
-stays as written.
+image.
 
-The **title** is a sub-agent's nickname, else the first typed prompt
-(from the tags or the events, above), cut to a line of at most 100
-characters. Codex's own `threads.title` in `state_5.sqlite` was the same
-first prompt on every thread looked at, so that database is not read.
+The **title** comes from the tags or the events, above. Codex's own
+`threads.title` in `state_5.sqlite` was the same first prompt on every
+thread looked at, so that database is not read.
 
 A sync that cannot read part of the home goes on and leaves a `problems`
 row, the same way `claude_code` does (its INGEST.md §"When part of a
-read fails"; the walk is shared): lines stepped over inside a rollout
-are one `ingested_files:codex/<dir>:<path>` row per file, a torn last
-line excepted; a rollout that would not open is `codex/<dir>:<path>` (or
-`transcripts:<dir>/<path>` when the walk opened it and the read after
-failed); an entry the walk could not read is `listing:codex/<dir>`. A
-missing `sessions/` fails a first sync and is a `listing:codex/sessions`
-row after that; a missing `archived_sessions/` is nothing to report,
-since only an older Codex made it.
-
-**Transcripts are full of secrets.** A tool output can hold the
-output of `env` or the contents of `.env`. The store keeps the line as
-Codex wrote it, and nothing here or after redacts.
+read fails"; the walk is shared). A missing `sessions/` fails a first
+sync; a missing `archived_sessions/` is nothing to report, since only an
+older Codex made it.
 

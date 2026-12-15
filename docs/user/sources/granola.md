@@ -18,18 +18,9 @@ latchkey auth browser granola-mcp
 
 An empty `mcp` table copies every meeting Granola keeps. Set `since` (a
 day, an RFC 3339 instant, or an offset from the sync such as `"-90d"`)
-to copy only meetings from then on, by their calendar start. Each sync
-lists every meeting again, newest first, a hundred to a request, and
-fetches only the ones whose summary or content changed since the copy
-was made; a sync with nothing new is a request per hundred meetings and
-one more. The listing has no end date, so a meeting scheduled for later
-can be copied before it has notes; the sync after its notes change
-copies them.
-
-Nothing is deleted from the copy: a meeting you delete in Granola, or
-one no longer shared with you, keeps its document. A transcript Granola
-has since deleted (its auto-deletion setting) keeps the copy Datalib
-made of it.
+to copy only meetings from then on, by their calendar start. Set
+`workspace_notes = true` (default `false`) to copy the notes your
+workspace made visible to everyone as well.
 
 ### Limitations
 
@@ -49,7 +40,7 @@ made of it.
   you asked for them.** A meeting comes when you made it, were invited
   to it, or it was shared with you. Cause: Datalib's own implementation
   (it reads the marks Granola gives each listed meeting). Changes it:
-  `workspace_notes = true` (default `false`).
+  `workspace_notes`.
 - **Photos and screenshots attached to a meeting are not downloaded.**
   The meeting's `<attachments>` list is kept as Granola wrote it. Cause:
   Datalib's own implementation. Nothing in the config changes it.
@@ -61,13 +52,24 @@ made of it.
   service's MCP server. Nothing in the config changes it.
 - **No audio.** Granola deletes a meeting's audio once it is
   transcribed. Cause: the service.
+- **A meeting is copied again only when Granola says its summary or
+  content changed.** Each sync lists every meeting again, newest first,
+  a hundred to a request, and fetches only those whose `updated_at`
+  moved; a sync with nothing new is a request per hundred meetings and
+  one more. Whether editing the notes you typed, or a transcript
+  changing, moves `updated_at` has not been seen. The listing has no end
+  date, so a meeting scheduled for later can be copied before it has
+  notes or a transcript; the sync after they change copies them. Cause:
+  Datalib's own implementation (it goes by the listing's `updated_at`).
+- **Nothing is deleted from the copy.** A meeting you delete in
+  Granola, or one no longer shared with you, keeps its document, and a
+  transcript Granola has since deleted (its auto-deletion setting) keeps
+  the copy Datalib made of it. Cause: Datalib's own implementation.
 
 ### Reading the copy
 
-The raw store's tables and what they hold are in
-[raw stores § Granola](#the-raw-store). A meeting's
-document is in the app; its link to Granola is the note's own,
-`https://notes.granola.ai/d/<meeting id>`.
+A meeting's document is in the app; its link to Granola is the note's
+own, `https://notes.granola.ai/d/<meeting id>`.
 
 ## The raw store
 
@@ -85,11 +87,10 @@ answered with, in order. Every table is just `id` and `payload`.
 | a meeting's id (the `not_…` in `notes.granola.ai/d/<id>`) | `meetings.id`; `transcripts.id` for its transcript |
 | the account's address | `account.payload ->> '$.email'` |
 
-A meeting is held at the `updated_at` the listing named
-(`meetings_bookkeeping.held_version`); a sync fetches a meeting again
-only when that moves. The listing names every meeting from `since` on,
-with no end date, so a meeting scheduled for later is listed too and
-can be held before it has notes or a transcript.
+A meeting's id is `not_` and fourteen lowercase letters and digits.
+Granola has changed that shape once, and nothing tied the old ids to
+the new. A meeting is held at the `updated_at` the listing named
+(`meetings_bookkeeping.held_version`).
 
 **Meetings and when they were:**
 
@@ -135,8 +136,7 @@ One row per meeting, written each time the listing names it at a newer
 
 ### `transcripts`
 
-One row per meeting with a transcript, written with its meeting. A
-transcript Granola no longer has keeps this row.
+One row per meeting with a transcript, written with its meeting.
 
 | column | what it holds |
 |---|---|

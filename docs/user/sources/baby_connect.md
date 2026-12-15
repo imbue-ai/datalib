@@ -8,10 +8,9 @@ your children: feeds, sleeps, diapers, medicine, growth, milestones,
 diary entries, and the notes typed with any of them. Each child becomes
 one document, its days in order.
 
-Baby Connect has no API, so the download makes the two requests its own
-web page makes, signed in with the page's session cookies. Register the
-service once, then sign in in the browser that opens; latchkey keeps the
-two cookies the session is made of:
+The download signs in with the web page's session cookies. Register
+the service once, then sign in in the browser that opens; latchkey
+keeps the two cookies the session is made of:
 
 ```sh
 latchkey services register babyconnect \
@@ -22,43 +21,33 @@ latchkey services register babyconnect \
 latchkey auth browser babyconnect
 ```
 
-Tick **Remember Me** on the sign-in page: Baby Connect then keeps the
-session for a year, where without it the session can end within a day.
-Once the session ends, signing in again needs you at the browser.
+Tick **Remember Me** on the sign-in page, so the session lasts a year.
 
-Baby Connect answers one day at a time, so the first sync asks once for
-every day from your eldest child's birthday to today: about 365 requests
-a year of use. Set `since` and `until` on the `api` table (a day, an RFC
-3339 instant, or an offset such as `"-90d"`) to read less. Later syncs
-read only the days not yet read, and the last two again, since a night's
-feeds are often logged the next morning: a daily sync is three requests.
+The days read run from `since` on the `api` table (unset: the eldest
+child's birthday, `BDay` on the home page) to `until` (unset: today),
+each a day, an RFC 3339 instant, or an offset such as `"-90d"`.
 
-Baby Connect keeps each entry's time as a clock reading with no zone.
-Name the zone you logged in on the render step, and daylight saving is
-applied for each date:
+Name the zone you logged entries in on the render step, and daylight
+saving is applied for each date:
 
 ```toml fragment
 [steps.params]
 time_zone = "America/Los_Angeles"
 ```
 
-Without it the times are read as UTC, and the source's Manage row says
-so. Changing it re-renders; it never downloads again.
-
-Not copied: the photos attached to an entry (the store lists them, the
-pictures are not downloaded). An entry deleted in the app after its day
-was read stays in the copy.
+Without it the times are read as UTC. Changing it re-renders; it never
+downloads again.
 
 ### Limitations
 
-- **The copy holds every child on the account and every kind of entry, from the eldest child's birthday to today.** There is no way to copy one child only. The days read run from `api.since` (unset: the eldest child's `BDay` on the home page) to `api.until` (unset: today). This is Datalib's own implementation. `since` and `until` narrow it.
-- **An entry edited more than a day after the day it was logged for is never seen.** A sync reads again only today and yesterday; every older day is recorded as read for good the first time it is read, and is never asked for again. Cause: Datalib's implementation (Baby Connect answers one day at a time and offers no list of changes, so Datalib chose to settle a day after two days). Nothing in the config changes it; only a reset of the ingest step (`datalib-pipeline reset <data_root> <step>`) reads every day again.
+- **The copy holds every child on the account and every kind of entry, from the eldest child's birthday to today.** There is no way to copy one child only. This is Datalib's own implementation. `since` and `until` narrow the days.
+- **An entry edited more than a day after the day it was logged for is never seen.** A sync reads again only today and yesterday; every older day is recorded as read for good the first time it is read, and is never asked for again. Cause: Datalib's implementation (Baby Connect answers one day at a time and offers no list of changes, so Datalib chose to settle a day after two days, since a night's feeds are often logged the next morning). Nothing in the config changes it; only a reset of the ingest step (`datalib-pipeline reset <data_root> <step>`) reads every day again.
 - **An entry deleted in the app stays in the copy, whenever it was deleted.** The download only adds and updates entries; it never removes one, not even from today or yesterday when it reads them again, and it does not read the day's `deleted` list. Cause: Datalib's implementation. `when_deleted_upstream` is not offered. Nothing changes it.
 - **When a second child is added to an account that had one, that child's entries on days already read are never read.** With one child on the account, each day is asked for that child alone; with two or more, it is asked for every child at once. The record of which days are read does not say for which children, so a day read while the account had one child is not asked for again. Cause: Datalib's implementation. Only a reset changes it.
 - **If no child on the account has a birthday and `since` is not set, nothing is copied.** The run records a problem saying to set `api.since`. Cause: Datalib's implementation needs a first day.
 - **Photos are not downloaded.** An entry's list of photos is kept as Baby Connect sent it, but the pictures are not fetched. Cause: Datalib's implementation. Nothing changes it.
 - **Comments on an entry are stored but not shown.** They are in the raw store's payload and in no rendered document. Cause: Datalib's implementation.
-- **Times have no time zone.** Baby Connect keeps a clock reading (a day and an `HHMM` time) with no zone. The render step's `time_zone` (an IANA name such as `America/Los_Angeles`, unset unless you set it) turns it into a moment. Unset, every time is read as UTC and written with `Z`, each child's document says so, and each carries a warning. A clock reading in the hour the clocks skip is moved an hour later; one in the hour they repeat is taken as the first of the two. Cause: the service's data. Set `time_zone`; changing it re-renders without downloading.
+- **Times have no time zone.** Baby Connect keeps a clock reading (a day and an `HHMM` time) with no zone. Without the render step's `time_zone`, every time is read as UTC and written with `Z`; the source's Manage row and each child's document say so, and each document carries a warning. A clock reading in the hour the clocks skip is moved an hour later; one in the hour they repeat is taken as the first of the two. Cause: the service's data. Setting `time_zone` fixes it.
 - **The first sync makes one request per day, one at a time.** Four years of use is about 1,500 requests. A later daily sync is three requests: the home page, today and yesterday. A day whose request fails is skipped, recorded as a problem, and asked for again by the next sync. Cause: Baby Connect answers one day per request.
 - **The session can end, and signing in again needs a person at a browser.** Without **Remember Me** ticked at sign-in, Baby Connect's session has been seen to end within a day; with it, it lasts a year (measured). A sync with an ended session fails and copies nothing. Cause: the service.
 - **A kind of entry this build does not know is shown as `Entry (<code>)`.** The names come from the codes Baby Connect's own web page uses; a code it adds later has no name here. Cause: Datalib's implementation.
@@ -68,10 +57,6 @@ was read stays in the copy.
 - One rendered document per child, titled with the child's name, holding every entry for that child: a heading per day, then each entry in clock order with its time, its kind, who logged it, Baby Connect's sentence for it (`Txt`) and the note typed with it (`n`). A child with no entry has no document.
 - Nodes: the child's document has kind `Child`; each entry has the kind's name (`Nursing`, `Diaper`, `Sleep`, `Diary`, `Bottle`, …, or `Entry (<code>)`). Each entry sits under its child's document, so the grid's In column ends at the child's name; `author` is who logged it, with an `email:` handle when Baby Connect gave that person's address.
 - No time series and no occurrences are rendered: a weight or a temperature is an entry with text, not a number over time.
-- The raw store is `<data_root>/<group id>/ingest/entities.doltlite_db`. `entries` holds the entries, `kids` the children, `users` the people who logged them.
-- An entry's child is `payload.Kid`, and who logged it is `payload.By`; both are Baby Connect ids that join `kids.id` and `users.id` once cast to text. The ids are numbers larger than 2^53, so compare them as text, never as floating-point numbers.
-- An entry's day is `payload.Pdt`, a number `YYMMDD` with the year counted from 2000, and its time `payload.Utm`, a number `HHMM`. Neither has a zone.
-- Nothing in the store says which `users` row is the person who signed in.
 
 ## The raw store
 
@@ -94,14 +79,14 @@ set aside below. Every row is keyed by Baby Connect's own id.
 
 Baby Connect's ids are JSON numbers larger than 2^53. The `id` columns
 keep their digits as text. Inside a payload they are integers, which
-SQLite reads exactly, so compare them as text: `CAST(json_extract(payload,
-'$.Kid') AS TEXT) = kids.id`.
+SQLite reads exactly, so compare them as text, never as floating-point
+numbers: `CAST(json_extract(payload, '$.Kid') AS TEXT) = kids.id`.
 
 **Times.** An entry's `Pdt` is its day as a number `YYMMDD`, the year
 counted from 2000 (`310317` is 2031-03-17), and `Utm` its clock time as a
 number `HHMM` (`905` is 09:05). Neither names a time zone, and nothing
-else Baby Connect sends does; the render step's `time_zone` is what
-makes them a moment. As written down from the web page's own scripts,
+else Baby Connect sends does: not the account, the people or the entry.
+As written down from the web page's own scripts,
 an entry's `e` is when it was typed, often hours later, and `ms` is not
 the entry's moment either.
 

@@ -8,48 +8,47 @@ metadata — artist, album and track for music; camera, lens, exposure,
 GPS and capture time for photos and video — plus `.m3u` playlists;
 download-only, nothing is rendered.
 
-Nothing but a path. Files are keyed on content hash, not path, so the
-same song synced to three folders is one row with three locations, and
-a second hash over just the signal (`payload_blake3`) survives
-retagging. Query the raw store directly with `datalib-doltlite`:
-`media_files` is one row per path, `media_items` one per content hash,
-`media_visual` the camera, GPS and capture time, `media_playlists` and
-`media_playlist_entries` the playlists.
+Nothing but a path is needed. The other options:
+
+- `ignore`: gitignore-style patterns to leave out (none by default).
+- `max_bytes`: skip files larger than this, in bytes or a string such
+  as `"4 GB"` (no limit by default).
+- `payload_max_bytes`: compute no `payload_blake3` for files larger
+  than this (8 GiB by default).
+- `playlists = false` leaves `.m3u` and `.m3u8` playlists out (true
+  by default).
+- `skip_dataless = false` reads files that are online-only cloud
+  placeholders (true by default, which skips them).
 
 ### Limitations
 
 - **None of the files is searchable or shown in the Library's tree.** `media` renders no documents and has no nodes; the Manage screen counts its files. Everything it learns is in the raw store, for SQL. Cause: Datalib's own implementation (no render side is built). Nothing changes it.
 - **Only files with a known extension are looked at.** Audio: `mp3 flac wav wave aif aiff aifc m4a m4b aac alac ogg oga opus wma`. Images: `jpg jpeg jpe png gif tif tiff dng cr2 cr3 nef arw orf raf rw2 heic heif avif webp bmp`. Video: `mp4 m4v mov avi mkv webm wmv mpg mpeg m2ts mts 3gp`. Playlists: `m3u m3u8`. The match ignores case. Anything else (`.mp2`, `.ape`, `.jxl`, `.ts`) is not seen. Cause: Datalib's own implementation. Nothing changes it.
 - **Many files are recorded with little or no metadata.** What a file is comes from its first bytes, so a file whose bytes match no format Datalib parses has `container = 'unknown'`. Tags and EXIF are read where the format allows; when a reader fails, the file is still recorded, without those fields and without any `problems` row. Cause: Datalib's own implementation (a metadata read failure is only logged at debug level). Nothing changes it.
+- **An AVI's length comes from its header.** `duration_ms` is the `avih` header's frame count times its frame duration, not a count of the frames. Cause: Datalib's own implementation. Nothing changes it.
 - **Keywords, ratings, faces and other XMP or IPTC fields are not read.** Only EXIF fields (camera, lens, exposure, GPS, capture time, `ImageDescription`, `UserComment`) and audio tags (title, artist, album, album artist, composer, genre, date, track and disc numbers) are kept. Cause: Datalib's own implementation (no XMP reader). Nothing changes it.
 - **A photo's capture time often has no time zone.** `captured_at` carries an offset only when the file wrote one (EXIF `OffsetTimeOriginal`, which most cameras omit); otherwise it is a local time with no offset. A video's time from QuickTime's `©day` tag keeps its offset; one taken from the movie header (`mvhd`) is written with `+00:00`, although many cameras store local time there. Cause: the file formats. Nothing changes it.
-- **The `payload_blake3` "same recording" hash exists only for some formats.** It is computed for WAV, AVI, MP3, FLAC, JPEG, PNG, TIFF and DNG, MP4/M4A/MOV and HEIC; it is NULL for GIF, WebP, AIFF, Ogg, Matroska and WebM, for files Datalib could not parse, and for files over `payload_max_bytes` (8 GiB unless set). Re-encoding a file changes it even when nothing audible or visible changed. Cause: Datalib's own implementation. `payload_max_bytes` changes the size ceiling; nothing adds a format.
-- **Files in iCloud Drive, Dropbox or OneDrive that are not on this computer are skipped.** A file with a size and no data on disk is treated as an online-only placeholder and not read, so it is not in the copy unless an earlier scan stored it; one warning in `problems` counts them. A filesystem that reports no data blocks for files it does hold (some network or compressed volumes) looks entirely online-only. Cause: Datalib's own implementation, a heuristic. `skip_dataless = false` (true unless set) reads them, which makes the sync client download each one.
-- **There is no size limit by default.** Every file is read in full on the first scan and again whenever its size or times change, so a first scan of a large library takes as long as reading it from disk, twice for most files (once for the file hash and once for the payload hash). Cause: Datalib's own implementation. `max_bytes` (unset by default) skips larger files, with a warning naming each.
+- **The `payload_blake3` "same recording" hash exists only for some formats.** It is computed for WAV, AVI, MP3, FLAC, JPEG, PNG, TIFF and DNG, MP4/M4A/MOV and HEIC; it is NULL for GIF, WebP, AIFF, Ogg, Matroska and WebM, for files Datalib could not parse, and for files over `payload_max_bytes`. Re-encoding a file changes it even when nothing audible or visible changed. Cause: Datalib's own implementation. `payload_max_bytes` changes the size ceiling; nothing adds a format.
+- **Files in iCloud Drive, Dropbox or OneDrive that are not on this computer are skipped.** A file with a size and no data on disk is treated as an online-only placeholder and not read, so it is not in the copy unless an earlier scan stored it; one warning in `problems` counts them. A filesystem that reports no data blocks for files it does hold (some network or compressed volumes) looks entirely online-only. Cause: Datalib's own implementation, a heuristic. `skip_dataless = false` reads them, which makes the sync client download each one.
+- **There is no size limit by default.** Every file is read in full on the first scan and again whenever its size or times change, so a first scan of a large library takes as long as reading it from disk, twice for most files (once for the file hash and once for the payload hash). Cause: Datalib's own implementation. `max_bytes` skips larger files, with a warning naming each.
 - **A file is examined once per distinct content.** Container, tags, EXIF and payload hash are read the first time a scan meets a file's bytes and never again, so a Datalib upgrade that reads more fields does not fill them in for files already stored. Cause: Datalib's own implementation. Only a change to the file's bytes, or a reset of the step, reads it again.
-- **Copies are one item.** Files with identical bytes share one `media_items` row (and one `media_audio` or `media_visual` row) and have one `media_files` row each. A retagged copy is a different item; `payload_blake3` links the two where the format has a recipe. Cause: Datalib's own implementation.
 - **A playlist entry with an absolute path or a URL never links to a file.** `resolved_path` is filled only for entries relative to the playlist's folder, and only when they stay inside the scanned folder; an absolute path (as iTunes and many players write) is kept as written with `resolved_path` NULL, even when it points into the scanned folder. Matching is by exact text, so a difference in letter case does not link. Cause: Datalib's own implementation. Nothing changes it.
 - **A playlist's per-entry duration is kept only when it is a whole number of seconds.** `#EXTINF:9.009,` stores no duration. Cause: Datalib's own implementation.
-- **HLS stream manifests are left out**, and so is any `.m3u8` containing an `#EXT-X-` line. A playlist over 16 MiB is not read (a warning). `playlists = false` (true unless set) leaves all playlists out and deletes the ones already stored at the next complete scan. Cause: Datalib's own implementation.
+- **HLS stream manifests are left out**, and so is any `.m3u8` containing an `#EXT-X-` line. A playlist over 16 MiB is not read (a warning). `playlists = false` leaves all playlists out and deletes the ones already stored at the next complete scan. Cause: Datalib's own implementation.
 - **A deletion is noticed on the next complete scan and leaves the current copy.** A file gone from the folder loses its `media_files` row, and an item no path names is deleted with its audio and visual rows. There is no `when_deleted_upstream` option; deleted rows stay readable in the store's earlier commits. A scan that could not read part of the folder deletes nothing that run. Cause: Datalib's own implementation.
-- **Hidden files and folders are scanned.** Names starting with a dot are walked, `.ignore` files are obeyed everywhere and `.gitignore` files only inside a git repository; links to files are read as those files, links to folders are not followed. Cause: Datalib's own implementation. `ignore` adds gitignore-style patterns (none by default).
+- **Hidden files and folders are scanned.** Names starting with a dot are walked, `.ignore` files are obeyed everywhere and `.gitignore` files only inside a git repository; links to files are read as those files, links to folders are not followed. Cause: Datalib's own implementation. `ignore` patterns leave matching paths out.
 - **A scan cannot be stopped part way, and a scan that is killed keeps none of its work.** Nothing is committed until the whole folder is done. The next scan does not read again the files the killed one hashed, but it parses again every item that was new. Cause: Datalib's own implementation.
 - **`since` has no effect.** Every scan covers the whole folder. Cause: Datalib's own implementation.
 
 ### Reading the copy
 
-`media` renders nothing: no documents, no nodes of its own, no time series. Query the raw store, `<data_root>/<group id>/ingest/entities.doltlite_db`.
-
-- `media_files` has one row per file, its `id` the path under the scan root and its `blake3` the item it holds; `media_items` has one row per distinct content, keyed by `blake3`. Join them on `blake3`. `media_audio` (tags) and `media_visual` (EXIF, dimensions, video codecs) hang off `media_items.blake3` and exist only when something was found, so use `LEFT JOIN`.
-- A file whose item could not be read has no `media_files` row; it is in `problems`.
-- `media_items.blake3` changes on any edit, a retag included; `payload_blake3` (with `payload_scheme`) is the hash that survives a metadata edit. Compare two `payload_blake3` values only when their `payload_scheme` is the same.
-- Playlists: `media_playlists` per file, `media_playlist_entries` per line in order. Whether an entry's file exists is `LEFT JOIN media_files f ON f.id = e.resolved_path`, never a stored column.
+`media` renders nothing: no documents, no nodes of its own, no time series. Query the raw store below.
 
 ## The raw store
 
-`media` keeps no upstream payload and no copy of any file: there is no `payload` column and no `blobs.sqlite`. Each scan walks the folder `fswalk.path` names, reads each audio, image, video or playlist file it has not seen before, and records what it is. The container is decided from the file's first bytes, not its name.
+`media` keeps no upstream payload and no copy of any file: there is no `payload` column and no `blobs.sqlite`. The store is `<data_root>/<group id>/ingest/entities.doltlite_db`.
 
-Files are keyed by content: a file's bytes are hashed with blake3, and the item behind it is one `media_items` row however many paths hold it. At the end of each scan, the path rows of files no longer in the folder are deleted, then the items no path names; a scan whose walk could not read part of the folder deletes nothing. The tables hold the folder as of the last complete scan; earlier states are earlier commits.
+Files are keyed by content: a file's bytes are hashed with blake3, and the item behind it is one `media_items` row however many paths hold it, with one `media_files` row per path. Join the two on `blake3`. `media_audio` and `media_visual` hang off `media_items.blake3` and have a row only when something was found, so use `LEFT JOIN`. Any edit to a file, a retag included, makes it a different item; after a metadata edit, `payload_blake3` links the two where the format has a recipe. Compare two `payload_blake3` values only when their `payload_scheme` is the same. The tables hold the folder as of the last complete scan; earlier states are earlier commits.
 
 **Which id is which:**
 

@@ -5,9 +5,6 @@
 `type = "whatsapp"` — an Android `crypt15` backup (`backup.path`).
 Mirrors messages and media.
 
-Only the end-to-end-encrypted `crypt15` format with a 64-digit key is
-read; a backup protected by a password cannot be decrypted offline.
-
 **Get the key.** No root is needed. In WhatsApp, go to Settings → Chats
 → Chat backup → End-to-end encrypted backup, turn it on and choose the
 **64-digit key** option, not a password. Write that key down. If you
@@ -28,17 +25,21 @@ adb pull /sdcard/Android/media/com.whatsapp/WhatsApp/ ~/backups/WhatsApp/
 
 Point `backup.path` at that folder. It holds
 `Databases/msgstore.db.crypt15`, the messages, which is required;
-`Backups/wa.db.crypt15`, the names your phone shows for each contact
-(without it chats are named by phone number); and `Media/`, the
-attachments (without it they show as placeholders, and copying it in
-later fills them in). Profile photos are in no backup.
+`Backups/wa.db.crypt15`, the names your phone shows for each contact;
+and `Media/`, the attachments.
 
-The whole decrypted database is kept — every table, versioned across
-backups, the way the Lightroom and Apple Photos sources keep theirs —
-so a message you delete on the phone is still in an earlier commit of
-the store. Three tables WhatsApp rewrites on every backup (`props`,
-`backup_changes`, `frequent`) are left out by default (`skip_churn`),
-so a backup with no new messages makes no new commit.
+The whole decrypted database is kept, every table, versioned across
+backups, the way the Lightroom and Apple Photos sources keep theirs.
+The options that choose what is kept:
+
+- `skip_churn` (default `true`): leave out `props`, `backup_changes`
+  and `frequent`, which WhatsApp rewrites on every backup.
+- `include_tables` (default `["*"]`): the tables to copy, as glob
+  patterns (`*` and `?`).
+- `exclude_tables` and `exclude_columns` (default empty): tables, and
+  `table.column` names, to leave out, as glob patterns.
+- `gc` (default `false`): reclaim the store's unused space at the start
+  of each sync.
 
 ### Limitations
 
@@ -66,12 +67,9 @@ so a backup with no new messages makes no new commit.
   the config changes it.
 - **By default every table of the message database is copied, except
   three that WhatsApp rewrites on every backup.** `props`,
-  `backup_changes` and `frequent` are left out (`skip_churn`, `true`
-  unless set). Everything else in `msgstore.db` is copied
-  (`include_tables`, `["*"]` unless set; `exclude_tables` and
-  `exclude_columns`, empty unless set). Cause: Datalib's choice, so
-  that a backup with no new messages makes no new version of the
-  store.
+  `backup_changes` and `frequent` are left out. Cause: Datalib's
+  choice, so that a backup with no new messages makes no new version
+  of the store. `skip_churn = false` keeps them.
 - **A message deleted on the phone disappears from the copy at the
   next sync, and a chat deleted on the phone loses its document.** Each
   sync replaces every table with what the newest backup holds. The
@@ -127,14 +125,6 @@ so a backup with no new messages makes no new commit.
   placeholder.** Copying `Media/` in later and syncing again fills them
   in. Cause: the export format (media sit beside the database, not in
   it).
-- **Of two media files with identical bytes, only one is linked to its
-  message; the other message shows a placeholder and a "not among the
-  media files the backup holds" problem.** This happens when WhatsApp
-  keeps two copies of one picture, for example a forwarded photo.
-  Cause: Datalib's implementation (an accidental limitation: the media
-  registry keeps one row per distinct content, so the second path is
-  not recorded). Nothing in the config changes it. The bytes are in
-  the store under the first path.
 - **A whole sync stops if the message database will not decrypt.** A
   wrong key, a truncated file or an unknown format fails the sync, and
   the copy stays as the last good sync left it. Cause: Datalib's
@@ -159,30 +149,15 @@ name they set themselves, their company and title, under the source's
 one `People` place (kind `People`), which has no record in WhatsApp. A
 group has no card.
 
-The raw store, `<data_root>/<group>/ingest/entities.doltlite_db`, holds
-WhatsApp's own message database (`msgstore.db`) table for table, under
-WhatsApp's table names (`jid`, `chat`, `message`, `message_media`, …),
-plus two tables of Datalib's: `wa_db_contacts` (the names from
-`wa.db`) and `wa_media_files` (the attachments found in `Media/`).
-
-- **Me**: a `message` row with `from_me = 1` is one you sent. The
-  backup does not say your own number.
-- **Who sent it**: in a group, `message.sender_jid_row_id` points at
-  `jid._id`; in a one-to-one chat it is empty, and the sender is the
-  chat's own `jid`.
-- **Every reference is a row number**: `message.chat_row_id → chat._id`,
-  `chat.jid_row_id → jid._id`. A chat's lasting identity is
-  `jid.raw_string`; a message's is that plus `message.key_id` and
-  `message.from_me`.
-
 ## The raw store
 
-A WhatsApp store is WhatsApp's message database, `msgstore.db`,
-decrypted from the backup's `Databases/msgstore.db.crypt15` and copied
-table for table. **It has no tables of its own for messages**: the
-message tables are WhatsApp's, under WhatsApp's names, with WhatsApp's
-columns, and their shape changes when WhatsApp's does. They are not
-listed here. `.tables` shows them; a 2026 backup had 277. Every sync
+The raw store, `<data_root>/<group>/ingest/entities.doltlite_db`, is
+WhatsApp's message database, `msgstore.db`, decrypted from the backup's
+`Databases/msgstore.db.crypt15` and copied table for table. **It has no
+tables of its own for messages**: the message tables are WhatsApp's,
+under WhatsApp's names (`jid`, `chat`, `message`, `message_media`, …),
+with WhatsApp's columns, and their shape changes when WhatsApp's does.
+They are not listed here. `.tables` shows them; a 2026 backup had 277. Every sync
 drops and refills them from the newest backup, so the store's history
 is the history of your backups: a row the phone deleted is in an
 earlier commit (`dolt_at_message('<hash>')`), not in `main`.

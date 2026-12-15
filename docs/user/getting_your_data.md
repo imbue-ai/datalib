@@ -17,10 +17,10 @@ Every page has the same parts, in this order, and `datalib-step help
    export (`setup`). Each has a "Limitations" subsection: what the
    source leaves out by default and can never see, and why
    (`limitations`).
-2. One "Reading the copy" subsection, under one of those ways in: how
-   its records refer to each other, and which nodes it makes
-   (`reading`).
-3. "The raw store": the store's ids and example queries, how to check
+2. One "Reading the copy" subsection, under one of those ways in: the
+   documents and nodes the source makes (`reading`).
+3. "The raw store": the store's ids and how its records refer to each
+   other, example queries, how to check
    the copy owes nothing ("Is the copy complete?", `check`), and every
    table's columns (`tables`). [Reading the raw stores](raw_stores.md)
    has what every store shares.

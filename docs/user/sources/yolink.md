@@ -6,12 +6,21 @@
 history — temperature, humidity, water — rendered as one page of
 charts.
 
-Each device is one `devices` entry naming its `kind`
-(`temperature_humidity` or `watermeter`), the `start` date to mirror
-from, and two 32-hex-character ids, `family_device_id` and
-`device_udid`. The ids are effectively read secrets that cannot be
-rotated, and they go straight into the config — keep that file to
-yourself. `all_sources.toml` shows the shape.
+Each device is one `[[steps.params.api.devices]]` entry:
+
+- `name`: a label of your choosing, which keys the device's readings.
+- `kind`: `temperature_humidity` or `watermeter`.
+- `start`: the first day to mirror, `YYYY-MM-DD`. Moving it earlier
+  fetches the added stretch on the next sync, as far back as YoLink
+  still serves; moving it later keeps what is already stored.
+- `family_device_id` and `device_udid`: the device's two ids, 32
+  lowercase hex characters each.
+
+`docs/user/config_examples/all_sources.toml` shows the shape. The `api`
+table also takes `window_days`, how many days each request covers
+(default 7), and `overlap_minutes`, how many minutes before its
+stretch each request starts, so the newest minutes of the last sync
+are asked for again (default 5).
 
 ### Limitations
 
@@ -34,7 +43,7 @@ yourself. `all_sources.toml` shows the shape.
   taken, for a stretch Datalib has already fetched, is never fetched.**
   Cause: Datalib's implementation: each stretch is fetched once, and
   only the 5 minutes before it are asked for again. Changes it:
-  `overlap_minutes` (5 unless set).
+  `overlap_minutes`.
 - **A sensor that has stopped reporting looks like a quiet sensor.**
   Cause: YoLink answers an empty body for a stretch with no readings,
   whether the device was quiet or dead. Datalib adds a warning when a
@@ -44,8 +53,8 @@ yourself. `all_sources.toml` shows the shape.
   unit makes that stretch fail to read.** Cause: Datalib asks YoLink for
   those units and refuses a reply in another. Nothing changes it.
 - **A reading row with one value missing keeps the other value; a row
-  that cannot be read makes the whole stretch (`window_days`, 7 days)
-  fail and be asked for again.** Cause: Datalib's implementation.
+  that cannot be read makes the whole stretch (`window_days`) fail and
+  be asked for again.** Cause: Datalib's implementation.
   Changes it: nothing, except that a smaller `window_days` makes the
   stretch smaller.
 - **Renaming a device in the config starts a new history; the old
@@ -85,16 +94,9 @@ metric, named `<device>/<metric>`, by instant (Unix milliseconds), into
 running). For plain numbers, the raw store is simpler: every reading is
 one row with its value in a column.
 
-The raw store is `<data_root>/<group>/ingest/entities.doltlite_db`.
-Readings are in `yolink_readings`, one row per device, time and metric;
-`device_name` is the device's `name` in the config, the same as
-`yolink_devices.id`. The water meter writes two metrics per reading:
-`water_meter_gal` is the meter's lifetime total, which only climbs, and
-`water_consumption_gal` is what was used since the previous reading.
-Sum the second, never the first, to get consumption over a period.
-
 ## The raw store
 
+The raw store is `<data_root>/<group>/ingest/entities.doltlite_db`.
 The readings come from YoLink's per-device history download
 (`https://us.yosmart.com/download/<family_device_id>/<signature>`), a
 CSV of one line per sample. Each CSV line becomes one row per metric in
@@ -132,7 +134,8 @@ SELECT date(ts_ms / 1000, 'unixepoch') AS day_utc, avg(value) AS mean_c, count(*
 ```
 
 **Water used per day**, from the per-reading consumption, in US gallons
-and litres:
+and litres. Sum `water_consumption_gal`, never `water_meter_gal`, which
+is the meter's lifetime total and only climbs:
 
 ```sql
 SELECT date(ts_ms / 1000, 'unixepoch') AS day_utc, sum(value) AS gallons,
@@ -164,10 +167,11 @@ SELECT severity, scope_key, sample FROM problems ORDER BY scope_key;
   not a date; or every stretch was refused and it has no reading yet,
   which most likely means a wrong id. The missing stretches are asked
   for again on the next sync, but only while they are newer than about
-  66 days.
+  66 days. The row goes after a sync that fetches the device without a
+  failure, or, for the refusals, the first that gets it a reading.
 - `silent:<device>` (a warning): no reading in the last day. The device
   may be offline or out of battery; nothing is missing from what YoLink
-  holds.
+  holds. The row goes when the device reports again.
 
 **2. What is still owed.** The store records what has been fetched in
 `coverage`. A device is complete when it has one span reaching from

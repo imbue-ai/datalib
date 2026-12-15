@@ -26,11 +26,9 @@ adb pull /sdcard/SMSBackupRestore ~/backups/SMSBackupRestore
 ```
 
 (Or copy them over MTP / a file manager / the app's share sheet.) Point
-the source's `backup.path` at that directory — it walks every `*.xml`
-inside, so keeping multiple dated backups there is fine; re-ingesting a
-newer export deduplicates against what's already there, except a
-message whose type changed between backups (queued, then sent), which
-is stored twice.
+the source's `backup.path` at that directory — it reads every `*.xml`
+under it, at any depth, so keeping multiple dated backups there is
+fine: a message in several of them is stored once.
 
 ### Limitations
 
@@ -55,20 +53,16 @@ is stored twice.
 
 ### Reading the copy
 
-One rendered document per conversation: every text, MMS and call with one number (or one group), its whole history in one document, oldest first. Calls appear in the conversation as notes ("Missed call", "Outgoing call · 1:35"). The nodes are kind `SMS Conversation` for the document and `SMS Message` for each text, MMS and call; the Source column says `SMS`. It renders no time series and no occurrences.
-
-The raw store is `<data_root>/<source id>/ingest/entities.doltlite_db`. Texts and MMS are in `sms_messages`, calls in `sms_calls`, both with a `conversation_key` that is the number reduced to `+` and digits; MMS media bytes are in `blobs.sqlite`, joined through `sms_attachments`.
-
-- **Telling "me" from others:** a message you sent has `box_kind = 'sent'` (and `is_me` true in its payload); everything else is `'inbox'`. In the rendered document your messages are by "Me". An MMS's sender is the `addrs` entry with `type` 137.
-- **Assembling a conversation:** take `sms_messages` and `sms_calls` rows with the same `conversation_key` and order them by `occurred_at`. A node's `upstream_id` is the `sms_messages.id` or `sms_calls.id` it came from.
+One rendered document per conversation: every text, MMS and call with one number (or one group), its whole history in one document, oldest first. Calls appear in the conversation as notes ("Missed call", "Outgoing call · 1:35"). The nodes are kind `SMS Conversation` for the document and `SMS Message` for each text, MMS and call; the Source column says `SMS`. Your messages are by "Me". It renders no time series and no occurrences.
 
 ## The raw store
 
-The store holds what SyncTech's SMS Backup & Restore app wrote into its
-XML backups: `sms-*.xml` files (an `<smses>` root holding `<sms>` and
-`<mms>` elements) and `calls-*.xml` files (a `<calls>` root holding
-`<call>` elements). Every `*.xml` under `backup.path` is read, at any
-depth. There is no service behind it, so `payload` is not an API
+The store, `<data_root>/<source id>/ingest/entities.doltlite_db`, holds
+what SyncTech's SMS Backup & Restore app wrote into its XML backups:
+`sms-*.xml` files (an `<smses>` root holding `<sms>` and `<mms>`
+elements) and `calls-*.xml` files (a `<calls>` root holding `<call>`
+elements). MMS media bytes are in `blobs.sqlite` beside it. There is no
+service behind it, so `payload` is not an API
 response: it is a JSON object Datalib builds from one element's XML
 attributes, with the fields named below. The same message is usually
 in several backups; it is stored once, and its payload is the one from
@@ -92,8 +86,8 @@ two backups gets the same id.
 
 **Telling "me" from others.** `box_kind = 'sent'` is a message the
 phone's owner sent (Android's type 2, or `msg_box` 2 for an MMS); every
-other type, draft, outbox, failed and queued included, is stored as
-`'inbox'`. The payload's `is_me` says the same. For a call,
+other type is stored as `'inbox'` (Limitations has what that means).
+The payload's `is_me` says the same. For a call,
 `call_type = 'outgoing'` is one you placed. In an MMS's `addrs`, the
 entry with `type` 137 is the sender (151 is to, 130 cc, 129 bcc), and
 Android writes `insert-address-token` for the phone's own side.

@@ -1,25 +1,21 @@
 # Claude: download
 
-The `claude` source has **two ingest methods**, one table each on the
-ingest step's params:
-
-| method table               | what the ingest step does                | needs credentials |
-|----------------------------|--------------------------------------------|-------------------|
-| `[steps.params.api]`       | walks the live `claude.ai` API             | yes               |
-| `[steps.params.export]`    | reads an unpacked bulk export off its `path` | no              |
-
-Both write **the same tables of the same raw store**, so one parser
-reads either: `users`, `orgs`, `projects`, `project_docs`,
-`conversations`, `claude_attachments`, `claude_remote_media` (the images
-a conversation loads from other hosts,
-[`etl/README.md`](../../README.md#a-documents-remote-media)), and for the
-`api` method `project_docs_listings`, `cowork_sessions` and
-`cowork_events` (§"Cowork tasks"). What the rows become is in
-[`TRANSLATE.md`](../claude_render/TRANSLATE.md).
-
-The store is `<data_root>/<group>/ingest/entities.doltlite_db`, with a
-`<table>_bookkeeping` sidecar per table and the blob CAS beside it; the
-schema is `src/ingest/schema_raw.rs`.
+The `claude` source has two ingest methods, one table each on the
+ingest step's params: `api` walks the live `claude.ai` API, and
+`export` reads an unpacked bulk export off its `path`. Both write the
+same tables of the same raw store, so one parser reads either; the
+`api` method alone writes `orgs`, `claude_attachments`,
+`project_docs_listings`, `cowork_sessions` and `cowork_events`
+(§"Cowork tasks"), and
+`claude_remote_media` is the shared remote-media table
+([`etl/README.md`](../../README.md#a-documents-remote-media)). How to
+sign in, the config options, what is left out and each table's columns
+are on the source's page,
+[`docs/user/sources/claude.md`](../../../../../docs/user/sources/claude.md)
+(`datalib-step help claude`); this file is how the download works.
+What the rows become is in
+[`TRANSLATE.md`](../claude_render/TRANSLATE.md). The schema is
+`src/ingest/schema_raw.rs`.
 
 ## Why "export shape" if we hit the live API?
 
@@ -76,9 +72,8 @@ All paths are under `https://claude.ai/api`.
 An org whose `capabilities` list is there and leaves out `chat` — an
 API-console org, `["api", …]` — is not walked at all: no listing, no
 project, no detail is asked of it, it is counted (`non_chat_orgs`) and
-logged, and it is not a problem. Nothing of it is pruned either, so a
-conversation the store holds for it stays. An org with no
-`capabilities`, or something other than a list there, is walked.
+logged, and nothing of it is pruned. An org with no `capabilities`, or
+something other than a list there, is walked.
 
 A `403` on a walked org's conversation listing means "no chat permission
 for this org": the org is counted (`forbidden_orgs`), reported as one
@@ -126,15 +121,9 @@ owed.
 ## Projects
 
 Claude Projects use the same source type, the same credentials and the
-same raw store as conversations. `api.projects` (default **on**) turns
-the walk on and off; `api.project_uuids` narrows it to a named set
-(bare UUIDs or paste-able `https://claude.ai/project/<uuid>` URLs) — the
-per-org listing still runs, since that is one request and it is where
-the metadata comes from.
-
-Two tables: `projects` (the listing entry, `org_uuid` / `org_name` /
-`name` / `updated_at` promoted out of the payload) and `project_docs`
-(one row per knowledge document, `project_uuid` promoted).
+same raw store as conversations. With `api.project_uuids` set, the
+per-org project listing still runs, since that is one request and it is
+where the metadata comes from.
 
 ### Why knowledge docs never touch the CAS
 
@@ -157,8 +146,8 @@ whose sidecar holds the project `updated_at` the docs were listed for,
 and in `fetched_at_utc`, when they were listed. They are written in one
 transaction with the docs.
 
-**We have not confirmed that editing a document bumps its project's
-`updated_at`**, so the docs are owed when either is true: the listing is
+We have not confirmed that editing a document bumps its project's
+`updated_at`, so the docs are owed when either is true: the listing is
 not held at the project's current `updated_at` (never listed, failed,
 cut off, or the project changed), or its sidecar's `fetched_at_utc` is
 older than `PROJECT_DOCS_TTL`, 24h — worst case one extra request per
@@ -173,19 +162,11 @@ A reset (`datalib-pipeline reset`) empties `sync_scope_state` with the
 rest, so the next sync sweeps every project again;
 `tests/claude_tests/reset_and_resync.rs` checks that the rows come back identical.
 
-**Project deletions are not mirrored.** A project or knowledge document
-removed upstream keeps its row: the project walk only upserts what the
-listing returns. A reset (`datalib-pipeline reset`) is the way to drop
-them. A UUID in `api.project_uuids` that matches nothing in any visible
-org is a `config:project_uuids:<value>` problem rather than quietly
-mirroring nothing.
-
 ## Cowork tasks
 
 A Cowork task runs in Anthropic's cloud or on the person's computer;
-which one is the plan's call. A task run on the computer is not read
-here. One run in the cloud is stored one of two ways, and the walk
-reads both:
+which one is the plan's call. One run in the cloud is stored one of two
+ways, and the walk reads both:
 
 - **As a chat.** claude.ai has turned some tasks into conversations:
   the conversation listing names them like any chat, with a
@@ -207,25 +188,19 @@ looked at, two became chats and three stayed sessions, and neither the
 kind of org, where the task was started nor what was attached told them
 apart. A task that is a chat was not in the session listing.
 
-`api.cowork` (default **on**) turns the session walk on and off;
-`api.cowork_session_ids` names tasks to fetch instead of listing,
-looked up by id in each org in turn (`cse_…`, the `session_…` spelling
-the desktop app keeps, or a `https://claude.ai/cowork/<id>` link). An
-entry no org has, or one claude.ai refuses as no task id at all (it
-answers 400), is a `config:cowork_session_ids:<value>` problem.
-Neither touches a task that is a chat.
+`api.cowork_session_ids` entries are looked up by id in each org in
+turn (`session_…` is the spelling the desktop app keeps). An entry no
+org has, or one claude.ai refuses as no task id at all (it answers
+400), is a `config:cowork_session_ids:<value>` problem. Neither
+`cowork` setting touches a task that is a chat.
 
-Two tables: `cowork_sessions` (the listing entry, `tags` sorted, with
-`org_uuid` / `org_name` / `title` / `last_event_at` promoted) and
-`cowork_events` (one row per event, its id the `event_id`, with
-`session_id` and `sequence_num` promoted). The events are keyed
-`(session_id, id)`, with `id` unique on its own, so one task's log is
-one range of the store. A task is held at its `last_event_at` and its
-title (`cowork::version_of`): the first moves only when the log grows,
-the second when it is renamed. Its `updated_at` is not used, because it
-moves whenever the task's connection or status changes. An owed task's
-log is read whole and written with its row in one transaction, and an
-event the log no longer has is deleted.
+The events are keyed `(session_id, id)`, with `id` unique on its own, so
+one task's log is one range of the store. A task is held at its
+`last_event_at` and its title (`cowork::version_of`): the first moves
+only when the log grows, the second when it is renamed. Its `updated_at`
+is not used, because it moves whenever the task's connection or status
+changes. An owed task's log is read whole and written with its row in
+one transaction, and an event the log no longer has is deleted.
 
 A file the person attached is named on their message's event, in
 `file_attachments` (`file_uuid`, `file_name`, `file_size`, `is_image`),
@@ -238,16 +213,13 @@ A task the session listing names that this run's conversation listing
 also names (`workspace_session_id`) is counted as `cowork_as_chats`
 and left to its chat. A complete listing of an org prunes that org's
 tasks it does not name, including one that has become a chat since, so
-one task is never held twice (`when_deleted_upstream` applies). A
-listing that fails is a `listing:cowork org:<org uuid>` problem, and
-nothing of that org is pruned. A log that answers 404 means the task
-was deleted after the listing, and it goes. `api.since` gates a task
-by its `last_event_at`, as it gates a conversation by its `updated_at`.
+one task is never held twice. A log that answers 404 means the task was
+deleted after the listing. `api.since` gates a task by its
+`last_event_at`.
 
 ## The `export` method: ingesting a bulk export
 
-`[steps.params.export] path = …` names the directory you unpacked
-Anthropic's data export into:
+The export's folder:
 
 ```
 <path>/
@@ -270,12 +242,9 @@ stamped the first time a run reads the row and left alone after (its
 unchanged export again commits only the run's `sync_runs` row
 (`reading_an_unchanged_export_again_commits_only_its_run`).
 
-A bulk export is a complete snapshot, so an id it stops mentioning has
-been deleted upstream: after upserting, the ingest drops the rows the
-export no longer names, unless `when_deleted_upstream =
-"keep_local_copy"` (above). Pruning is per table and runs only when that
-table's file is present, so a partially unpacked export can't wipe the
-store.
+After upserting, the ingest drops the rows the export no longer names
+(the page says when). Pruning is per table and runs only when that
+table's file is present.
 
 ### Org columns
 
@@ -328,13 +297,11 @@ that names no org, is not there to fetch rather than failed: its edge is held wi
 a `not_found` warning, and asked for again only when its conversation
 changes and is refetched.
 
-A `404` from `/contents` is not proof the file is gone. One download got
-`404` for all seven pictures more than about seven months old, and a
-month later, after the store was cleared, the same requests got all
-seven. Since a `404` is held until its conversation changes, they stayed
-missing for that month; if more turn up, a `404` should be asked again on
-later runs. Older sandbox files carry a `path` and no `download_source`,
-and `/contents` answers `404` for them every time.
+A `404` from `/contents` is not proof the file is gone (the page's
+Limitations give the case seen); if more turn up, a `404` should be
+asked again on later runs. Older sandbox files carry a `path` and no
+`download_source`, which is why `/contents` answers `404` for them every
+time.
 
 ## What is owed
 
@@ -353,10 +320,7 @@ at most `max_conversations_per_run` of all these, and waits
 
 Items whose listing `updated_at` predates `api.since` (the grammar is
 [`config_model.md`](/docs/dev/config_model.md#time-windows-since-and-until))
-are out of scope: they are never detail-fetched and never counted
-among the newest. The filter only gates fetching — already-stored rows are
-untouched — so moving `since` further back later lists the newly in
-scope conversations as owed on that run.
+are never detail-fetched and never counted among the newest.
 
 `/chat_conversations` returns an org's whole list in one response, so a
 conversation the store holds for that org that the listing does not
@@ -374,45 +338,26 @@ names is pruned too, problem and all; otherwise stubs wait for a run in
 which they all did. An org with no chat is not walked, so it does not
 stop stubs from being pruned.
 
-With `when_deleted_upstream = "keep_local_copy"` none of these deletions
-happen: a conversation, project, document or user deleted on claude.ai
-(or left out of a newer export) stays as last fetched, and the run's
-summary counts it as `kept_deleted_upstream`. Stubs are still pruned;
+With `when_deleted_upstream = "keep_local_copy"` the run's summary
+counts what it kept as `kept_deleted_upstream`. Stubs are still pruned;
 they hold nothing. Why someone wants that:
 [`docs/dev/deleted_upstream.md`](../../../../../docs/dev/deleted_upstream.md).
 
 ## Seeding a store from an export
 
-The step refuses a config naming both `api` and `export`. To start from
-an export and go on with the API, ingest the export once, then replace
-the step's `export` table with `api`:
-
-- The API walk owes only what its sidecars do not hold at the listed
-  `updated_at`, and the export ingest holds each conversation at the
-  `updated_at` its payload carries, so the first API run fetches only
-  what moved since the export was taken. Both methods key a row by
-  Anthropic's own uuid.
-- A conversation the API has not fetched again keeps what the export
-  lacks: its `org_uuid` and `org_name` stay NULL and its files have no
-  edges. To fill them, make the API fetch it: raise
-  `refetch_newest_conversations`, name it in `api.conv_uuids`, or
-  `datalib-pipeline reset` the store.
-
-**Never go back to `export` on that store.** The export ingest takes the
-export as a complete snapshot and deletes every conversation it does not
-mention, which by then is every one the API added.
+The page has the steps and what is missing until the API fetches a
+conversation again. It works because the API walk owes only what its
+sidecars do not hold at the listed `updated_at`, and the export ingest
+holds each conversation at the `updated_at` its payload carries. Both
+methods key a row by Anthropic's own uuid.
 
 ## Named conversations
 
-`api.conv_uuids` (bare UUIDs or `https://claude.ai/chat/<uuid>` URLs)
-fetches exactly those conversations, every run, instead of walking the
-listing, and prunes nothing. Each org is tried in turn; a `404`, or a
-`403` that outlasts the retries, means "wrong org, try the next". The
-rows are upserted beside what the store already holds. The listing's
-settings (`since`, `max_conversations_per_run`,
-`refetch_newest_conversations`) then do nothing, and each one set is an
-`ignored` warning row in `problems`. `seconds_between_requests` still
-applies, and projects are still mirrored.
+With `api.conv_uuids`, each org is tried in turn for each named
+conversation; a `404`, or a `403` that outlasts the retries, means
+"wrong org, try the next". The rows are upserted beside what the store
+already holds, and nothing is pruned. The listing's settings set beside
+it are each an `ignored` warning row in `problems`.
 
 ## Rate limits
 

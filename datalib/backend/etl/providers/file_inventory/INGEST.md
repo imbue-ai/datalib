@@ -4,7 +4,10 @@ A directory-tree scanner. Given a local root, walks the tree and
 records every visible entry in a doltlite raw store: files and
 symlinks as `(path, kind, size, blake3)` rows in `files`, directories
 as `(path, size, entries, blake3, optional identity uuid)` rows in
-`dirs`.
+`dirs`. The options, the `.file_inventory.toml` keys, what is left out,
+and each table's columns are on the source's page,
+[`docs/user/sources/file_inventory.md`](../../../../../docs/user/sources/file_inventory.md)
+(`datalib-step help file_inventory`); this file is how the scan works.
 
 The row-level schema is in [`src/ingest/schema_raw.rs`](src/ingest/schema_raw.rs);
 the contracts every provider honors are in
@@ -82,7 +85,7 @@ written whole. Two reasons this works:
    file is no change
    ([doltlite.md § Diffs](/docs/dev/doltlite.md#diffs)), so the diff
    between two scans is exactly what changed on disk, and a scan of
-   an unchanged tree commits nothing.
+   an unchanged tree commits only its `sync_runs` row.
 
 **An entry the walk found and could not read keeps its rows.** A
 folder that will not list, a child that will not `stat`, a file that
@@ -201,15 +204,7 @@ A `cp -r` of a stamped directory copies the breadcrumb too, so two
 directories end up claiming the same identity UUID. That is a real
 and expected case, **not a bug to suppress**. The UUID is therefore
 not a primary key anywhere — it's an indexed secondary identity
-hint. The copies within a scan:
-
-```sql
-SELECT identity_uuid, COUNT(*), GROUP_CONCAT(id)
-FROM dirs
-WHERE identity_uuid IS NOT NULL
-GROUP BY identity_uuid
-HAVING COUNT(*) > 1;
-```
+hint; the page has the query for the copies.
 
 ## `scan_meta.id` is the source id
 
@@ -234,67 +229,24 @@ and published to `main`. With it, the scan is committed on that branch
 and `main` does not move, so a read-only open, which reads `main`, sees
 none of it. Name the branch in every read of one:
 `dolt_at_files('<branch>')`, `dolt_diff_files('<a>', '<b>')`, or
-`PATH#<branch>` to `datalib-dirtree-diff`.
-
-## Inspecting a scan: what changed?
-
-Each scan is one `dolt_commit`, so "what did this scan change?" is a
-diff between the last two commits. Query `dolt_diff_dirs` first: it is a
-few percent of the rows and names every directory anything changed
-under, with the subtree's size and entry count on the row. Then
-`dolt_diff_files` for the file-level detail; a diff costs what changed,
-not the tree's size:
-
-```sh
-db=<data_root>/<group>/ingest/entities.doltlite_db
-doltlite -readonly -box $db \
-  "SELECT diff_type, from_id, to_id, to_entries, to_size_bytes
-     FROM dolt_diff_dirs('HEAD^1', 'HEAD');"
-doltlite -readonly -box $db \
-  "SELECT diff_type, from_id, to_id, hex(to_blake3) AS to_blake3
-     FROM dolt_diff_files('HEAD^1', 'HEAD');"
-```
-
-A read-only `HEAD` is `main`. For a scan on a branch of its own, write
-the branch where `HEAD` is: `dolt_diff_files('mybranch^1', 'mybranch')`.
-
-Per-table counts, the commit log and the other ref spellings are in
-[`docs/dev/doltlite.md`](/docs/dev/doltlite.md#what-changed-between-two-commits).
+`PATH#<branch>` to `datalib-dirtree-diff`. In a diff, a read-only
+`HEAD` is `main`, so write the branch where `HEAD` would go:
+`dolt_diff_files('mybranch^1', 'mybranch')`.
 
 ## Options file
 
-Per-directory `.file_inventory.toml`, in TOML. Options cascade root →
-leaf; a child file overrides the inherited value for its subtree. The
-file is gitignore-friendly to commit (it's how the data owner expresses
-"these ignore rules travel with this tree") but the indexer does not
-require it to be committed.
-
-Recognized keys:
-
-| Key                    | Type                | Default | Meaning                                                                                |
-|------------------------|---------------------|---------|----------------------------------------------------------------------------------------|
-| `ignore`               | array of strings    | `[]`    | Gitignore-style patterns. Matched via the `ignore` crate; cascades and accumulates.    |
-| `stamp_me_with_uuid`   | `bool`              | `false` | Opt-in to identity-UUID stamping for this directory and its descendants.               |
-| `identity`             | table               | absent  | Machine-managed breadcrumb. See §"Stamping policy." Hand-edit at your own risk.        |
-
-The options file (which is also the breadcrumb) is not indexed and not
-part of any tree-hash; see §"Stamping policy".
+The page has the keys of `.file_inventory.toml` and how they cascade.
+The cascade is `OptionsCascade` (`src/ingest/options.rs`); `ignore`
+patterns are matched by the `ignore` crate (`src/ingest/walker.rs`).
+The file (which is also the breadcrumb) is not indexed and not part of
+any tree-hash; see §"Stamping policy".
 
 ## What `file_inventory` does not do
 
-- It makes no nodes.
-- No CAS, no `blobs.sqlite`. We hash bytes; we don't store
-  them.
 - No JSONL log of wire events. There is no upstream wire to record;
   a person inspects the filesystem itself.
 - No retry semantics for transient failures. A `read(2)` either
   succeeds or it's a real error, and the next scan simply tries it
-  again. An entry the scan could not record — a folder that would not
-  list, a file that would not stat or hash, a link that would not read,
-  a name that is not UTF-8, an `.file_inventory.toml` that would not parse,
-  a folder the stamping pass could not stamp — is a `problems` row
-  keyed `files:<id>` or `dirs:<id>`, and the rest of the
-  scan goes on. Every scan re-walks the whole tree, so its rows replace
-  the last scan's and an entry that reads cleanly drops off. The
-  `file_inventory_phase_breakdown` event still counts them (`stat_errors`,
-  `read_errors`, `non_utf8_paths`).
+  again; the page lists the `problems` rows a failure leaves. The
+  `file_inventory_phase_breakdown` event also counts them
+  (`stat_errors`, `read_errors`, `non_utf8_paths`).

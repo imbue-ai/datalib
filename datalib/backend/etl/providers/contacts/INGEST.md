@@ -11,6 +11,11 @@ what its upstream sent:
   [`INGEST.md`](../calendar/INGEST.md#fastmail-caldav--measured-against-a-live-account).
 - **Google** (`google`) keeps the People API's JSON, below.
 
+How to sign in, what is left out, and each table's columns are on the
+source's page,
+[`docs/user/sources/contacts.md`](../../../../../docs/user/sources/contacts.md)
+(`datalib-step help contacts`); this file is how the download works.
+
 ## Google Contacts
 
 The reference:
@@ -31,36 +36,19 @@ have only run on the made-up fixtures in
 latchkey's built-in `google-people` service, signed in for
 `https://www.googleapis.com/auth/contacts.readonly` only
 (`docs/dev/latchkey.md` §"Read-only sign-ins"); the download only sends
-`GET`s. It does not reach two lists, which are not mirrored:
+`GET`s. Other contacts would need `otherContacts.list` (scope
+`contacts.other.readonly`) and the directory
+`people.listDirectoryPeople` (scope `directory.readonly`).
 
-- **Other contacts**, the addresses Google saved because you wrote to
-  them (`otherContacts.list`, scope `contacts.other.readonly`);
-- **the organization's directory** (`people.listDirectoryPeople`, scope
-  `directory.readonly`).
+### The store
 
-### The raw store
-
-| table | key | holds |
-|---|---|---|
-| `accounts` | `google` | the signed-in account: `principal_href` is its resource name (`people/<id>`), `login` its address |
-| `addressbooks` | `google!people/<id>/connections` | the account's one list, named "Contacts" |
-| `sync_scope_state` | `<address book>:sync_token`, `<address book>:labels` | the sync token, which differs with every listing, and the choice of labels it was listed under |
-| `google_people` | `<address book>#people/<id>` | a contact, verbatim but for its `memberships`, which are a set and are stored sorted. `etag`s, each source's `updateTime` and each photo's `url` are in the sidecar's `volatile_payload` |
-| `google_contact_groups` | `<address book>#contactGroups/<id>` | a label, or one of Google's own groups (`myContacts`, `starred`). Who is in it is each contact's `memberships` |
-| `google_photos` | `<contact's key>#<source>`, the source being `PROFILE/<id>` or `CONTACT/<id>` | the photo Google lists for a contact, and the `blake3` of its bytes in `blobs.sqlite` once fetched. The link they came from is the sidecar's `held_version` |
-
-With `google.labels` set, a contact with none of those labels is not
-stored, nor is a label not named; Google's own groups always are. The API
-cannot be asked for one label's contacts, so every contact is still
-listed, and the choice the sync token was listed under is kept beside it
-(`sync_scope_state`, `<address book>:labels`): a delta does not name the
-contacts a new choice takes in, so a run under another choice lists
-everyone again and drops what it leaves out. A name that matches no label
-is a `config:labels:` problem and deletes nothing, and a run where none
-matches fails.
-
-A login for a different account has a different address book, so the
-first run with it drops the other account's contacts.
+The sync token, which differs with every listing, is kept in
+`sync_scope_state` under `<address book>:sync_token`. With
+`google.labels` set, a label not named is not stored either. The choice
+of labels the token was listed under is kept beside it
+(`<address book>:labels`): a delta does not name the contacts a new
+choice takes in, so a run under another choice lists everyone again
+and drops what it leaves out.
 
 ### What one run does
 
@@ -145,17 +133,3 @@ run with nothing new still fetches none.
   the resource names, open the contact's and the label's own pages.
 - Two listings in a row agree but for the photo links: same order, same
   `etag`s and `updateTime`s. The sync token differs every time.
-
-### Inspecting the result
-
-Stock `sqlite3` cannot open the store; `datalib-doltlite` can (or
-`.dump` it into plain SQLite first):
-
-```sh
-db=<root>/<source id>/ingest/entities.doltlite_db
-datalib-doltlite -readonly $db "SELECT resource_name, display_name FROM google_people ORDER BY display_name;"
-# Who is in each label.
-datalib-doltlite -readonly $db "SELECT g.name, p.display_name FROM google_people p, json_each(json_extract(p.payload, '$.memberships')) m JOIN google_contact_groups g ON g.resource_name = json_extract(m.value, '$.contactGroupMembership.contactGroupResourceName') ORDER BY 1, 2;"
-# Photos listed and not fetched, with why.
-datalib-doltlite -readonly $db "SELECT ph.id, b.last_error FROM google_photos ph LEFT JOIN google_photos_bookkeeping b ON b.id = ph.id WHERE ph.blake3 IS NULL;"
-```

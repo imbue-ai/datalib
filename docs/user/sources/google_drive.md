@@ -8,8 +8,7 @@ renders as one document with its comment threads folded in after the
 text they were made on. Each sync keeps every file whose version moved,
 whole and in Google's own form, beside its comments, its revision list
 and the images it shows. It can also keep a copy LibreOffice opens
-(`exports`, below). Older versions stay, and a file you delete from
-Drive stays in the backup. Each sync also reads every folder and shared
+(`exports`, below). Each sync also reads every folder and shared
 drive's name, and every shortcut, so a Doc sits in the library under its
 folders, from My Drive or its shared drive down, is filed under every
 folder you keep a shortcut to it in, and moves when you move or rename
@@ -37,8 +36,9 @@ answers that an API is not enabled, turn it on in that client's Cloud
 project.
 
 The form asks which files: every file the account can open, only the
-ones it owns (`owned_only`), or only the ones you list (`file_ids`, a
-link or an id each). `kinds`, `exports` and `revision_exports` are under
+ones it owns (`owned_only`, default `false`), or only the ones you list
+(`file_ids`, a link or an id each; empty means every file). `kinds`
+(default all three), `exports` and `revision_exports` are under
 Advanced options. `exports` says which copies Drive converts each version to, beside its
 native JSON: `["odf"]` for `.odt`, `.ods` and `.odp`, `"ooxml"`,
 `"pdf"`, or, written into the config by hand, a list per kind. By
@@ -46,23 +46,15 @@ default there are none.
 `revision_exports` takes the same values for the revisions Drive lists,
 and is the only way to keep versions from before your first sync: each
 Doc and Sheet revision is fetched once, as an export. It is off by
-default too. A deck's revisions are never fetched, since Google exports
-a deck as it is now whatever revision is asked for.
-
-The first sync fetches every file. A later one costs one listing
-request per thousand files, plus a few requests per file that changed.
-Each version kept costs its native JSON, tens of KB gzipped. An export,
-if you turn them on, costs 1–4 MB a version, since Google embeds the
-fonts in each, and so does each old revision's; the first sync of a
-file with a long history then fetches every revision.
+default too.
 
 ### Limitations
 
-- **By default the copy holds every Google Doc, Sheet and Slides deck the account can open, and nothing else.** That is the files it owns, the files shared with it, and the files in shared drives it belongs to, as long as they are not in the trash. PDFs, images, uploaded Word or Excel files, and other Google file types (Forms, Drawings, Sites, shortcuts) are never copied. Folders are read only for their names and where they sit, and shortcuts only for the folder each is in. Cause: Datalib's implementation lists only the three native types (`files.list` with a `mimeType` filter). `kinds` (default all three), `owned_only` (default `false`) and `file_ids` (default empty, meaning every file) narrow it; nothing widens it.
+- **By default the copy holds every Google Doc, Sheet and Slides deck the account can open, and nothing else.** That is the files it owns, the files shared with it, and the files in shared drives it belongs to, as long as they are not in the trash. PDFs, images, uploaded Word or Excel files, and other Google file types (Forms, Drawings, Sites, shortcuts) are never copied. Folders are read only for their names and where they sit, and shortcuts only for the folder each is in. Cause: Datalib's implementation lists only the three native types (`files.list` with a `mimeType` filter). `kinds`, `owned_only` and `file_ids` narrow it; nothing widens it.
 - **A file named in `file_ids` that is not a Doc, Sheet or deck, or is of a kind `kinds` leaves out, is skipped without any warning.** Cause: Datalib's implementation (an accidental limitation: the kind filter drops it after it is fetched by id, and records nothing).
-- **Every sync lists the whole account again.** Drive's `changes` feed is not used, so each sync costs one request per 1,000 files, one per 1,000 folders, one per 1,000 shortcuts, one for My Drive's root and one per 100 shared drives, before anything is fetched. Cause: Datalib's implementation.
+- **Every sync lists the whole account again.** Drive's `changes` feed is not used, so each sync costs one request per 1,000 files, one per 1,000 folders, one per 1,000 shortcuts, one for My Drive's root and one per 100 shared drives, before anything is fetched; then a few requests per file whose version moved. The first sync fetches every file. Each version kept costs its native JSON, tens of KB gzipped. Cause: Datalib's implementation.
 - **An edit is seen at the next sync, as a new version beside the old ones.** A file is fetched again whenever Drive's `version` for it has moved since the stored copy. Several edits between two syncs become one stored version. Drive also moves `version` with nothing edited, most often for files shared with the account; each such move fetches the file again (measured: 5 of 6 files owed in one sync came back unchanged). Cause: the Drive API's `version` field. Nothing changes it.
-- **Versions from before the first sync are not in Google's own form.** Google's Docs, Sheets and Slides APIs return only the current version. With `revision_exports` set (default none), each Doc and Sheet revision Drive lists is fetched once as an export (`odf`, `ooxml` or `pdf`); a deck's revisions never are, because Drive's export link for a deck ignores the revision asked for and exports the deck as it is now (measured). Drive may already have merged or dropped old revisions. Cause: the Google APIs. `revision_exports` is the only way in.
+- **Versions from before the first sync are not in Google's own form.** Google's Docs, Sheets and Slides APIs return only the current version. With `revision_exports` set, Doc and Sheet revisions are kept as exports; a deck's revisions never are, because Drive's export link for a deck ignores the revision asked for and exports the deck as it is now (measured). Drive may already have merged or dropped old revisions. Cause: the Google APIs. `revision_exports` is the only way in.
 - **Comments, and the revision list, are read only when the file is fetched again.** They are not checked on their own: a new comment or reply reaches the copy at the next sync after the file's `version` moves. Cause: Datalib's implementation. Nothing changes it.
 - **A file deleted, trashed or unshared in Drive stays in the copy, and keeps its rendered document.** Nothing in the store says that a file has left Drive. A comment or revision Google later drops also stays; a deleted comment is kept and marked `deleted`. Cause: Datalib's implementation, on purpose: it is a backup. `when_deleted_upstream` is not offered.
 - **Only Google Docs and Sheets are rendered and searchable.** Decks are kept in the raw store only, counted in one note on the source. A Sheet shows what each cell displays: not its formulas, formatting, notes, charts or images. Cause: Datalib's implementation.
@@ -75,7 +67,7 @@ file with a long history then fetches every revision.
 - **An image larger than 1 GiB in a Doc or deck is not kept.** The rest of the version is kept, with a warning. `blob_size_limit_bytes` is not read by this source. Cause: Datalib's implementation (one plain download stops at 1 GiB).
 - **There is no `since`.** Every file is copied whatever its age. Cause: Datalib's implementation.
 - **A stored version can be a little newer than its version number.** If a file is edited while it is being fetched, the content is the newer one; the next sync stores the newer version again under its own number. Cause: the Drive API has no way to fetch a numbered version.
-- **Exports are large.** Google embeds the document's fonts in each export, so an export costs 1-4 MB a version (measured), and a first sync with `revision_exports` on fetches every listed revision of every Doc and Sheet. Cause: the Drive API.
+- **Exports are large.** Google embeds the document's fonts in each export, so an export costs 1-4 MB a version (measured), and exports are most of a store that keeps them. A first sync with `revision_exports` on fetches every listed revision of every Doc and Sheet. Cause: the Drive API.
 
 ### Reading the copy
 
@@ -85,14 +77,12 @@ file with a long history then fetches every revision.
 - Nodes: a Doc has kind `Google Doc`, a Sheet `Google Sheet`, a deck `Google Slides`; each comment and each reply has kind `Google Doc Comment`, `Google Sheet Comment` or `Google Slides Comment`. Each node's `source_url` opens the file in Google Docs, Sheets or Slides; a comment's opens that comment.
 - Each Doc, Sheet and deck sits under its folders, named, from `My Drive` or its shared drive down. A Doc in several folders sits in the one with the lowest folder id and is filed under the others, and under each folder a shortcut to it is in. A Doc in no folder the account can see (most Docs shared with it) sits in the folder its shortcut is in.
 - No time series and no occurrences.
-- The raw store is `<data_root>/<group id>/ingest/entities.doltlite_db`, beside `blobs.sqlite`. `files` holds each file's Drive listing entry; `captures` one row per stored version; `capture_parts` points at the bytes (the native JSON, gzipped, the images, the exports) in `blobs.sqlite`; `comments` and `revisions` hang off a file by `file_id`.
-- **Google's own content is not in `entities.doltlite_db`.** It is a gzipped JSON blob in `blobs.sqlite`, found through `capture_parts` with `name = 'native:<file id>'`. The newest version is the capture with the highest `CAST(version AS INTEGER)`.
-- "Me": a file's `owners`, `lastModifyingUser` or `sharingUser` entry with `"me": true` is the account; a comment's `author.me` likewise.
 
 ## The raw store
 
-The store keeps each Google Doc, Sheet and Slides deck at every Drive
-`version` a sync saw. `files.payload` is the file's entry from Drive's
+The store, `<data_root>/<group id>/ingest/entities.doltlite_db` beside
+`blobs.sqlite`, keeps each Google Doc, Sheet and Slides deck at every
+Drive `version` a sync saw. `files.payload` is the file's entry from Drive's
 `files.list` (`fields=files(*)`), as of the newest version captured.
 `comments.payload` is one comment thread from `comments.list`
 (`includeDeleted=true`), replies inline. `revisions.payload` is one

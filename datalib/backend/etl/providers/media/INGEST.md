@@ -3,7 +3,10 @@
 Scans a local directory tree for audio, images, video and M3U
 playlists, records what each file is, copies the metadata worth
 querying into typed columns, and computes a second hash over the part
-of each file that is not metadata.
+of each file that is not metadata. What it reads, what it leaves out,
+the config options and each table's columns are on the source's page,
+[`docs/user/sources/media.md`](../../../../../docs/user/sources/media.md)
+(`datalib-step help media`); this file is how the scan works.
 
 Row shapes are in [`src/ingest/schema_raw.rs`](src/ingest/schema_raw.rs);
 the contracts every provider honors are in
@@ -30,8 +33,7 @@ They are separate **sources** because they answer different questions:
 | Per-item cost | one `stat`, sometimes one `read` | a parse and a conversion | a sniff, a container walk, a second hash |
 
 `media`, like `file_inventory`, makes no nodes (`ingest_only!` in
-`datalib_step/src/dispatch.rs`). Query the store directly; see
-§"Inspecting a scan".
+`datalib_step/src/dispatch.rs`).
 
 ## The payload hash
 
@@ -58,9 +60,6 @@ and the DNG's preview IFD is re-rendered. In every case `blake3(bytes)`
 | TIFF/DNG | `tiff.strips.v1` | strips and tiles of the full-resolution IFDs |
 | MP4/M4A/MOV | `bmff.samples.v1` | per-track sample bytes, from the sample tables |
 | HEIC/HEIF | `bmff.items.v1` | item extents, except the `Exif` and `mime` items |
-
-Everything else — GIF, WebP, AIFF, Ogg, Matroska, and anything we
-could not parse — is recorded with a NULL payload hash.
 
 ### It is a hint, never a key
 
@@ -180,11 +179,8 @@ Everything downstream reads the leading bytes, because extensions lie in
 ways that matter here: `.m4a`, `.mov`, `.mp4` and `.heic` are all ISO
 base media files distinguished by their `ftyp` brand; `.dng` is a TIFF;
 and a `.jpg` holding PNG bytes is common enough in exported libraries to
-be worth not mis-parsing.
-
-A file whose bytes match nothing we know is recorded as
-`container = 'unknown'` — a true statement — rather than being labelled
-from its name.
+be worth not mis-parsing. So a file whose bytes match nothing we know
+is `container = 'unknown'`, not labelled from its name.
 
 ## Playlists
 
@@ -202,21 +198,14 @@ entire content of the format.
 
 **Resolution stops at the path.** `resolved_path` is computed from the
 raw target and the playlist's own location — pure string work, no I/O.
-Whether a *file* is there is deliberately not a column:
-
-```sql
-SELECT e.position, e.target_raw, f.blake3
-  FROM media_playlist_entries e
-  LEFT JOIN media_files f ON f.id = e.resolved_path
- WHERE e.playlist_id = ? ORDER BY e.position;
-```
-
-A stored resolved hash or count would be a cached join result: it
-goes stale the moment a track is added or removed without the playlist
-being rescanned, so a playlist would keep claiming a song was missing
-after you restored it. The join is always current. The step still reports `entries_in_tree=`, which is a fact
-about the playlist *text* (how many entries name somewhere inside the
-tree at all) rather than about the disk.
+Whether a *file* is there is deliberately not a column, but a join on
+`media_files.id`. A stored resolved hash or count would be a cached join
+result: it goes stale the moment a track is added or removed without the
+playlist being rescanned, so a playlist would keep claiming a song was
+missing after you restored it. The join is always current. The step
+still reports `entries_in_tree=`, which is a fact about the playlist
+*text* (how many entries name somewhere inside the tree at all) rather
+than about the disk.
 
 Resolution is textual, never `canonicalize`: the interesting case is a
 target that *does not exist*, which a filesystem call cannot resolve,
@@ -257,16 +246,14 @@ So the failure is made loud rather than silent: every skip is counted
 into the step's `dataless_skipped=` summary and logged at `info`, and the
 tree's share one warning giving the count and a path
 (`cloud_placeholders_are_one_warning_with_a_count`), so a corpus that comes
-back empty says why.
-`skip_dataless = false` turns it off. The precise test would be macOS's
+back empty says why. The precise test would be macOS's
 `SF_DATALESS` stat flag, which `std`'s `MetadataExt` does not expose;
 reaching it means a `libc` dependency, which has not seemed worth it.
 
-A file skipped this way keeps the rows an earlier scan wrote for it:
-declining to read a file is not finding it gone. Pinned by
-`a_dataless_file_keeps_its_row`, which makes the placeholder as a sparse
-file and passes without checking anything on a filesystem that gives
-one blocks.
+Declining to read a file is not finding it gone, so its earlier rows
+stay. Pinned by `a_dataless_file_keeps_its_row`, which makes the
+placeholder as a sparse file and passes without checking anything on a
+filesystem that gives one blocks.
 
 iCloud's eviction markers need no handling: they are named
 `.track.mp3.icloud`, so the extension filter never visits them.
@@ -279,12 +266,11 @@ offset — it is local wall-clock with no zone, and the offset only
 arrived with EXIF 2.31's `OffsetTimeOriginal`, which most cameras still
 omit.
 
-So `media_visual.captured_at` carries an offset **when the file supplies
-one** and is naive (`2364-04-13T08:45:00`) when it does not. The
-alternatives were worse: `+00:00` would assert the photo was taken in
-UTC, and the scanning machine's offset would assert it was taken
-wherever the scan ran. A missing offset is a fact about the file, and
-the naive form is the only encoding that states it.
+So `media_visual.captured_at` is naive (`2364-04-13T08:45:00`) when the
+file gives no offset. The alternatives were worse: `+00:00` would assert
+the photo was taken in UTC, and the scanning machine's offset would
+assert it was taken wherever the scan ran. A missing offset is a fact
+about the file, and the naive form is the only encoding that states it.
 
 ## A DNG's dimensions are the photograph's
 
@@ -301,9 +287,8 @@ size. Pinned by `dimensions_come_from_the_container_when_there_is_no_exif`
 in `tests/media_e2e.rs`, whose fixture has a 64×48 preview in front of a
 320×240 sensor image with a 316×236 crop.
 
-For video, the QuickTime `©day` tag wins over `mvhd`'s creation time,
-because it carries a real offset where `mvhd` claims a UTC that many
-cameras do not actually write. (`mvhd` version 0 also stores the time as
+For video, the QuickTime `©day` tag wins over `mvhd`'s creation time
+(the page says why). (`mvhd` version 0 also stores the time as
 32-bit seconds since 1904, which runs out in 2040 — the fixture corpus
 is set in 2364 and so uses version 1.)
 
@@ -346,10 +331,6 @@ deletes nothing at all (§"When part of a scan fails").
 covers all three, the placeholder as a sparse file (a size and no
 blocks).
 
-A file over `max_bytes` is a `files:<path>` warning until it is read,
-whether or not an earlier scan stored it. A playlist over 16 MiB is not read as one, keeps
-the row it has, and is a `media_playlists:<path>` warning.
-
 ## Interrupting a scan
 
 The path-keyed tables are reconciled at the **end** of a scan, not
@@ -358,37 +339,24 @@ first; each visited path is taken out of that set, and whatever remains
 at the end is exactly the set of paths that disappeared. Those rows are
 deleted by id, and the count lands in the step's `removed=` summary.
 
-Two things follow:
-
-- **A killed scan deletes nothing.** The path table keeps every row it
-  had, and the next scan reads no bytes for unchanged files. Pinned by
-  `a_failed_scan_leaves_the_rescan_cursors_intact` in
-  `tests/media_e2e.rs`, which induces the failure with a malformed
-  ignore glob.
-- **Rows for since-deleted files linger** after an interrupted run,
-  until a scan completes. A row that outlives its file is corrected by
-  the next full scan.
+So a killed scan deletes nothing, and the next scan reads no bytes for
+unchanged files. Pinned by
+`a_failed_scan_leaves_the_rescan_cursors_intact` in
+`tests/media_e2e.rs`, which induces the failure with a malformed
+ignore glob.
 
 ## When part of a scan fails
 
-The scan goes on, and what it could not do is a `problems` row:
+The scan goes on, and what it could not do is a `problems` row; the
+page lists each kind. Why a walk error deletes nothing and a file that
+will not open stops no other deletion, for every file-backed source:
+[`etl/files/README.md`](../../files/README.md#answering-did-it-change-for-a-file-backed-source)
+(`a_walk_with_errors_deletes_nothing`,
+`a_file_that_will_not_open_is_its_own_row_and_deletes_go_on`). An item
+that never identified is not in `media_items`, so every scan tries it
+again, and its row goes with the first that succeeds.
 
-- **An entry the walk could not read** is a `listing:files` row, and
-  **that scan deletes nothing**; **a file the walk could not open** is
-  `files:<path>`, and stops no other deletion. Why, for
-  every file-backed source:
-  [`etl/files/README.md`](../../files/README.md#answering-did-it-change-for-a-file-backed-source).
-  The next clean walk deletes what is really gone and clears the
-  listing row; a file's row goes the scan that opens it
-  (`a_walk_with_errors_deletes_nothing`,
-  `a_file_that_will_not_open_is_its_own_row_and_deletes_go_on`).
-- **A media file that would not open or parse** after the walk hashed it is
-  `media_files:<path>`, and **a playlist that would not read**
-  `media_playlists:<path>`; either keeps the rows an earlier scan
-  wrote. An item that never identified is not in `media_items`, so every
-  scan tries it again, and the row goes with the first that succeeds.
-
-Both kinds of row are replaced whole each scan, which is right because each
+The rows are replaced whole each scan, which is right because each
 scan walks the whole tree and retries everything it could not read —
 except a file it did not try: one under an entry its walk could not
 read, or declined as a cloud placeholder, keeps its row. A row's
@@ -434,10 +402,6 @@ its item stays. The rows stay in earlier commits. Pinned by
 
 ## Known gaps
 
-- **No Matroska, Ogg, GIF or WebP payload recipe.** Recognized and
-  recorded; `payload_blake3` is NULL.
-- **No video frame-accurate duration for AVI** beyond
-  `total_frames × µs_per_frame` from `avih`.
 - **No keyword extraction, and no column pretending otherwise.**
   Keywords live in IPTC or XMP, not in the EXIF IFD, so
   `kamadak-exif` cannot reach them — it does not even expose the
@@ -450,70 +414,6 @@ its item stays. The rows stay in earlier commits. Pinned by
 - **`skip_dataless` is exercised only where a sparse file has no
   blocks** (APFS does; a filesystem that allocates them leaves
   `a_dataless_file_keeps_its_row` checking nothing).
-- **An interrupted scan keeps none of its parses** (§"Interrupting a
-  scan"): a first scan of a large library that is stopped starts its
-  parsing over.
-
-## Inspecting a scan
-
-```sh
-bazelisk build //third-party/doltlite:doltlite
-dl=bazel-bin/third-party/doltlite/doltlite
-db=<root>/media/ingest/entities.doltlite_db
-
-# What is in the library?
-$dl -readonly $db "SELECT media_class, container, COUNT(*) FROM media_items
-         GROUP BY media_class, container ORDER BY 3 DESC;"
-
-# One recording, many files: every item that shares a payload hash.
-# This is the query the column exists for.
-$dl -readonly $db "SELECT payload_blake3, COUNT(*) c, GROUP_CONCAT(blake3)
-           FROM media_items WHERE payload_blake3 IS NOT NULL
-          GROUP BY payload_blake3 HAVING c > 1;"
-
-# …and the human-readable form for music.
-$dl -readonly $db "SELECT i.payload_blake3, GROUP_CONCAT(f.id)
-           FROM media_items i JOIN media_files f ON f.blake3 = i.blake3
-          WHERE i.payload_blake3 IN (
-                SELECT payload_blake3 FROM media_items
-                 WHERE payload_blake3 IS NOT NULL
-                 GROUP BY payload_blake3 HAVING COUNT(*) > 1)
-          GROUP BY i.payload_blake3;"
-
-# How much of the library has no payload recipe yet?
-$dl -readonly $db "SELECT container, COUNT(*) FROM media_items
-          WHERE payload_blake3 IS NULL GROUP BY container;"
-
-# Duplicates by bytes: one item, many locations.
-$dl -readonly $db "SELECT blake3, COUNT(*) c, GROUP_CONCAT(id) FROM media_files
-         GROUP BY blake3 HAVING c > 1;"
-
-# Playlists, and how much of each one survives. A join, not a stored
-# count -- so it is right even if the tree changed since the scan.
-$dl -readonly $db "SELECT p.id, p.title, p.entry_count,
-                SUM(f.blake3 IS NOT NULL) AS have,
-                p.entry_count - SUM(f.blake3 IS NOT NULL) AS missing
-           FROM media_playlists p
-           JOIN media_playlist_entries e ON e.playlist_id = p.id
-           LEFT JOIN media_files f ON f.id = e.resolved_path
-          GROUP BY p.id ORDER BY missing DESC;"
-
-# The music a playlist remembers and the disk does not.
-$dl -readonly $db "SELECT e.playlist_id, e.position, e.target_raw
-           FROM media_playlist_entries e
-           LEFT JOIN media_files f ON f.id = e.resolved_path
-          WHERE f.blake3 IS NULL AND e.target_kind = 'relative'
-          ORDER BY e.playlist_id, e.position;"
-
-# What was shot where.
-$dl -readonly $db "SELECT f.id, v.captured_at, v.camera_model, v.gps_lat, v.gps_lon
-           FROM media_visual v JOIN media_files f ON f.blake3 = v.blake3
-          WHERE v.gps_lat IS NOT NULL ORDER BY v.captured_at;"
-
-# What changed since the last scan.
-$dl -readonly $db "SELECT diff_type, from_id, to_id
-           FROM dolt_diff_media_files('HEAD^1', 'HEAD');"
-```
 
 ## Fixtures
 

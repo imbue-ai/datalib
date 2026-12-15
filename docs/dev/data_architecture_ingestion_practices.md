@@ -185,19 +185,24 @@ point — it is what lets a reader (or an agent) find a provider's docs by
 convention instead of by searching, so nothing has to maintain an index
 of them and no provider gets forgotten by one.
 
-Cover at least these, because they are the questions people actually
-arrive with:
+A source also has a user page, `docs/user/sources/<type>.md`, which
+`datalib-step help <type>` prints: how to sign in, each option, what the
+copy leaves out, the nodes it makes, and every raw table's columns
+([`agent_docs/README.md`](../../datalib/backend/agent_docs/README.md)
+§"A source's page"). `INGEST.md` links that page near its top and does
+not say again what it says. It covers what a developer changing the
+download needs beyond it:
 
-- **Where the data comes from**, and what auth it needs.
-- **What one run does**, and what a *second* run costs — the
-  incrementality story, including what makes a record look changed.
-- **The store's shape**: the tables written, and **what keys each one**.
-  Say it even when the answer is "the source's own key", and say it
-  especially when some tables end up keyless — an unexplained keyless
-  table reads as a bug to the next person, and has.
-- **What the provider deliberately does not do**, and the known gaps.
-- **How to inspect the result** — real `datalib-doltlite` queries against
-  the store, not a description of them.
+- **What one run does**: the requests, in order, with their parameters,
+  and the code that makes them.
+- **What a *second* run costs**, in requests, and what makes a record
+  look changed.
+- **Why the store is keyed and split as it is**, where that is not the
+  upstream id. An unexplained keyless table reads as a bug to the next
+  person, and has.
+- **What was checked against the live service**, and what comes only
+  from upstream's documentation; the sources read; how to run the live
+  test.
 
 Prefer measurements over adjectives, and say which input you measured on
 so the next person can reproduce the number rather than wonder whether

@@ -4,30 +4,21 @@ The ingest step of a `google_chat` group copies what one Google
 Workspace account can read in Google Chat into
 `<data_root>/<group>/ingest/entities.doltlite_db`, with the blob CAS
 beside it: its spaces, group chats and direct messages, who is in each,
-their messages, and the files people uploaded to them. The tables and
-how to query them are in
-[its page](/docs/user/sources/google_chat.md#the-raw-store);
-what becomes of them, in
+their messages, and the files people uploaded to them. How to sign in,
+what is left out (Google Talk chats from before 2013 among it), and
+each table's columns are on the source's page,
+[`docs/user/sources/google_chat.md`](../../../../../docs/user/sources/google_chat.md)
+(`datalib-step help google_chat`); this file is how the download works.
+What becomes of the rows is in
 [`../google_chat_render/TRANSLATE.md`](../google_chat_render/TRANSLATE.md).
-
-Google Chat is also read from a Takeout export
-(`providers/google_takeout/INGEST.md`). This source reads the API
-instead, and keeps up with it run by run.
-
-Neither reaches back past Hangouts, which Google launched in May 2013:
-the oldest message the API or Takeout's Google Chat gives is from
-then. Chats from before it, in Google Talk, were kept by Gmail, as one
-message per conversation under the label `Chat`. A Takeout of Mail
-has them in its mbox (`X-Gmail-Labels: Chat`, each with a
-`Message-ID`), and an `email` source draws each as the chat it holds,
-one message per line (`email/INGEST.md` §"Google Talk chats").
+Google Talk chats kept by Gmail are the `email` source's
+(`email/INGEST.md` §"Google Talk chats").
 
 ## Signing in
 
 Every request goes out as `latchkey curl` through latchkey's
 `google-chat` service ([`latchkey.md`](/docs/dev/latchkey.md)), which
-puts the account's OAuth token on it. Only a Workspace account can use
-the API; a consumer `@gmail.com` account cannot.
+puts the account's OAuth token on it.
 
 `latchkey auth browser-prepare google-chat` makes a Cloud project,
 turns on `chat.googleapis.com`, configures a Chat app in it (below) and
@@ -39,23 +30,17 @@ in with four scopes, all read-only:
 3. `chat.memberships.readonly`
 4. `chat.messages.reactions.readonly`
 
-The Chat API never says who is signed in, so a run takes the name
-latchkey gives the account it signs in as: the source's
-`latchkey_settings.account` if it names one, else the one credential
-`latchkey services info google-chat --offline` lists, which reads only
-latchkey's own store. A browser sign-in names its account by the
-address that signed in, which latchkey reads from Google's OpenID
-userinfo itself.
+The account's name (the page's `account` table) comes from latchkey:
+`latchkey services info google-chat --offline` reads only latchkey's
+own store, and a browser sign-in's address is what latchkey read from
+Google's OpenID userinfo.
 
 **The change feed needs a Chat app.** Without one configured in the
 OAuth client's project, `spaceEvents` answers 404 "Google Chat app not
 found", read-only scopes or not. Spaces, members and messages answer
 without one. `browser-prepare` configures it: a name, a description, interactive
-features off. A project prepared before it did answers the run one
-`changes` warning saying so, and every space's recent messages are read
-again instead of its changes ([Edits, reactions and
-deletions](#edits-reactions-and-deletions)) until `browser-prepare` is
-run again.
+features off. Without it, see [Edits, reactions and
+deletions](#edits-reactions-and-deletions).
 
 ## API surface used
 
@@ -72,38 +57,20 @@ run again.
 
 ## The store
 
-Every table is `(id, payload)` plus a `<table>_bookkeeping` sidecar,
-keyed by Google's resource names (`spaces/<id>`, `users/<id>`, …).
-
-| table | key | holds |
-|---|---|---|
-| `account` | the latchkey account's name | who is signed in, as latchkey names them |
-| `spaces` | `spaces/<id>` | each space as listed |
-| `members` | `spaces/<id>/members/<id>` | who is in a space, with their address |
-| `users` | `users/<id>` | each sender, as a message names them |
-| `messages` | `spaces/<id>#<createTime>#<message id>` | messages |
-| `google_chat_attachments` | `<message key>#<resourceName>` | the edge from a message to an uploaded file's bytes |
-| `coverage` | scope, `lo` | what has been read (below) |
-
+Every table is `(id, payload)` plus a `<table>_bookkeeping` sidecar.
 A message's key holds its `createTime` as microseconds since 1970,
 padded to 20 digits, so a space's messages are one range of the table in
 the order they were sent. The walk's spans are made of the same number.
 
-**The account** is keyed by the name latchkey gives it, the address
-that signed in for a browser sign-in, and its payload is that name
-alone. It is read every run and replaces the one before
+**The account** is read every run and replaces the one before
 (`datalib_etl::account`). With no name to take (latchkey holds no
 credential for `google-chat`, or several and the source names none)
-no row is written; a `latchkey services info` that fails is a
-`listing:account` problem. Either way the run goes on without it.
+no row is written, and the run goes on without it.
 
 **What is kept out of the content.** Google fills in a person's name of
-the moment wherever it names them, and may sign a file's links anew. So
-the sidecar's `volatile_payload` takes (`schema_raw.rs`): a space's
-`lastActiveTime` and `membershipCount`; a membership's picture
-link; a
-message's sender beyond its `name` and `type` (who they are is in
-`members` and `users`); a file's `thumbnailUri` and `downloadUri`.
+the moment wherever it names them, and may sign a file's links anew, so
+those fields go to the sidecar's `volatile_payload`; the lists are in
+`src/ingest/schema_raw.rs`, and the page names them.
 
 ## A direct message with a deleted account
 
@@ -126,19 +93,9 @@ else about it is:
   (`Groups/DM <id>` and `spaces/<id>`), so the absence is not a
   renaming.
 
-So this source is the only way left to read such a conversation. The
-download keeps the space and its messages, and treats the 403s as the
-answer they are: no `members` rows and no problem for the members, and
-the space's recent messages read again in place of its changes, with no
-problem either.
-
-## Which spaces a run reads
-
-`api.spaces` names spaces by display name, by `spaces/<id>`, or by a
-link pasted from Google Chat (`/room/`, `/dm/`, `/space/`); unset, every
-space is read. A name that matches none is a `config:spaces:<entry>`
-problem, and costs only itself. `api.since` sets how far back a space is
-read; unset, the whole of it.
+The download treats the 403s as the answer they are: no `members` rows
+and no problem, and the space's recent messages read again in place of
+its changes.
 
 ## What a run still owes
 
@@ -175,13 +132,10 @@ next run.
 from an empty store and from an earlier one, and requires the next run
 to end where an uninterrupted one does.
 
-**Files.** Google names no size before it sends the bytes, so a file is
-downloaded and then judged against `common.blob_size_limit_bytes`: one
-over it is a warning and is not stored, and is judged again each run. A
-file a person asked for (**Fetch this file** on its placeholder) is held
-to no limit. A file whose download breaks five times in a row fails
-alone, is a problem on it, and is owed again next run. A Drive file a
-message links has no edge and is not fetched: that needs Drive's scope.
+**Files.** A file is downloaded and then judged against
+`common.blob_size_limit_bytes` (the page says why and what it costs).
+A file whose download breaks five times in a row fails alone, is a
+problem on it, and is owed again next run.
 
 ## Edits, reactions and deletions
 
@@ -209,36 +163,24 @@ the read does not return was deleted. That happens:
   account does;
 - for every space, when the project has no Chat app.
 
-An edit or a deletion more than a week older than where the changes
-were last read is missed then, and the message stays as it was last
-read. History keeps what a deletion took
+History keeps what a deletion took
 ([`doltlite.md`](/docs/dev/doltlite.md)).
 
 ## When part of a sync fails
 
-A listing that fails is a `listing:` row (`spaces`, `members of
-<space>`, `messages of <space>`, `changes of <space>`) and the sync goes
-on; what it did not read is owed next run. One that asking again would
-be answered the same (403, 404) is a warning. A refused credential ends
-the run, and so does the shared HTTP layer giving up on Google after
-waiting out 429s and retrying 5xx answers.
+A listing that fails is a `listing:` row (the page lists them) and the
+sync goes on; what it did not read is owed next run. One that asking
+again would be answered the same (403, 404) is a warning. A refused
+credential ends the run, and so does the shared HTTP layer giving up on
+Google after waiting out 429s and retrying 5xx answers.
 
-## What it does not do
+## A message's syntax is not chosen
 
-- **Who reacted.** A message counts each emoji's reactions; who reacted
-  is a request per message.
-- **Who a sender is when no membership says.** A person who left a
-  space, or whose account is deleted, keeps the name Google gave the
-  message. Google's directory would need another scope.
-- **Read state, pins, space sections, custom emoji pictures.**
-- **Drive files' bytes**, as above.
-- **Choosing a message's syntax.** Google writes `formattedText` in
-  markdown or in Chat's own markup, whichever the project's Chat app is
-  set to, and a message's `markupSyntax` says which. `messages` takes a
-  `markupSyntax` parameter and `spaceEvents` does not, so a store can
-  hold both whatever was asked for.
-- **A space the account leaves** stays as it was: it is no longer
-  listed, and nothing says why.
+Google writes `formattedText` in markdown or in Chat's own markup,
+whichever the project's Chat app is set to, and a message's
+`markupSyntax` says which. `messages` takes a `markupSyntax` parameter
+and `spaceEvents` does not, so a store can hold both whatever was asked
+for.
 
 ## Checked against the live API
 
@@ -256,15 +198,6 @@ Not yet seen live: an event of any kind, and so whether an event's
 message carries its `markupSyntax`; bold text, a list or a line break
 someone typed, in either syntax; a named space and its threads, a
 reaction, a 429. Their shapes are from Google's reference.
-
-## Looking at it
-
-```sh
-datalib-doltlite -readonly <root>/google_chat/ingest/entities.doltlite_db \
-  "SELECT space, COUNT(*) FROM messages GROUP BY 1 ORDER BY 2 DESC LIMIT 10"
-datalib-doltlite -readonly <root>/google_chat/ingest/entities.doltlite_db \
-  "SELECT scope, lo, hi FROM coverage ORDER BY scope"
-```
 
 ## Sample data
 

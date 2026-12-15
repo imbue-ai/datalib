@@ -4,9 +4,7 @@
 
 `type = "linkedin"` — LinkedIn's "Get a copy of your data" export
 (`export`). Mirrors messages, your posts and comments, the skills on
-your profile, and connections as contacts. The rest of the export is
-stored but not searchable, and a note on the source's Manage row
-names those tables.
+your profile, and connections as contacts.
 
 **Settings & Privacy** → **Data privacy** → **Get a copy of your
 data**, request the full archive, and unzip it when the email arrives
@@ -17,11 +15,7 @@ unzip ~/Downloads/Complete_LinkedInDataExport_*.zip -d ~/backups/LinkedInDataExp
 ```
 
 Point `export.path` at that directory, and unzip each newer export into
-an empty one in its place: unzipped over the old one, a file the new
-export dropped stays and is read again as current.
-
-Connections come without photos: the export has none, and linkedin.com
-shows a profile only to someone signed in.
+an empty one in its place.
 
 ### Limitations
 
@@ -43,7 +37,7 @@ shows a profile only to someone signed in.
   A note on the source's Manage row names the first five of those
   tables and counts their rows. Cause: Datalib's implementation; there
   is no option to turn more on. Read those tables from the raw store
-  instead (see "Reading the copy").
+  instead (see "The raw store").
 - **A file left out of a newer export keeps its old rows.** When the
   newer export has no `Connections.csv` (LinkedIn lets you request a
   subset), the `connections` table keeps what the last export that had
@@ -63,17 +57,15 @@ shows a profile only to someone signed in.
 - **An edited record is a new record.** Most CSVs have no id column, so
   a row's id is a hash of its contents; when a row changes between
   exports (a message's folder, a post's text) the old row is deleted
-  and a new one added, and its document id moves with it. Rows with a
-  natural key keep their id: a connection is its profile URL, a share
-  its `ShareLink`, a skill its name. Cause: the export format gives
-  most records no id.
+  and a new one added, and its document id moves with it. Rows of the
+  tables keyed on a column (listed under "The raw store") keep their
+  id. Cause: the export format gives most records no id.
 - **Two identical rows become one.** Two rows of a CSV with exactly the
   same values (for example two equal comments on one post whose `Date`
-  is blank) share one id and are stored once. In the CSVs keyed on one
-  column, rows that share that column are also stored once, the later
-  row in the file winning: one job application per `Job Url`, one
-  reaction and one instant repost per post `Link`, one followed company
-  per `Organization`, one saved item per `savedItem`. Cause: Datalib's
+  is blank) share one id and are stored once. In a table keyed on a
+  column (listed under "The raw store"), rows that share that column are
+  also stored once, the later row in the file winning: one job
+  application per job URL, one reaction per post. Cause: Datalib's
   implementation of the row key.
 - **Your own direct messages are not marked as yours.** In messages,
   every sender is named by their LinkedIn profile link, yours included,
@@ -93,10 +85,11 @@ shows a profile only to someone signed in.
   "Original post not included in the LinkedIn export" and a link to
   it. Cause: the export format.
 - **Connections have no photo and no exact time.** The export has no
-  photos, and "Connected On" is a date without a time, so the grid
-  sorts a connection at midnight UTC of that day. A connection's email
-  address is there only when that person chose to share it. Cause: the
-  export format.
+  photos, and linkedin.com shows a profile only to someone signed in,
+  so none is fetched. "Connected On" is a date without a time, so the
+  grid sorts a connection at midnight UTC of that day. A connection's
+  email address is there only when that person chose to share it.
+  Cause: the export format.
 - **Times are read as UTC.** A message's `DATE` ends in `UTC`; a share's
   or comment's `Date` sometimes has no zone and is read as UTC too. A
   row whose date is in any other shape gets no time at all, and a
@@ -134,21 +127,6 @@ shows a profile only to someone signed in.
   `People` place (kind `People`);
   `LinkedIn Skills` and `LinkedIn Skill`. No time series, no
   occurrences.
-- **The raw store** is `<data_root>/<group id>/ingest/entities.doltlite_db`.
-  It has no fixed tables: each CSV of the export becomes one table, named
-  after its path (`messages.csv` → `messages`, `Email Addresses.csv` →
-  `email_addresses`, `Jobs/Saved Jobs.csv` → `jobs_saved_jobs`), with an
-  `id` and a `payload` holding the row as `{ "<CSV header>": "<cell>" }`.
-  List them with `.tables`. Long-form articles are in `articles`, as raw
-  HTML.
-- **A conversation** is the rows of one table that share
-  `CONVERSATION ID`; the same id in two different tables is two
-  conversations.
-- **Who is "me"**: your posts and comments are written as "Me" under the
-  primary address in `email_addresses` (else the first listed, else your
-  name from `profile`).
-  In messages nothing marks you: find your messages by your own profile
-  link in `SENDER PROFILE URL`.
 
 ## The raw store
 
@@ -194,7 +172,7 @@ under a folder named `Articles`, `id` its path inside the export and
 | a share's link (`ShareLink`) | `shares.id` |
 | a skill's name | `skills.id` |
 | an address (`Email Address`) | `email_addresses.id` |
-| a conversation (`CONVERSATION ID`) | the payload's `"CONVERSATION ID"` in `messages` (and the other message tables); not an id of any row |
+| a conversation (`CONVERSATION ID`) | the payload's `"CONVERSATION ID"` in `messages` (and the other message tables); not an id of any row, and the same id in two tables is two conversations |
 | a message, a comment, a profile row | none: `id` is a hash of the row |
 
 The tables keyed on a column, and the column: `company_follows`
@@ -208,8 +186,11 @@ Every other table, and a row whose key column is empty, is keyed by the
 hash.
 
 **Telling "me"**: the export names its owner only in `email_addresses`
-(the row whose `Primary` is `Yes`) and `profile`. No message row says
-which sender is the owner.
+(the row whose `Primary` is `Yes`) and `profile`. Your posts and
+comments are written as "Me" under the primary address, else the first
+listed, else your name from `profile`. No message row says which sender
+is the owner: find your messages by your own profile link in `SENDER
+PROFILE URL`.
 
 The queries below name tables that exist only once an export with that
 file has been read, so they are written as shell commands:
@@ -325,7 +306,7 @@ export folder, so the copy is complete when every file in it read.
 3. **What the export itself left out.** Whether a table is missing
    because the export never had that file cannot be told from the store:
    a file the export lacks leaves no trace. Compare `.tables` with the
-   list in "Reading the raw store", and with the files in `export.path`.
+   list of tables above, and with the files in `export.path`.
 
 Render's own notes (the "Stored and not searchable" count of tables no
 feed reads, a date that would not parse, a skill row with no name) are
