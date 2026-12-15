@@ -420,6 +420,35 @@ sqlite3 <root>/system/runs/runs.sqlite \
     ORDER BY l.seq DESC LIMIT 50"
 ```
 
+### After a large sync
+
+When to read a real root's run store, and what to write down:
+[`testing.md`](testing.md) §"Auditing a real sync's logs". The run
+store and the grid index (with the search index's `search_*` tables)
+are plain SQLite: open them with `sqlite3 -readonly`. Invocations are
+in `invocations`, and which request each served in
+`invocation_requests`; the requests are in `system/supervisor.sqlite`.
+Where each question shows, one row per line to look for:
+
+| question | where it shows |
+|---|---|
+| how long each step really took | `invocations`, one row per process, `started_at_utc` to `finished_at_utc` |
+| why an invocation started | its first line, `started for <request ids>`, and those requests' rows in `supervisor.sqlite` (`opened_by`, `roots`) |
+| did a step redo everything, and why | `msg = 'rendering every document'`: `why`, and `changed`, which names the params that moved |
+| did the index re-key more than the sync changed | `"the source's keywords are done"`, one line per source the index step re-keyed: a `put` far above what the sync changed means its documents' content churned |
+| did an incremental render stay small | `reverse lookup from the changed rows to the render units`: `stale_render_units` far above `changed_rows` is a fan-out |
+| did a download stay small | its `the download is done` summary, compared run to run |
+| where a render's time went | `msg LIKE 'the render took%'` for any source, and `msg LIKE 'where the render%'` for Claude Code and Codex (above, "A render says where its time went") |
+| who a step reached | `target = 'http.outbound'` at `info`: per host, at the first request, each minute and in all |
+| where a download's time went | `event = 'http_request'` (`debug`), one line per request with its `url` (without the query), `status` and `duration_ms`. Summed per ten minutes, a sum close to the wall time means one request at a time. A Slack download also logs each batch of threads and of files with its `elapsed_ms` |
+| how fast an embed ran | its last line, `the search index's embeddings are done`: its chunks and KB per second |
+| what rate limits cost | `msg LIKE 'HTTP 429%'`, with its `retry_after_ms` |
+| would the ETA have been right | `event = 'eta_shown'` (`debug`): what a running step's Manage row showed, once a minute. `invocation_metric_samples` for `queued` and `done_total` say why: a flat `queued` while `done_total` climbs never converges, and a jump in `done_total` is free work inflating the pace |
+| is a migration repeating | `msg = 'migrated'` per store, across runs (above, "A migration says so from its start") |
+| what is slow to read | `msg LIKE '%slow statement%took %'`, one line per attempt (`top_statement`, `total_ms`), and `msg LIKE 'slow statement%'` at `debug` for each (`db.statement`, `elapsed`); above, "A slow statement is `debug`". Also `GET /api/manage/rows` request times, and the size of each `-wal` beside its file |
+| which statements walk many rows for few | `msg LIKE '%heavy statement%did%'`, one line per attempt (`top_statement`, `top_file`, `top_params`), and `target = 'datalib::sql_work'` for each; above, "A heavy statement is summed the same way" |
+| which requests read far more than they answer with | `target = 'http.request'` (`debug`): `rows_read` beside `bytes`, and the query under "A request line says what it read". A high count is right for a cache loaded whole; the ones to look at answer with little |
+
 ### From outside the app
 
 `GET /metrics` serves the numbers in Prometheus's text exposition

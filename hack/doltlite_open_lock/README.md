@@ -23,16 +23,11 @@ python3 scripts/doltlite_open_lock.py /tmp/dl/doltlite-0.51.13-nockpt /tmp/dl/w1
 python3 scripts/doltlite_open_lock.py /tmp/dl/doltlite-0.51.16-nockpt /tmp/dl/w16 60 50000 10
 ```
 
-## Results — 2026-11-28, a 4-core Linux container
+## Results
 
-60 commits of 50,000 rows, a 490 MB store, ten opens each:
-
-| | 0.51.13 | 0.51.16 |
-|---|---|---|
-| reader's open and query | 1,710 ms | 1,271 ms |
-| reader holding the read lock | 1,706 ms | under 0.1 ms |
-| writer's `COMMIT` issued during an open | 1,746 ms | 2.0 ms |
-
-With the default threshold, on a 2.6 GB store (300 commits of 50,000
-rows), both versions open in about 2 ms and hold the lock for under
-0.3 ms.
+The numbers from a run on 2026-11-28 (60 commits of 50,000 rows, a
+490 MB store, ten opens each) are in
+[`docs/dev/doltlite.md`](../../docs/dev/doltlite.md) § "Locks and
+writers". On 0.51.13 the same run held the lock for the whole open,
+about 1.7 s, and a writer's `COMMIT` waited as long. With the default
+checkpoint threshold both versions open in about 2 ms.

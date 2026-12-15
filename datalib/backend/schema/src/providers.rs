@@ -51,9 +51,9 @@ pub enum Provider {
     Contacts,
     /// Discord: the channels, threads and direct messages an account reads.
     Discord,
-    /// All three download modes — JMAP, Gmail API, mbox — write this
-    /// one tag. Named for the thing, not for whichever protocol a
-    /// particular mirror happens to use.
+    /// All four download modes — JMAP, Gmail API, mbox, Apple Mail —
+    /// write this one tag. Named for the thing, not for whichever
+    /// protocol a particular mirror happens to use.
     Email,
     /// A "Download your information" export, the JSON flavour.
     Facebook,

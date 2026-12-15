@@ -1,61 +1,54 @@
-# The `email` source's download modes
+# Email: the Gmail, mbox and Apple Mail modes
 
-`type: email` has four download modes, all writing one raw schema, and
-one pairing of two of them. The code is
-`datalib/backend/etl/providers/email/`; paths below are relative to it.
+The `email` source has four download modes writing one raw schema.
+[`INGEST.md`](INGEST.md) is the JMAP mode and what every mode shares:
+listed, held and owed; whole threads; the problems a sync records; the
+raw store's shape. This file is the other three, and how the modes meet
+in one store. How to sign in, each option, what each mode leaves out
+and every table's columns are on the source's page,
+[`docs/user/sources/email.md`](../../../../../docs/user/sources/email.md)
+(`datalib-step help email`). Paths below are relative to this
+directory.
 
-| mode | selected by | for |
-|------|-------------|-----|
-| JMAP | `[steps.params.jmap]` | Fastmail, Stalwart, any RFC 8620+8621 server |
-| Gmail API | `[steps.params.gmail]` | a Gmail / Google Workspace account |
-| mbox | `[steps.params.mbox] path = …` | a Google Takeout export |
-| Apple Mail | `[steps.params.apple_mail]` | the accounts of the Mail app on a Mac (§6) |
-| Gmail API from a Takeout | both tables, in one step | a Gmail account with a Takeout of it to start from (§3, "Starting from a Takeout") |
+| mode | config table | code |
+|------|--------------|------|
+| JMAP | `jmap` | `src/ingest/mod.rs`, `api.rs`, `session.rs` ([`INGEST.md`](INGEST.md)) |
+| Gmail API | `gmail` | `src/ingest/gmail_api/` (§3, §4) |
+| mbox | `mbox` | `src/ingest/mbox.rs` (INGEST.md §"When part of a sync fails") |
+| Gmail API from a Takeout | `gmail` and `mbox` | `mbox::seed` (§3, "Starting from a Takeout") |
+| Apple Mail | `apple_mail` | `src/ingest/apple_mail/` (§6) |
 
-Which Fastmail credential reaches what — and the read-only API token
-the JMAP mode can use — is in [`latchkey.md`](latchkey.md#fastmail).
-
-Gmail, Fastmail and Apple Mail each have their own entry in
-`datalib/ui/src/config/catalog.ts`. An mbox, and a JMAP server other than
-Fastmail, are set up in the config editor.
+Gmail, Fastmail and Apple Mail each have an entry with a form in
+`datalib/ui/src/config/catalog.ts`; an mbox and any other JMAP server
+share one entry with no form.
 
 `datalib-step probe email` (`src/probe.rs`) lists an account's labels
 (one `users.labels.list` or one `Mailbox/get`) spelled exactly the way
-`only_extract_labels` matches. Gmail hands us one label under three
-different names depending on how we ask, and the table in
-`src/ingest/labels.rs` is where they are reconciled.
+`only_extract_labels` matches. Gmail hands us one label under different
+names depending on how we ask, and the table in `src/ingest/labels.rs`
+is where they are reconciled.
 
 ## 1. Why modes of one source, not separate source types
 
-- `src/ingest/schema_raw.rs` is one schema for every mode: `accounts`,
-  `mailboxes`, `threads`, `emails`, `email_blobs`, the two join tables
-  `email_mailboxes` and `email_keywords`, `read_marks` (whether each
-  email was read), and the two tables the two API modes keep their
-  progress in: `listed_messages` (what upstream
-  named, with what is held for it on the table's sidecar) and
-  `messages_listings`.
-- `src/mailbox_labels.rs` resolves `Parent/Child` label paths the same
-  way for a JMAP `parentId` tree and a flat Gmail label list, so
-  `only_extract_labels` / `only_render_labels` mean the same thing in
-  every mode.
-- `whole_threads` (on by default) keeps every message of a thread a
-  message the filter keeps is in, in every mode, and each thread counts
-  what upstream has for it (INGEST.md §"Whole threads").
-
-Mode selection is **explicit**: `EmailConfig::live_mode()` returns the
-selected live transport and errors when both `jmap` and `gmail` are
-set — silently preferring one would mirror a mailbox the user didn't
-ask for. The file-backed mbox mode is deliberately *not* a `live_mode`
-variant — choosing it means probing the filesystem for an `.mbox`,
-which a schema-only config crate must not do; `src/processor.rs` falls
-back to `mbox` when no live block is set.
+A transport shares a type only when the same mailbox read two ways
+**dedupes rather than doubles**: a Gmail account read from its Takeout
+and then through the API lands on the same rows (§2). That works
+because every mode writes one schema (`src/ingest/schema_raw.rs`) and
+resolves `Parent/Child` label paths one way for a JMAP `parentId` tree
+and a flat Gmail list (`src/mailbox_labels.rs`), so
+`only_extract_labels`, `only_render_labels` and `whole_threads` mean
+the same in each. Selection is explicit, since silently preferring one
+table would mirror a mailbox nobody asked for: `EmailConfig::live_mode()`
+refuses `jmap` beside `gmail`, and `validate` refuses `apple_mail`
+beside any other table and `mbox` beside `jmap`. With no live table,
+`src/processor.rs` takes `apple_mail`, else `mbox`; neither is a
+`live_mode` variant, because telling an `.mbox` path apart means
+probing the filesystem, which the schema-only config crate must not do.
 
 ## 2. The thing that makes multiple modes worth having
 
-Several transports writing one schema are only worth the trouble if the same
-mailbox ingested two ways **dedupes rather than doubles**. That is a
-property of three specific pieces of shared code, not of two
-implementations happening to agree:
+The same mailbox ingested two ways dedupes because of three pieces of
+shared code, not because two implementations happen to agree:
 
 **`src/ingest/envelope.rs`** — envelope synthesis. Every non-JMAP mode
 holds the same two things (the RFC 5322 bytes, plus per-message facts the
@@ -71,12 +64,13 @@ Takeout mbox spells it in decimal, as the sender on each message's
 header carrying it. Both become the same 16-digit zero-padded hex, so a
 Takeout export followed by a live sync lands on the same rows. An mbox
 from anywhere else falls back to the `Message-ID` header, then to the
-content hash (blake3 of the `.eml`). JMAP keeps its own `Email.id`.
+content hash (blake3 of the `.eml`). JMAP keeps its own `Email.id`;
+Apple Mail keys its own way (§6).
 
 Gmail's id is preferred over `Message-ID` for two reasons. Its top bits
 are the time Gmail received the message, so the rows one sync writes sit
 together in the store, and a sync rewrites a few pages rather than one
-per message ([`etl/README.md` § "What a write costs"](../../datalib/backend/etl/README.md#what-a-write-costs-the-transaction-is-the-unit-and-the-key-decides-the-size)).
+per message ([`etl/README.md` § "What a write costs"](../../README.md#what-a-write-costs-the-transaction-is-the-unit-and-the-key-decides-the-size)).
 And a `Message-ID` is not unique: two Gmail messages can carry the same
 one, and keyed by it they collapse into a single row.
 
@@ -100,6 +94,7 @@ arrived.
 | JMAP | the server's `Mailbox.id` |
 | Gmail API | `gmail:<account>:<label id>` (`gmail_mailbox_id`), Google's own id, so a rename renames the row rather than making a new one |
 | mbox | `mbox-<hash of account and name>` (`mailbox_id`), since a Takeout export carries only the name; or, when the store already has a Gmail API row of that name, that row's id |
+| Apple Mail | the name-keyed `mailbox_id`, as for an mbox (§6) |
 
 The two Gmail modes meet in one store when a Takeout import is followed
 by a live sync, or the other way round. Each Gmail API run moves every
@@ -124,11 +119,6 @@ JMAP and Gmail: every account has its system mailboxes, so an empty
 list is a server that answered oddly. A Gmail reply with no `labels`
 list at all fails the run.
 
-**A mailbox's counts are volatile.** JMAP's `totalEmails`,
-`unreadEmails`, `totalThreads` and `unreadThreads` go to the sidecar's
-`volatile_payload` (`MAILBOX_VOLATILE_PATHS`), so a message arriving
-does not change the Inbox's row.
-
 **Thread ids.** A Gmail thread id is keyed the way a message id is:
 the API's `threadId` is hex, Takeout's `X-GM-THRID` header is the same
 64-bit number in decimal, and both become the same 16-digit
@@ -142,57 +132,31 @@ its email id; JMAP keeps its own `threadId`.
 
 ### Auth is free
 
-latchkey ships a built-in `google-gmail` service and routes by URL host,
-so `datalib_etl_web::http::latchkey_curl` — the same path every other HTTP
-provider uses — injects and refreshes the token. Setup is one command:
+latchkey ships a built-in `google-gmail` service and routes by URL
+host, so `datalib_etl_web::http::latchkey_curl`, the path every other
+HTTP provider takes, adds and refreshes the token. The sign-in command
+is on [the page](../../../../../docs/user/sources/email.md#gmail); a
+missing OAuth client is
+[`latchkey.md`](../../../../../docs/dev/latchkey.md#an-oauth-client-of-your-own).
 
-```sh
-latchkey auth browser google-gmail --scopes https://www.googleapis.com/auth/gmail.readonly
-```
-
-Datalib asks for `gmail.readonly` only ([`latchkey.md`](latchkey.md#read-only-sign-ins)).
-(If it says the service requires preparation, it has no OAuth client
-yet: [`latchkey.md`](latchkey.md#an-oauth-client-of-your-own).)
-
-The config is an empty table:
-
-```toml
-[steps.params.gmail]
-```
-
-Which Google account this source mirrors is **not** a Gmail knob — it is
-a latchkey one, and it lives in the source-level block every
-latchkey-backed provider shares:
-
-```toml
-[steps.params.latchkey_settings]
-account = "you@gmail.com"
-```
-
-Name it once `google-gmail` holds more than one credential, which is
-the normal case for work + personal: with two stored and none named,
-latchkey refuses the request rather than mirroring the wrong mailbox
-([`latchkey.md`](latchkey.md#accounts-who-names-them)).
-
-The setting reaches the wire as `HttpRequest::latchkey`. It is
-deliberately **not** part of `fixture_key` (`datalib_etl_web::http`): which
-identity fetched a response doesn't change the response's shape, and
-folding it in would make one user's playback fixtures unusable by
-another. It is a source-level block rather than a Gmail knob because
-the JMAP mode needs it too; a config that still sets `gmail.account`
-fails at load with the new spelling in the error.
+Which Google account the source mirrors is `latchkey_settings.account`,
+a source-level block rather than a Gmail key because the JMAP mode
+needs it too ([`latchkey.md`](../../../../../docs/dev/latchkey.md#accounts-who-names-them));
+a config that still sets the retired `gmail.account` fails at load,
+naming the new key. It reaches the wire as `HttpRequest::latchkey` and
+is deliberately **not** part of `fixture_key` (`datalib_etl_web::http`):
+which identity fetched a response doesn't change the response's shape,
+and folding it in would make one user's playback fixtures unusable by
+another.
 
 ### Sync
 
-The Gmail mode keeps the same tables as the JMAP mode, and the same
-rule: what Gmail **listed** (`listed_messages`, a row per message id
-with the `historyId` that last named it as changed) is stored apart
-from what is **held** (the `historyId` each message was fetched for, in
-`held_version` on the listing's sidecar), and what is **owed** is
-queried from the store each time. The email row a Gmail id produced is keyed by
-that id, so no mapping is stored. The provider's
-[`INGEST.md`](/datalib/backend/etl/providers/email/INGEST.md)
-§"Incrementality" has the rule in full.
+The Gmail mode keeps the JMAP mode's tables and rule
+([`INGEST.md`](INGEST.md) §"Incrementality: listed, held, owed"): a
+`listed_messages` row's version is the `historyId` that last named the
+message as changed, and `held_version` is the one it was fetched for.
+The email row a Gmail id produced is keyed by that id, so no mapping is
+stored.
 
 The cursor is the mailbox `historyId`, stored per account in the shared
 `sync_scope_state` table under a `gmail:<account>:historyId` key — the
@@ -226,8 +190,7 @@ same namespacing discipline as the JMAP path's `jmap:` keys. A run:
    With `since`, a walk asks only for mail after it (`q=after:<epoch
    seconds>`, which Gmail reads as that instant; a date there would be
    midnight Pacific). Such a walk says nothing of older mail, so it
-   deletes nothing it did not name, and the mirror keeps what a sliding
-   `since` leaves behind. Where each scope's last whole walk began is
+   deletes nothing it did not name. Where each scope's last whole walk began is
    `gmail:<account>:listed_since:<scope>` in `sync_scope_state` (no row:
    from the first message), written
    before the scope is recorded as listed whole. A `since` earlier than
@@ -241,9 +204,8 @@ same namespacing discipline as the JMAP path's `jmap:` keys. A run:
    `since` says, records the thread of every message
    (`thread_members`) without listing any. With `whole_threads` (the
    default), every member of a thread a kept message is in is then
-   listed too, older than `since` or not, so the start of a
-   conversation that was archived out of the inbox is fetched with the
-   rest (INGEST.md §"Whole threads").
+   listed too, older than `since` or not
+   (INGEST.md §"Whole threads").
 3. **Fetches what is owed** with `messages.get?format=RAW`, newest id
    first: a listed message not held at its listed `historyId`, and one
    held with no `.eml` stored that now fits under
@@ -258,14 +220,12 @@ same namespacing discipline as the JMAP path's `jmap:` keys. A run:
    message that will not fetch or will not store stays owed, with a
    `listed_messages:<id>` row in `problems` and its attempts counted.
 
-Before that fetch, a run asks which messages are muted (`messages.list`
-with `q=is:muted`, 5 units a page), since muting is no label: `labels.list`
-leaves it out, and `labelIds=MUTED` is refused. The answer goes on what the
-fetch writes, and at the end of the run onto every `read_marks` row that
-differs (INGEST.md §"Whether an email was read is a read mark").
+Before that fetch, a run walks the search `q=is:muted` (5 units a
+page), since muting is no label (INGEST.md §"Whether an email was read
+is a read mark").
 
 **`gmail.fetch` makes the walks' windows per label**
-([`config_model.md`](config_model.md) §"Time windows"). A walk was already
+([`config_model.md`](../../../../../docs/dev/config_model.md) §"Time windows"). A walk was already
 one label at a time and `listed_since` already per scope, so a run reduces
 its sections to a `Plan` (`src/ingest/gmail_api/mod.rs`): each scope's
 widest window, the labels that keep a message, and the labels that bring
@@ -277,24 +237,20 @@ narrow section that changes later is fetched whatever its age. A message
 kept for one section keeps its thread only if a section it matches says so.
 
 Labels are reconciled every run, walk or not: `labels.list` is always
-the whole set. Ingest stamps `_source: { via }` into the envelope
-payload as provenance, and the row keeps the message's labels as Gmail
-spells them in `label_ids`. Its `id` and `thread_id` are Gmail's own
-ids already (§2), so the row needs no other column for them.
-
-A thread row is the ids of the emails held for that thread, written in
-the transaction that writes or deletes one of them — so relabeling one
-message of a ten-message thread does not shrink the thread to one, and
-no email is ever without its thread row.
+the whole set. A thread row is the ids of the emails held for it,
+written in the transaction that writes or deletes one of them, so
+relabeling one message of a ten-message thread does not shrink the
+thread to one, and no email is ever without its thread row.
 
 ### Throughput and the budget
 
 Quota-limited rather than byte-limited:
 
 - 6000 quota units per user per minute. `messages.get` costs 60 with
-  `format=RAW`, which carries the message, ⇒ **~100 messages/minute**,
-  regardless of message size; 20 with `format=MINIMAL`, which carries
-  the labels and thread and nothing else ([Google's table](https://developers.google.com/workspace/gmail/api/reference/quota)).
+  `format=RAW`, which carries the message, ⇒ **~100 messages/minute**
+  at most, regardless of message size, and about 83 at the default
+  5000; 20 with `format=MINIMAL`, which carries the labels and thread
+  and nothing else ([Google's table](https://developers.google.com/workspace/gmail/api/reference/quota)).
 - The daily project ceiling (80M units) is not the binding constraint —
   the per-minute cap holds one account to ~8.6M units/day. Google bills
   for usage past the daily threshold from 2026-05-01.
@@ -318,7 +274,7 @@ into it and keep going, the way the Slack provider does.
   per Google's own guidance. A 403 about scopes, or
   `dailyLimitExceeded`, is not: nothing shorter than a person, or a day,
   fixes those. Any other answer is the shared layer's
-  ([`etl/web/README.md`](/datalib/backend/etl/web/README.md#retries-and-giving-up)).
+  ([`etl/web/README.md`](../../web/README.md#retries-and-giving-up)).
 - **Rate-limit responses lower the throttle's ceiling** by a fifth for
   the rest of the run (once per batch of responses seen since the last
   request), to a floor of a quarter of the configured value, and empty
@@ -335,10 +291,9 @@ into it and keep going, the way the Slack provider does.
   run fetches what is still owed. Only with nothing mirrored at all does
   the run fail outright.
 
-A 100k-message mailbox is ~17 hours of backfill; the run is expected
-to take that long, or to start from a Takeout (below), which takes the
-time down to that of the mail newer than the Takeout. `message_budget` stops a run early with a
-partial result; it is for experiments and the live test.
+A large first sync is expected to take hours, or to start from a
+Takeout (below). `message_budget` stops a run early with a partial
+result; it is for experiments and the live test.
 
 **Batching was considered and skipped.** Gmail's batch endpoint saves
 round trips, not quota units, and quota is what binds — so it would add
@@ -359,33 +314,24 @@ bytes and its labels, which come from one of two places
 - **`messages.get?format=MINIMAL`** otherwise: a relabel or two in an
   ordinary sync.
 
-Measured on a 27.5k-message account with 32 labels: walking every
+Checked live on a 27.5k-message account with 32 labels: walking every
 label took 197 pages (985 units, under a minute), and for 150 messages
 sampled at random the walks' labels matched `labelIds` from
 `messages.get` exactly, system labels (`UNREAD`, `CATEGORY_*`, `SPAM`,
 `TRASH`) included.
 
-**Threads are grouped, not fetched.** `threads.get` costs 40 units,
-even with `format=MINIMAL`, against `messages.get`'s 20, and grouping
-by `threadId` gives the same membership for free: `messages.list` and
-`history.list` name each message's thread, which is all whole threads
-and a thread's count need.
+**Threads are grouped, not fetched**: `threads.get` costs 40 units even
+with `format=MINIMAL`, and the `threadId` that `messages.list` and
+`history.list` already name is all whole threads need (INGEST.md
+§"Whole threads").
 
 ### Starting from a Takeout
 
-A Gmail source may name a Takeout of the same account beside its
-`gmail` table — the `.zip` or `.tgz` as Google sent it, the folder
-holding every part of one export, or, unpacked, the `.mbox` or the
-Takeout's `Mail` folder — the way a
-Lightroom source names its backups beside its catalog
-([`config_model.md`](config_model.md) §"Where the data comes from"):
-
-```toml
-[steps.params.gmail]
-
-[steps.params.mbox]
-path = "~/Takeout/Mail"
-```
+A Gmail source may name a Takeout of the same account in an `mbox`
+table beside its `gmail` table, as the page's
+[Gmail](../../../../../docs/user/sources/email.md#gmail) section shows:
+the way a Lightroom source names its backups beside its catalog
+([`config_model.md`](../../../../../docs/dev/config_model.md) §"Where the data comes from").
 
 The Takeout supplies the messages; Gmail says which exist and how
 they are labelled. Each run, after `labels.list` and before anything
@@ -414,24 +360,21 @@ has, and downloaded only the 2,570 newer ones, for 155k units in all;
 downloading every message would have cost 1.65M. The next sync read
 the Takeout again, added nothing, and took 7 seconds.
 
-Beside `gmail`, the mbox's account fields (`account_id`, …) are
-refused: the mail is filed under the account Gmail signs in as, since
-an mbox run under another account would retire the API's rows. A
-message with no Gmail id on its `From ` line is not this account's
-Takeout and is left out, with a `skipped:takeout` row naming the file.
+Beside `gmail`, the mbox's account fields are refused
+(`validate_beside_gmail`): an mbox run under another account would
+retire the API's rows. A message with no Gmail id on its `From ` line
+is not this account's Takeout and is left out (`skipped:takeout`).
 JMAP beside an mbox is refused: its ids are its own, so a Takeout
 would double the mailbox rather than seed it.
 
 A Takeout that was read through cleanly, by a run that was not
 stopped, is not read again while its files hash the same and the
 account and `only_extract_labels` are unchanged: the `email/takeout_seed`
-stamp in `ingested_files`, as the mbox mode keeps its own (the
-provider's `INGEST.md`, "mbox"). Skipping it loses nothing, since a
+stamp in `ingested_files`, as the mbox mode keeps its own
+(INGEST.md §"When part of a sync fails"). Skipping it loses nothing, since a
 second read of the same Takeout could only add what the store does not
 hold and Gmail still lists, and a message the store stopped holding
-since was deleted because Gmail no longer lists it. A new Takeout put
-in its place, or a changed label filter, is read again whole. Deleting
-the Takeout or dropping `mbox` from the step deletes nothing.
+since was deleted because Gmail no longer lists it.
 
 ## 4. Traps in the Gmail API
 
@@ -464,50 +407,21 @@ Each of these fails silently: a single run passes.
 
 ## 5. Why there is no IMAP mode
 
-An IMAP mode was prototyped and removed (#175). The reason generalizes
-to any non-HTTP provider.
-
-The client side was not the problem: `async-imap` 0.11 with
-`default-features = false, features = ["runtime-tokio"]` pulls in no
-async-std, no `async-native-tls` and no OpenSSL, takes a `tokio-rustls`
-stream with no compat shim, and `imap-proto` parses `X-GM-MSGID`,
-`X-GM-THRID`, `X-GM-LABELS` and MODSEQ natively.
-
-The credentials were. **latchkey is HTTP-only, deliberately and all the
-way down.** Verified against latchkey 3.6.0:
-
-- `extractUrlFromCurlArguments` returns `null` unless the URL starts with
-  `http://` or `https://` — before any service lookup.
-- Every credential class exposes exactly one consumption method,
-  `injectIntoCurlCall(curlArguments)`. There is no `getSecret()`.
-  Credential values are write-only by construction.
-- `auth set-nocurl`, the documented escape hatch for credentials that
-  "cannot be expressed as static curl arguments" (AWS sigv4), still
-  terminates in `injectIntoCurlCall`.
-- All built-in services resolve to https base URLs. The gateway is an
-  HTTP proxy. The README documents no non-HTTP scope.
-
-Two things that are *not* the obstacle, contrary to the obvious guess:
-curl does speak `imaps`, and IMAP credentials **are** expressible as curl
-arguments (`-u`, or `--oauth2-bearer` + `--login-options AUTH=XOAUTH2`),
-which `RawCurlCredentials` could hold unchanged. Service matching
-(`matchesUrl`) is a scheme-agnostic string prefix, and
-`services register` already accepts an `imaps://` base URL.
-
-So one-shot IMAP through latchkey is close. But **curl's IMAP is a
-fetcher, not a session client**, and a mailbox mirror needs a session:
-`SELECT` context, CONDSTORE MODSEQ, unsolicited untagged responses, and
-an adaptive fetch loop. A real client has to be its own client — and then
-it needs the credential as *values*, which is precisely what latchkey
-exists to prevent. Capturing them (a shim at `$LATCHKEY_CURL` that
-reads the arguments latchkey hands curl, or latchkey's library API
-`ApiCredentialStore.get`) defeats latchkey's security property either way.
-
-The fix would be upstream: a **`latchkey imap-gateway`**, the analogue
-of `latchkey gateway`, that terminates the client connection on
-localhost, does SASL upstream and keeps latchkey in the data path.
-Until something like that exists, Datalib does not extract secrets from
-latchkey, and a non-HTTP provider needs a different plan.
+An IMAP mode was prototyped and removed (#175), and the reason holds
+for any non-HTTP provider: latchkey only ever puts a credential on an
+HTTP request it makes, and never hands the value out. Checked against
+latchkey 3.6.0, a URL that is not `http://` or `https://` is refused
+before any service lookup, and every credential class's one method is
+`injectIntoCurlCall`. curl can carry an IMAP credential for one
+command, but curl's IMAP is a fetcher, and a mirror needs a session
+(`SELECT` context, CONDSTORE MODSEQ, unsolicited untagged responses), so
+a real client needs the credential as values, which is what latchkey
+exists to prevent. The client was never the obstacle (`async-imap`
+0.11 with `runtime-tokio` alone needs no OpenSSL and parses
+`X-GM-MSGID`, `X-GM-THRID`, `X-GM-LABELS` and MODSEQ). The fix would be
+upstream, a `latchkey imap-gateway` that keeps latchkey in the data
+path the way `latchkey gateway` does for HTTP; until then Datalib does
+not extract secrets from latchkey.
 
 ## 6. The Apple Mail mode
 
@@ -538,11 +452,11 @@ keeps. The facts below were measured on macOS 26, whose folder is `V10`.
   are the one file in `Data/[…]/Attachments/<ROWID>/<part>/`, with
   `<part>` numbered the way IMAP numbers a message's parts (`1`, `1.3`,
   `2`). The download puts each part back in its transfer encoding, so
-  the stored `.eml` is whole (`emlx::rebuild`). On one Gmail account, 70%
-  of the files were partial, yet only 1,788 of them had a part left out:
-  every one of the 1,928 files Mail kept went back in, and 1,677 parts of
-  847 emails had no file, nine in ten of them calendar invitations Mail
-  never downloads. Partial is not the same as missing.
+  the stored `.eml` is whole (`emlx::rebuild`). Partial is not the same
+  as missing: on one Gmail account 70% of the files were partial, every
+  one of the 1,928 attachment files Mail kept went back in, and of the
+  1,677 parts with no file, nine in ten were calendar invitations Mail
+  never downloads.
 - **A Gmail account's files are all under `[Gmail]/All Mail`**; its other
   labels are rows of `labels`, not folders of files.
 
@@ -551,20 +465,22 @@ keeps. The facts below were measured on macOS 26, whose folder is `V10`.
 - An email's id is its account's id, a colon, and its `Message-ID`
   (`apple_mail_1f0b8a52:<id>`), read from the index; a message with none
   gets its content hash in place of the `Message-ID`. The store keys
-  emails across every account, and one message sent to two accounts is a
+  emails across every account, so one message sent to two accounts is a
   copy in each. Mail keeps no Gmail id (no `X-GM-MSGID`, and no thread
-  id), so a Gmail account copied through Mail and through the Gmail API
-  are two sets of rows: give each its own source.
+  id), so a Gmail account copied through Mail does not meet the Gmail
+  API's rows.
 - Two index rows of one account with one `Message-ID` are one email, in
   every mailbox either row is in. A Gmail label is such a row; so is a
   message a folder-based account (Fastmail) files in two folders, which
   Mail keeps as a file in each.
-- A thread is keyed by the `Message-ID` of its first message by date,
-  not by Mail's `conversation_id`, which a rebuilt index renumbers.
+- A thread is the messages of one Mail `conversation_id`, keyed by the
+  email id of its earliest message by `date_received`, since a rebuilt
+  index renumbers `conversation_id`. A message in conversation 0 is a
+  thread of its own (`plan.rs`).
 - A mailbox is named by its path, with IMAP's `INBOX` shown as Mail
   shows it, `Inbox`. Its id is the name-keyed `mailbox_id`, and its role
-  comes from its last path component (`Sent Mail` is `sent`, `All Mail`
-  is `all`).
+  comes from its last path component (`plan::role`: `Sent Mail` is
+  `sent`, `All Mail` is `all`).
 - Read is `messages.read` and `$flagged` is `messages.flagged`;
   `$answered`, `$draft` and `$forwarded` are bits 2, 6 and 8 of
   `messages.flags`. On one store, `read`, `flagged` and `answered` agreed
@@ -572,12 +488,11 @@ keeps. The facts below were measured on macOS 26, whose folder is `V10`.
 
 ### Which account
 
-A source copies every account in the index that holds mail, each under
-its own account id (`apple_mail_` and the start of Mail's id for it):
-Mail's folder names an account only by a UUID, and its address is kept
-outside the folder, in `~/Library/Accounts`. `apple_mail.account` copies
-just the one it names, and only then may `account_id`, `display_name`,
-`email_address` and `is_personal` name its row. Deletions are per
+Mail's folder names an account only by a UUID; its address is kept
+outside the folder, in `~/Library/Accounts`. So each account is filed
+under `apple_mail_` and the start of Mail's id for it
+(`default_account_id`), and the account-row settings are accepted only
+beside `apple_mail.account`, which names one. Deletions are per
 account: a sync removes what an account it copies no longer has, and
 leaves the rows of an account it does not copy alone.
 
@@ -589,36 +504,27 @@ has and where each is filed. The message files go through
 read again only when one of its files changed or its filing (mailboxes,
 keywords, read, thread) is not what the store holds. A sync of an
 account where nothing moved reads no message file and commits nothing.
-
-- A message the index has and no file holds yet (Mail has not
-  downloaded it) is counted in one `phase:apple_mail_files` problem. A
-  stored copy of it stays.
-- A part Mail left out and holds no file for is left empty, and is a
-  warning on its email (`emails:<id>`) naming the parts.
-- A message file that will not read or parse is one
-  `skipped:apple_mail` row naming it.
-- A message the index no longer has, or marks `deleted`, leaves the
-  store, unless a file failed to read in that sync. As in the mbox mode,
-  narrowing `only_extract_labels` deletes nothing.
+What it cannot read becomes the problems the page lists
+(`phase:apple_mail_files`, `emails:<id>`, `skipped:apple_mail`), and a
+message file that failed to read in a sync stops that sync deleting
+anything.
 
 ### macOS permissions
 
 `~/Library/Mail` is guarded the way `~/Library/Messages` is: without
-access, a plain `ls` gets `Operation not permitted`. A terminal running
-`datalib-pipeline` needs Full Disk Access. The wizard's folder picker is
-there to grant it from the app, as it does for `~/Library/Messages`;
-that it does so for `~/Library/Mail` has not been measured yet.
+access, a plain `ls` gets `Operation not permitted`. The wizard's
+folder picker is meant to grant access from the app, as it does for
+`~/Library/Messages`; that it does so for `~/Library/Mail` has not been
+measured yet.
 
 ## 7. Testing
 
 Unit tests cover the pure parts (label vocabulary, envelope synthesis,
 history parsing, base64url, the quota throttle, the `.emlx` reader and
-the partial rebuild, the Apple Mail plan). Hermetic tests in
-`tests/email_tests/` replay synthesized Gmail conversations through
-HTTP playback: `gmail_label_union`,
-`gmail_widened_labels_backfill`, `gmail_failed_fetch_is_owed`,
-`gmail_history_replay` and `gmail_interrupt` (the provider's
-`INGEST.md` §"Tests" says what the interrupt tests require). `apple_mail` syncs a made-up Mail folder three times: once
+the partial rebuild, the Apple Mail plan). The hermetic `gmail_*` tests
+in `tests/email_tests/` replay synthesized Gmail conversations through
+HTTP playback (INGEST.md §"Tests" says what the interrupt tests
+require). `apple_mail` syncs a made-up Mail folder three times: once
 whole, once with nothing moved (nothing written), and once after a
 message is read and another deleted in the index. `apple_mail_tng`
 syncs the TNG Mail folder
@@ -643,13 +549,6 @@ for any label. Two of them need more than one run to fail:
 - **A second run must be a no-op** spending less than one
   `messages.get` of quota. It spends 9 units (profile + labels +
   history + the muted search).
-- **A budget-limited backfill must walk forward.** Observed with
-  `message_budget = 2` over an 8-message label: `+2, +2, +2, +2`, then
-  incremental.
-
-### Known gaps
-
-- **No recorded JMAP traffic.** The `jmap_*` tests replay answers
-  written by hand in RFC 8621's shapes (`tests/email_tests/jmap_tape.rs`),
-  `tests/email_tests/playback_roundtrip.rs` is a placeholder, and there
-  is no JMAP live test.
+- **A budget-limited backfill must walk forward**: each run under a
+  small `message_budget` adds messages until the label is whole, and
+  the next run is incremental.

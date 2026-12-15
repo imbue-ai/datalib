@@ -2,37 +2,130 @@
 """Scores the search box against a set of queries whose answers are known.
 
 An eval set names target rows and, for each, queries a person might type to
-find it. `run` asks every query of the search applet once per setting (`on`,
-the search as it opens; `off`, with `semantic:off`; or a cutoff such as `0.3`,
-to weigh one against another), records where the target ranked and how long
-each answer took, what every SQL statement the applet ran for it did (by the
-name it carries: how often it ran, the rows it answered and walked, the index
-each of its loops read, its time), and the applet's lines about heavy or slow
-statements, each under the query that ran them, and prints the scores; `compare` says which queries moved
-between two runs; `show` prints what a query found, for judging the rest of
-the list by eye. `--modes app` instead sends each query the way the app does,
-every request at once, and times what a person waits for: run it on its own,
-since each answer leaves the others cached. `first-pages` times the eval set's
-`orderings`, searches that sort many rows no index helps with, and checks the
-rows really come in that order.
+find it: a few remembered words, search keys like `from:` and `after:`, or a
+description in other words. `run` asks every query of the search applet once
+per setting (`on`, the search as it opens; `off`, with `semantic:off`; or a
+cutoff such as `0.3`, to weigh one against another), records where the target
+ranked and how long each answer took, and prints hit rates at 1, 3 and 10, the
+mean reciprocal rank and latency percentiles, by query style and by source.
+`compare` says which queries moved between two runs; `show` prints what a
+query found, for judging the rest of the list by eye; `audit-me` says, per
+source, which rows `me` finds in each role and where it and the owner's name
+disagree.
 
 The eval set is JSON: {"targets": [{"id", "uuid", "document_uuid", "note",
-"queries": [{"q", "style"}]}], "orderings": [{"q", "sort"}]}; a target may
-add "at" (where it sits in its page, 0 to 1) and "region" (a passage copied
-from its page, for a page that is one long section). A row counts as the target when it is the
-target or another row of the same document (same `document_uuid`), since a
-search answers with the message it landed on. A target marked "exact": true
-counts only when the hit lands on the target itself, for one message of a
-chat too long for the chat to be an answer. An optional "tz" (an IANA
-zone) is the zone the applet runs in, so a bare date in a query
-(`after:2369-04-15`) names the same day wherever the run is. An eval set
-built from a real library is that library's data: keep it beside the
-library, never here.
+"queries": [{"q", "style"}]}], "orderings": [{"q", "sort"}]}. A row counts as
+the target when it is the target or another row of the same document (same
+`document_uuid`), since a search answers with the message it landed on. A
+target marked "exact": true counts only when the hit lands on the target
+itself, for one message of a chat too long for the chat to be an answer. For
+a target that is one message of a page, the report also says where the first
+hit on that page lands, read from the row's `link`: on the message, how many
+messages off, and whether the snippet shown came from it. A target may add
+"region", a passage copied from its page, for a page that is one long section
+(a Notion page of weekly notes): the report then says whether the words shown
+came from within about a screen of that passage, and how far off they were.
+A target's "at", where it sits in its page from 0 to 1, splits the scores by
+the page's first, middle and last third, so a search that finds the start of
+a long page but not its end shows up. An optional "tz" (an IANA zone) is the
+zone the applet runs in, so a bare date in a query (`after:2369-04-15`)
+names the same day wherever the laptop is.
 
-By default `run` starts its own `datalib-applet unified_grid_and_search_index` on the
-root, which is the applet the app runs, minus the gateway. `--http` asks a
-running `datalib-http` instead, through its gateway, the path the app's
-requests take. Use it for any time you mean to quote.
+Every query searches the whole library, as the search box does, unless it
+names a source itself; `--scope source` asks each one again narrowed to its
+target's source. `--leave-out-source <id>`, repeatable, asks every query
+whose target is in another source with `-source:<id>`: for a source that
+quotes the eval set itself, such as the coding sessions that wrote it, whose
+copy of a query would otherwise outrank its target. A run records how many
+rows the library held, since a larger library is a bigger haystack: compare
+scores only between runs on the same clone.
+
+`--modes app` sends each query the way the search card does, and is the
+number to quote for how long a search takes. The card sends two requests at
+once: the rows of the list (`limit=50`) and the groups behind the source
+chips. `ms` is how long until the rows arrive; the report also gives each
+request's time and how long until all of them answered. Run it on its own,
+with `--http`: each answer leaves work cached for the next, so a time taken
+after another answer of the same query says little, and the time in a plain
+run is too low. What these times leave
+out, measured against the real card in a browser: the card then loads the
+first row's document into the preview, and a run asks one query straight
+after another, which came out about 20% faster than the same requests three
+seconds apart, the gap a person leaves.
+
+A run also keeps what every SQL statement the applet ran for each query did
+(by the name it carries: how often it ran, the rows it answered and walked,
+the index each of its loops read, its time), and the applet's lines about a
+statement that did much work for the rows it answered or took over a second
+(docs/dev/logging.md), each under the query being asked when it was written,
+in the result's `statements`. The report lists the queries whose statements
+did the most work, so a query that ranks well but is slow points to a plan.
+The applet `run` starts hands the lines over through its log; with `--http`
+they are read from the root's run store afterwards. Lines written outside
+any query, chiefly the warm-up's, are kept apart.
+
+`--rankings N` keeps, for each query, every ranking the search merged
+(`/search`'s `rankings=`, docs/user/applets.md), so another way of merging
+them can be scored offline without asking again. Run it with `--modes 0`:
+meaning's rankings then go below the cutoff, and the search as it opens is
+that run with meaning cut at 0.65. Asked for its first 1,000, which is as
+deep as the search merges, the rankings reproduce the search's own order
+exactly.
+
+`first-pages` asks how long a person waits for the first page of a search
+that sorts many rows with no index to help (by size, author or title, say).
+It asks each of the eval set's `orderings` from a freshly started applet,
+times its first page, its next page and the first page again, checks the
+rows come in that order with blanks last and no row repeated, and exits 1
+when one is wrong or takes over `--budget-ms` (a second). Like `run`, it
+keeps what each request's statements did, and the report names each
+search's costliest statement on its first page and the loop that walked the
+most rows, which says whether it read the table or an index. It uses no
+search by meaning, so it takes a minute, not half an hour, and needs no
+models. Times on a busy machine move several times over between runs:
+compare repeated runs, and read a wrong order as a failure and a slow page
+as a question.
+
+An eval set built from a real library is that library's data, so it never
+goes in this repo: keep it beside the library (Thad's lives in the private
+`data_liberation_manual_e2e_test_data` directory, under `search_eval/`, with
+its kept runs in `search_eval/history/`). Run against a clone of the root
+(`cp -cR` on APFS costs no disk), so a sync does not move the answers
+between two runs:
+
+    bazelisk build //datalib/backend:bin
+    DATALIB_BIND=127.0.0.1:0 bazel-bin/datalib/backend/bin/datalib-http <clone> --no-open --url-file url &
+    uv run python scripts/search_eval.py run --root <clone> --evals <evals.json> --http <base url> --out before.json
+    uv run python scripts/search_eval.py run --root <clone> --evals <evals.json> --http <base url> --modes app --out app.json
+    uv run python scripts/search_eval.py compare before.json after.json   # what moved
+    uv run python scripts/search_eval.py show after.json --missed words   # what a query found
+    uv run python scripts/search_eval.py audit-me --root <clone> --name "<owner>"  # where `me` is tagged
+
+By default `run` starts its own `datalib-applet unified_grid_and_search_index`
+on the root, which is the applet the app runs, minus the gateway. `--http`
+asks a running `datalib-http` instead, through its gateway, the path the
+app's requests take: use it for any time you mean to quote. Either way the
+first answer of each kind loads what it reads (the applet, the embedding
+model, the vectors) and is kept apart as the first search after a launch;
+the rest are timed warm. Time binaries built `-c opt`: a plain build
+compiles Rust unoptimized, and its SQLite sorts far slower than a
+release's. A root last synced by an older build may have no index this
+build can read; `run` refuses a root with no rows rather than score an
+empty one.
+
+A run is worth keeping when it measures a change or a new baseline. `keep`
+cuts it to its scores and each query's rank and time per answer, without
+the rows found, and files it in a history directory as
+`<date>-<commit>-<note>.json`; `history` prints every kept run, oldest
+first, marking where the eval set changed, since scores compare only within
+one set. A run records the commit of the checkout it ran from, whether that
+checkout was clean, the machine, its load average as the run started and
+ended (times taken on a busy machine compare with nothing), and the eval
+set's hash; build the applet from that same checkout, or the commit says
+nothing:
+
+    uv run python scripts/search_eval.py keep after.json --history <dir> --note "what this measured"
+    uv run python scripts/search_eval.py history <dir>
 """
 
 from __future__ import annotations

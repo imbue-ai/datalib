@@ -2,8 +2,8 @@
 
 The `email` source has four download modes writing one raw schema:
 JMAP, the Gmail API, an mbox and Apple Mail.
-[`docs/dev/email_download_modes.md`](/docs/dev/email_download_modes.md)
-says what each mode is and how they meet in one store. This file is
+[`DOWNLOAD_MODES.md`](DOWNLOAD_MODES.md) is the Gmail API, mbox and
+Apple Mail modes and how the modes meet in one store. This file is
 the JMAP mode (RFC 8620 core + RFC 8621 mail, `[steps.params.jmap]`),
 tested against Fastmail and meant for any conformant server (Stalwart,
 etc.), and what every mode shares: listed, held and owed, whole
@@ -261,7 +261,7 @@ with nothing listed to go on with.
   and the next run walks it again; until a walk reaches its end, no
   thread's count changes.
 - A Takeout the source starts from
-  ([`email_download_modes.md`](/docs/dev/email_download_modes.md)
+  ([`DOWNLOAD_MODES.md`](DOWNLOAD_MODES.md)
   §"Starting from a Takeout") reports a file it cannot read as a
   `listing:mbox <file>` row, as the mbox mode does, and messages with
   no Gmail id as one `skipped:takeout` row per file. Neither stops the

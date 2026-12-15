@@ -311,8 +311,9 @@ latchkey only ever puts a credential on an HTTP request it makes
 itself; it never hands the credential out. A protocol curl cannot hold
 a session for (IMAP, say) cannot go through it, and Datalib does not
 pull secrets out of latchkey to get around that.
-[`email_download_modes.md`](email_download_modes.md#5-why-there-is-no-imap-mode)
-has the long version.
+The email source's
+[`DOWNLOAD_MODES.md`](../../datalib/backend/etl/providers/email/DOWNLOAD_MODES.md#5-why-there-is-no-imap-mode)
+says why.
 
 ## A gateway holds everything elsewhere
 

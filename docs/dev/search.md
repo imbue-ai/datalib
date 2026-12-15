@@ -327,9 +327,10 @@ A near-copy of the statement, or the system's `sqlite3`, can plan
 otherwise: both have misled us. Take a cold run (a fresh clone is cold)
 and a warm one, and CPU apart from wall time.
 
-**Then the whole search**, with `scripts/search_eval.py`
-([`testing.md`](testing.md) §"Search quality on a real library"): ranks
-and times over a set of queries, kept beside the library it was made from.
+**Then the whole search**, with
+[`scripts/search_eval.py`](../../scripts/search_eval.py), whose
+docstring is its manual: ranks and times over a set of queries, kept
+beside the library it was made from.
 A slow search worth fixing is worth a case there: a target in the biggest
 source, beside a key that keeps much of it, and for a search with no
 words, one of its `orderings`.

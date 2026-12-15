@@ -95,7 +95,7 @@ pub enum HttpService {
     Garmin,
     Github,
     Gitlab,
-    /// The Gmail API, one of the `email` source's three download modes.
+    /// The Gmail API, one of the `email` source's four download modes.
     Gmail,
     /// The Google Calendar API, one of the `calendar` source's modes.
     GoogleCalendar,
