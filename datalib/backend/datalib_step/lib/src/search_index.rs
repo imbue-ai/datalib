@@ -1640,12 +1640,16 @@ mod tests {
     /// text version, and so another hash on each node.
     async fn age_the_index(root: &Path) {
         let file = layout::grid_index_db(root);
-        let pool = sqlx::SqlitePool::connect_with(
-            sqlx::sqlite::SqliteConnectOptions::new()
-                .filename(datalib_runtime::plain_sqlite::uri(&file)),
-        )
-        .await
-        .unwrap();
+        let pool = sqlx::sqlite::SqlitePoolOptions::new()
+            .max_connections(1)
+            .idle_timeout(None)
+            .max_lifetime(None)
+            .connect_with(
+                sqlx::sqlite::SqliteConnectOptions::new()
+                    .filename(datalib_runtime::plain_sqlite::uri(&file)),
+            )
+            .await
+            .unwrap();
         for sql in [
             test_sql!("UPDATE search_documents SET text_version = text_version - 1"),
             test_sql!("UPDATE search_sources SET text_version = text_version - 1"),
