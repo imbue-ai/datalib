@@ -75,11 +75,10 @@ describe("an applet's card opens others through the host", () => {
       h3: [],
       exposure: {},
     };
-    const { root, opened } = await mount(
+    const { root, opened } = await mount("photos", { "/applet/photos/photo/abc-1": { photo } }, [
       "photos",
-      { "/applet/photos/photo/abc-1": { photo } },
-      ["photos", "abc-1"],
-    );
+      "abc-1",
+    ]);
     await click(root, ".ph-chip");
     expect(opened).toHaveLength(1);
     expect(opened[0]).toMatch(/^searchView\(.*warp core/);
