@@ -55,9 +55,9 @@ inputs = ["unified_grid_and_search_index/unified_grid_and_search_index"]
 reads = "files"
 locks = ["embedder"]
 
-# Every occurrence of every event in a window of days around now, one row
-# each, the way Google's `singleEvents=true` lists them, in
-# render_occurrences/occurrences.doltlite_db. The window moves when the
+# Every occurrence of every event, from the first to 400 days from now,
+# one row each, the way Google's `singleEvents=true` lists them, in
+# render_occurrences/occurrences.doltlite_db. The last day moves when the
 # step runs, which is when ingest has stored something new.
 [[steps]]
 id = "calendar/render_occurrences"
@@ -67,5 +67,5 @@ inputs = ["calendar/ingest"]
 reads = "pinned"
 
 [steps.params]
-days_back = 30    # the default
-days_ahead = 400  # the default
+days_ahead = 400   # the default
+# days_back = 30   # list only this many days back; leave it out for the entire past

@@ -20,18 +20,23 @@ inputs = ["calendar/ingest"]
 reads = "pinned"
 
 [steps.params]
-days_back = 30    # the default
-days_ahead = 400  # the default
+days_ahead = 400   # the default
+# days_back = 30   # list only this many days back; leave it out for the entire past
 ```
 
-It lists every occurrence that overlaps the window from midnight UTC
-`days_back` days before the run's day (`DATALIB_DAG_NOW`) to the end of
-the day `days_ahead` after it, and replaces whatever the store held.
-Whole days, so two runs on one day write the same rows.
+It lists every occurrence from the first there is to the end of the day
+`days_ahead` after the run's day (`DATALIB_DAG_NOW`), and replaces
+whatever the store held. Whole days, so two runs on one day write the
+same rows. A `days_back` cuts the past at midnight UTC that many days
+before the run's day, keeping an occurrence that was still going then.
 
-**The window moves when the step runs**, and like every derived step it
-runs when what it reads moves: when `ingest` stored something new. A
-calendar nobody touches for a week keeps last week's window. Read
+The past is listed whole because it costs little: on a work calendar of
+4,000 events, 6,000 rows and 17 MB rather than 1,700 and 5 MB, in the
+same two seconds. The future needs an end, since a series may have none.
+
+**The last day moves when the step runs**, and like every derived step
+it runs when what it reads moves: when `ingest` stored something new. A
+calendar nobody touches for a week ends where it did last week. Read
 `occurrences_window` to know which days the rows cover.
 
 ## The store

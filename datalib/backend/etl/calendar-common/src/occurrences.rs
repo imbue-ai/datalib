@@ -13,11 +13,20 @@ use crate::recur::{Rule, Until};
 use crate::when::{EventTime, Zone};
 
 /// `[from, until)`: an occurrence is in it when any of it is, as
-/// Google's `timeMin` and `timeMax` read.
+/// Google's `timeMin` and `timeMax` read. A window with no `from`
+/// reaches back over the entire past. There is always an `until`: a
+/// series may never end.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Window {
-    pub from: DateTime<Utc>,
+    pub from: Option<DateTime<Utc>>,
     pub until: DateTime<Utc>,
+}
+
+impl Window {
+    fn holds(&self, start: DateTime<Utc>, end: DateTime<Utc>) -> bool {
+        let not_over_before = |from| end > from || (end == start && start >= from);
+        start < self.until && self.from.is_none_or(not_over_before)
+    }
 }
 
 /// A recurring event as its first occurrence describes it.
@@ -83,7 +92,7 @@ pub fn expand(
         }
         let end = length.after(&start, calendar_zone)?;
         let (s, e) = span(&start, end.as_ref(), calendar_zone)?;
-        if s < window.until && (e > window.from || (e == s && s >= window.from)) {
+        if window.holds(s, e) {
             by_key.insert(sort_key(s, &start), Occurrence { start, end });
         }
         Ok(())
@@ -416,7 +425,7 @@ mod tests {
     fn window(from: &str, until: &str) -> Window {
         let p = |s: &str| DateTime::parse_from_rfc3339(s).unwrap().with_timezone(&Utc);
         Window {
-            from: p(from),
+            from: Some(p(from)),
             until: p(until),
         }
     }
@@ -618,6 +627,29 @@ mod tests {
                 "2026-10-05T22:00:00+00:00"
             ]
         );
+    }
+
+    /// With no `from`, a series is listed from its first start, however
+    /// long ago that is, and still stops at `until`.
+    #[test]
+    fn a_window_with_no_start_reaches_the_first_occurrence() {
+        let start = ical("19040210T090000Z", None);
+        let rules = ["FREQ=YEARLY".to_string()];
+        let s = Series {
+            start: &start,
+            end: None,
+            rules: &rules,
+            rdates: &[],
+            removed: &[],
+        };
+        let entire_past = Window {
+            from: None,
+            ..window("2026-01-01T00:00:00Z", "2027-01-01T00:00:00Z")
+        };
+        let occ = starts(&expand(&s, &entire_past, None).unwrap(), None);
+        assert_eq!(occ.len(), 123);
+        assert_eq!(occ[0], "1904-02-10T09:00:00+00:00");
+        assert_eq!(occ[122], "2026-02-10T09:00:00+00:00");
     }
 
     #[test]

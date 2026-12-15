@@ -1,5 +1,5 @@
-//! `render_occurrences`: a calendar source's occurrences in a window of
-//! days around the run's now, one row each
+//! `render_occurrences`: a calendar source's occurrences up to some days
+//! past the run's now, one row each
 //! (`datalib_etl_calendar_render::occurrences`). This is the step
 //! around them: the params, the window, the store and its seal.
 
@@ -32,9 +32,10 @@ pub fn params(
     serde_json::from_value(params).context("render_occurrences params")
 }
 
-/// From midnight UTC `days_back` days before `now`'s date to the end of
-/// the day `days_ahead` after it. Whole days, so every run on one day
-/// lists the same occurrences.
+/// From midnight UTC `days_back` days before `now`'s date, or with no
+/// `days_back` from the first occurrence there is, to the end of the day
+/// `days_ahead` after it. Whole days, so every run on one day lists the
+/// same occurrences.
 pub fn window(now: DateTime<Utc>, cfg: &CalendarOccurrencesConfig) -> Window {
     let today = now
         .date_naive()
@@ -42,7 +43,9 @@ pub fn window(now: DateTime<Utc>, cfg: &CalendarOccurrencesConfig) -> Window {
         .expect("midnight exists")
         .and_utc();
     Window {
-        from: today - Duration::days(i64::from(cfg.days_back)),
+        from: cfg
+            .days_back
+            .map(|days| today - Duration::days(i64::from(days))),
         until: today + Duration::days(i64::from(cfg.days_ahead) + 1),
     }
 }
@@ -84,7 +87,9 @@ pub async fn run(
             &format!(
                 "render_occurrences: {} occurrences from {} to {}, {} events unlisted",
                 listed.rows.len(),
-                window.from.to_rfc3339(),
+                window
+                    .from
+                    .map_or("the first".into(), |from| from.to_rfc3339()),
                 window.until.to_rfc3339(),
                 listed.unlisted.len()
             ),
@@ -117,21 +122,25 @@ mod tests {
         let now = DateTime::parse_from_rfc3339("2026-10-26T15:09:00-07:00")
             .unwrap()
             .with_timezone(&Utc);
-        let w = window(
-            now,
-            &CalendarOccurrencesConfig {
-                days_back: 30,
-                days_ahead: 400,
-            },
-        );
-        assert_eq!(w.from.to_rfc3339(), "2026-09-26T00:00:00+00:00");
-        assert_eq!(w.until.to_rfc3339(), "2027-12-01T00:00:00+00:00");
+        let given = |days_back| {
+            let w = window(
+                now,
+                &CalendarOccurrencesConfig {
+                    days_back,
+                    days_ahead: 400,
+                },
+            );
+            assert_eq!(w.until.to_rfc3339(), "2027-12-01T00:00:00+00:00");
+            w.from.map(|from| from.to_rfc3339())
+        };
+        assert_eq!(given(Some(30)).unwrap(), "2026-09-26T00:00:00+00:00");
+        assert_eq!(given(None), None, "the entire past");
     }
 
     #[test]
     fn params_default_and_refuse_what_they_do_not_know() {
         let cfg = params(Some("calendar"), serde_json::json!({})).unwrap();
-        assert_eq!((cfg.days_back, cfg.days_ahead), (30, 400));
+        assert_eq!((cfg.days_back, cfg.days_ahead), (None, 400));
         assert!(params(Some("calendar"), serde_json::json!({"horizon": 9})).is_err());
         let err = params(Some("slack"), serde_json::json!({})).unwrap_err();
         assert!(format!("{err:#}").contains("`slack`"), "{err:#}");
