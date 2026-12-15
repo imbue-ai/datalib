@@ -387,17 +387,20 @@ impl InferenceCache {
 
 /// The vectors of a model not kept, and of a model with anything filed,
 /// those no filed chunk or image of their model names. Their slots in the
-/// vectors file go unused until it is compacted.
+/// vectors file go unused until it is compacted. It lists the unnamed with
+/// `EXCEPT` because `(a, b) NOT IN (…)` reads the whole list again, looking
+/// for a NULL, for every pair the list does not hold.
 pub(crate) const SWEEP_SQL: Sql = sql!(
     "search_index.chunks.delete_unnamed_vectors",
     "DELETE FROM vectors WHERE model NOT IN (SELECT value FROM json_each(?1)) \
-        OR ((model IN (SELECT model FROM search_chunked) \
-             OR model IN (SELECT model FROM search_images)) \
-            AND (model, hash) NOT IN (SELECT d.model, c.hash FROM search_chunks c \
-                                        JOIN search_cut_nodes n ON n.node_id = c.node_id \
-                                        JOIN search_chunked d ON d.doc_id = n.doc_id) \
-            AND (model, hash) NOT IN (SELECT model, hash FROM search_images \
-                                       WHERE hash IS NOT NULL))"
+        OR (model, hash) IN ( \
+             SELECT model, hash FROM vectors \
+              WHERE model IN (SELECT model FROM search_chunked) \
+                 OR model IN (SELECT model FROM search_images) \
+             EXCEPT SELECT d.model, c.hash FROM search_chunks c \
+                      JOIN search_cut_nodes n ON n.node_id = c.node_id \
+                      JOIN search_chunked d ON d.doc_id = n.doc_id \
+             EXCEPT SELECT model, hash FROM search_images WHERE hash IS NOT NULL)"
 );
 
 /// A chunk owed a vector ([`InferenceCache::owed_chunks`]).
