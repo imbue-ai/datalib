@@ -116,7 +116,7 @@ a time, a channel's threads to browse. A shared layer supplies the
 views for everything that goes through it (chat-common for every chat
 source's message, thread and channel), and a provider or an applet adds
 one for a kind of its own. That is a registry keyed on the node's kind,
-which is what [`dispatch_on_kind.md`](dispatch_on_kind.md) proposes for
+which is what `dispatch_on_kind.md` (deleted; in git history) proposes for
 chips and cards. So the kinds become a small closed set (channel,
 thread, chat, mailbox, label, folder, page, calendar, project,
 collection, …) designed with that registry, beside the free-text `kind`
@@ -404,7 +404,7 @@ tree:
 | The route's name, `/chat/{markdown_uuid}` | serves any document (a page, a PDF, an event), named for the first sources, which were chats | `/data_node/{uuid}`, named for what it opens; `/chat` kept as an alias, since agents use it (`agent_user.md`) |
 | Links (`datalib:doc/<page>#<section>`), copied 🆔 | a document and a message in it | an item, with what holds it looked up |
 | Embedding map | one point per document (the mean of its chunks) | unchanged: one point per document, lit by the blocks a search finds in it |
-| Problems banner | rows scoped to a document | problems name an item; a document shows its items' problems ([`problems_as_step_events.md`](problems_as_step_events.md)) |
+| Problems banner | rows scoped to a document | problems name an item; a document shows its items' problems (`problems_as_step_events.md` (deleted; in git history)) |
 | Eval targets (`uuid`, `markdown_uuid`) | a hit anywhere in the document counts | a target keeps its `uuid` (an item, which does not move); its `markdown_uuid` is replaced by the uuid of what holds it, read together, by a script run against the root. The set stays private; "found" is scored per block and per document |
 | `docs/user/searching.md`, `rendered_documents.md`, `agent_user.md` | describe documents | rewritten with the step that changes each |
 
@@ -502,7 +502,7 @@ against the eval before the next.
        per document, and compares the answer with today's.
 5. **The viewer reads items, and the `.md` files go.** Landed (#1868,
    #1872, #1876, #1879; paging in #1916,
-   [`completed/document_viewer_from_blocks.md`](completed/document_viewer_from_blocks.md)).
+   `completed/document_viewer_from_blocks.md` (deleted; in git history)).
    The store spells every document; `datalib-step markdown` is the way
    out.
 6. **No time buckets.** Landed with step 1 (#1765); the `period`
