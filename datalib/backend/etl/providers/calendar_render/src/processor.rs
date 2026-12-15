@@ -13,7 +13,7 @@ use datalib_etl_contact_common::{
     PEOPLE_RENDER_UNIT,
 };
 use datalib_etl_render::processor::{
-    plan_source_render, Containers, ReadScope, RenderCtx, RenderProcessor, SourceRender,
+    plan_source_render, Containers, NodeName, ReadScope, RenderCtx, RenderProcessor, SourceRender,
 };
 use datalib_schema::providers::Provider;
 
@@ -36,6 +36,10 @@ impl SourceRender for CalendarRender {
 
     fn render_version(&self) -> u32 {
         crate::render::render::RENDER_VERSION
+    }
+
+    fn nodes_of_record(&self, source_id: &str, table: &str, id: &str) -> Vec<NodeName> {
+        crate::render::nodes_of_record(source_id, table, id)
     }
 
     async fn run(&self, raw_path: &Path, ctx: &RenderCtx<'_>) -> Result<String> {

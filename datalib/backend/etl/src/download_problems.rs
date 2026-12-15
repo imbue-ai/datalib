@@ -648,31 +648,60 @@ pub(crate) fn silent_rows(silent: &[SilentEntry]) -> Vec<Row> {
         .collect()
 }
 
-/// What a download's row is about, in words, read off its key: the
-/// listing, phase, configured entry or record it names. `None` for a key
-/// no download writes.
-pub fn about(scope_key: &str) -> Option<String> {
-    let listing = RunProblemKind::Listing.key_prefix();
-    let phase = RunProblemKind::Phase.key_prefix();
-    if let Some(name) = scope_key.strip_prefix(listing.as_str()) {
-        return Some(format!("listing {name}"));
+/// What a download's row is about, read off its key.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Subject<'a> {
+    Listing(&'a str),
+    Phase(&'a str),
+    /// A configured entry, by its setting and its value.
+    Setting {
+        setting: &'a str,
+        value: &'a str,
+    },
+    /// A configured entry upstream has sent nothing new for.
+    Silent(&'a str),
+    /// An entry of this part of the download, read and not stored.
+    Skipped(&'a str),
+    /// The raw record `id` of `table`.
+    Record {
+        table: &'a str,
+        id: &'a str,
+    },
+}
+
+impl<'a> Subject<'a> {
+    /// `None` for a key no download writes.
+    pub fn parse(scope_key: &'a str) -> Option<Self> {
+        let (first, rest) = scope_key.split_once(':')?;
+        let prefix = &scope_key[..first.len() + 1];
+        Some(match (RunProblemKind::parse(first), prefix) {
+            (Some(RunProblemKind::Listing), _) => Subject::Listing(rest),
+            (Some(RunProblemKind::Phase), _) => Subject::Phase(rest),
+            (None, CONFIG_PREFIX) => {
+                let (setting, value) = rest.split_once(':')?;
+                Subject::Setting { setting, value }
+            }
+            (None, SILENT_PREFIX) => Subject::Silent(rest),
+            (None, SKIPPED_PREFIX) => Subject::Skipped(rest.split_once(':')?.0),
+            (None, _) => Subject::Record {
+                table: first,
+                id: rest,
+            },
+        })
     }
-    if let Some(name) = scope_key.strip_prefix(phase.as_str()) {
-        return Some(format!("the {name} phase"));
+}
+
+impl std::fmt::Display for Subject<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Subject::Listing(name) => write!(f, "listing {name}"),
+            Subject::Phase(name) => write!(f, "the {name} phase"),
+            Subject::Setting { setting, value } => write!(f, "config {setting}: {value}"),
+            Subject::Silent(name) => write!(f, "config entry {name}"),
+            Subject::Skipped(part) => write!(f, "an entry in {part}, skipped"),
+            Subject::Record { table, id } => write!(f, "{table} record {id}"),
+        }
     }
-    if let Some(rest) = scope_key.strip_prefix(CONFIG_PREFIX) {
-        let (setting, value) = rest.split_once(':')?;
-        return Some(format!("config {setting}: {value}"));
-    }
-    if let Some(name) = scope_key.strip_prefix(SILENT_PREFIX) {
-        return Some(format!("config entry {name}"));
-    }
-    if let Some(rest) = scope_key.strip_prefix(SKIPPED_PREFIX) {
-        let (part, _) = rest.split_once(':')?;
-        return Some(format!("an entry in {part}, skipped"));
-    }
-    let (table, id) = scope_key.split_once(':')?;
-    Some(format!("{table} record {id}"))
 }
 
 pub(crate) const CONFIG_SWEEP: &str = CONFIG_PREFIX;
@@ -857,6 +886,7 @@ mod tests {
     /// than cut at a sample's 80 characters.
     #[test]
     fn every_download_row_says_what_it_is_about() {
+        let about = |key| Subject::parse(key).map(|s| s.to_string());
         let long = "this org refuses the credential's requests (conversations and \
                     projects); nothing from it is mirrored";
         let runs = run_rows(&[

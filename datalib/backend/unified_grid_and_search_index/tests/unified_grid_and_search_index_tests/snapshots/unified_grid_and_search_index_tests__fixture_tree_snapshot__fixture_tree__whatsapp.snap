@@ -33,7 +33,7 @@ WhatsApp Chat "Data"  00000000-0000-8a99-9206-1d7e42e1b482 [document] [place]
 WhatsApp Chat "Worf"  00000000-0000-8b1c-9241-3a10a9e8b6d0 [document] [place]
   WhatsApp Message  0b50e81b-b860-83fd-88c2-2f8ca4d6ba7d
   WhatsApp Message  0b50e820-4c40-8003-9028-7c0d756b4da2
-    Problem "message_type has a type the renderer does not handle and was left empty: message_type 87 with no text, which render does not know how to draw"  00000000-0000-8fbe-9af2-fc1e1e5d37c8
+    Problem "message_type has a type Datalib does not read and was left empty: message_type 87 with no text, which render does not know how to draw"  00000000-0000-8fbe-9af2-fc1e1e5d37c8
   WhatsApp Message  0b50e826-b4e0-892d-8929-b5f6418571f3
   WhatsApp Message  0b50e827-9f40-836b-8215-f6d133fab696
 People "People"  00000000-0000-8b53-b80c-0df195d664b4 [place]
