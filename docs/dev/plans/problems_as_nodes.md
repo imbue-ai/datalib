@@ -75,12 +75,12 @@ What only a problem has, error or warning, the code and the step that
 found it, is not on the row; it is in the problem's own table
 (§"A problem's own table").
 
-Its **uuid** is minted (`docs/dev/entity_ids.md`) from the parent's
-uuid, the id of the step that found it, a short code the writer
-picks for what went wrong (`fetch_failed`, `render_failed`,
-`no_picture`), and what tells it from its siblings of that code: the
-record, where its parent is not that record, and the field
-(`datalib_id::ProblemDetail`). The message is not in the recipe: a fetch that failed
+Its **uuid** is minted (`docs/dev/entity_ids.md`) from the problem's id
+in the `problems` table, so one recipe, `datalib_id::problem_id`, says
+what makes two problems two: the record, the field, the code and, where a
+record holds several things that each go wrong, upstream's id for the
+one. When the table goes (step 9) the recipe stays, taking those facts
+straight from the writer. The message is not in it: a fetch that failed
 with HTTP 503 and fails again with 504 is still one problem, with a
 new `modified_at`.
 

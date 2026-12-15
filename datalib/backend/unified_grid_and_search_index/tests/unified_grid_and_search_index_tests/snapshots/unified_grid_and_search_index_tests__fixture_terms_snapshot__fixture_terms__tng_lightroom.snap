@@ -16,6 +16,8 @@ expression: source.render()
   title: Enterprise
 00000000-0000-81eb-853e-6ac5813f22d4  Lightroom Collection
   title: Away missions
+00000000-0000-8262-b5f5-a3743c721688  Problem
+  title: created_at of Adobe_images:captureTime was trimmed by the rule capture_time_assumed_utc: 2 photos record no time zone and the source names none (`capture_time_zone`), so their times are read as UTC; `time_zone:unknown` lists them
 00000000-0000-82a9-89c9-f145e82cd067  Lightroom Person
   title: Guinan
 00000000-0000-83b3-b907-af676ae2e331  Lightroom Published Collection
@@ -50,8 +52,6 @@ expression: source.render()
   title: Quick Collection
 00000000-0000-8b34-998f-d29470bcc9d2  Lightroom Folder
   title: Holodeck
-00000000-0000-8b88-8237-4bfc8977d2f7  Problem
-  title: created_at of Adobe_images:captureTime was trimmed by the rule capture_time_assumed_utc: 2 photos record no time zone and the source names none (`capture_time_zone`), so their times are read as UTC; `time_zone:unknown` lists them
 00000000-0000-8c10-bf5e-ae7b11c427b2  Lightroom Keyword
   title: Places
 00000000-0000-8c3c-be3f-ed7436b00e25  Lightroom Section

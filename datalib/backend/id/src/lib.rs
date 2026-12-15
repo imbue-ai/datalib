@@ -423,36 +423,18 @@ pub fn edge_id(
         .to_string()
 }
 
-/// What tells apart the problems of one code that one step finds under one
-/// node: the record it could not place, where the node is the container
-/// the record would have been in, and the field.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct ProblemDetail<'a> {
-    pub record: Option<&'a str>,
-    pub field: Option<&'a str>,
-}
-
-/// Id for a problem's node: what went wrong (`code`, which the writer
-/// picks: `fetch_failed`, `render_failed`) for the step `step_id` found
-/// it, under the node it is about. Not the message, so a fetch that
-/// failed with one status and fails again with another is one problem.
-/// The parent's uuid carries its source, so this mints in Datalib's own
-/// space, as the Library's nodes do, and with no stamp: a problem's
+/// Id for a problem's node, from the problem's own ([`problem_id`]), which
+/// alone decides what makes two problems two. With no stamp: a problem's
 /// `created_at` is when it was first seen, which the recipe cannot know.
-pub fn problem_node_id(
-    parent_uuid: &str,
-    step_id: &str,
-    code: &str,
-    detail: ProblemDetail<'_>,
-) -> String {
-    let key = composite_key(&[
-        parent_uuid,
-        step_id,
-        code,
-        detail.record.unwrap_or(""),
-        detail.field.unwrap_or(""),
-    ]);
-    entity_id_str(IdNamespace::Datalib, "datalib", None, "problem", &key, None)
+pub fn problem_node_id(problem_uuid: &str) -> String {
+    entity_id_str(
+        IdNamespace::Datalib,
+        "datalib",
+        None,
+        "problem",
+        problem_uuid,
+        None,
+    )
 }
 
 /// Id for one `problems` row — one thing a step could not do to one
@@ -542,37 +524,12 @@ mod tests {
         );
     }
 
-    /// A problem's id moves with its parent, its step, its code, and the
-    /// record and field it is about, and with nothing else.
     #[test]
-    fn problem_node_ids_follow_what_they_are_about() {
-        let none = ProblemDetail::default();
-        let parent = slack(Some("T1"), "message", "C1#1.0").to_string();
-        let id = problem_node_id(&parent, "slack/ingest", "fetch_failed", none);
-        assert_eq!(
-            id,
-            problem_node_id(&parent, "slack/ingest", "fetch_failed", none)
-        );
+    fn a_problems_node_has_an_id_per_problem() {
+        let id = problem_node_id("p1");
+        assert_eq!(id, problem_node_id("p1"));
+        assert_ne!(id, problem_node_id("p2"));
         assert!(id.starts_with("00000000-0000-8"), "{id}");
-        let other = slack(Some("T1"), "message", "C1#2.0").to_string();
-        let record = ProblemDetail {
-            record: Some("users:U1"),
-            field: None,
-        };
-        let field = ProblemDetail {
-            record: None,
-            field: Some("users:U1"),
-        };
-        let all = [
-            id,
-            problem_node_id(&other, "slack/ingest", "fetch_failed", none),
-            problem_node_id(&parent, "slack/render_markdown", "fetch_failed", none),
-            problem_node_id(&parent, "slack/ingest", "render_failed", none),
-            problem_node_id(&parent, "slack/ingest", "fetch_failed", record),
-            problem_node_id(&parent, "slack/ingest", "fetch_failed", field),
-        ];
-        let distinct: std::collections::HashSet<&String> = all.iter().collect();
-        assert_eq!(distinct.len(), all.len());
     }
 
     #[test]

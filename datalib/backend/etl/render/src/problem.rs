@@ -4,9 +4,8 @@
 //! its id one way. What only a problem has (its severity, its code, the
 //! step that found it) is its row of `problem_nodes`.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::HashMap;
 
-use datalib_id::ProblemDetail;
 use datalib_schema::data_nodes::Lineage;
 use datalib_schema::datalib_nodes::{DatalibNode, DatalibNodeError};
 use datalib_schema::problem_nodes::ProblemNodeRow;
@@ -67,6 +66,7 @@ pub struct UpstreamRecord {
 /// One problem, before it is a row.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProblemNode {
+    pub uuid: String,
     pub source_id: String,
     /// [`ProblemNodeRow::scope_key`].
     pub scope_key: String,
@@ -80,10 +80,6 @@ pub struct ProblemNode {
     pub step_id: String,
     /// What went wrong, as the writer names it: `fetch_failed`.
     pub code: String,
-    /// The record, where the parent is not it, and the field: what tells
-    /// it from its siblings of one code (`datalib_id::ProblemDetail`).
-    pub record: Option<String>,
-    pub field: Option<String>,
     pub severity: Severity,
     /// What happened, for a person.
     pub message: String,
@@ -101,18 +97,6 @@ pub struct ProblemRows {
 }
 
 impl ProblemNode {
-    pub fn uuid(&self) -> String {
-        datalib_id::problem_node_id(
-            &self.parent_uuid,
-            &self.step_id,
-            &self.code,
-            ProblemDetail {
-                record: self.record.as_deref(),
-                field: self.field.as_deref(),
-            },
-        )
-    }
-
     /// Its rows, in the source `provider` and `source_label` name.
     pub fn rows(
         &self,
@@ -120,9 +104,8 @@ impl ProblemNode {
         source_label: &str,
     ) -> Result<ProblemRows, DatalibNodeError> {
         let upstream = self.upstream.as_ref();
-        let uuid = self.uuid();
         let mut node = DatalibNode::builder()
-            .uuid(uuid.clone())
+            .uuid(self.uuid.clone())
             .provider(provider)
             .kind(PROBLEM)
             .source_label(source_label)
@@ -144,7 +127,7 @@ impl ProblemNode {
         Ok(ProblemRows {
             node,
             own: ProblemNodeRow {
-                uuid,
+                uuid: self.uuid.clone(),
                 source_id: self.source_id.clone(),
                 scope_key: self.scope_key.clone(),
                 severity: self.severity.as_str().to_string(),
@@ -188,14 +171,9 @@ pub fn node_of(
     let parent = candidates(row)
         .filter_map(|uuid| held.get(uuid))
         .find(|n| n.uuid == row.scope_key || n.document_uuid.as_ref() == Some(&row.scope_key));
-    let named = row.item_uuid.as_deref().unwrap_or(&row.scope_key);
-    let record = match (parent, row.item_uuid.as_deref()) {
-        (Some(p), Some(item)) => (p.uuid != item).then_some(item),
-        (Some(_), None) => None,
-        (None, _) => Some(named),
-    };
     let stamp = |utc: &str| datalib_time::join_stamp(utc, row.tz_offset.as_deref());
     Some(ProblemNode {
+        uuid: datalib_id::problem_node_id(&row.problem_uuid),
         source_id: row.source_id.clone(),
         scope_key: row.scope_key.clone(),
         parent_uuid: parent.map_or_else(
@@ -215,8 +193,6 @@ pub fn node_of(
             .rule
             .clone()
             .unwrap_or_else(|| row.reason.as_str().to_string()),
-        record: record.map(String::from),
-        field: row.field.clone(),
         severity,
         message: message(row),
         upstream: upstream(row),
@@ -225,26 +201,16 @@ pub fn node_of(
     })
 }
 
-/// The rows of every problem in `found`, each node once: where two rows
-/// are one problem, the worse stands.
+/// The rows of every problem in `found`.
 pub fn file(
     found: &[ProblemRow],
     step_id: &str,
     provider: Provider,
     held: &HashMap<String, HeldNode>,
 ) -> Result<Vec<ProblemRows>, DatalibNodeError> {
-    let mut by_uuid: BTreeMap<String, ProblemNode> = BTreeMap::new();
-    for p in found.iter().filter_map(|row| node_of(row, step_id, held)) {
-        let uuid = p.uuid();
-        let worse = by_uuid
-            .get(&uuid)
-            .is_none_or(|had| had.severity == Severity::Warning && p.severity == Severity::Error);
-        if worse {
-            by_uuid.insert(uuid, p);
-        }
-    }
-    by_uuid
-        .into_values()
+    found
+        .iter()
+        .filter_map(|row| node_of(row, step_id, held))
         .map(|p| p.rows(provider, provider.label()))
         .collect()
 }
@@ -365,48 +331,38 @@ mod tests {
         ]);
         let at = |held: &HashMap<_, _>| {
             let p = node_of(&row, STEP, held).expect("a warning is a problem");
-            (p.parent_uuid, p.document_uuid, p.place_uuid, p.record)
+            (p.parent_uuid, p.document_uuid, p.place_uuid)
         };
         let some = |s: &str| Some(s.to_string());
         assert_eq!(
             at(&both),
-            ("message".into(), some("thread"), some("channel"), None)
+            ("message".into(), some("thread"), some("channel"))
         );
         assert_eq!(
             at(&held(&[("thread", Some("thread"), false)])),
-            (
-                "thread".into(),
-                some("thread"),
-                some("channel"),
-                some("message")
-            )
+            ("thread".into(), some("thread"), some("channel"))
         );
         assert_eq!(
             at(&held(&[])),
-            (
-                datalib_uri::library::source_data_uuid("slack"),
-                None,
-                None,
-                some("message")
-            )
+            (datalib_uri::library::source_data_uuid("slack"), None, None)
         );
         assert_eq!(
             at(&held(&[
                 ("message", Some("another"), false),
                 ("thread", None, true)
             ])),
-            ("thread".into(), None, some("thread"), some("message")),
+            ("thread".into(), None, some("thread")),
             "another document's row is not this one's to file under, and \
              under a place, that place is the nearest"
         );
     }
 
-    /// Two fields of one message, and two records no node holds, are two
-    /// problems each; the sample is in no id.
+    /// Every problem the store holds is a node of its own, whatever makes
+    /// it one: two fields of one message, two records no node holds.
     #[test]
     fn problems_of_one_code_under_one_node_are_told_apart() {
         let held = held(&[("thread", Some("thread"), false)]);
-        let uuid = |row: &ProblemRow| node_of(row, STEP, &held).unwrap().uuid();
+        let uuid = |row: &ProblemRow| node_of(row, STEP, &held).unwrap().uuid;
         let in_thread = |p| found(Scope::Markdown("thread"), Some("thread"), p);
         let raw = |key: &str| found(Scope::Entity(key), None, coerced("sent"));
         assert_ne!(
@@ -440,7 +396,7 @@ mod tests {
         let p = node_of(&row, STEP, &held(&[])).unwrap();
         let ProblemRows { node, own } = p.rows(Provider::Slack, "Slack").unwrap();
         assert_eq!(node.kind, PROBLEM.label());
-        assert_eq!(node.uuid, p.uuid());
+        assert_eq!(node.uuid, p.uuid);
         assert_eq!(
             node.name.as_deref(),
             Some("text of messages:1 was trimmed by the rule no_emoji: warp")
