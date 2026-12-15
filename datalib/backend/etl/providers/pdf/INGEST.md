@@ -2,7 +2,11 @@
 
 Lists a local directory tree for `*.pdf`, hashes each file as it reads it, classifies
 it, and records what it is. The store holds no text and no copy of the
-file. What becomes of a document is in
+file. The options, what is left out, and each table's columns are on
+the source's page,
+[`docs/user/sources/pdf.md`](../../../../../docs/user/sources/pdf.md)
+(`datalib-step help pdf`); this file is how the download works. What
+becomes of a document is in
 [`../pdf_render/TRANSLATE.md`](../pdf_render/TRANSLATE.md).
 
 Row shapes and the identity argument are in
@@ -67,7 +71,7 @@ The scan goes on, and what it could not do is a `problems` row:
   Every such document in the tree shares one warning,
   `skipped:documents_without_text:<hash>`, which gives the count and names one
   of them, because a folder of scans is thousands of documents; the
-  query under §"Inspecting a scan" lists them. It goes the scan that finds none
+  page has the query that lists them. It goes the scan that finds none
   left, and an unchanged tree rewrites nothing
   (`documents_that_never_render_are_one_warning_with_a_count`).
 - **A file that changed after its hash was taken.** The scan's hash only
@@ -134,16 +138,14 @@ reach, and `lopdf` has no setting for these:
 
 Stopping the first two takes a cap in `lopdf`, or reading each new PDF in a child
 process that can be killed, which would also catch whatever nobody has thought of.
-Until then, a step the system kills for memory writes no `problems` row: the step
-shows as failed, the row does not say which file, and the next sync meets it again.
+Until then, a step the system kills for memory writes no `problems` row.
 
 ## No OCR
 
-`PdfConfig::ocr = true` is **rejected at load time** rather than silently
-ignored. A document skipped for want of it is counted in one warning
-(§"When part of a scan fails"), and `SELECT … WHERE needs_ocr = 1` is the
-list of them. Classification is reliable: a spike over 21 PDFs sorted
-every one.
+`PdfConfig::ocr = true` is **rejected at load time** rather than
+silently ignored. A document skipped for want of it is counted in one
+warning (§"When part of a scan fails"). Classification is reliable: a
+spike over 21 PDFs sorted every one.
 
 The same spike says what an engine would need. PP-OCRv6 Small was right
 on the scripts it supports, and silently wrong on the others: Cyrillic
@@ -154,10 +156,8 @@ characters, garbage under 27%).
 
 ### `needs_ocr` is a work list, not a verdict on the document
 
-`needs_ocr = 1` means *some* page of a document is unreadable; every
-`Mixed` document has one by definition. `ocr_page_count` counts those
-pages, so `page_count > ocr_page_count` says at least one page carries
-text that can be read.
+Every `Mixed` document has `needs_ocr = 1` by definition: some page is
+unreadable, and `ocr_page_count` counts those pages.
 
 `has_encoding_issues` says some page's fonts do not decode, which gives
 mojibake that *looks* like text. It is populated from the detector's per-page reasons
@@ -198,14 +198,12 @@ where a false merge would hide a document — and it is why the primary
 key stays `blake3`. `src/ingest/content_hash.rs` has the full account of
 what survives and what does not.
 
-**`author` is populated more often than it is meaningful**: some values
-are a producer's username or a routing code. The store keeps what the
-file says, a long list of authors whole.
+**`author`** keeps what the file says, a long list of authors whole;
+some values are a routing code.
 
 ## Orphaned documents
 
-`pdf_paths` is truncated and rebuilt every scan whose walk read the
-whole tree, so a deleted file disappears on its own. `pdf_documents` is **not** truncated — it is
+`pdf_documents` is **not** truncated like `pdf_paths` — it is
 keyed on content, which has no notion of "no longer present," and
 dropping it would lose when the document was first seen
 (`pdf_documents_bookkeeping.fetched_at_utc`) and identify again
@@ -213,51 +211,7 @@ every document whose path merely moved.
 
 Instead, after a clean walk, a document no `pdf_paths` row names is
 deleted with its bookkeeping (`RawDb::prune_unnamed`,
-`a_document_no_path_names_goes`). The rows stay in earlier commits, but
-HEAD stops recording that the document was once here.
-
-## Inspecting a scan
-
-```sh
-bazelisk build //third-party/doltlite:doltlite
-dl=bazel-bin/third-party/doltlite/doltlite
-db=<root>/pdfs/ingest/entities.doltlite_db
-
-# How much of the corpus is out of reach without OCR?
-$dl -readonly $db "SELECT pdf_type, needs_ocr, COUNT(*) FROM pdf_documents
-         GROUP BY pdf_type, needs_ocr;"
-
-# Pages, not documents: what an OCR engine would actually have to read,
-# and how much we are already getting out of the same files.
-$dl -readonly $db "SELECT SUM(ocr_page_count) unreadable,
-                SUM(page_count - ocr_page_count) readable
-           FROM pdf_documents;"
-
-# Documents with nothing to read in them, and why.
-$dl -readonly $db "SELECT pdf_type, has_encoding_issues, COUNT(*) FROM pdf_documents
-          WHERE has_encoding_issues = 1 OR page_count <= ocr_page_count
-          GROUP BY pdf_type, has_encoding_issues;"
-
-# Duplicates: one document, many locations.
-$dl -readonly $db "SELECT blake3, COUNT(*) c, GROUP_CONCAT(id) FROM pdf_paths
-         GROUP BY blake3 HAVING c > 1;"
-
-# Every revision of one document, however its metadata changed.
-$dl -readonly $db "SELECT blake3, title, doc_modified_at
-           FROM pdf_documents
-          WHERE content_blake3 = (SELECT content_blake3 FROM pdf_documents
-                                   WHERE blake3 = '…')
-          ORDER BY doc_modified_at;"
-
-# Which documents in the corpus are metadata-only variants of each other?
-$dl -readonly $db "SELECT content_blake3, COUNT(*) c, GROUP_CONCAT(title) FROM pdf_documents
-         GROUP BY content_blake3 HAVING c > 1;"
-
-# The producer-supplied lineage, when the file happens to carry it.
-$dl -readonly $db "SELECT blake3, title, doc_modified_at, xmp_instance_id
-           FROM pdf_documents
-          WHERE xmp_document_id = 'uuid:…' ORDER BY doc_modified_at;"
-```
+`a_document_no_path_names_goes`).
 
 ## Fixtures
 

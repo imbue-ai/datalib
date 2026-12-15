@@ -13,12 +13,38 @@ each activity, day, personal record and badge is a node.
 
 latchkey reaches Garmin through its Garmin plugin, which the Add a
 source dialog installs into `~/.latchkey/plugins/garmin` the first time
-you sign in there. Sign in with the browser, or import a token folder
-the `garth` Python tool wrote (`~/.garth`). The sign-in lasts about a
-year. `since` says how far back to mirror: a day (`"2024-01-01"`), or
-an offset from the day of the sync (`"-90d"`). The first sync makes one
-request per metric per day since `since`, so a long history takes a
-while; later syncs re-read only the trailing week.
+you sign in there. Sign in on Garmin's own page in the browser:
+
+```sh
+latchkey auth browser garmin
+```
+
+Or import a token folder the `garth` Python tool wrote:
+
+```sh
+latchkey auth set-nocurl garmin ~/.garth
+```
+
+The sign-in lasts about a year; when it runs out, a sync fails and asks
+you to sign in again.
+
+The `api` table's options:
+
+- `since`: the first day to mirror, as a day (`"2024-01-01"`), an RFC
+  3339 instant (its date), or an offset from the day of the sync
+  (`"-90d"`). Default: a year before the first sync.
+- `until`: the last day to mirror, in the same forms. Default: the day
+  of the sync. A day in the past fixes the window, so the copy stops
+  growing.
+- `refresh_days`: how many days after a day ends each sync reads it
+  again. Default 7.
+- `metrics`: which of the twenty per-day metrics to mirror. Default:
+  all of them; a name not among them is refused with the list.
+- `activity_files`: fetch each activity's original FIT file. Default
+  true.
+- `wellness_files`: fetch each day's wellness FIT bundle (all-day
+  heart rate, stress, steps, Body Battery and sleep at sensor
+  resolution). Default false.
 
 ### Limitations
 
@@ -26,24 +52,23 @@ while; later syncs re-read only the trailing week.
   never moves later on its own.** Cause: Datalib's implementation; the
   first run records that start in the store
   (`default_since` in `garmin_kept_values`) and every later run
-  starts there. Changes it: `since` (a date or an offset such as
-  `"-90d"`); moving it earlier backfills once, moving it later keeps
-  what is already stored.
+  starts there. Changes it: `since`; moving it earlier backfills once,
+  moving it later keeps what is already stored.
 - **By default every one of the twenty per-day metrics is mirrored,
   activity FIT files are fetched, and the per-day wellness FIT bundles
-  are not.** Cause: Datalib's defaults. Changes it: `metrics` (a subset
-  of the twenty names), `activity_files` (true unless set),
-  `wellness_files` (false unless set).
+  are not.** Cause: Datalib's defaults. Changes it: `metrics`,
+  `activity_files`, `wellness_files`.
 - **The first sync is slow: one request per metric per day, about
   7,300 requests for a year of history.** Cause: Garmin Connect's API
   answers one day of one metric per request, and Datalib sends one
-  request at a time. Changes it: a nearer `since`, or fewer `metrics`.
+  request at a time. Changes it: a nearer `since`, or fewer `metrics`;
+  `since` can be moved earlier later on.
 - **A day's numbers are re-read only until 7 days after the day; a
   change Garmin makes after that is never seen.** Cause: Garmin has no
   "what changed since" API, so Datalib re-reads a trailing window and
   then treats a day as final. A watch that syncs more than a week late
   leaves those days stored as they were (often empty) for good.
-  Changes it: `refresh_days` (7 unless set); a larger value re-reads
+  Changes it: `refresh_days`; a larger value re-reads
   every settled day once more, then keeps re-reading that many days.
 - **An activity is only seen if its start date is within the last 7
   days when a sync runs, once the window has been listed once.** Cause:
@@ -86,7 +111,8 @@ while; later syncs re-read only the trailing week.
   the raw store only. Nothing changes it.
 - **Only `garmin.com` accounts work; a `garmin.cn` account cannot be
   mirrored.** Cause: Datalib's implementation; every request goes to
-  `connectapi.garmin.com`.
+  `connectapi.garmin.com`, and the Garmin plugin refuses a token for
+  another domain.
 - **A metric that fails ten days in a row is dropped for the rest of
   that sync.** Cause: Datalib's implementation, to avoid one failing
   request per day of history. The days it skipped are asked for on the
@@ -121,20 +147,13 @@ of min, max and mean). A `day` time series counts `t` in days since
 1970-01-01 (`date(t * 86400, 'unixepoch')`); an `instant` one counts
 milliseconds.
 
-The raw store is `<data_root>/<group>/ingest/entities.doltlite_db`,
-with the FIT files in `blobs.sqlite` beside it. The day's metrics are
-in `garmin_daily` (one row per metric per day, Garmin's JSON as it
-came), activities in `garmin_activities` and `garmin_activity_details`,
-weigh-ins in `garmin_weigh_ins`. Everything in the store is the one
-signed-in account's own data. A `garmin_daily` row whose payload is
-JSON `null` is a day Garmin had nothing for; a day with no row was
-never fetched or failed.
-
 ## The raw store
 
-Garmin's records are kept as Garmin Connect's API (the one the phone
-app uses, `connectapi.garmin.com`) returned them. `payload` is the JSON
-of one answer, or of one entry of a listing:
+The raw store is `<data_root>/<group>/ingest/entities.doltlite_db`,
+with the FIT files and bundles in `blobs.sqlite` beside it. Garmin's
+records are kept as Garmin Connect's API (the one the phone app uses,
+`connectapi.garmin.com`) returned them. `payload` is the JSON of one
+answer, or of one entry of a listing:
 
 - `garmin_daily`: the whole answer of one metric's endpoint for one
   day (`/usersummary-service/usersummary/daily/…`,
@@ -246,16 +265,19 @@ SELECT severity, scope_key, sample, first_seen_at_utc
 - `garmin_activity_details:<id>`, `garmin_activity_files:<id>#fit`,
   `garmin_wellness_files:<date>#wellness_zip`: a detail, FIT file or
   bundle that could not be fetched (an error), or a FIT that could not
-  be read (a warning; the activity is kept without its file).
+  be read (a warning; the activity is kept without its file). It goes
+  when a later run fetches it, the file answers that there is none, or
+  the activity is deleted from the copy.
 - `listing:<name>` (`user_settings`, `devices`, `weight`, `activities`,
   `personal_records`, `gear`, `badges`, `workouts`, `goals`): a listing
   that did not answer with a complete list. Nothing was deleted on its
   account, so deletions there are not yet seen. `listing:gear` as a
   warning means the account has no `profileId`, and gear cannot be
-  listed at all.
+  listed at all. It goes on the next run in which the listing answers.
 - `phase:<name>` (`devices`, `daily`, `weight`, `activities`,
   `wellness`, `items`): a whole phase failed, or a metric was dropped
-  for the run after ten failures in a row.
+  for the run after ten failures in a row. It goes on the next run in
+  which the phase runs.
 - `skipped:…`: an entry Garmin listed with no id, so it was not stored.
 
 A FIT file that is held but cannot be decoded is a warning row with
@@ -334,7 +356,8 @@ when it is a complete list.
 
 ### `garmin_daily`
 
-One row per metric per calendar day asked for.
+One row per metric per calendar day asked for. A day with no row was
+never fetched, or its fetch failed.
 
 | column | what it holds |
 |---|---|

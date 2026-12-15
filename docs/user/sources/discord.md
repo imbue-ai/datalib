@@ -20,28 +20,44 @@ Sign in once in the browser; latchkey keeps your session:
 latchkey auth browser discord
 ```
 
-An empty `api` table copies your direct messages and no server. Name
-servers in `servers`, by name or id, or set `all_servers = true`;
-`channels` narrows them to channels you name by name, id or pasted link.
-A server with years of history is read 100 messages a request, so set
-`since` (a day, or an offset from the sync such as `"-90d"`) on a big
-one. Each sync after the first reads only the conversations with
-something new, and every 6 hours (`refresh_every_minutes`) re-reads the
-last week (`refresh_window_days`) of every conversation holding a
-message from that week, for edits, reactions and deletions.
+An empty `api` table copies your direct messages and no server. The
+`api` table's options:
 
-Not copied: who reacted (only how many), the nicknames people use on one
-server, what you have and have not read, and a direct message you have
-closed, until it opens again.
+- `servers`: the servers to copy, by name or id. Default: none.
+- `all_servers`: copy every server the account is in. Default false.
+- `channels`: copy only these channels of those servers, each by id,
+  name or pasted link; a category's id or name takes every channel in
+  it. Default: every channel the account can read.
+- `threads`: copy the threads and forum posts of the channels copied.
+  Default true.
+- `dms`: copy direct messages, one-to-one and group. Default true.
+- `dm_conversations`: copy only these direct messages, each by id or
+  pasted link. Default: every one in the account's list.
+- `since`: the oldest message to copy, as a day (`"2026-09-01"`), an
+  RFC 3339 instant, or an offset from the sync (`"-90d"`); a message an
+  offset slides past stays in the copy. Default: the whole history.
+- `media`: download the files messages carry; off keeps each file's
+  name and details. Default true.
+- `refresh_window_days`: how many trailing days of each conversation a
+  sync reads again, for edits, reactions and deletions. Default 7; `0`
+  turns it off.
+- `refresh_every_minutes`: how long after a conversation's window was
+  last read again before a sync reads it again. Default 360; `0` reads
+  it on every sync.
+- `list_every_hours`: how long after a server's roles and a channel's
+  threads were last listed before a sync lists them again. Default 6;
+  `0` lists them on every sync.
+
+`common.blob_size_limit_bytes` skips files larger than it; unset, there
+is no limit.
 
 ### Limitations
 
 - **With nothing set, the copy holds the account's direct messages and
   no server.** Cause: Datalib's own defaults (`dms`, `threads` and
-  `media` are on; no server is named). Name servers in `servers`, by
-  name or id, or set `all_servers = true`; `channels` then narrows those
-  servers to the channels (or categories) it names. `dm_conversations`
-  narrows the DMs; `dms = false` turns them off.
+  `media` are on; no server is named). Changes it: `servers` or
+  `all_servers` adds servers, and `channels` narrows them;
+  `dm_conversations` narrows the DMs, and `dms = false` turns them off.
 - **A direct message closed in the Discord app is not read while it is
   closed.** Cause: the API. `/users/@me/channels` lists only the DMs open
   in the account's list. When a message reopens one, the next sync reads
@@ -49,7 +65,7 @@ closed, until it opens again.
 - **Each copied server costs requests on every sync, even when nothing
   was posted.** Cause: Datalib's implementation. Every sync lists each
   copied server's channels (one request per server); every
-  `list_every_hours` (6 unless set) it also asks each server's roles and
+  `list_every_hours` it also asks each server's roles and
   the account's membership (two requests), and lists the threads of each
   text, announcement, forum and media channel (at least one request per
   channel, 25 threads a page). With `all_servers` on an account in many
@@ -64,16 +80,15 @@ closed, until it opens again.
 - **A new message in an older thread or forum post can arrive up to 6
   hours late.** Cause: Datalib's implementation. A thread is known to
   have news only from the thread listing, which is asked at most every
-  `list_every_hours` (6). A thread started since the last sync is read
+  `list_every_hours`. A thread started since the last sync is read
   on the same sync, because the message that started it names it.
   `list_every_hours` changes it.
 - **An edit, a reaction change or a deletion is seen only for messages
   posted within the last 7 days, and up to 6 hours late.** Cause: the
   API (Discord lists no edits or deletions) and Datalib's
   implementation (the refresh window). A sync re-reads the trailing
-  `refresh_window_days` (7 unless set; `0` turns it off) of each
-  conversation that holds a message that new, at most every
-  `refresh_every_minutes` (360 unless set); what the re-read lacks is
+  `refresh_window_days` of each conversation that holds a message that
+  new, at most every `refresh_every_minutes`; what the re-read lacks is
   deleted from the copy. A message edited or deleted after it is older
   than the window stays as it was last read. `when_deleted_upstream` is
   not offered.
@@ -83,23 +98,19 @@ closed, until it opens again.
 - **Nothing older than `since` is read.** Cause: Datalib's
   implementation. Unset, `since` is the whole history, read 100 messages
   a request, one request at a time, so a big server takes a long time;
-  set `since` (for example `"-90d"`) on one.
+  set `since` on one.
 - **Some content is not captured.** Who reacted (only how many, and
   whether the account did: naming them is a request per emoji per
   message); how far the account has read (Discord tells only its own
   app); the name a person goes by on one server; pins, calls, events,
   and emoji and sticker pictures; the pictures of link previews and
   bots' cards; channel types other than text, announcement, voice and
-  stage chat, forums and media channels; a private thread the account
-  is not in. File bytes are not fetched with `media = false`, or for a
-  file over `common.blob_size_limit_bytes` (no limit unless set), or
-  from any host but Discord's own file host. A file held back by the
-  size limit shows as "not downloaded"; right-click it and choose
-  **Fetch this file**, and the next sync fetches that one file.
-- **Copying a personal account is against Discord's rules.** Cause:
-  Discord's terms forbid automating a user account outside its bot API,
-  and can terminate the account; a bot cannot read DMs or servers that
-  have not added it. Datalib only sends `GET` requests, one at a time.
+  stage chat, forums and media channels; a private thread the account is
+  not in. File bytes are not fetched with `media = false`, or for a file
+  over `common.blob_size_limit_bytes`, or from any host but Discord's
+  own file host. A file held back by the size limit shows as "not
+  downloaded"; right-click it and choose **Fetch this file**, and the
+  next sync fetches that one file.
 
 ### Reading the copy
 
@@ -112,30 +123,17 @@ sit in (`Discord Server`, `Discord Channel`); a DM sits in neither.
 Every user the store holds has a `Contact` card, with their names, their
 avatar's address and, for you, your email, under the source's one
 `People` place (kind `People`), which has no record in Discord. No
-time series. The raw store is
-`<data_root>/<id>/ingest/entities.doltlite_db`: messages in `messages`
-(keyed `<channel id>#<message id padded to 20 digits>`), conversations
-in `channels`, people in `users`.
-
-- **Me** is `account.id`; a message is the account's when
-  `json_extract(payload, '$.author.id')` equals it.
-- **A message's author name is not in the message.** The payload keeps
-  only `author.id` (and `bot`); the name is in `users` by that id
-  (`global_name`, else `username`). A webhook's message is the
-  exception: its `author` is whole, since its name exists only there.
-- **A thread or forum post is its own conversation**: a `channels` row
-  with `kind` 10, 11 or 12 whose `parent_id` is its channel (or
-  forum), and its messages have that thread's id as `channel_id`. A
-  reply points at what it answers through
-  `$.message_reference.message_id`.
+time series.
 
 ## The raw store
 
-Discord's objects are kept as its API returned them, less what changes
-from one answer to the next (below): `payload` is the user, server,
-member, role, channel or message JSON from `/users/@me`,
-`/users/@me/guilds`, `/users/@me/guilds/{id}/member`,
-`/guilds/{id}/roles`, `/guilds/{id}/channels`, `/users/@me/channels`,
+The raw store is `<data_root>/<id>/ingest/entities.doltlite_db`, with
+the files' bytes in `blobs.sqlite` beside it. Discord's objects are kept
+as its API returned them, less what changes from one answer to the next
+(below): `payload` is the user, server, member, role, channel or message
+JSON from `/users/@me`, `/users/@me/guilds`,
+`/users/@me/guilds/{id}/member`, `/guilds/{id}/roles`,
+`/guilds/{id}/channels`, `/users/@me/channels`,
 `/channels/{id}/threads/search` and `/channels/{id}/messages`. Discord's
 API calls a server a *guild*; the tables keep that word.
 
@@ -157,8 +155,9 @@ keep a conversation's messages in the order they were sent.
 | a message id | `$.id` in `messages.payload`; the row's `id` is `<channel id>#<message id padded to 20 digits>` |
 | a file (attachment) id | `discord_attachments.name` |
 
-**Me** is `account.id`. **A message's time** is its payload's
-`timestamp`, or from its id:
+**Me** is `account.id`; a message is the account's when
+`json_extract(payload, '$.author.id')` equals it. **A message's time**
+is its payload's `timestamp`, or from its id:
 
 ```sql
 SELECT id,
@@ -169,7 +168,8 @@ SELECT id,
 ```
 
 **Who wrote a message.** The payload keeps only the author's `id` and
-`bot`; the rest of the profile is in `users`. A message sent through a
+`bot`; the rest of the profile is in `users` (the name is
+`global_name`, else `username`). A message sent through a
 webhook keeps its `author` whole: its name is the message's own.
 
 ```sql

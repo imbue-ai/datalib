@@ -1,16 +1,11 @@
 # AirVisual ingest
 
 The ingest step of an `airvisual` group reads IQAir **AirVisual Pro**s'
-own history files into one doltlite raw store:
-
-```
-<data_root>/<group>/ingest/entities.doltlite_db
-  airvisual_devices            one row per device: serial (the id), name, model, firmware, timezone, last sample
-  airvisual_samples            one row per logged line: (device_id, wall_ms) plus a REAL column per measurement
-  airvisual_clock_changes      one row per clock jump in history.txt: says what a reading's time means
-  airvisual_unplaced_samples   lines logged before the clock was set
-  ingested_files               which history files have been read, by content hash, per device
-```
+own history files into one doltlite raw store. How to reach a
+monitor's share, the options, what is left out, and each table's
+columns are on the source's page,
+[`docs/user/sources/airvisual.md`](../../../../../docs/user/sources/airvisual.md)
+(`datalib-step help airvisual`); this file is how the download works.
 
 **Plain SQL, no payload, no bookkeeping sidecar.** `airvisual_samples`
 is keyed `PRIMARY KEY (device_id, wall_ms)` and holds typed columns
@@ -33,12 +28,6 @@ would become a format kept at rest, which must stay readable for good;
 chunks would have to be cut by month rather than by position, or
 re-reading an older file would rewrite every chunk after it; and the
 shell could no longer query or diff a sample by its value.
-
-The one method is `export`, with one `devices` entry per Pro: the folder
-it serves over Samba (`smb://<ip>/airvisual`, user `airvisual`, password
-shown on the device under *Settings › Network › Access Pro data*),
-mounted, or a copy of it. Every `*_AirVisual_values.txt` under a path is
-read, archive folders included.
 
 ## Why the device's own files, and not IQAir's cloud
 
@@ -105,11 +94,8 @@ pair, keeps one reading.
 A device with no jump on record has only the time zone it says it is in, and
 that zone's rule for each reading.
 
-What makes this doubtful is one row, `listing:clock <serial>`: a jump no time
-zone explains, a jump its neighbours disagree with, an unknown time zone or none
-at all, a line of `history.txt` or an `archive<N>/` it has no line for, and a
-newest reading more than fifteen minutes in the future. Where it cannot say,
-the reading stays as the device wrote it.
+What makes this doubtful is one row, `listing:clock <serial>`; the page lists
+what raises it. Where it cannot say, the reading stays as the device wrote it.
 
 ## What a line holds
 
@@ -183,10 +169,8 @@ is what a person calls it: `settings.node_name` from the same file, the
 name on the device's screen and in the app. The name can change without
 re-keying anything.
 
-Per `devices` entry, `serial` and `name` in the config override what
-the folder says; `serial` is required for a copied folder that lacks
-the JSON, and a device with no serial from either place fails alone
-while the others ingest. The same file also gives `model`,
+A device with no serial from the config or the folder fails alone while
+the others ingest. The same file also gives `model`,
 `mac_address`, `app_version`, `system_version` and `timezone`, kept on
 the device row, which is written only when one of those changes
 (`upsert_device`), so an unchanged run writes nothing.
@@ -194,28 +178,21 @@ the device row, which is written only when one of those changes
 ## When part of a run fails
 
 Only the store failing fails the step. Everything else costs the thing
-that failed, and is a row in the store's `problems` table:
-
-| what | key | when it clears |
-| --- | --- | --- |
-| a device folder that is missing or empty, usually a share that is not mounted; one that could not be read at all; one with no serial | `listing:device <name or path>` | the next run that reads it |
-| a clock that cannot be trusted (§ "A device's clock") | `listing:clock <serial>` | the next run that finds nothing wrong with it |
-| entries the walk of a folder could not read | `listing:files <serial>` | the next run whose walk is clean |
-| a history file that would not read, or a `latest_config_measurements.json` that would not read or parse | `airvisual_files:<serial>/<path>` | the next run that reads it |
-| a history file that would not parse, or lines in one that could not be used | `ingested_files:airvisual/export/<serial>:<path>` | the file changes and is read again |
+that failed, and is a row in the store's `problems` table; the page
+lists the keys and when each clears.
 
 A history file that would not read gets no `ingested_files` row, so
-every run tries it again, and every run reads every device; the first
-three kinds are therefore replaced whole at the end of each run,
-except that a device the run could not read keeps the `<table>:<id>` rows it
-had (when a device cannot even say which serial it is, every serial the
-run did not read keeps them). A file that read but would not parse would not parse next
-time either, so its `ingested_files` row is written with its problem
-row, and it is read again only once it changes. A run told to stop adds
-the rows it found before the stop and clears only the `<table>:<id>` rows of
-the devices it read. A description that will not parse leaves the
-device row as it was rather than blanking its model, firmware and
-timezone.
+every run tries it again, and every run reads every device; the
+`listing:` and `airvisual_files:` rows are therefore replaced whole at
+the end of each run, except that a device the run could not read keeps
+the `<table>:<id>` rows it had (when a device cannot even say which
+serial it is, every serial the run did not read keeps them). A file that
+read but would not parse would not parse next time either, so its
+`ingested_files` row is written with its problem row, and it is read
+again only once it changes. A run told to stop adds the rows it found
+before the stop and clears only the `<table>:<id>` rows of the devices
+it read. A description that will not parse leaves the device row as it
+was rather than blanking its model, firmware and timezone.
 
 ## The TNG fixture
 
