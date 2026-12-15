@@ -1367,8 +1367,8 @@ export function setTimeSeriesStep(
 export const OCCURRENCE_TYPES = ["calendar"];
 
 /// Give a source of a type with occurrences its `render_occurrences`
-/// step, which lists every occurrence in a window of days. Its rows are
-/// read by the person or the agent who asks; no index reads it.
+/// step, which lists every occurrence, past and some way ahead. Its rows
+/// are read by the person or the agent who asks; no index reads it.
 export function setOccurrencesStep(text: string, group: string, type: string): string {
   if (!OCCURRENCE_TYPES.includes(type)) return text;
   const id = `${group}/render_occurrences`;

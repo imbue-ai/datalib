@@ -48,16 +48,13 @@ reference behind them.
   ([`testing.md`](testing.md) § "The Playwright suite runs in two
   engines"). Each is tagged `cpu:4`, the whole runner, so on one runner
   they would run one after another and hold every other test behind
-  them. Each part has a runner of its own instead, and the slowest part
-  sets the time. They
-  are three tests rather than one so each also has its own 900 s
-  timeout: whole, the suite took 600 to 850 s, and a slow runner timed
-  it out two-thirds of the way through. `e2e-gate` passes when all three
-  do, and carries the check name the merge ruleset requires, `bazel test
-  //datalib/ui:e2e_test`. The test shards' patterns and the suite are
-  complements (`//...` less that label, and that label), so a new test
-  lands in a test shard without anyone choosing. On a run where the
-  binaries the suite drives are not cached yet, every job compiles
+  them. Each part has a runner of its own instead, with its own 900 s
+  timeout, and the slowest part sets the time. `e2e-gate` passes when
+  all three do, and carries the check name the merge ruleset requires,
+  `bazel test //datalib/ui:e2e_test`. The test shards' patterns and the
+  suite are complements (`//...` less that label, and that label), so a
+  new test lands in a test shard without anyone choosing. On a run where
+  the binaries the suite drives are not cached yet, every job compiles
   them; none waits for another.
 - `bazel build :dist (musl static)` — the fully static release leg,
   plus `doltlite_link_test` against those binaries. Separate job so
@@ -70,15 +67,13 @@ reference behind them.
 Each bazel job mounts the runner's unused preinstalls (Android SDK,
 .NET, GHC) into its container, and `prepare-bazel`'s "Free the runner's
 disk" deletes them when the runner starts with under 40 GB free. Some
-runners have started with about 14 GB, and the image and the build have
-left as little as 2.6 GB of it: under the pipeline's 10 GB
-`[disk_space]` floor, so every test that syncs waited on `waiting for
-disk space` until it timed out (2026-11-02). Every job measured from
-2026-11-03 to 2026-11-17 started with about 80 GB free of 145 GB
-instead, and deleting the preinstalls, which frees about 17 GB, took 50
-to 130 s there; so a runner with room keeps them. The step prints
-`df -h /` first. `prepare-bazel` also samples the free space every 10 s
-for the rest of the job, and each bazel job ends with
+runners start with about 14 GB, and the image and the build can leave
+less than the pipeline's 10 GB `[disk_space]` floor, so every test that
+syncs would wait on `waiting for disk space` until it timed out. Most
+start with about 80 GB free, and deleting the preinstalls frees about 17
+GB but takes 50 to 130 s, so a runner with room keeps them. The step
+prints `df -h /` first. `prepare-bazel` also samples the free space
+every 10 s for the rest of the job, and each bazel job ends with
 `.github/actions/disk-low-point`, which prints the lowest it saw: the
 number to judge the 40 GB threshold by.
 
@@ -158,20 +153,16 @@ before Monday.
 **Neither image build pulls from Docker Hub.** Anonymous Docker Hub
 pulls are rate-limited per IP, and a GitHub-hosted runner shares its IP
 with other people's jobs, so the quota can be spent before a run starts
-(v0.42.0's `docker-publish` failed on `toomanyrequests`). Both
-workflows take Docker Hub images through Google's pull-through mirror,
-`mirror.gcr.io`: the BuildKit image by name and digest (`lint_repo.py`
-check 21 refuses a tag alone), and the
+(`toomanyrequests`). Both workflows take Docker Hub images through
+Google's pull-through mirror, `mirror.gcr.io`: the BuildKit image by
+name and digest (`lint_repo.py` check 21 refuses a tag alone), and the
 Dockerfiles' `FROM` lines through a registry mirror in
 `setup-buildx-action`'s `buildkitd-config-inline`, so the Dockerfiles
 themselves still name Docker Hub and build the same way on a laptop. A
-new workflow that pulls a Docker Hub image does the same. A tag runs
-its own tree, so a tag cut before the mirror landed (v0.42.0 and
-earlier) still pulls from Docker Hub, and re-running its jobs cannot
-change that.
+new workflow that pulls a Docker Hub image does the same.
 
 **BuildBuddy** (`imbue.buildbuddy.io`) is the action cache, the build
-event stream and the remote downloader for both `test.yml` bazel jobs.
+event stream and the remote downloader for `test.yml`'s bazel jobs.
 `.github/actions/prepare-bazel` writes an API key into the gitignored
 `.bazelrc.user` at run time, and `.bazelrc`'s `--config=buildbuddy`
 turns it on. The image build sees none of it: `devcontainer.yml` never
@@ -180,11 +171,8 @@ the image bakes is public archives verified by sha256.
 
 ## The test job's shards
 
-On one 4-vCPU runner, `bazel test //...` was bound by CPU: on a PR that
-touched a crate many others link, about half the job went to compiling
-our crates and linking each test binary again, and half to running the
-tests those rebuilt, so the job took 15 to 30 minutes. Five runners do
-that work side by side. `tools/ci_test_shard.sh` names each shard's
+On one 4-vCPU runner `bazel test //...` is bound by CPU, so five runners
+share it. `tools/ci_test_shard.sh` names each shard's
 target patterns:
 
 | shard | targets |
@@ -226,19 +214,13 @@ works against its own org's host, so `prepare-bazel` takes the key and
 the config together. "Release" is only the org's name; nothing in
 `release.yml` reaches it.
 
-**A tag runs cold, and it costs little.** While a release read this
-cache, `main`'s builds gave it little to hit: `main` builds only on
-x86_64 Linux, so the aarch64 and mac legs got no hits at all. The two
-x86_64 legs hit about 600 of their 2,100-odd actions (v0.46.0 to v0.49.0;
-a leg's `INFO: N processes` line has the count) and took no less time
-than the aarch64 Linux legs, 20 to 25 minutes, though those run on
-different machines. A mac leg takes 25 to 30 minutes.
+**A tag runs cold, and it costs little**: `main` builds only on x86_64
+Linux, so its cache would give the aarch64 and mac legs nothing, and the
+x86_64 legs took no less time when they could read it.
 
-**A tag restores no repository cache either.** v0.49.0's mac legs
-restored `setup-bazel`'s repository cache from an entry saved on `main`
-by `latchkey-auth.yml`'s daily run, whose job compiles crates, and
-bazel uses the extracted trees under that cache's `contents/` without
-checking them ([`security_posture.md`](security_posture.md)). A release's
+**A tag restores no repository cache either**: bazel uses the extracted
+trees under that cache's `contents/` without checking them
+([`security_posture.md`](security_posture.md)). A release's
 downloads come from their origins, each pinned by sha256, so a download
 an origin refuses fails the leg rather than being served from a copy.
 
@@ -263,17 +245,14 @@ is a repository setting: [`security_posture.md`](security_posture.md)
 
 **The two orgs are write-disjoint, so a third writer was needed.** A
 main push writes the release org and a PR run writes the contributor
-org, which means nothing wrote *main's tree* into the contributor org:
-the first PR run after any merge that touched a shared crate rebuilt
-everything downstream of it, however small the PR's own diff. #658's
-run is the example —
-a PR touching `http` and `ui` alone, 1677 s, 713 sandboxed actions, 141
-tests executed. `test.yml`'s `warm-contributor-cache` job is the
-missing writer: on a main push it runs the same two commands the PR
-jobs run, with the contributor key, `continue-on-error` because its
-only product is cache entries. It does not help a PR that edits a
-widely-linked crate — that one rebuilds its own `rdeps` either way —
-it removes the runs that were cold for no reason.
+org, so without it nothing writes *main's tree* into the contributor
+org, and the first PR run after any merge that touched a shared crate
+rebuilds everything downstream of it, however small the PR's own diff.
+`test.yml`'s `warm-contributor-cache` job is the missing writer: on a
+main push it runs the same two commands the PR jobs run, with the
+contributor key, `continue-on-error` because its only product is cache
+entries. It does not help a PR that edits a widely-linked crate, which
+rebuilds its own `rdeps` either way.
 
 The release org exists and its read-write key is the environment's
 secret; a second org means creating it from BuildBuddy's org switcher,
@@ -333,17 +312,15 @@ toolchain, so a darwin-arm64 rustc action and CI's linux-x86_64 one
 never share an entry: there the remote cache buys sharing with your own
 other worktrees and machines, not a replay of CI's work.
 
-**`--remote_download_minimal`** (`build:ci`, #497). A warm run has
-~4400 cache hits; without this each hit's outputs were downloaded to
-the runner (~320 thread-seconds, ~40 s of wall clock) and then written
-a second time into a `--disk_cache` that dies with the container.
-`minimal` fetches only what a local action or a test needs, and
-`--disk_cache=` stops the copy. The tarball-staging step passes
+**`--remote_download_minimal`** (`build:ci`). Without it a warm run
+downloads the outputs of some 4,400 cache hits to the runner and then
+writes them a second time into a `--disk_cache` that dies with the
+container. `minimal` fetches only what a local action or a test needs,
+and `--disk_cache=` stops the copy. The tarball-staging step passes
 `--remote_download_toplevel` on its own command line because it needs
-real files. A failed test's log still reaches the runner — checked
-with a deliberately failing test, not assumed.
+real files. A failed test's log still reaches the runner.
 
-**The pre-fetched output base in the image** (#500, #503). Without it
+**The pre-fetched output base in the image.** Without it
 a warm run spends ~77 s before its first action downloading and, mostly,
 *extracting* every external repository on 4 vCPUs; with them on disk
 the same analysis takes ~16 s. The image's `bazelisk fetch //...`
@@ -353,20 +330,17 @@ are not obvious:
 
 - **The user root has to be pinned too.** Bazel 9 keeps fetched
   repositories in a *repository contents cache* under the output user
-  root (`$HOME/.cache/bazel/_bazel_root/cache/repos/v1/contents/…`)
-  and makes `external/<repo>` a symlink into it. `HOME` is `/root`
-  when the image is built and `/github/home` on a runner, so with only
-  the output base pinned every entry looks absent from the runner's
-  cache and is fetched again — measured at 157 downloads, 50 s, on the
-  first invocation of every run, invisible to a smoke test run with
-  `docker run`'s HOME=`/root`. Hence
-  `--output_user_root=/opt/bazel/user-root` in the fetch, the smoke
-  test and `prepare-bazel`, and the smoke test running under a
-  different HOME.
+  root (`$HOME/.cache/bazel/_bazel_root/cache/repos/v1/contents/…`) and
+  makes `external/<repo>` a symlink into it. `HOME` is `/root` when the
+  image is built and `/github/home` on a runner, so with only the output
+  base pinned every entry looks absent from the runner's cache and is
+  fetched again. Hence `--output_user_root=/opt/bazel/user-root` in the
+  fetch, the smoke test and `prepare-bazel`, and the smoke test running
+  under a different HOME.
 - **Lockfile churn does not rebuild the image.** A stale pre-fetch
   degrades gracefully — bazel fetches only what the lockfiles added
-  since — while `MODULE.bazel.lock` changed in 57 merges in one month.
-  The tag build at each release is what keeps the delta small.
+  since, and dozens of merges a month change `MODULE.bazel.lock`. The
+  tag build at each release is what keeps the delta small.
 
 The downloaded archives are dropped from the image after the fetch
 (0.7 GB the runner would pull for nothing); the extracted contents are
@@ -516,28 +490,18 @@ the run is red CI uploads its `outputs.zip` as `ingested-tng-outputs`.
 
 ## What has been measured
 
-Warm runs unless noted; the `bazel test //...` invocation of the test
-job, from that job's log. Each row's PR has the run ids.
+The `bazel test //...` invocation of the test job, from that job's log.
+Each row's PR has the run ids.
 
 | date | change | before | after |
 |---|---|---|---|
-| 2026-09-16 | fixture binaries built once, not in both configurations (#484) | cold run 1588 s | cold run 1289 s (−19%) |
-| 2026-09-16 | `--remote_download_minimal`, no disk cache in CI (#497) | 142.7 s | 84.8 s |
-| 2026-09-16 | qmd models as build actions (#499) | 84.8 s | 80.8 s, and 1.8 GB less transfer per run |
-| 2026-09-17 | the image its own, with the pre-fetched output base (#500, #503) | 75.9 s; `Analyzed` at +72 s | 45 s; `Analyzed` at +16 s |
-| 2026-09-18 | e2e runfiles carry the embedding model alone (#550) | runs that execute the e2e suite: 349–463 s, with a 1.8 GB download of two models the suite never loads on the serial tail (~20 s quiet, ~60 s under load) | 376 s; no model download. A transfer cut inside the noise on a quiet day — the runs where the tail was 60 s were the ones where BuildBuddy was busy |
-| | test job wall clock, warm | ~250 s | ~144 s |
-| 2026-09-22 | `datalib/backend/http`'s 14 integration-test targets become 2 (#664) | for those targets: 447 s of `Compiling Rust bin`, 254 s of `Clippy`, 290 s of `Testing` | 39 s, 5 s, 24 s. The before run's box was saturated (713 sandbox actions) and the after run's was idle, so read it as "~10x, direction certain, factor approximate". The merged 13-file binary compiles in 23 s where each 1-file binary took 20–50 s: the per-file content is nearly free, the per-binary link is the whole cost |
-
-| 2026-10-09 | the Playwright suite in a job of its own (#1139) | from dispatch to the last test job done, median: 1565 s after a one-line change to `datalib_etl` (n=3), 614 s after a change to one e2e spec (n=5), 163 s with nothing changed | 974 s (n=3), 488 s (n=5), 156 s |
-| 2026-12-01 | `bazel test //...` over five shards, and the slowest tests made cheaper | the `bazel test //...` job after a one-line change to `datalib_etl`: 1294, 1707, 1662 s; dispatch to the last job done: 1667 s (third run) | slowest shard: 949 s (four shards, before the test changes), 773 s, 616 s; dispatch to the last job done: 865 s, now bounded by `e2e sandboxes` and the musl build (both ~830 s) |
+| 2026-09-22 | `datalib/backend/http`'s 14 integration-test targets become 2 (#664) | for those targets: 447 s of `Compiling Rust bin`, 254 s of `Clippy`, 290 s of `Testing`, on a saturated box | 39 s, 5 s, 24 s, on an idle one. The per-file content is nearly free; the per-binary link is the whole cost |
+| 2026-10-09 | the Playwright suite in a job of its own (#1139) | from dispatch to the last test job done, median: 1565 s after a one-line change to `datalib_etl`, 614 s after a change to one e2e spec, 163 s with nothing changed | 974 s, 488 s, 156 s |
+| 2026-12-01 | `bazel test //...` over five shards, and the slowest tests made cheaper | after a one-line change to `datalib_etl`, dispatch to the last job done: 1667 s | 865 s, bounded by `e2e sandboxes` and the musl build (both ~830 s); the slowest shard took 616 s |
 
 The container pull (`Initialize containers`) is 55–75 s and is the
-largest fixed cost left. Dropping the archives from the image brought
-it back to within 7 s of the old, smaller image; pushing the layers
-zstd-compressed instead of gzip (#506) took a further ~5 s off the
-test job's pull (64 s → 56–60 s, two runs) and cut the *push* in
-`devcontainer.yml` from 189 s to 47 s.
+largest fixed cost of a warm run. The image's layers are pushed
+zstd-compressed, which cut the push from 189 s to 47 s.
 
 ## Tried and rejected
 
@@ -547,37 +511,25 @@ test job's pull (64 s → 56–60 s, two runs) and cut the *push* in
   lockfile change would also have paid a ~5 min upload. The image's
   pre-fetch is the same idea with the bytes in a layer instead, where
   they cost ~7 s.
-- **The models as actions, for speed** (#499). They were fetched in
-  parallel with the Rust toolchain and were never analysis's critical
-  path; −4 s. Kept for the transfer, not the time.
 - **Larger GitHub runners.** Billed even on public repos; a 16-core
   box modelled at ~$160/month for a cold run at 47% of today's
   (#324's comments).
-- **Rebuilding the image on pushes and PRs.** Lockfile changes alone
-  would have meant 67 builds in a month at ~8 min and ~2.5 GB each,
-  and even Dockerfile-only triggers fire on every review iteration; a
-  stale pre-fetch costs only the delta, so a release's cadence is
-  enough.
+- **Rebuilding the image on pushes and PRs.** A build is ~8 min and
+  ~2.5 GB, and a stale pre-fetch costs only the delta.
 
 ## Next levers, in the order they are worth trying
 
-1. **The jobs that now set the time.** With the test job in shards
-   (§"The test job's shards"), a run after a change to a shared crate
-   ends when `e2e sandboxes` and `bazel build :dist (musl static)` do,
-   each about 830 s. Both ran 130 to 190 s slower beside the shards
-   than beside the single test job, in each of the two runs measured;
-   why is not known. Each job added is another runner per run and
+1. **The jobs that now set the time**: `e2e sandboxes` and `bazel build
+   :dist (musl static)`, each about 830 s after a change to a shared
+   crate. Each job added is another runner per run and
    another chance to lose DNS to BuildBuddy.
 2. **BuildBuddy remote execution** (`--config=remote`): −34% on a cold
-   run, measured in #324, left dispatch-only pending the free tier's
-   cache-transfer quota — which #497 and #499 have since cut by most
-   of what a warm run moved. Measured again beside #1139's runs, on
-   the `datalib_etl` change: 496 s and 604 s against the runner's
-   1565 s, once the executors' cache held the tree (the two runs
-   before that rebuilt ~2700 actions and took ~25 min each). In all
-   six runs `//datalib/backend/applets:applet_unittests` timed out at
-   300 s on the executors; on a runner it takes ~30 s. That is the
-   thing to explain before this can gate anything.
+   run, measured in #324, and 496 s and 604 s against the runner's 1565
+   s on #1139's `datalib_etl` change, once the executors' cache held the
+   tree. Left dispatch-only: in every run
+   `//datalib/backend/applets:applet_unittests` timed out at 300 s on
+   the executors; on a runner it takes ~30 s. That is the thing to
+   explain before this can gate anything.
 3. **A warm runner.** GitHub-hosted runners are fresh VMs, so the
    image pull (55–90 s) and the analysis (16 s) are paid every job.
    BuildBuddy's hosted CI runners keep the bazel server and its caches

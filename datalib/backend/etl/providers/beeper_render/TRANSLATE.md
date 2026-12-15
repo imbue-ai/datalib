@@ -28,10 +28,9 @@ meaning into it is here (`src/render/parse.rs`):
   a Slack room, who appears under their Beeper id, by the Slack user the
   room was bridged for), else the first number or address
   `participant_identifiers` lists for them; a Matrix id alone gets none.
-  Every person with a handle is a source contact of the chat, with those
+  Every person with a handle has a card under the source's `People`, with those
   numbers and addresses and their avatar (`img_url`) where the app
-  cached it; render sniffs its image type, since the cache's file names
-  have no extension. A chat with no `title` is called by its people
+  cached it. A chat with no `title` is called by its people
   other than the owner.
 - **An attachment** is an entry of the message JSON's `attachments`. Its
   `mxc://<server>/<id>` names the cached file `media/<server>/<id>`, and
@@ -44,23 +43,11 @@ meaning into it is here (`src/render/parse.rs`):
   through Slack's `app_redirect`, from the bridge's `<team>-<channel>`
   id. Other networks' rooms, and every message, have none: the cache
   holds no id that makes one.
-- **Read state** is not drawn: no message renders unread. The mirror
-  holds `mx_room_messages.seenByMeAt`, `countsAsUnread` and
-  `countsAsUnreadInThread`, but the fixture fills none of them and what
-  they mean on a real `index.db` has not been checked
-  ([`chat-common/README.md`](../../chat-common/README.md) §"Unread
-  messages").
 
-Render groups the rooms by network and calls chat-common once per
-network (`src/render/normalize.rs`), because the `datalib_nodes` taxonomy is
-per-network too: the `source_label` is `Beeper:<Network>` (so
-`LIKE 'Beeper:%'` selects everything Beeper delivered and
-`LIKE '%:Signal'` every Signal chat whichever source brought it), and
-the kinds are `<Network> Chat`, `<Network> Message` and
-`<Network> Reaction`.
-
-The markdown layout, `path_prefix`, orphan reactions and `LAYOUT_VERSION`
-are chat-common's ([`chat-common/README.md`](../../chat-common/README.md)).
+The kinds and the `source_label` are per network: `<Network> Chat`,
+`<Network> Message` and `<Network> Reaction`, under `Beeper:<Network>`.
+So chat-common, whose [README](../../chat-common/README.md) has the
+layout, is called once per network (`src/render/normalize.rs`).
 
 ## Chats no document shows
 
@@ -77,9 +64,8 @@ is drawn under the message it targets; one whose target is not in the
 store at all is an orphan reaction. A reply (`inReplyToID`) is drawn as
 a quoted "in reply to" line naming the upstream id it points at, and is
 a reply edge to that message when the store holds it. A `HIDDEN` event
-gets a one-line system note, so a room made only of those still renders.
-A retired `period` param on the render step is dropped before the
-params are read, and `datalib-pipeline check` warns at its line.
+gets a one-line system note, so a room made only of those is a document
+too.
 
 Each document declares the `threads`, `participants`,
 `mx_room_messages` and `mx_reactions` rows it read, so a room whose

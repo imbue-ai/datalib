@@ -51,7 +51,7 @@ pub async fn run(env: &StepEnv, data_root: &Path, emitter: &Emitter) -> Result<V
     let store = derived.path.clone();
     let standing = bring_to_shape(env, emitter, &derived).await?;
     if matches!(standing, Standing::IndexesOnly | Standing::Climbs) {
-        reopen(env.function, &tree, &store).await?;
+        reopen(env, &tree, &store).await?;
     }
     // Only some of the grid index's parts moved: they are emptied now, so
     // the parts that did not stay readable while the rerun fills them.
@@ -414,13 +414,15 @@ fn derived_store(env: &StepEnv, data_root: &Path, tree: &Path) -> Option<Derived
 
 /// Open `store` as its owner and close it: the open makes whatever of
 /// this build's shape it lacks.
-async fn reopen(function: Function, tree: &Path, store: &Path) -> Result<()> {
+async fn reopen(env: &StepEnv, tree: &Path, store: &Path) -> Result<()> {
     use datalib_etl::doltlite_raw::StoreKind;
+    let function = env.function;
     match function {
         Function::RenderMarkdown => {
             let tree = tree.to_path_buf();
+            let provider = env.provider()?;
             tokio::task::spawn_blocking(move || {
-                datalib_etl_render::indexed_markdown::IndexedMarkdownStore::open(&tree)
+                datalib_etl_render::indexed_markdown::IndexedMarkdownStore::open(&tree, provider)
                     .map(|s| s.close())
             })
             .await
@@ -1559,9 +1561,12 @@ mod tests {
         tokio::task::spawn_blocking({
             let tree = tree.clone();
             move || {
-                datalib_etl_render::indexed_markdown::IndexedMarkdownStore::open(&tree)
-                    .unwrap()
-                    .close()
+                datalib_etl_render::indexed_markdown::IndexedMarkdownStore::open(
+                    &tree,
+                    datalib_schema::providers::Provider::Test,
+                )
+                .unwrap()
+                .close()
             }
         })
         .await
@@ -1620,9 +1625,12 @@ mod tests {
         tokio::task::spawn_blocking({
             let tree = tree.clone();
             move || {
-                datalib_etl_render::indexed_markdown::IndexedMarkdownStore::open(&tree)
-                    .unwrap()
-                    .close()
+                datalib_etl_render::indexed_markdown::IndexedMarkdownStore::open(
+                    &tree,
+                    datalib_schema::providers::Provider::Test,
+                )
+                .unwrap()
+                .close()
             }
         })
         .await
@@ -1646,9 +1654,12 @@ mod tests {
         tokio::task::spawn_blocking({
             let tree = tree.clone();
             move || {
-                datalib_etl_render::indexed_markdown::IndexedMarkdownStore::open(&tree)
-                    .unwrap()
-                    .close()
+                datalib_etl_render::indexed_markdown::IndexedMarkdownStore::open(
+                    &tree,
+                    datalib_schema::providers::Provider::Test,
+                )
+                .unwrap()
+                .close()
             }
         })
         .await
@@ -1705,9 +1716,12 @@ mod tests {
         tokio::task::spawn_blocking({
             let tree = tree.clone();
             move || {
-                indexed_markdown::IndexedMarkdownStore::open(&tree)
-                    .unwrap()
-                    .close()
+                indexed_markdown::IndexedMarkdownStore::open(
+                    &tree,
+                    datalib_schema::providers::Provider::Test,
+                )
+                .unwrap()
+                .close()
             }
         })
         .await
@@ -1772,7 +1786,11 @@ mod tests {
         tokio::task::spawn_blocking({
             let rendered = rendered.clone();
             move || {
-                let store = indexed_markdown::IndexedMarkdownStore::open(&rendered).unwrap();
+                let store = indexed_markdown::IndexedMarkdownStore::open(
+                    &rendered,
+                    datalib_schema::providers::Provider::Test,
+                )
+                .unwrap();
                 store.commit("an empty render").unwrap();
                 store.close()
             }

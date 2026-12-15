@@ -9,11 +9,12 @@ use std::fmt::Write as _;
 
 use anyhow::{Context, Result};
 use datalib_etl::progress::Progress;
+use datalib_etl_render::blocks::{
+    bullets, facts, heading, note, strong, text as plain, Block, Inline,
+};
 use datalib_etl_render::front_matter::Front;
 use datalib_etl_render::grid_index::RenderedDocument;
-use datalib_etl_render::html::escape_md_inline;
-use datalib_etl_render::message::stamp_text_html;
-use datalib_etl_render::section::{Pieces, Section, PAGE_PART};
+use datalib_etl_render::section::{Section, PAGE_PART};
 use datalib_etl_render::title::Title;
 use datalib_etl_timeseries_render::text::{iso, short_ts, stamp};
 use datalib_id::{entity_id_str, IdNamespace};
@@ -188,32 +189,28 @@ fn place(source_id: &str, kind: Kind, m_uuid: &str, rows: &mut [DatalibNode]) {
 }
 
 /// Front matter, and the text every document opens with: its title.
-fn head(m_uuid: &str, title: &str, created_at: Option<&str>) -> (Front, String) {
+fn head(m_uuid: &str, title: &str, created_at: Option<&str>) -> (Front, Block) {
     let front = Front::new()
         .plain("document_uuid", m_uuid)
         .plain("provider", Provider::Garmin)
         .name("name", title)
         .text_if("created_at", created_at);
-    let mut out = String::with_capacity(8 * 1024);
-    out.push_str(
-        &Title {
-            suffix: None,
-            text: title,
-            document_uuid: Some(m_uuid),
-            source_url: None,
-        }
-        .render(),
-    );
-    (front, out)
+    let title = Title {
+        suffix: None,
+        text: title,
+        document_uuid: Some(m_uuid),
+        source_url: None,
+    };
+    (front, title.block())
 }
 
-fn whole((front, body): (Front, String)) -> (Front, Vec<Section>) {
-    (front, vec![Section::unkeyed(body)])
+fn frame(says: Vec<Block>) -> Section {
+    Section::says(None, says)
 }
 
-/// The class of a Garmin section's box.
-fn boxed_class() -> String {
-    format!("msg msg--garmin {PAGE_PART}")
+/// A part of a page that has a node of its own.
+fn part(uuid: &str, says: Vec<Block>) -> Section {
+    Section::in_box(uuid, format!("msg msg--garmin {PAGE_PART}"), says)
 }
 
 /// The raw store's HEAD moves on every ingest (the bookkeeping stamps
@@ -326,17 +323,16 @@ fn render_family(
     let modified_at = day_iso(days, last);
 
     let charts = time_series::family_charts(source_id, family, days);
-    let (front, mut body) = head(&m_uuid, &title, created_at.as_deref());
-    let _ = writeln!(body, "**{}:** {latest}\n", stamp_text_html(last));
-    for ids in &charts {
-        let _ = writeln!(body, "{}\n", time_series_chart(ids));
-    }
-    let _ = writeln!(
-        body,
-        "### Latest {} days\n",
-        daily::TABLE_DAYS.min(with_data.len())
-    );
-    daily::family_table(&mut body, family, days);
+    let (front, title_line) = head(&m_uuid, &title, created_at.as_deref());
+    let on = Inline::Strong(vec![Inline::Time(last.to_string()), plain(":")]);
+    let mut body = vec![
+        title_line,
+        Block::Para(vec![on, plain(format!(" {latest}"))]),
+    ];
+    body.extend(charts.iter().map(|ids| time_series_chart(ids)));
+    let shown = daily::TABLE_DAYS.min(with_data.len());
+    body.push(heading(3, format!("Latest {shown} days")));
+    body.push(daily::family_table(family, days));
 
     let text = format!(
         "{title}\n{last}: {latest}\n{} days since {first}",
@@ -345,7 +341,7 @@ fn render_family(
     out.emit(
         crate::kinds::GARMIN_METRICS,
         &m_uuid,
-        whole((front, body)),
+        (front, vec![frame(body)]),
         |problems| {
             DatalibNode::builder()
                 .uuid(m_uuid.clone())
@@ -358,7 +354,7 @@ fn render_family(
                 .modified_at(modified_at.clone())
                 .author(parsed.full_name.clone())
                 .name(Some(title.clone()))
-                .body(text)
+                .words(text)
                 .document_uuid(Some(m_uuid.clone()))
                 .upstream_id(Some(family.slug().to_string()))
                 .upstream_entity_kind(Some(KIND_METRIC_PAGE.to_string()))
@@ -370,7 +366,7 @@ fn render_family(
     Ok(!charts.is_empty())
 }
 
-/// One section and one grid row per day with any value, newest first.
+/// One section and one node per day with any value, newest first.
 /// Returns how many days.
 fn render_daily_log(out: &mut Out<'_>, parsed: &ParsedGarmin, who: &str) -> Result<usize> {
     let source_id = out.source_id;
@@ -379,16 +375,17 @@ fn render_daily_log(out: &mut Out<'_>, parsed: &ParsedGarmin, who: &str) -> Resu
     let m_uuid = daily_log_uuid(source_id);
     let first = days.keys().next().cloned();
     let last = days.keys().next_back().cloned();
-    let (front, opening) = head(
+    let (front, title_line) = head(
         &m_uuid,
         &title,
         first.as_deref().and_then(|d| day_iso(days, d)).as_deref(),
     );
-    let mut body = Pieces::new();
-    body.push_str(&opening);
-    if days.is_empty() {
-        body.push_str("*(no per-day metrics mirrored yet)*\n\n");
-    }
+    let mut top = vec![title_line];
+    top.extend(
+        days.is_empty()
+            .then(|| note("(no per-day metrics mirrored yet)")),
+    );
+    let mut sections = vec![frame(top)];
     let mut lines: Vec<(&String, Vec<(Family, String)>)> = Vec::new();
     for (date, day) in days.iter().rev() {
         let by_family: Vec<(Family, String)> = Family::ALL
@@ -396,17 +393,16 @@ fn render_daily_log(out: &mut Out<'_>, parsed: &ParsedGarmin, who: &str) -> Resu
             .filter_map(|f| daily::family_line(f, day).map(|l| (f, l)))
             .collect();
         let uuid = day_uuid(source_id, date);
-        let mut piece = String::new();
-        let _ = writeln!(piece, "### {}\n", stamp_text_html(date));
-        for (family, line) in &by_family {
-            let _ = writeln!(piece, "- **{}:** {line}", family.title());
-        }
-        piece.push('\n');
-        body.boxed(&uuid, boxed_class(), &piece);
+        let each = by_family.iter().map(|(family, line)| {
+            let title = strong(format!("{}:", family.title()));
+            vec![title, plain(format!(" {line}"))]
+        });
+        let day = Block::Heading(3, vec![Inline::Time(date.clone())]);
+        sections.push(part(&uuid, vec![day, bullets(each.collect())]));
         lines.push((date, by_family));
     }
     let count = lines.len();
-    let doc = (front, body.into_sections());
+    let doc = (front, sections);
     out.emit(crate::kinds::GARMIN_DAILY_LOG, &m_uuid, doc, |problems| {
         let mut rows: Vec<DatalibNode> = DatalibNode::builder()
             .uuid(m_uuid.clone())
@@ -419,7 +415,7 @@ fn render_daily_log(out: &mut Out<'_>, parsed: &ParsedGarmin, who: &str) -> Resu
             .modified_at(last.as_deref().and_then(|d| day_iso(days, d)))
             .author(parsed.full_name.clone())
             .name(Some(title.clone()))
-            .body(format!("{title}\n{count} days"))
+            .words(format!("{title}\n{count} days"))
             .document_uuid(Some(m_uuid.clone()))
             .upstream_id(Some(source_id.to_string()))
             .upstream_entity_kind(Some(KIND_DAILY_LOG.to_string()))
@@ -440,7 +436,7 @@ fn render_daily_log(out: &mut Out<'_>, parsed: &ParsedGarmin, who: &str) -> Resu
                     .created_at(day_iso(days, date))
                     .author(parsed.full_name.clone())
                     .message_index(Some(idx as i64))
-                    .body(format!("{date}\n{}", text.join("\n")))
+                    .words(format!("{date}\n{}", text.join("\n")))
                     .upstream_id(Some((*date).clone()))
                     .upstream_entity_kind(Some(KIND_DAY.to_string()))
                     .document_uuid(Some(m_uuid.clone()))
@@ -465,16 +461,17 @@ fn render_activity(
     let device = a
         .device_id()
         .and_then(|id| device_names.get(id.as_str()).map(|n| n.to_string()));
-    let (front, mut body) = head(&m_uuid, &name, created_at.as_deref());
+    let (front, title_line) = head(&m_uuid, &name, created_at.as_deref());
+    let mut body = vec![title_line];
     if a.fit_blake3.is_some() {
         let ids = time_series::activity_chart(source_id, &a.id);
-        let _ = writeln!(body, "{}\n", time_series_chart(&ids));
+        body.push(time_series_chart(&ids));
     }
-    activities::body(&mut body, a, device.as_deref());
+    body.push(activities::body(a, device.as_deref()));
     out.emit(
         crate::kinds::GARMIN_ACTIVITY,
         &m_uuid,
-        whole((front, body)),
+        (front, vec![frame(body)]),
         |problems| {
             DatalibNode::builder()
                 .uuid(m_uuid.clone())
@@ -486,7 +483,7 @@ fn render_activity(
                 .created_at(created_at.clone())
                 .author(parsed.full_name.clone())
                 .name(Some(name.clone()))
-                .body(activities::row_text(a))
+                .words(activities::row_text(a))
                 .document_uuid(Some(m_uuid.clone()))
                 .upstream_id(Some(a.id.clone()))
                 .upstream_entity_kind(Some(KIND_ACTIVITY.to_string()))
@@ -509,35 +506,31 @@ fn render_listings(out: &mut Out<'_>, parsed: &ParsedGarmin, who: &str) -> Resul
         .map(|a| (a.id.as_str(), a.name()))
         .collect();
     let activity_name = |id: &str| names.get(id).cloned();
-    let (front, opening) = head(&m_uuid, &title, None);
-    let mut body = Pieces::new();
-    body.push_str(&opening);
+    let (front, title_line) = head(&m_uuid, &title, None);
+    let mut sections = vec![frame(vec![title_line])];
     let mut lines = Vec::new();
-    for (kind, heading, row_kind) in records::KINDS {
+    for (kind, listing, row_kind) in records::KINDS {
         let items: Vec<_> = parsed.items.iter().filter(|i| i.kind == *kind).collect();
         if items.is_empty() {
             continue;
         }
-        let _ = writeln!(body, "## {heading}\n");
+        sections.push(frame(vec![heading(2, *listing)]));
         for item in items {
             let (name, said) = item.line(activity_name);
             let uuid = item_uuid(source_id, &item.id);
-            let mut piece = String::new();
-            let _ = write!(piece, "**{}**", escape_md_inline(&name));
-            if !said.is_empty() {
-                let _ = write!(piece, " · {}", escape_md_inline(&said));
-            }
-            piece.push('\n');
-            piece.push('\n');
-            body.boxed(&uuid, boxed_class(), &piece);
+            let mut line = vec![strong(&name)];
+            line.extend((!said.is_empty()).then(|| plain(format!(" · {said}"))));
+            sections.push(part(&uuid, vec![Block::Para(line)]));
             lines.push((item, *row_kind, name, said));
         }
     }
     if lines.is_empty() {
-        body.push_str("*(no records, badges, gear, workouts or goals mirrored yet)*\n\n");
+        sections.push(frame(vec![note(
+            "(no records, badges, gear, workouts or goals mirrored yet)",
+        )]));
     }
     let count = lines.len();
-    let doc = (front, body.into_sections());
+    let doc = (front, sections);
     out.emit(crate::kinds::GARMIN_RECORDS, &m_uuid, doc, |problems| {
         let mut rows: Vec<DatalibNode> = DatalibNode::builder()
             .uuid(m_uuid.clone())
@@ -548,7 +541,7 @@ fn render_listings(out: &mut Out<'_>, parsed: &ParsedGarmin, who: &str) -> Resul
             .item_count(Some(count as i64))
             .author(parsed.full_name.clone())
             .name(Some(title.clone()))
-            .body(format!("{title}\n{count} entries"))
+            .words(format!("{title}\n{count} entries"))
             .document_uuid(Some(m_uuid.clone()))
             .upstream_id(Some(source_id.to_string()))
             .upstream_entity_kind(Some(KIND_LISTINGS.to_string()))
@@ -565,7 +558,7 @@ fn render_listings(out: &mut Out<'_>, parsed: &ParsedGarmin, who: &str) -> Resul
                     .created_at(item.created_at())
                     .author(parsed.full_name.clone())
                     .message_index(Some(idx as i64))
-                    .body(format!("{name}\n{said}"))
+                    .words(format!("{name}\n{said}"))
                     .upstream_id(Some(item.id.clone()))
                     .upstream_entity_kind(Some(KIND_ITEM.to_string()))
                     .document_uuid(Some(m_uuid.clone()))
@@ -582,110 +575,96 @@ fn render_markdown(parsed: &ParsedGarmin, source_id: &str, m_uuid: &str) -> (Fro
     let created_at = parsed
         .latest_weigh_in()
         .and_then(|w| iso(w.timestamp_gmt_ms));
-    let (front, opening) = head(m_uuid, &title, created_at.as_deref());
-    let mut out = Pieces::new();
-    out.push_str(&opening);
-    render_weight_section(&mut out, parsed, source_id);
-    render_device_section(&mut out, parsed, source_id);
-    render_store_section(&mut out, parsed);
-    (front, out.into_sections())
+    let (front, title_line) = head(m_uuid, &title, created_at.as_deref());
+    let mut top = vec![title_line];
+    top.extend(weight(parsed, source_id));
+    top.push(heading(2, "Devices"));
+    if parsed.devices.is_empty() {
+        top.push(note("(no devices registered)"));
+    }
+    let devices = parsed.devices.iter().map(|d| {
+        let synced = d.last_sync.as_deref();
+        let synced = synced.map_or(String::new(), |s| format!(" · last synced {s}"));
+        let says = vec![
+            heading(3, &d.name),
+            note(format!("device {}{synced}", d.id)),
+        ];
+        part(&device_uuid(source_id, &d.id), says)
+    });
+    let mut sections = vec![frame(top)];
+    sections.extend(devices);
+    sections.push(frame(store(parsed)));
+    (front, sections)
 }
 
-fn render_weight_section(out: &mut Pieces, parsed: &ParsedGarmin, source_id: &str) {
-    out.push_str("## Weight\n\n");
+fn weight(parsed: &ParsedGarmin, source_id: &str) -> Vec<Block> {
+    let mut out = vec![heading(2, "Weight")];
     let Some(latest) = parsed.latest_weigh_in() else {
-        out.push_str("*(no weigh-ins mirrored yet)*\n\n");
-        return;
+        out.push(note("(no weigh-ins mirrored yet)"));
+        return out;
     };
     let first = &parsed.weigh_ins[0];
-    let _ = writeln!(
-        out,
-        "**{:.1} kg** on {} · {} weigh-ins since {}{}.\n",
-        latest.weight_kg,
+    let fat = latest.body_fat_pct;
+    let fat = fat.map_or(String::new(), |f| format!(" · {f:.1} % body fat"));
+    out.push(Block::Para(vec![
+        strong(format!("{:.1} kg", latest.weight_kg)),
+        plain(" on "),
         stamp(latest.timestamp_gmt_ms),
-        parsed.weigh_ins.len(),
+        plain(format!(" · {} weigh-ins since ", parsed.weigh_ins.len())),
         stamp(first.timestamp_gmt_ms),
-        match latest.body_fat_pct {
-            Some(f) => format!(" · {f:.1} % body fat"),
-            None => String::new(),
-        }
-    );
-    let _ = writeln!(
-        out,
-        "{}\n",
-        time_series_chart(&time_series::weight_chart(source_id))
-    );
-    let _ = writeln!(
-        out,
-        "### Latest {} weigh-ins\n",
-        TABLE_ROWS.min(parsed.weigh_ins.len())
-    );
-    out.push_str("| When | kg | BMI | Body fat | Source |\n");
-    out.push_str("| --- | ---: | ---: | ---: | --- |\n");
+        plain(format!("{fat}.")),
+    ]));
+    out.push(time_series_chart(&time_series::weight_chart(source_id)));
+    let shown = TABLE_ROWS.min(parsed.weigh_ins.len());
+    out.push(heading(3, format!("Latest {shown} weigh-ins")));
+    let header = ["When", "kg", "BMI", "Body fat", "Source"].map(|h| vec![plain(h)]);
+    let mut rows = vec![header.to_vec()];
     for w in parsed.weigh_ins.iter().rev().take(TABLE_ROWS) {
-        let _ = writeln!(
-            out,
-            "| {} | {:.1} | {} | {} | {} |",
-            stamp(w.timestamp_gmt_ms),
-            w.weight_kg,
-            w.bmi.map(|b| format!("{b:.1}")).unwrap_or_default(),
-            w.body_fat_pct
-                .map(|f| format!("{f:.1} %"))
-                .unwrap_or_default(),
-            escape_md_inline(w.source_type.as_deref().unwrap_or("")),
-        );
+        let cells = [
+            Some(format!("{:.1}", w.weight_kg)),
+            w.bmi.map(|b| format!("{b:.1}")),
+            w.body_fat_pct.map(|f| format!("{f:.1} %")),
+            w.source_type.clone(),
+        ];
+        let mut row = vec![vec![stamp(w.timestamp_gmt_ms)]];
+        row.extend(cells.map(|c| c.map(plain).into_iter().collect()));
+        rows.push(row);
     }
-    out.push('\n');
-}
-
-fn render_device_section(out: &mut Pieces, parsed: &ParsedGarmin, source_id: &str) {
-    out.push_str("## Devices\n\n");
-    if parsed.devices.is_empty() {
-        out.push_str("*(no devices registered)*\n\n");
-        return;
-    }
-    for d in &parsed.devices {
-        let uuid = device_uuid(source_id, &d.id);
-        let mut piece = String::new();
-        let _ = writeln!(piece, "### {}\n", escape_md_inline(&d.name));
-        let _ = writeln!(
-            piece,
-            "*device {}{}*\n",
-            escape_md_inline(&d.id),
-            d.last_sync
-                .as_deref()
-                .map(|s| format!(" · last synced {}", escape_md_inline(s)))
-                .unwrap_or_default()
-        );
-        out.boxed(&uuid, boxed_class(), &piece);
-    }
+    out.push(Block::Table(rows));
+    out
 }
 
 /// Counts only — nothing here should change when the store is merely
 /// re-committed, so the page stays byte-identical across no-op runs.
-fn render_store_section(out: &mut Pieces, parsed: &ParsedGarmin) {
-    out.push_str("## Store\n\n");
-    out.push_str("| | |\n| --- | --- |\n");
-    let _ = writeln!(out, "| Weigh-ins | {} |", parsed.weigh_ins.len());
-    let _ = writeln!(out, "| Activities | {} |", parsed.activities.len());
-    let _ = writeln!(out, "| Activity FIT files | {} |", parsed.activity_files);
-    let _ = writeln!(
-        out,
-        "| Account listings (records, gear, badges, workouts, goals) | {} |",
-        parsed.items.len()
-    );
-    out.push('\n');
+fn store(parsed: &ParsedGarmin) -> Vec<Block> {
+    let count = |n: usize| vec![plain(n.to_string())];
+    let mut out = vec![
+        heading(2, "Store"),
+        facts([
+            ("Weigh-ins", count(parsed.weigh_ins.len())),
+            ("Activities", count(parsed.activities.len())),
+            ("Activity FIT files", count(parsed.activity_files as usize)),
+            (
+                "Account listings (records, gear, badges, workouts, goals)",
+                count(parsed.items.len()),
+            ),
+        ]),
+    ];
     if !parsed.metrics.is_empty() {
-        out.push_str("### Per-day metrics\n\n| Metric | Days walked | Days with data |\n| --- | ---: | ---: |\n");
-        for m in &parsed.metrics {
-            let _ = writeln!(
-                out,
-                "| `{}` | {} | {} |",
-                m.metric, m.days, m.days_with_data
-            );
-        }
-        out.push('\n');
+        out.push(heading(3, "Per-day metrics"));
+        let header = ["Metric", "Days walked", "Days with data"].map(|h| vec![plain(h)]);
+        let each = parsed.metrics.iter().map(|m| {
+            vec![
+                vec![Inline::Code(m.metric.clone())],
+                count(m.days as usize),
+                count(m.days_with_data as usize),
+            ]
+        });
+        out.push(Block::Table(
+            std::iter::once(header.to_vec()).chain(each).collect(),
+        ));
     }
+    out
 }
 
 /// One row for the page plus one per device.
@@ -725,7 +704,7 @@ fn build_datalib_nodes(
         )
         .author(parsed.full_name.clone())
         .name(Some(title.clone()))
-        .body(text)
+        .words(text)
         .document_uuid(Some(m_uuid.to_string()))
         .upstream_id(Some(source_id.to_string()))
         .upstream_entity_kind(Some(KIND_PAGE.to_string()))
@@ -741,7 +720,7 @@ fn build_datalib_nodes(
                 .source_label("Garmin")
                 .created_at(d.last_sync.as_deref().and_then(garmin_stamp_to_iso))
                 .message_index(Some(idx as i64))
-                .body(format!("{} (device {})", d.name, d.id))
+                .words(format!("{} (device {})", d.name, d.id))
                 .upstream_id(Some(d.id.clone()))
                 .upstream_entity_kind(Some(KIND_DEVICE.to_string()))
                 .document_uuid(Some(m_uuid.to_string()))
@@ -797,14 +776,9 @@ mod tests {
             days: Default::default(),
             unparsed: Vec::new(),
         };
-        let mut pieces = Pieces::new();
-        render_device_section(&mut pieces, &parsed, "garmin");
-        render_weight_section(&mut pieces, &parsed, "garmin");
-        let sections = pieces.into_sections();
-        assert_eq!(
-            sections[1].uuid.as_deref(),
-            Some(device_uuid("garmin", "<i>1</i>").as_str())
-        );
+        let (_, sections) = render_markdown(&parsed, "garmin", "page");
+        let device = device_uuid("garmin", "<i>1</i>");
+        assert!(sections.iter().any(|s| s.uuid.as_ref() == Some(&device)));
         let out = datalib_etl_render::section::join(&sections);
         assert!(!out.contains("<script>") && !out.contains("<b>"), "{out}");
         assert!(
@@ -834,7 +808,7 @@ mod tests {
                 .kind(datalib_schema::kinds::Kind::new("k"))
                 .source_label("Garmin")
                 .is_document(doc)
-                .body("b".to_string())
+                .words("b".to_string())
                 .upstream_id(Some("g".to_string()))
                 .upstream_entity_kind(Some(KIND_PAGE.to_string()))
                 .document_uuid(Some("page".to_string()))

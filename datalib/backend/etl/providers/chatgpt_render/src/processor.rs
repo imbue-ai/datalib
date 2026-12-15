@@ -98,7 +98,7 @@ mod tests {
     use datalib_etl_chatgpt::ingest::schema_raw::ConversationAttachmentRow;
 
     /// A download's problem about a conversation or one of its
-    /// attachments reaches the conversation's grid row: the key the
+    /// attachments reaches the conversation's node: the key the
     /// download wrote mints the id the render gives that conversation.
     #[test]
     fn an_attachment_is_its_conversations_row() {

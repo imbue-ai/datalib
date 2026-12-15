@@ -16,6 +16,7 @@ use datalib_handle::{Handle, HandleKind};
 use datalib_query::table::{Column, FreeText, SearchTable};
 use datalib_schema::datalib_nodes::{DatalibNode, DatalibNodeColumn};
 use datalib_unified_grid_and_search_index::grid_columns::GridColumn;
+use datalib_unified_grid_and_search_index::kind_columns::KIND_COLUMNS;
 use datalib_unified_grid_and_search_index::search::{AboveNode, SearchRow, SubjectPerson};
 use datalib_unified_grid_and_search_index::terms_keys::{Cells, TERMS_KEYS};
 use datalib_unified_grid_and_search_index::under_node;
@@ -197,7 +198,8 @@ pub fn keys_of<T: SearchTable>() -> Vec<SearchKeySpec> {
     keys
 }
 
-/// The grid's keys: its columns' and those that read the search terms.
+/// The grid's keys: its columns', those that read the search terms, and
+/// those of what only one kind of row has.
 pub fn grid_keys() -> Vec<SearchKeySpec> {
     let mut keys = keys_of::<DatalibNode>();
     keys.extend(TERMS_KEYS.iter().map(|k| SearchKeySpec {
@@ -218,6 +220,15 @@ pub fn grid_keys() -> Vec<SearchKeySpec> {
         values: KeyValues::Node,
         partial: false,
     });
+    keys.extend(KIND_COLUMNS.iter().map(|k| SearchKeySpec {
+        key: k.key,
+        aliases: &[],
+        values: match k.vocabulary {
+            Some(words) => KeyValues::Words { words: words() },
+            None => KeyValues::Text,
+        },
+        partial: false,
+    }));
     keys.extend(under_node::names().map(|key| SearchKeySpec {
         key,
         aliases: &[],
@@ -395,6 +406,19 @@ fn declared() -> Vec<ColumnSpec> {
         ColumnSpec::new("diff_changed_columns", "Changed columns", ColumnType::Text)
             .describe("For a modified row, the columns whose value differs.")
             .hidden(),
+        // What only a problem has; `kind:Problem` finds them.
+        ColumnSpec::new("severity", "Severity", ColumnType::Text)
+            .describe(
+                "On a problem: error when something is not in your library, warning when it \
+                 is but not all of it, or not as the source had it.",
+            )
+            .hidden(),
+        ColumnSpec::new("code", "Problem", ColumnType::Text)
+            .describe("On a problem, what went wrong, in one word: render_failed.")
+            .hidden(),
+        ColumnSpec::new("step_id", "Found by", ColumnType::Text)
+            .describe("On a problem, the step that found it: slack/render_markdown.")
+            .hidden(),
     ]
 }
 
@@ -404,7 +428,7 @@ pub const UNTITLED_DOCUMENT: &str = "Untitled document";
 
 /// A document as its chip: its title, led by the mark of the source it
 /// came from, named by its `datalib:node` URI (docs/dev/chips.md §"A
-/// document").
+/// node").
 pub fn document_identity(document_uuid: &str, title: Option<&str>, source: &Identity) -> Identity {
     Identity {
         id: document_uuid.to_string(),
@@ -982,6 +1006,9 @@ mod tests {
             diff_status: Some("modified".into()),
             diff_changed_columns: Some("text".into()),
             image: Some("datalib:photo/p-1".into()),
+            severity: Some("error".into()),
+            code: Some("render_failed".into()),
+            step_id: Some("slack/render_markdown".into()),
             score: Some(0.5),
             link: Some("datalib:node/m-1".into()),
         };

@@ -15,7 +15,7 @@ use datalib_etl_chat_common::types::{
     AuthorKind, ItemKind, NamedPerson, NormalizedChat, NormalizedChatItem, NormalizedDoc,
     NormalizedReaction, Recipient, RecipientRole, UpstreamRef,
 };
-use datalib_etl_chat_common::{RecordStampPrecision, RenderProfile, TextFormat};
+use datalib_etl_chat_common::{RecordStampPrecision, RenderProfile};
 use datalib_etl_contact_common::{ContactDoc, ContactRenderProfile};
 use datalib_etl_render::grid_index::{
     apply_nodes, apply_one, open_index, RenderedDocument, RenderedNode, WriteLock,
@@ -56,7 +56,7 @@ fn message(uuid: &str, author: &str, handle: Handle, at: i64, text: &str) -> Nor
         author_display: author.into(),
         date_ms: Some(at),
         date_offset_secs: None,
-        text: Some(text.into()),
+        text: datalib_etl_render::blocks::typed(text),
         kind: ItemKind::Text,
         attachments: Vec::new(),
         reactions: Vec::new(),
@@ -116,7 +116,6 @@ fn chat_profile(
         chat_entity_kind: ENTITY_KIND_CONVERSATION,
         stamp_precision: RecordStampPrecision::Seconds,
         render_version: 1,
-        text_format: TextFormat::Plain,
         layout: datalib_etl_chat_common::Layout::Conversation,
         remote_media: None,
     }

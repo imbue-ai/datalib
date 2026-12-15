@@ -2,11 +2,12 @@
 //! each a timeline of things the account did, so each is one chat datalib
 //! composes, one document per feed.
 
-use datalib_etl_chat_common::render::{RenderProfile, TextFormat};
+use datalib_etl_chat_common::render::RenderProfile;
 use datalib_etl_chat_common::types::{
     own_stamp_ms, AuthorKind, FileKey, ItemKind, NormalizedAttachment, NormalizedChat,
     NormalizedChatItem, NormalizedDoc, UpstreamRef,
 };
+use datalib_etl_render::blocks::{self, Block};
 use datalib_etl_render::inputs::Inputs;
 use datalib_id::Identity;
 use datalib_schema::kinds::Kind;
@@ -96,8 +97,6 @@ pub fn profile(chat_id: &str) -> RenderProfile {
         reaction_kind,
         chat_entity_kind: ids::KIND_FEED,
         render_version: crate::render::RENDER_VERSION,
-        // Each feed builds its markdown itself, escaping what it quotes.
-        text_format: TextFormat::Markdown,
         layout: datalib_etl_chat_common::Layout::Conversation,
         remote_media: None,
     }
@@ -120,7 +119,7 @@ pub fn item(
         author_display: author.to_string(),
         date_ms,
         date_offset_secs: None,
-        text: None,
+        text: Vec::new(),
         kind: ItemKind::Text,
         attachments: Vec::new(),
         reactions: Vec::new(),
@@ -166,27 +165,37 @@ pub fn note_item(source_id: &str, chat_id: &str, note: String) -> NormalizedChat
 
 /// What the account wrote about a whole page — a list's or a map's
 /// description — as its first entry, so it is searched with the rest.
-pub fn description_item(source_id: &str, chat_id: &str, text: String) -> NormalizedChatItem {
+pub fn description_item(source_id: &str, chat_id: &str, text: Vec<Block>) -> NormalizedChatItem {
     let id = ids::feed_item(source_id, ids::KIND_FEED_NOTE, chat_id, None);
     with_text(
         own_item(id, None, crate::kinds::DESCRIPTION, Vec::new()),
-        Some(text),
+        text,
     )
 }
 
-/// HTML someone wrote (a pin's description, Gemini's answer) as
-/// markdown. Pictures are left to the attachments that carry them.
-pub fn html_markdown(html: &str) -> String {
-    htmd::HtmlToMarkdown::builder()
+/// HTML someone wrote: a pin's description, Gemini's answer. Pictures
+/// are left to the attachments that carry them.
+pub fn html(html: &str) -> Vec<Block> {
+    let md = htmd::HtmlToMarkdown::builder()
         .skip_tags(vec!["script", "style", "img"])
         .build()
         .convert(html)
-        .unwrap_or_default()
-        .trim()
-        .to_string()
+        .unwrap_or_default();
+    blocks::markdown(md.trim())
 }
 
-pub fn with_text(mut item: NormalizedChatItem, text: Option<String>) -> NormalizedChatItem {
+/// `value` as a person typed it, or nothing.
+pub fn words(value: Option<&str>) -> Vec<Block> {
+    value.map(blocks::typed).unwrap_or_default()
+}
+
+/// A link named by what it opens, under a mark for what that is.
+pub fn marked_link(mark: &str, url: &str, title: &str) -> Block {
+    let link = blocks::link(url, vec![blocks::text(title)]);
+    Block::Para(vec![blocks::text(format!("{mark} ")), link])
+}
+
+pub fn with_text(mut item: NormalizedChatItem, text: Vec<Block>) -> NormalizedChatItem {
     item.text = text;
     item
 }

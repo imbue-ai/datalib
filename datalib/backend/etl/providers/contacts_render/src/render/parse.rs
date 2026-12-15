@@ -35,7 +35,7 @@ pub struct ParsedContact {
     /// name) rather than one its download made up.
     pub uid_is_its_own: bool,
     /// Addressbook label — the file stem of the `.vcf` this contact
-    /// came from. Shows up on grid rows as `channel` and groups
+    /// came from. Shows up on nodes as `channel` and groups
     /// contacts together in the UI.
     pub addressbook: String,
     /// The `addressbooks` row the card is in: upstream's id for the

@@ -192,6 +192,7 @@ async fn run_unboxed(
     let rendered_root = data_root.join(&env.step);
     let source = RenderSource {
         name: name.clone(),
+        provider: env.provider()?,
         data_root: data_root.to_path_buf(),
         rendered_root: rendered_root.clone(),
         now: now.to_string(),
@@ -256,6 +257,7 @@ pub fn render_diff_source(
 ) -> Result<RenderReport> {
     let RenderSource {
         name,
+        provider,
         data_root,
         rendered_root,
         now,
@@ -264,7 +266,7 @@ pub fn render_diff_source(
     } = source;
     let declared = declared_render_versions(processors);
     let declared_params = declared_render_params(processors);
-    let store = IndexedMarkdownStore::open(&rendered_root)
+    let store = IndexedMarkdownStore::open(&rendered_root, provider)
         .map(|s| s.with_now(&now))
         .with_context(|| format!("open diff render store for {}", name))?;
 
@@ -771,7 +773,10 @@ mod tests {
                         render_unit_key: None,
                         render_version: 1,
                         rows: vec![],
-                        sections: vec![Section::keyed(&format!("d{i}"), "x\n".into())],
+                        sections: vec![Section::says(
+                            Some(&format!("d{i}")),
+                            datalib_etl_render::blocks::markdown("x"),
+                        )],
                         front: Default::default(),
                         heading: None,
                         edges: vec![],

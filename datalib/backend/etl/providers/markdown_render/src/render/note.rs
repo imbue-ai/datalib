@@ -1,13 +1,13 @@
-//! One note as its document and its grid row.
+//! One note as its document and its node.
 
 use std::collections::BTreeSet;
 use std::path::Path;
 
 use datalib_etl_doc_common::outline::{outline_of, HeadingNodes};
 use datalib_etl_markdown::ingest::schema_raw::MarkdownFileRow;
+use datalib_etl_render::blocks::{self, markdown, words, Block};
 use datalib_etl_render::front_matter::Front;
 use datalib_etl_render::grid_index::RenderedDocument;
-use datalib_etl_render::html::{close_open_blocks, md_code_block};
 use datalib_etl_render::kinds::HEADING;
 use datalib_etl_render::section::{msg_class, Section, PAGE_PART};
 use datalib_etl_render::title::Title;
@@ -159,7 +159,6 @@ fn cut_body(
             ),
         ));
     }
-    let last = pieces.len().saturating_sub(1);
     for (i, (heading, text)) in pieces.into_iter().enumerate() {
         if text.trim().is_empty() {
             continue;
@@ -169,27 +168,29 @@ fn cut_body(
             .as_ref()
             .map(|_| markers::read(under))
             .unwrap_or_default();
-        let shown = match &heading {
-            Some(h) => {
-                let says_title =
-                    h.level == 1 && out.sections.is_empty() && h.key == headings::key(title);
-                let line = match (headings::written(line), headings::title(line)) {
-                    _ if says_title => String::new(),
-                    (Some(written), Some(name)) if written != name => {
-                        format!("{} {name}\n", "#".repeat(h.level))
-                    }
-                    _ => line.to_string(),
-                };
-                format!("{line}{}", markers::with_date_chip(under, &marked))
+        let line = match (&heading, headings::written(line), headings::title(line)) {
+            (None, ..) => line.to_string(),
+            (Some(h), ..)
+                if h.level == 1 && out.sections.is_empty() && h.key == headings::key(title) =>
+            {
+                String::new()
             }
-            None => text.to_string(),
+            (Some(h), Some(written), Some(name)) if written != name => {
+                format!("{} {name}\n", "#".repeat(h.level))
+            }
+            _ => line.to_string(),
         };
-        let drawn = rewrite(shown.trim_end(), &note.id, vault);
-        out.images.extend(drawn.images);
-        let drawn = close_open_blocks(&drawn.text);
+        let (before, date, after) = markers::around_date(under, &marked);
+        let mut drawn = |text: &str| {
+            let drawn = rewrite(text.trim_end(), &note.id, vault);
+            out.images.extend(drawn.images);
+            markdown(&drawn.text)
+        };
+        let mut says = drawn(&format!("{line}{before}"));
+        says.extend(date.map(|date| Block::Para(vec![date])));
+        says.extend(drawn(after));
         let section = match nodes.starting_at(i) {
-            None if i == last => Section::unkeyed(format!("{drawn}\n")),
-            None => Section::unkeyed(format!("{drawn}\n\n")),
+            None => Section::says(None, says),
             Some(node) => {
                 let index = out.headings.len() + 1;
                 let place = place_of(marked.place, source_id, note, &node.uuid, problems);
@@ -201,15 +202,11 @@ fn cut_body(
                         .created_at(marked.date)
                         .geo(place)
                         .message_index(Some(index as i64))
-                        .body(text.trim_end().to_string())
+                        .words(words(&says).text)
                         .document_uuid(in_note.parent_uuid.clone())
                         .build_or_record(source_id, &note.id, RENDER_VERSION, problems),
                 );
-                Section::boxed(
-                    &node.uuid,
-                    msg_class(PROVIDER, &[PAGE_PART]),
-                    &format!("{drawn}\n"),
-                )
+                Section::in_box(&node.uuid, msg_class(PROVIDER, &[PAGE_PART]), says)
             }
         };
         out.sections.push(section);
@@ -288,26 +285,20 @@ pub fn render_note(
         .plain("document_uuid", &id.uuid)
         .text("source_path", &note.id)
         .text_if("modified_at", note.modified_at.as_deref());
-    let mut head = String::new();
-    head.push_str(
-        &Title {
-            text: &title,
-            suffix: None,
-            document_uuid: Some(&id.uuid),
-            // The file's link names where the folder is now; in the
-            // page's text, moving the folder would change every page.
-            source_url: None,
-        }
-        .render(),
-    );
+    let head = Title {
+        text: &title,
+        suffix: None,
+        document_uuid: Some(&id.uuid),
+        // The file's link names where the folder is now; in the page's
+        // text, moving the folder would change every page.
+        source_url: None,
+    };
     // Each piece is drawn alone, so nothing the note's own markup leaves
     // open reaches past it.
-    let mut sections = vec![Section::unkeyed(head)];
-    if let Some(p) = properties.filter(|p| !p.trim().is_empty()) {
-        sections.push(Section::unkeyed(format!(
-            "{}\n\n",
-            md_code_block("yaml", p)
-        )));
+    let mut sections = vec![Section::says(None, vec![head.block()])];
+    let properties = blocks::code("yaml", properties.unwrap_or(""));
+    if !properties.is_empty() {
+        sections.push(Section::says(None, properties));
     }
     let mut problems: Vec<ProblemRow> = Vec::new();
     if let (Some(given), NoteKey::Path(_)) = (&ids.note, key) {
@@ -346,6 +337,7 @@ pub fn render_note(
         })
         .collect();
 
+    let said: Vec<Block> = sections.iter().flat_map(|s| s.says.clone()).collect();
     let row = DatalibNode::builder()
         .node(&node)
         .provider(PROVIDER)
@@ -353,7 +345,7 @@ pub fn render_note(
         .is_document(true)
         .item_count(Some(1))
         .modified_at(note.modified_at.clone())
-        .body(format!("{title}\n{}", note.text))
+        .words(words(&said).text)
         .source_url(url)
         .document_uuid(Some(id.uuid.clone()))
         .build_or_record(source_id, &note.id, RENDER_VERSION, &mut problems);
@@ -435,7 +427,7 @@ mod tests {
             "{page}"
         );
         assert!(page.contains("```yaml\ntags: [engineering]\n```"), "{page}");
-        assert!(page.ends_with("Antimatter at 98%.\n"), "{page}");
+        assert!(page.ends_with("Antimatter at 98%.\n\n"), "{page}");
         assert!(!page.contains("file://"), "{page}");
         assert_eq!(md.rows.len(), 1);
         let row = &md.rows[0];

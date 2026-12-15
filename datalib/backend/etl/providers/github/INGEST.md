@@ -52,12 +52,8 @@ run ([`data_architecture_ingestion.md`](/docs/dev/data_architecture_ingestion.md
   row goes only when GitHub says the PR is gone.
 
   The search's `updated_at` is trusted to move whenever anything under
-  the PR does. Measured against a live account: across 14 PRs with
-  issue comments, reviews and review comments, no comment, review or
-  review comment (by its `created_at`, `updated_at` or `submitted_at`)
-  was newer than the `updated_at` the search gave, and in 30 more the
-  search's stamp equalled `GET /pulls/{n}`'s. A deleted child cannot
-  be measured that way.
+  the PR does, which held on every PR checked live (44 of them). Whether
+  deleting a comment moves it is not known.
 - **Looked at.** A search covers a span of `updated_at` in `coverage`
   (scope `search:<scope>`), written in the transaction that stores its
   results. The first search of a scope has no floor and covers from the
@@ -81,11 +77,8 @@ the rest stay owed, with no row saying so. Each PR is a transaction of
 its own, sealed on the step's cadence, so a run that dies at any
 request leaves a store the next run finishes
 (`tests/github_tests/interrupt.rs` cuts a run at every request and
-checks that). A seal holds each PR whole or not at all, so render starts
-on the first seal and runs again on each later one, writing only the
-documents that seal changed (`tests/github_tests/streaming.rs`). Each
-render run still reads the whole store to find them, which is under two
-seconds at 1,500 PRs.
+checks that), and a seal holds each PR whole or not at all
+(`tests/github_tests/streaming.rs`).
 
 GitHub's search answers at most 1000 results, newest first, and a search
 is 30 requests a minute of its own limit, one per page of 100. A search
@@ -104,12 +97,6 @@ nothing, so the next run asks again.
 `FetchOptions::full_sync`, which only tests set, searches every scope
 with no bound and fetches everything listed, whatever the store holds.
 
-A store written before the listing existed is carried over on open
-(rung 1 of `schema_raw::LADDER`): every stored PR is listed at the
-`updated_at` its record carries and held at it when its last fetch
-landed whole, each scope's cursor becomes the top of a span from the
-beginning of time, and the warning rows a cap wrote go.
-
 ## Images in a pull request's bodies
 
 Each time a PR is stored, every image its description, comments,
@@ -119,8 +106,7 @@ address under `github.com/user-attachments/assets/` (an older one
 under `github.com/<repo>/assets/` or on `user-images.githubusercontent.com`),
 goes on `github_attachments`; any other is remote media, on
 `github_remote_media`, fetched only once a person lets it load
-(`datalib/backend/etl/README.md` §"A document's remote media"). Rung 2
-of the ladder lists them for the PRs a store already holds.
+(`datalib/backend/etl/README.md` §"A document's remote media").
 
 After the PRs, the download fetches every upload it does not hold, with
 no allow row (`src/ingest/uploads.rs`). latchkey signs no request to

@@ -1353,9 +1353,9 @@ function tryRestoreSelection() {
 // This list is what the rule may *reveal*, so it is deliberately not
 // "every optional column": a column named here appears in the default
 // grid whenever its values vary, which is exactly what `hidden` on a
-// definition is there to prevent. Contact and Picture are the hidden
-// columns here: each varies only when contacts or photos are among the
-// results, and then it is the cell that says what the row is.
+// definition is there to prevent. Contact, Picture and Severity are the
+// hidden columns here: each varies only when contacts, photos or problems
+// are among the results, and then it is the cell that says what the row is.
 /// Column id → the row field it reads.
 const ADAPTIVE_FIELDS: Record<string, keyof SearchRow> = {
   image: "image",
@@ -1366,6 +1366,7 @@ const ADAPTIVE_FIELDS: Record<string, keyof SearchRow> = {
   touched_at: "touched_at",
   author_ref: "author",
   contact_ref: "contact",
+  severity: "severity",
 };
 
 /// The preset's columns, or null when this card has none — or when the

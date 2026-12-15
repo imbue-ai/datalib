@@ -5,6 +5,8 @@ A [Google Takeout](https://takeout.google.com) export, read off
 the `.zip` or `.tgz` parts of one export as Google sent them. The feed
 switches sit beside it in the same table. There is no API and no
 network: the download step walks files the user exported themselves.
+What becomes of them is in
+[`../google_takeout_render/TRANSLATE.md`](../google_takeout_render/TRANSLATE.md).
 
 A feed **stamps** a file once it has read it: it writes the file's path
 under `Takeout/` and the hash of its bytes to the `ingested_files`
@@ -105,7 +107,7 @@ place's title and URL; a placemark's layer, name and geometry; an
 entry's section, quote, note and date) and how many times the same
 came before it in the file, so two identical entries keep two rows.
 Each row keeps what the export said whole, by the names the export
-gives it, so render can say what it leaves out:
+gives it:
 
 - **A Saved list** is a row per place, keyed by Google's header
   (`Title,Note,URL,Tags,Comment`). A list's description is on the lines
@@ -151,8 +153,8 @@ run that finds the parts unchanged reads nothing and keeps them.
 The export is private, and its problems table should be safe to read.
 `src/ingest/shape.rs` is what a row may say: a file by `shape_rel` or
 `shape_name`, never by its path; a URL by `url_kind`, its host and first
-word; an entry by its size, never by its text. The render's rows give a
-value's JSON shape (`string(12 chars)`, `object{a,b}`). The rows the
+word; an entry by its size, never by its text; a value by its JSON shape
+(`string(12 chars)`, `object{a,b}`). The rows the
 shared file walk writes are the exception: a file that will not open
 is keyed `files:<path>`, and a walk error's `listing:files` row
 starts with the path it stopped at, both by the path under `Takeout/`.
@@ -166,8 +168,8 @@ Inside a feed read file by file (`per_file.rs`), a file whose parse
 panics is skipped the way one that will not parse is, and the rest of
 the feed goes on.
 The export is someone else's HTML and JSON, so one odd entry must not
-stop the other feeds from syncing; the row is what puts the failure on
-the Manage screen. `feeds_failed` in the step summary counts them. A
+stop the other feeds from syncing. `feeds_failed` in the step summary
+counts them. A
 feed that failed stamped nothing, so the next run tries it again and the
 row goes with the run that succeeds.
 
@@ -249,8 +251,7 @@ follows Google:
   or, for a zone with no name, its offset (`GMT+2`, `GMT+5:30`). A name
   two zones share (`IST`) is not guessed (`src/ingest/time.rs`). An
   entry whose date does not read is stored with no `occurred_at` and its
-  date as written, and the render reports it on the entry's document;
-  Chat's render reads `created_date` with the same parser.
+  date as written.
 - A Voice file is named `<who> - <Type> - <stamp>.html`, except where
   Google leaves the type out (`<who> - <stamp>.html`, mostly placed
   calls; `Group Conversation - <stamp>.html`) or cuts a long name short
@@ -285,34 +286,6 @@ fix to what a reader makes of an unchanged file reaches nobody's store
 on its own. It needs a rung on `schema_raw::LADDER` that deletes that
 feed's stamps from `ingested_files` (`read_again`); the next sync then
 reads those files whole. `tests/fixture_walk.rs`'s `rung_1_…` is the test to copy.
-
-## What renders
-
-`datalib_etl_google_takeout_render` draws every feed through
-chat-common. A Google Chat space or a Voice conversation is one page,
-under the conversation's own uuid; a Saved list, a My Maps map and a Play Books book are a page
-each (`google_takeout_render/src/pages.rs`), every key a row holds that
-the render does not read a warning on its entry. A Maps review draws
-the questions Maps asked after it, with the answers; a review's or
-saved place's `Comment` is the sentence Google writes where it has no
-location for the place, and is a note, not text. A named Chat space is titled by its `group_info.json` name, a DM
-by its members. A Chat message (`google_takeout_render/src/chat.rs`)
-draws its text, the message it quotes (as a quote only: the export
-names the quoted message by its author and text, never its id, so no
-reply edge can point at it), whose thread it answers, the
-links, Drive files, videos and Meet links its annotations name that its
-text does not show, a call, its attachments, its reactions, its labels
-and the account's star, and says when it was edited. Its earlier
-versions fold in above it. Every key of a message, `group_info.json` or
-`user_info.json` the render does not read is a warning on the message
-(or the conversation's first one), by the value's shape; a message with
-nothing to show is a note. Gemini, YouTube history and Google Maps are each one activity
-feed (`google_takeout_render/src/feeds.rs`), one page each, oldest
-first, and YouTube subscriptions, which have no dates, one page. A Gemini entry is two
-items, the prompt by the account and the response by Gemini, its HTML
-turned to markdown; the files the prompt attached are the prompt
-item's attachments, and the images Gemini generated are the response
-item's. Voice bills and greetings are not rendered.
 
 ## Tests
 

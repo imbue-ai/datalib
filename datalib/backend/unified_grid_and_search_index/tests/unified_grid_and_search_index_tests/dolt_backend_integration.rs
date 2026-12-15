@@ -15,6 +15,7 @@ use datalib_unified_grid_and_search_index::db::{
 use datalib_unified_grid_and_search_index::dolt_repo::{listing_sql, DoltRepo};
 use datalib_unified_grid_and_search_index::grid_columns::GridColumn;
 use datalib_unified_grid_and_search_index::group::{group_sql, where_within, Within};
+use datalib_unified_grid_and_search_index::kind_columns::RowValue;
 use datalib_unified_grid_and_search_index::problems::{Ids, ProblemsQuery};
 use datalib_unified_grid_and_search_index::query::{parse_query, ParsedQuery};
 use datalib_unified_grid_and_search_index::repo::{DocumentStore, IndexRepo, LocatedProblem};
@@ -71,7 +72,7 @@ pub(crate) async fn insert_rows(writer: &sqlx::SqlitePool, rows: &[DatalibNode])
         row.bind_into(sql.query())
             .execute(writer)
             .await
-            .expect("insert grid row");
+            .expect("insert node");
     }
 }
 
@@ -89,7 +90,7 @@ fn chat_row_at(uuid: &str, source: &str, created_at: &str) -> DatalibNode {
         .is_document(true)
         .created_at(Some(created_at.to_string()))
         .name(Some("Test conv".to_string()))
-        .body("summary")
+        .words("summary")
         .source_url(Some(format!("https://claude.ai/chat/{uuid}")))
         .document_uuid(Some(uuid.to_string()))
         .build()
@@ -215,7 +216,7 @@ async fn dolt_repo_round_trip_search_and_chat_meta() {
         .created_at(Some("2026-04-01T10:01:00+00:00".to_string()))
         .author(Some("acct-a".to_string()))
         .message_index(Some(0))
-        .body("hello there")
+        .words("hello there")
         .document_uuid(Some("c-1".to_string()))
         .build()
         .unwrap();
@@ -547,7 +548,7 @@ async fn every_wire_field_survives_the_round_trip() {
         .phone(Some("+1 202 555 0101".to_string()))
         .name(Some("Captain's Log".to_string()))
         .message_index(Some(0))
-        .body("Stardate 47988.1")
+        .words("Stardate 47988.1")
         .source_url(Some("https://claude.ai/chat/row-1".to_string()))
         .upstream_id(Some("row-1".to_string()))
         .upstream_entity_kind(Some("conversation".to_string()))
@@ -616,8 +617,8 @@ async fn every_wire_field_survives_the_round_trip() {
         assert!(wire.get(key).is_none(), "{key}: {wire}");
     }
     // Set from the card `contact_records` holds for the row's document,
-    // which this one has none of.
-    let not_the_rows = ["contact"];
+    // which this one has none of, or what only a problem has.
+    let not_the_rows = ["contact", "severity", "code", "step_id"];
     for (key, value) in wire.as_object().unwrap() {
         if not_the_rows.contains(&key.as_str()) {
             continue;
@@ -879,7 +880,11 @@ fn statements_of(
         (
             "groups",
             (
-                group_sql("datalib_nodes", &where_sql, &[DatalibNodeColumn::Author]),
+                group_sql(
+                    "datalib_nodes",
+                    &where_sql,
+                    &[RowValue::Column(DatalibNodeColumn::Author)],
+                ),
                 params,
             ),
         ),
@@ -937,7 +942,7 @@ async fn beside_a_key_a_source_is_tested_never_walked() {
             let index = searched_index(&alone).expect("served alone").to_string();
             let covered = !NAMES_ONE_THING.contains(&key.key);
             let held = |column| Within {
-                column,
+                by: RowValue::Column(column),
                 value: Some("x".to_string()),
             };
             for beside in BESIDE {
@@ -980,7 +985,7 @@ async fn beside_a_key_a_source_is_tested_never_walked() {
                     (
                         format!("at:{node}{beside}"),
                         vec![Within {
-                            column: DatalibNodeColumn::SourceId,
+                            by: RowValue::Column(DatalibNodeColumn::SourceId),
                             value: Some("x".to_string()),
                         }],
                     ),
@@ -1237,7 +1242,7 @@ async fn an_entity_problem_is_located_at_its_items_document() {
         .provider(Provider::Slack)
         .kind(datalib_schema::kinds::Kind::new("Slack Message"))
         .source_label("Slack")
-        .body("a file")
+        .words("a file")
         .document_uuid(Some("md-2".to_string()))
         .build()
         .unwrap();

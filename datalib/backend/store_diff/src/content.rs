@@ -50,6 +50,42 @@ pub const NON_CONTENT_TABLES: &[&str] = &[
 /// then holds that table to the byte. Empty is the goal.
 pub const KNOWN_STAMP_LEAKS: &[(&str, &str)] = &[];
 
+/// Rows an upstream names in one answer and leaves out of the next with
+/// nothing changed, as `(store, table, how the row's id ends)`. Google
+/// Drive leaves a file's first revision out of some listings
+/// (`etl/providers/google_drive/INGEST.md`). A
+/// comparison of two downloads asks [`left_out_upstream`]; one of two
+/// builds' stores of the same download never does.
+pub const UPSTREAM_LEAVES_OUT: &[(&str, &str, &str)] = &[(
+    "google_drive/ingest/entities.doltlite_db",
+    "revisions",
+    "#1",
+)];
+
+/// The rows behind `drift`, when every one of them is there on one side
+/// and missing on the other as [`UPSTREAM_LEAVES_OUT`] allows; `None`
+/// when any other row moved, or one changed.
+pub async fn left_out_upstream(
+    drift: &Drift,
+    before: &StoreAt,
+    after: &StoreAt,
+) -> Result<Option<Vec<String>>> {
+    let Drift::Rows { store, table, .. } = drift else {
+        return Ok(None);
+    };
+    let Some((_, _, ending)) = UPSTREAM_LEAVES_OUT
+        .iter()
+        .find(|(s, t, _)| s == store && t == table)
+    else {
+        return Ok(None);
+    };
+    let moved = keys_moved(before, after, table, "id").await?;
+    let allowed = moved
+        .iter()
+        .all(|m| !m.starts_with("modified ") && m.ends_with(ending));
+    Ok(allowed.then_some(moved))
+}
+
 /// A table whose rows are content: neither a `*_bookkeeping` sidecar nor
 /// one of [`NON_CONTENT_TABLES`].
 pub fn is_content(table: &str) -> bool {
@@ -516,47 +552,53 @@ fn short_cell(v: &Value) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use datalib_sql::test_sql;
+    use datalib_sql::{test_sql, test_sql_id};
 
-    /// A store at `path` holding `rows` of content and one bookkeeping row
-    /// stamped `stamp`, committed; its head.
     async fn store(path: &Path, rows: &[(&str, &str)], stamp: &str) -> StoreAt {
+        store_of(path, "messages", rows, stamp).await
+    }
+
+    /// A store at `path` whose `table` holds `rows` of content, with one
+    /// bookkeeping row each stamped `stamp`, committed; its head.
+    async fn store_of(path: &Path, table: &str, rows: &[(&str, &str)], stamp: &str) -> StoreAt {
         let pool = scratch::open_scratch(path).await.unwrap();
-        test_sql!(
-            "CREATE TABLE IF NOT EXISTS messages(id TEXT PRIMARY KEY, payload BLOB NOT NULL)"
-        )
-        .query()
-        .execute(&pool)
-        .await
-        .unwrap();
-        test_sql!(
-            "CREATE TABLE IF NOT EXISTS messages_bookkeeping(\
-             id TEXT PRIMARY KEY, fetched_at_utc TEXT NOT NULL)"
-        )
-        .query()
-        .execute(&pool)
-        .await
-        .unwrap();
-        test_sql!("DELETE FROM messages")
+        for statement in [
+            format!(
+                "CREATE TABLE IF NOT EXISTS {table}(id TEXT PRIMARY KEY, payload BLOB NOT NULL)"
+            ),
+            format!(
+                "CREATE TABLE IF NOT EXISTS {table}_bookkeeping(\
+                 id TEXT PRIMARY KEY, fetched_at_utc TEXT NOT NULL)"
+            ),
+            format!("DELETE FROM {table}"),
+        ] {
+            Sql::dynamic(test_sql_id!(), statement)
+                .query()
+                .execute(&pool)
+                .await
+                .unwrap();
+        }
+        for (id, payload) in rows {
+            Sql::dynamic(
+                test_sql_id!(),
+                format!("INSERT INTO {table} VALUES (?, jsonb(?))"),
+            )
             .query()
+            .bind(id)
+            .bind(payload)
             .execute(&pool)
             .await
             .unwrap();
-        for (id, payload) in rows {
-            test_sql!("INSERT INTO messages VALUES (?, jsonb(?))")
-                .query()
-                .bind(id)
-                .bind(payload)
-                .execute(&pool)
-                .await
-                .unwrap();
-            test_sql!("INSERT OR REPLACE INTO messages_bookkeeping VALUES (?, ?)")
-                .query()
-                .bind(id)
-                .bind(stamp)
-                .execute(&pool)
-                .await
-                .unwrap();
+            Sql::dynamic(
+                test_sql_id!(),
+                format!("INSERT OR REPLACE INTO {table}_bookkeeping VALUES (?, ?)"),
+            )
+            .query()
+            .bind(id)
+            .bind(stamp)
+            .execute(&pool)
+            .await
+            .unwrap();
         }
         test_sql!("SELECT dolt_commit('-Am', 'rows')")
             .query()
@@ -604,6 +646,66 @@ mod tests {
                 && found[0].contains("payload×1"),
             "{found:?}"
         );
+    }
+
+    /// The bake's re-download check failed on a revision Drive left out
+    /// of one listing. Only a first revision, only there or not there,
+    /// and only in that table, is passed over.
+    #[tokio::test]
+    async fn only_a_first_drive_revision_may_be_left_out() {
+        const STORE: &str = "google_drive/ingest/entities.doltlite_db";
+        const FIRST: (&str, &str) = ("1Picard#1", r#"{"id":"1"}"#);
+        const LATER: (&str, &str) = ("1Picard#41", r#"{"id":"41"}"#);
+        type Rows = &'static [(&'static str, &'static str)];
+        let cases: [(&str, &str, Rows, Rows, Option<&str>); 6] = [
+            (
+                STORE,
+                "revisions",
+                &[FIRST, LATER],
+                &[LATER],
+                Some("removed 1Picard#1"),
+            ),
+            (
+                STORE,
+                "revisions",
+                &[LATER],
+                &[FIRST, LATER],
+                Some("added 1Picard#1"),
+            ),
+            (STORE, "revisions", &[FIRST, LATER], &[FIRST], None),
+            (
+                STORE,
+                "revisions",
+                &[FIRST],
+                &[("1Picard#1", r#"{"id":"2"}"#)],
+                None,
+            ),
+            (STORE, "comments", &[FIRST, LATER], &[LATER], None),
+            (
+                "gmail/ingest/entities.doltlite_db",
+                "revisions",
+                &[FIRST, LATER],
+                &[LATER],
+                None,
+            ),
+        ];
+        for (name, table, before, after, want) in cases {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("entities.doltlite_db");
+            let named = |at: StoreAt| StoreAt {
+                name: name.to_string(),
+                ..at
+            };
+            let before = named(store_of(&path, table, before, "2369-04-15").await);
+            let after = named(store_of(&path, table, after, "2369-04-16").await);
+            let drifts = content_drift(&before, &after).await.unwrap();
+            assert_eq!(drifts.len(), 1, "{name}#{table}: {drifts:?}");
+            let got = left_out_upstream(&drifts[0], &before, &after)
+                .await
+                .unwrap();
+            let want = want.map(|row| vec![row.to_string()]);
+            assert_eq!(got, want, "{name}#{table}: {drifts:?}");
+        }
     }
 
     /// Two commits of one store compare the same way, and a row's key is

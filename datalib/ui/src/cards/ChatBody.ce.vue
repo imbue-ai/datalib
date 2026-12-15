@@ -11,7 +11,7 @@
 //
 // `selectedSectionUuid` picks which section to scroll to and visually
 // highlight via the `.msg.selected` CSS rule. The value must match the
-// grid row's `uuid` exactly — for messages that's the message UUID;
+// node's `uuid` exactly — for messages that's the message UUID;
 // for block rows it's the prefixed form (`tu-…`/`tr-…`/`th-…`) the
 // renderer emits.
 

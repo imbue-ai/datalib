@@ -17,7 +17,7 @@ use crate::container_answers::library;
 use crate::fixture_db_snapshot::fixture_db_path;
 use datalib_sql::test_sql;
 
-/// A grid row by `(source_id, kind, upstream_id)`.
+/// A node by `(source_id, kind, upstream_id)`.
 type Row = (&'static str, &'static str, &'static str);
 
 const SLACK_BRIDGE: Row = ("slack", "Slack Channel", "C_BRIDGE");

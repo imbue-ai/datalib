@@ -1,7 +1,7 @@
 //! Golden of where every TNG row sits: each source's tree of rows, in
 //! `(sort_key, uuid)` order, with what each is (a document, a place) and
 //! what else it is filed under. Before the snapshot, the rules
-//! `docs/dev/datalib_nodes.md` §"Where a row sits" states: every parent and
+//! `docs/dev/datalib_nodes.md` §"where a row sits" states: every parent and
 //! filing is a row, no row is its own ancestor, a document names itself in
 //! `document_uuid` and any other row names the nearest document above it
 //! or none, `place_uuid` is the nearest place above, a place lives in a

@@ -1,17 +1,18 @@
 //! One document per child: the days in order, every entry logged for the
 //! child under its day, with who logged it and the note typed with it. A
-//! grid row for the child and for each entry. Months are a grouping a
+//! node for the child and for each entry. Months are a grouping a
 //! search chooses, not a document.
 //! TRANSLATE.md says what becomes what.
 
 use std::collections::BTreeMap;
 
 use chrono::{Duration, LocalResult, NaiveDate, NaiveDateTime, NaiveTime};
+use datalib_etl_render::blocks::{
+    em, joined, name, para, strong, text as plain, typed, Block, Inline,
+};
 use datalib_etl_render::front_matter::Front;
 use datalib_etl_render::grid_index::RenderedDocument;
-use datalib_etl_render::html::{escape_md_block, escape_md_inline, escape_name_inline};
 use datalib_etl_render::inputs::Inputs;
-use datalib_etl_render::message::{stamp_html, stamp_text_html, timestamp_html};
 use datalib_etl_render::section::{msg_class, Section};
 use datalib_etl_render::title::Title;
 use datalib_handle::Handle;
@@ -27,9 +28,8 @@ use crate::categories;
 use crate::ids;
 use crate::store::{id_of, str_of, Store};
 
-/// v2: one document per child, where v1 had one per child per month.
-/// v3: an entry of a category this build does not know is an `Entry`, not
-///     `Entry (<code>)`.
+/// Bump when what this crate writes for a document changes, so that the
+/// documents already stored are rendered again.
 pub const RENDER_VERSION: u32 = 3;
 
 const SOURCE_LABEL: &str = "Baby Connect";
@@ -61,20 +61,15 @@ pub fn in_zone(wall: &NaiveDateTime, zone: &NamedZone) -> Option<IsoOffsetTimest
     }
 }
 
-/// An entry's time: as the grid stores it, and as the page shows it.
-/// With no zone the reading is taken as UTC and written `Z`, the clock
-/// unknown.
-fn entry_time(entry: &Value, zone: Option<&NamedZone>) -> Option<(String, String)> {
+/// An entry's time. With no zone the reading is taken as UTC and written
+/// `Z`, the clock unknown.
+fn entry_time(entry: &Value, zone: Option<&NamedZone>) -> Option<String> {
     let wall = wall_clock(entry)?;
     match zone {
-        Some(zone) => {
-            let t = in_zone(&wall, zone)?;
-            Some((t.to_rfc3339_secs(), stamp_html(&t)))
-        }
+        Some(zone) => Some(in_zone(&wall, zone)?.to_rfc3339_secs()),
         None => {
             let ms = wall.and_utc().timestamp_millis();
-            let t = IsoOffsetTimestamp::from_unix_millis(ms)?;
-            Some((t.to_rfc9557_secs(), timestamp_html(Some(ms), None)))
+            Some(IsoOffsetTimestamp::from_unix_millis(ms)?.to_rfc9557_secs())
         }
     }
 }
@@ -140,7 +135,7 @@ pub fn build(
         source_id,
         doc: &id,
         in_kid,
-        sections: vec![Section::unkeyed(head(&id, &title, zone))],
+        sections: vec![Section::says(None, head(&id, &title, zone))],
         rows: Vec::new(),
         problems: Vec::new(),
         stamps: Vec::new(),
@@ -158,11 +153,11 @@ pub fn build(
     }
     for (day, list) in by_day {
         let heading = match day {
-            Some(d) => stamp_text_html(&d.format("%Y-%m-%d").to_string()),
-            None => "Undated".to_string(),
+            Some(d) => Inline::Time(d.format("%Y-%m-%d").to_string()),
+            None => plain("Undated"),
         };
-        out.sections
-            .push(Section::unkeyed(format!("## {heading}\n\n")));
+        let heading = Block::Heading(2, vec![heading]);
+        out.sections.push(Section::says(None, vec![heading]));
         for (eid, e) in list {
             let who = person(store, inputs, id_of(e, "By"));
             out.entry(eid, e, who, zone);
@@ -187,7 +182,7 @@ pub fn build(
         .item_count(Some(items))
         .created_at(created)
         .modified_at(modified)
-        .body(title.clone())
+        .words(title.clone())
         .document_uuid(Some(id.uuid.clone()))
         .build_or_record(source_id, &id.natural_key, RENDER_VERSION, &mut problems);
     rows.splice(0..0, doc_row);
@@ -219,24 +214,21 @@ fn front(id: &Identity, title: &str, kid: &str) -> Front {
         .text("kid_id", kid)
 }
 
-fn head(id: &Identity, title: &str, zone: Option<&NamedZone>) -> String {
-    let mut s = String::new();
-    s.push_str(
-        &Title {
-            text: title,
-            suffix: None,
-            document_uuid: Some(&id.uuid),
-            source_url: None,
-        }
-        .render(),
-    );
+fn head(id: &Identity, title: &str, zone: Option<&NamedZone>) -> Vec<Block> {
+    let title = Title {
+        text: title,
+        suffix: None,
+        document_uuid: Some(&id.uuid),
+        source_url: None,
+    };
+    let mut says = vec![title.block()];
     if zone.is_none() {
-        s.push_str(
-            "*Baby Connect keeps no time zone and this source names none (`time_zone`), so \
-             these times are read as UTC.*\n\n",
-        );
+        says.push(Block::Para(vec![em(
+            "Baby Connect keeps no time zone and this source names none (time_zone), so \
+             these times are read as UTC.",
+        )]));
     }
-    s
+    says
 }
 
 fn assumed_utc(source_id: &str, uuid: &str) -> ProblemRow {
@@ -270,8 +262,7 @@ struct Out<'a> {
 
 impl Out<'_> {
     fn entry(&mut self, entry_id: &str, e: &Value, who: Option<Person>, zone: Option<&NamedZone>) {
-        let time = entry_time(e, zone);
-        let at = time.as_ref().map(|(at, _)| at.clone());
+        let at = entry_time(e, zone);
         let id = ids::entry(self.source_id, entry_id, at.as_deref());
         if let Some(at) = &at {
             self.stamps.push(at.clone());
@@ -281,33 +272,19 @@ impl Out<'_> {
         let text = str_of(e, "Txt");
         let note = str_of(e, "n");
 
-        let mut s = String::new();
-        let mut line = Vec::new();
-        if let Some((_, html)) = &time {
-            line.push(html.clone());
-        }
-        line.push(format!("**{}**", escape_name_inline(&category)));
-        if let Some(p) = &who {
-            line.push(escape_name_inline(&p.name));
-        }
-        s.push_str(&line.join(" · "));
-        s.push_str("\n\n");
-        if let Some(t) = text {
-            s.push_str(&escape_md_inline(t));
-            s.push_str("\n\n");
-        }
-        if let Some(n) = note {
-            for l in escape_md_block(n).lines() {
-                s.push_str("> ");
-                s.push_str(l);
-                s.push('\n');
-            }
-            s.push('\n');
-        }
-        self.sections.push(Section::boxed(
+        let line = at
+            .iter()
+            .map(|at| Inline::Time(at.clone()))
+            .chain([strong(category)])
+            .chain(who.iter().map(|p| name(&p.name)));
+        let line = joined(line.map(|run| vec![run]), plain(" · "));
+        let mut says = vec![Block::Para(line)];
+        says.extend(text.map(para));
+        says.extend(note.map(|n| Block::Quote(typed(n))));
+        self.sections.push(Section::in_box(
             &id.uuid,
             msg_class(Provider::BabyConnect, &["baby-connect-entry"]),
-            &s,
+            says,
         ));
 
         let body = [text, note]
@@ -326,7 +303,7 @@ impl Out<'_> {
             .author(who.as_ref().map(|p| p.name.clone()))
             .author_handle(who.and_then(|p| p.handle).map(|h| h.as_str().to_string()))
             .message_index(Some(index))
-            .body(body)
+            .words(body)
             .upstream_id(Some(id.natural_key.clone()))
             .upstream_entity_kind(Some(id.entity_kind.to_string()))
             .document_uuid(Some(self.doc.uuid.clone()))
@@ -373,7 +350,7 @@ mod tests {
 
     #[test]
     fn with_no_zone_a_time_says_its_clock_is_unknown() {
-        let (at, _) = entry_time(&json!({"Pdt": 140119, "Utm": 210}), None).unwrap();
+        let at = entry_time(&json!({"Pdt": 140119, "Utm": 210}), None).unwrap();
         assert_eq!(at, "2014-01-19T02:10:00Z");
         assert_eq!(wall_clock(&json!({"Pdt": 141319})), None);
     }

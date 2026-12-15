@@ -94,16 +94,14 @@ has the parameters.
 
 | route | does |
 |---|---|
-| `GET /search?q=` | a page of matching rows, as `datalib-applet search` prints from the command line |
-| `GET /search/groups?q=&by=` | how many rows each group of a column holds |
+| `GET /search?q=` | a page of the nodes that match, as `datalib-applet search` prints from the command line |
+| `GET /search/groups?q=&by=` | how many matches each group of a column holds |
 | `GET /search/keys`, `GET /search/values?key=&typed=&q=` | every key the search takes, and the values one takes |
 | `GET /docs` | the documents |
 | `GET /doc/{document_uuid}` | one document (`/chat/{document_uuid}`, its first name, answers the same): its markdown as `body`, or with `?pieces=true` as `pieces`, each message its own, and what the index knows of it; with `&limit=N` too, a page of it, as [rendered documents](rendered_documents.md) says |
 | `GET /node/{uuid}` | one node of a source's tree, what a `/name/node/<uuid>` address opens: `{uuid, source_id, kind, name, preview, document_uuid, places_below}`; 404 for one the index does not hold |
-| `GET /library/children?node=` | what lies directly under one node of the Library tree, whatever kind it is ([below](#the-library-tree)) |
-| `GET /library/node?node=` | one node of the Library tree itself, as its parent's level lists it; 404 for one the library does not have |
-| `POST /library/nodes` | `{"names": […]}`, at most 500: `{"nodes": {<name>: …}}`, each node as `/library/node` answers it, keyed by the name asked; one the library does not have is left out ([below](#the-library-tree)) |
-| `GET /library/path?node=` | where a node lives, its canonical path: `{"path": […], "open"?}`, the nodes to open from the top down to it ([below](#the-library-tree)) |
+| `GET /library/children?node=`, `/library/node?node=`, `/library/path?node=`, `POST /library/nodes` | the [Library tree](#the-library-tree), a level or a node at a time |
+
 | `POST /library/folder`, `/link`, `/rename`, `/move`, `/remove` | change *Home*, your folders and the links in them ([below](#home)) |
 | `POST /people` | `{"handles": […]}`: every source's record of each handle, best first |
 | `POST /said_by_sources` | `{"targets": […]}`: `{said: {<target>: [{kind, value, source_id}]}}`, what the sources said of each document, message or photo that a person's annotations say too: its labels, keywords, stars and pick, read off the index's terms |
@@ -112,6 +110,8 @@ has the parameters.
 | `GET /problems?q=` | what a step could not fully do to a record; each row says whether a person muted it (`muted`), and `muted:no` leaves the muted ones out |
 | `GET /problems/groups`, `/problems/keys`, `/problems/values` | the same search over problems as the rows' above |
 | `POST /problems/mute` | `{"problem_uuids": […], "muted": true}` mutes those rows, `false` unmutes them; add `"agent": "<name>"` when an agent mutes for a person. A muted row stays listed and counts toward nothing until it changes |
+| `GET /cells/{z}/{x}/{y}?q=&detail=` | one web map tile of where a search's nodes are, as a Mapbox Vector Tile: each H3 cell and how many it holds |
+| `POST /index_state` | `{"document_uuids": […]}`, at most 2,000: whether the search index holds each document and has embedded it |
 | `GET /embedding_map` | the documents' embeddings laid out on a plane; `/embedding_map/matches` the ones a search finds |
 | `POST /sql` | one `SELECT` over any store under the data root, a page of rows at a time (below) |
 | `GET /sql/stores` | the stores `/sql` reads |
@@ -141,19 +141,19 @@ warm_every_minutes = 5
 
 ### What `/search` answers
 
-A page of `rows`: `limit=` rows from `offset=`, with `total` and the
-`next_offset` to send for the next page (null at the end). `sort=` and
+A page of `rows`, one a node: `limit=` rows from `offset=`, with `total`
+and the `next_offset` to send for the next page (null at the end). `sort=` and
 `within=` sort and narrow it as [the query
 language](searching.md#sorting-and-grouping) says. Each row carries:
 
-- **`link`**, where opening it goes, `datalib:node/<uuid>`: the row's
-  own node, which opens its document, at the row when it is one message
-  of it. A row in no document has none.
-- **`snippet`**, the row's preview, or for free text the words it
+- **`link`**, where opening it goes, `datalib:node/<uuid>`: the node
+  itself, which opens its document, at that message when it is one of a
+  document's. A node in no document has none.
+- **`snippet`**, the node's preview, or for free text the words it
   matched.
 - **`score`**, when the query has free text. Free text made only of ids
   and handles (an email address, `tel:+…`, a uuid) is looked up, not
-  ranked, and `score` says how the row answers to it: 5 its own id, 4 its
+  ranked, and `score` says how the node answers to it: 5 its own id, 4 its
   author or an addressee, 3 copied, mentioned, or what it is in, 2 its
   title or a label, 1 a name it shows. Any other free text is ranked over
   words, fields and meaning, one row a document, and `score` only orders
@@ -184,7 +184,7 @@ Four routes read the Library tree, and each takes a node by its
   as `/library/node` answers it, but with `has_children` not counted,
   so it can be true of a node with nothing to show under it, as
   `{"nodes": {<name>: … }}` keyed by the name asked; a name the
-  library does not have is left out. A node of a source's tree says
+    library does not have is left out. A node of a source's tree says
   `"indexed": true`, and a message who wrote it, as `author`, a handle;
 - `GET /library/path?node=`: where it lives (below).
 
@@ -202,7 +202,7 @@ A node is named one of these ways:
   whose uuids are minted from their ids
   (`datalib_uri::library::group_uuid`, `step_uuid`) and whose names
   carry the id as words, `datalib:node/slack-ingest-<uuid>`;
-- `datalib:applet/<id>`: an applet;
+- `datalib:applet/<id>`: an applet.
 
 No `node` asks for the top. What each level holds:
 
@@ -264,8 +264,7 @@ the one it was merged into for one merged away. A handle (`mailto:…`)
 can be on several contacts, so it lives nowhere: `node` refuses it.
 
 A `node` that is no such name is refused with a 400 that says how to
-name one, the spellings an earlier build took (`sources:`,
-`source:<id>`, `contacts:label:<label>`) among them.
+name one.
 
 ### Home
 
@@ -295,18 +294,9 @@ and no reset or re-download touches it.
 A **place** is what you browse or filter by: an account, a label, a
 channel, a folder, a page with pages in it, never a thread or a message.
 Places sit in places: a channel in its workspace, a label in its account.
-`GET /library/children?node=datalib:node/<uuid>` lists the places
-directly in one, and the `node` of a source's data those at the source's
-top, which are in no other: a library's tree, a level at a time
-([above](#the-library-tree)). What else is directly in a place, its
-threads and its documents, is a search: `at:<uuid>` in [the query
-language](searching.md#keys), with `is:document` for a row a document.
-A level is read whole, in the source's order and then by name; a place
-that is a document, such as a Notion page, carries its `doc`.
-
-An earlier build listed places at `GET /places/{parent}`, a page at a
-time, and the sources that hold any at `GET /sources_with_places`. Both
-are gone, and answer 404; the Library route answers the same.
+What else is directly in a place, its threads and its documents, is a
+search: `at:<uuid>` in [the query language](searching.md#keys), with
+`is:document` for one result a document.
 
 ### Reading any store with SQL
 
@@ -318,7 +308,7 @@ another machine that can reach the app. What each store's tables hold is
 in [reading the raw stores](raw_stores.md), [the grid index's
 columns](../dev/datalib_nodes.md) and [the log store](../dev/logging.md).
 
-Every example below sends the token and posts JSON, so set them up once:
+The examples below share this:
 
 ```sh
 TOKEN=$(cat <data_root>/system/api-token)
@@ -368,18 +358,14 @@ ask '{"store": "system/runs/runs.sqlite",
 
 The request:
 
-- **`store`** is the file's path under the data root: a `.doltlite_db`
-  or `.sqlite` file in a step's tree (`<group>/<step>/…`) or an app's
+- **`store`** is the file's path under the data root: a `.doltlite_db` or
+  `.sqlite` file in a step's tree (`<group>/<step>/…`) or an app's
   (`datalib_curated/datalib_contacts/contacts.doltlite_db`), or one of
   `system/runs/runs.sqlite` (the log and every run's metrics),
   `system/supervisor.sqlite` (sync requests and each step's state),
   `system/remote_media.doltlite_db` and `system/disk_stats.sqlite`.
-  Nothing else under `system/` is a store here. `GET /sql/stores` lists
-  them,
-  with each one's `kind` and `bytes`, the search index's vectors
-  (`unified_grid_and_search_index/search_index/inference_cache.sqlite`) among them.
-  Any other store deeper than `<group>/<step>/<file>` reads by name but
-  is not listed.
+  Nothing else under `system/` is a store here. Any other store deeper
+  than `<group>/<step>/<file>` reads by name but is not listed.
 - **`sql`** is one statement that returns rows: a `SELECT`, a `WITH …
   SELECT` or a `VALUES`. A trailing `;` is fine; a second statement is
   refused. `PRAGMA table_info(t)` is written `SELECT * FROM
@@ -460,34 +446,30 @@ not fit the above, and 404 for a store or commit that is not there.
 
 ## `datalib_contacts`
 
-Links handles to contacts, and the proposals and review around that.
-[The contacts app](contacts_app.md) is its own page. It lists its routes
-itself, at `GET /applet/datalib_contacts/` and in `datalib-applet
-datalib_contacts --help`.
+Links handles to contacts, and the proposals and review around that:
+[the contacts app](contacts_app.md), its own page.
 
 ## `datalib_annotations`
 
 What you say about anything with a name: labels you make and nest, a
 thing filed under any number of them, stars, a thumbs up or down, and
-comments. [The Annotations app](annotations_app.md) is its own page. It
-lists its routes itself, at `GET /applet/datalib_annotations/` and in
-`datalib-applet datalib_annotations --help`.
+comments: [the Annotations app](annotations_app.md), its own page.
 
 ## `unified_time_series_index`
 
 | route | does |
 |---|---|
-| `GET /time_series` | the time series (`?source_id=`, `?q=`) |
+| `GET /time_series` | the time series (`?source_id=`, `?q=`), each with its unit read: `unit_label`, `quantity`, and the `unit_factor` and `unit_offset` that take a value to SI units |
 | `GET /time_series/{id}` | one |
-| `POST /points` | `{"ids": […], "from": …, "to": …, "budget": n}`: each one's points in the range or, past `budget` points, that many buckets of min, max and mean |
+| `POST /points` | `{"ids": […], "from": …, "to": …, "budget": n}`: each one's points in the range or, past `budget` points, that many buckets of min, max and mean. `from` and `to` count what the series' own `time_kind` says. An id the index lacks comes back in `missing`, one whose store cannot be read in `unreadable`, with the reason |
 
 ## `photos`
 
 | route | does |
 |---|---|
 | `GET /photos` | a page of photos and videos, newest taken first |
-| `GET /photo/{uuid}` | one, by the uuid of its row in the grid |
-| `GET /photo/{uuid}/image?size=thumb` or `size=full` | its picture, from the source's own previews, else its original drawn turned and cropped as the source shows it (on a mac; elsewhere the original file as it is, when a browser draws its type) |
+| `GET /photo/{uuid}` | one, by its node's uuid |
+| `GET /photo/{uuid}/image?size=thumb` or `size=full` | its picture, from the source's own previews, else its original drawn turned and cropped as the source shows it (on a mac; elsewhere the original file as it is, when a browser draws its type). `X-Datalib-Image-From` says where it came from: `original` when not a preview |
 | `GET /photo/{uuid}/original` | the file, in byte ranges |
 
 ## `slack`

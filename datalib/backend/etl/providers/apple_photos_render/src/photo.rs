@@ -12,9 +12,8 @@ use crate::read::{AssetRow, Library};
 
 pub use datalib_etl_photo_common::Built;
 
-/// Bump when what a photo's row or terms say changes.
-/// v2: camera and lens terms, for `camera:` and `lens:`.
-/// v3: no caption term: the caption is in the photo's document.
+/// Bump when what this crate writes for a document changes, so that the
+/// documents already stored are rendered again.
 pub const RENDER_VERSION: u32 = 3;
 
 pub const ENTITY_KIND: &str = "asset";

@@ -8,10 +8,8 @@ steps", and the workflow is
 
 `release.yml` runs only when a `v*` tag is pushed, and a tag's run
 executes the tag's own tree — a re-run cannot pick up a fix. So a step
-that is wrong the first time it runs costs a release (v0.35.0 and
-v0.35.1 each lost their tarballs that way, to bugs in inline `run:`
-blocks no test ran). This page says what runs before a tag and what
-cannot.
+that is wrong the first time it runs costs a release. This page says
+what runs before a tag and what cannot.
 
 ## A patch release never changes a store's shape
 
@@ -94,9 +92,9 @@ to a release, then does all of this in one step:
    publish, so this is an alarm rather than a guard.
 
 A release made this way never lacks an attestation, and an asset nobody
-attested never reaches one. So a release is writable by us only for as long as the upload takes, rather
-than for the whole run (50 minutes for v0.50.0), and a failed job leaves
-nothing open.
+attested never reaches one. So a release is writable by us only for as
+long as the upload takes, rather than for the whole run, and a failed
+job leaves nothing open.
 
 The repository's immutable-releases setting is on, so from step 5 GitHub
 refuses any change to the assets or the tag, to anyone. Nothing can be added
@@ -353,8 +351,7 @@ cache to leave anything in.
 - **`//tools:stage_runtime_test`** runs `stage_runtime_asset.sh` from
   a directory that is not the repo, with the relative `runtime` the
   workflow passes, then unpacks the asset, runs its Node, and checks
-  its latchkey `package.json` names the pinned `LATCHKEY_VERSION` and
-  that it carries no `qmd/` tree.
+  its latchkey `package.json` names the pinned `LATCHKEY_VERSION`.
 - **`//tools:stage_tarball_test`** runs `stage_tarball.sh` for four
   triples (gnu, the two musl ones naming their
   gnu sibling, mac) against the built binaries, unpacks each tarball
@@ -379,8 +376,7 @@ on its own runner before anything is published:
 - **`scripts/release/check_binaries.sh <tag> <dir>`** refuses backend
   binaries that were not built `-c opt` or whose `datalib-pipeline
   --version` is not the tag. Bazel's default mode leaves the Rust
-  unoptimized and a sync about twice as slow, and the app shipped that
-  way through v0.47.0, unstamped too. The `build` job runs it on the
+  unoptimized and a sync about twice as slow. The `build` job runs it on the
   tarball's binaries; the `macos-app-verify` job, through
   `build-signed-app.sh`, on the ones inside `Datalib.app`. It tells the
   mode from the Bazel output directory (`darwin_arm64-opt`,

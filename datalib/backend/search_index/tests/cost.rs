@@ -11,11 +11,13 @@ use datalib_sql_work::ByTag;
 /// A conversation of `n` messages under a heading that is no message's.
 fn chat(n: usize) -> IndexDoc {
     let mut sections = vec![IndexSection {
+        parts: Vec::new(),
         uuid: None,
         text: "# Ten Forward\n".into(),
         lead: None,
     }];
     sections.extend((0..n).map(|i| IndexSection {
+        parts: Vec::new(),
         uuid: Some(format!("m{i}")),
         text: format!("Riker\n\nmessage {i} about the warp core\n\n"),
         lead: Some("Riker".into()),

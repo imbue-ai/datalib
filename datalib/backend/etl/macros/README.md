@@ -10,7 +10,7 @@ DDL, the column metadata and the write plumbing, so a provider's
 | `WirePayloadRow` | a wire-payload entity table (id + payload + promoted columns) |
 | `RawTable` | the general form: payload-shaped *and* payload-less raw tables |
 | `CasEdgeRow` | a per-provider attachment / blob-link edge table |
-| `PortableTable` | the consumer side — flat typed tables in portable SQL |
+| `PortableTable` | a flat typed table of our own, in portable SQL |
 
 ## Type mapping (`WirePayloadRow`, `RawTable`, `CasEdgeRow`)
 
@@ -120,8 +120,8 @@ pub struct SlackAttachmentRow {
 
 emits the `BulkUpsertable` impl and the `blob_cas::CasEdgeRow` impl with
 the names of the two indexes, `slack_attachments_by_owner_id` and
-`slack_attachments_by_name`, and `BLOB_PROJECTION`, which
-`BlobBundle::load_many` reads a batch of names' bytes through. The trait supplies the rest from those:
+`slack_attachments_by_name`, and `BLOB_PROJECTION`, the columns
+`BlobBundle::load_many` reads. The trait supplies the rest from those:
 the table DDL, the indexes and the synth-PK recipe. A table nothing looks
 up by owner leaves the owner's index out with
 `#[cas_edge_row(table = "…", owner_index = false)]`; naming its
@@ -129,7 +129,7 @@ up by owner leaves the owner's index out with
 
 ## `PortableTable`
 
-The consumer-side sibling. Where the three above derive the raw-store wire
+For tables that are not a service's records. Where the three above derive the raw-store wire
 shape, this covers flat typed tables whose columns use portable SQL
 types (`VARCHAR(n)`, `TEXT`, `INT`, `BIGINT`), with the struct
 as the single source of truth the same way `schema_raw.rs` is.
@@ -176,8 +176,7 @@ compile error.
   group's newest row.
 - `range = "created_at_utc"` — the stamp `before:` and `after:` compare.
 - `ranked` — free text goes to the search index, which ranks the rows.
-  Without it, at least
-  one column must say `like`.
+  Without it, at least one column must say `like`.
 
 On a `#[col(...)]` or a `#[derived(...)]`:
 
@@ -205,6 +204,5 @@ Not a table derive. On a struct that holds a store's handles it
 implements `datalib_etl::store_handle::RawStoreHandle` by listing every
 `SqlitePool` and `BlobCas` field (an `Option` of either included, and a
 nested `EntityStore` / `CasEntityStore` contributing its own), in
-declaration order, so `close_all` closes every one of them. The point is
-that nothing hand-kept can forget a store: a handle that grows a second
+declaration order, so `close_all` closes every one of them. So a handle that grows a second
 pool closes it without anyone editing a list.

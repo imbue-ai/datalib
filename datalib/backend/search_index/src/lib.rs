@@ -148,6 +148,9 @@ pub struct IndexSection {
     /// message, or a document that has no messages.
     pub uuid: Option<String>,
     pub text: String,
+    /// Where in `text` each heading of the top two levels starts, as its
+    /// renderer or the reader of its markup said: a chunk may start there.
+    pub parts: Vec<usize>,
     /// The item's envelope line, which a chunk that starts inside this
     /// section repeats so it still says who and when; `None` for a piece
     /// drawn as it is.
@@ -159,6 +162,7 @@ pub struct IndexSection {
 static ONE_EMPTY: [IndexSection; 1] = [IndexSection {
     uuid: None,
     text: String::new(),
+    parts: Vec::new(),
     lead: None,
 }];
 
@@ -298,6 +302,7 @@ mod tests {
 
     fn section(uuid: Option<&str>, text: &str, lead: Option<&str>) -> IndexSection {
         IndexSection {
+            parts: Vec::new(),
             uuid: uuid.map(str::to_string),
             text: text.to_string(),
             lead: lead.map(str::to_string),

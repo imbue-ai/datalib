@@ -6,7 +6,9 @@ Workspace account can read in Google Chat into
 beside it: its spaces, group chats and direct messages, who is in each,
 their messages, and the files people uploaded to them. The tables and
 how to query them are in
-[`raw_stores.md`](/docs/user/raw_stores.md#google-chat-google_chat).
+[`raw_stores.md`](/docs/user/raw_stores.md#google-chat-google_chat);
+what becomes of them, in
+[`../google_chat_render/TRANSLATE.md`](../google_chat_render/TRANSLATE.md).
 
 Google Chat is also read from a Takeout export
 (`providers/google_takeout/INGEST.md`). This source reads the API
@@ -47,9 +49,8 @@ userinfo itself.
 
 **The change feed needs a Chat app.** Without one configured in the
 OAuth client's project, `spaceEvents` answers 404 "Google Chat app not
-found", read-only scopes or not, though Google's page on configuring the
-API says reading needs none. Spaces, members and messages answer without
-one. `browser-prepare` configures it: a name, a description, interactive
+found", read-only scopes or not. Spaces, members and messages answer
+without one. `browser-prepare` configures it: a name, a description, interactive
 features off. A project prepared before it did answers the run one
 `changes` warning saying so, and every space's recent messages are read
 again instead of its changes ([Edits, reactions and
@@ -120,20 +121,16 @@ else about it is:
   specified resource or the resource doesn't exist."
 - Google Chat's own web page for it shows "Deleted User" and never loads
   the messages.
-- **Takeout leaves it out.** A Takeout export of the same account, made
-  more than two years after the last message, has no folder for this
-  direct message, though it has one for each direct message active by
-  then. Takeout and the API name a direct message by the same id
+- **Takeout leaves it out**: an export of the same account has no folder
+  for it. Takeout and the API name a direct message by the same id
   (`Groups/DM <id>` and `spaces/<id>`), so the absence is not a
   renaming.
 
-So this source is the only way left to read such a conversation, in
-Google's app or in an export. The download keeps the space and its
-messages, and treats the 403s as the answer they are: no `members` rows
-and no problem for the members, and the space's recent messages read
-again in place of its changes, with no problem either. Render names the
-sender "Deleted User", and knows them by their account's id
-(`google:id/<number>`), since no membership gives an address.
+So this source is the only way left to read such a conversation. The
+download keeps the space and its messages, and treats the 403s as the
+answer they are: no `members` rows and no problem for the members, and
+the space's recent messages read again in place of its changes, with no
+problem either.
 
 ## Which spaces a run reads
 
@@ -238,47 +235,27 @@ waiting out 429s and retrying 5xx answers.
 - **Choosing a message's syntax.** Google writes `formattedText` in
   markdown or in Chat's own markup, whichever the project's Chat app is
   set to, and a message's `markupSyntax` says which. `messages` takes a
-  `markupSyntax` parameter and `spaceEvents` does not, so a store could
-  hold both whatever was asked for, and render reads both.
+  `markupSyntax` parameter and `spaceEvents` does not, so a store can
+  hold both whatever was asked for.
 - **A space the account leaves** stays as it was: it is no longer
   listed, and nothing says why.
-- **Threads as documents of their own.** Render draws one document per
-  space; a reply points at its thread's first message.
 
 ## Checked against the live API
 
-On 2026-12-09, against one Workspace account holding five direct
-messages and no named space, signed in with the four read-only scopes,
-with requests whose keys, types and counts were looked at and nothing
-else:
+Against one Workspace account holding a few direct messages, signed in
+with the four read-only scopes:
 
-- spaces, members and messages answer with only the OAuth client;
-  `spaceEvents` answered 404 "Google Chat app not found" until a Chat
-  app was configured, then 200;
-- one direct message, with a deleted account, answered as
-  [above](#a-direct-message-with-a-deleted-account);
-- a Takeout export of the account names its direct messages by the
-  same ids the API does.
+- Asked for no `markupSyntax`, `messages` answers in markdown, wrapped
+  at 80 columns, a link's label included, with `!` escaped and a mention
+  as `<chat-user data-user="users/…"></chat-user>`. Chat's own markup
+  has no escapes and no wrapping.
+- An app's membership gives a `name` and a `type` of `BOT`, and no name
+  to show.
 
-On 2026-12-14, after a browser sign-in to the same account,
-`latchkey services info google-chat --offline` (latchkey 3.33.0) listed
-one credential, keyed by the address that signed in, the address on
-the account's memberships.
-
-On 2026-12-15, all 19 messages of that account were asked for three
-times: in Chat's markup, in markdown and naming neither. Each answer's
-`markupSyntax` named the syntax its `formattedText` was in, and naming
-neither answered in markdown. Markdown came wrapped at 80 columns, a
-link's label included, with `!` escaped and a mention as
-`<chat-user data-user="users/…"></chat-user>`; Chat's markup had no
-escapes and no wrapping. Two of the direct messages were with apps,
-whose memberships give a `name` and a `type` of `BOT` and no name to
-show.
-
-Not yet seen live: an event of any kind (the account had nothing in the
-28 days the feed reaches), and so whether an event's message carries its
-`markupSyntax`; bold text, a list or a line break someone typed, in
-either syntax; a named space and its threads, a reaction, a 429. Their shapes are from Google's reference.
+Not yet seen live: an event of any kind, and so whether an event's
+message carries its `markupSyntax`; bold text, a list or a line break
+someone typed, in either syntax; a named space and its threads, a
+reaction, a 429. Their shapes are from Google's reference.
 
 ## Looking at it
 

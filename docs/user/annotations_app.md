@@ -13,9 +13,7 @@ annotation:
 3. **A pick**: thumbs up or thumbs down.
 4. **A comment**: text. A reply is a comment on a comment.
 
-Labels and filings are what the contacts app called labels; they moved
-here, and the contacts app no longer has any (§"Moved from the contacts
-app"). The app starts with two labels: *Bookmarks*, an ordinary label a
+The app starts with two labels: *Bookmarks*, an ordinary label a
 person may rename or remove, and the label with the role `real`
 (§"`real`").
 
@@ -27,9 +25,8 @@ Work ([Searching your mirror](searching.md)). The app draws a person's own
 with ✊ beside them, so the two can be told apart.
 
 Nothing can rebuild what the app holds from the sources, so every change
-is a commit, and a person can see and undo each one. Nothing re-renders
-or re-indexes when an annotation is made: search reads the app's store
-when it runs.
+is a commit, and a person can see and undo each one. Search reads the
+app's store when it runs, so an annotation counts at once, with no sync.
 
 This page is for an agent asked to do that work.
 
@@ -143,18 +140,3 @@ in when they are someone the person deals with, or a machine they want
 card's *Unfiled* tab hides a sender filed out of it, which is what *Hide
 this sender* does. Find it by `role`, never by its name: the person may
 rename it.
-
-## Moved from the contacts app
-
-Before this app, the contacts app kept labels on contacts and handles.
-The Annotations app copied them, once, when it first opened its store:
-each label at the top of its labels, keeping the id the Library tree gave
-it, so every link and pin to it still works; `real` as the label with
-that role. The contacts app's routes for labels are gone:
-
-| was | is now |
-|---|---|
-| `GET /labels` | `GET /applet/datalib_annotations/labels` |
-| `GET /contact/{id}/labels` | `POST /applet/datalib_annotations/about` |
-| `POST /label` `{subjects, label, applies}` | `POST /applet/datalib_annotations/file` `{targets, label, in}` |
-| `labels` in a contacts-app proposal | `POST /applet/datalib_annotations/proposals`; a contacts-app batch carrying `labels` is refused, saying so |

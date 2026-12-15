@@ -43,6 +43,8 @@ fn set_of<C: Column>(q: &ParsedQuery<C>) -> &'static str {
         Field::Column(key) => !t.negate && t.value != ANY_VALUE && starts_an_index(key.column),
         Field::At => !t.negate,
         Field::Under(_) => !t.negate && t.value != ANY_VALUE,
+        // Its table holds a row for each row of its kind alone.
+        Field::OfKind(_) => !t.negate,
         Field::Before
         | Field::After
         | Field::Is(_)
@@ -95,6 +97,7 @@ pub fn build_where<C: Column>(q: &ParsedQuery<C>) -> (String, Vec<String>) {
             Field::Text => text_clause(set, pk, term),
             Field::At => crate::at_node::clause(&term.value, term.arms, term.negate),
             Field::Under(under) => crate::under_node::clause(under, &term.value, term.negate),
+            Field::OfKind(column) => crate::kind_columns::clause(column, &term.value, term.negate),
             Field::Before | Field::After | Field::Is(_) | Field::Column(_) => {
                 (String::new(), Vec::new())
             }
@@ -306,7 +309,8 @@ fn documents_and_sources_only(q: &ParsedQuery<DatalibNodeColumn>) -> bool {
             | Field::Text
             | Field::Names
             | Field::At
-            | Field::Under(_) => false,
+            | Field::Under(_)
+            | Field::OfKind(_) => false,
         })
 }
 

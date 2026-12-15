@@ -168,7 +168,7 @@ expression: source.render()
   from: slack:T_NCC1701D/U_PICARD
   author: Jean-Luc Picard
 00000000-0000-8bff-b36c-0096661fd9fa  Slack Thread
-  title: I recommend raising shields *now*, Captain.
+  title: I recommend raising shields now, Captain.
   participant: slack:T_NCC1701D/U_PICARD
   participant: slack:T_NCC1701D/U_WORF
 0b7698f7-7280-8566-b59f-177891072cf9  Slack Reaction

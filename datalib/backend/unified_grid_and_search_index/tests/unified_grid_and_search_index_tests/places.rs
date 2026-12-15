@@ -46,7 +46,7 @@ pub(crate) fn row(uuid: &str, parent: &str, markdown: &str, created_at: &str) ->
         .item_count(document.then_some(1))
         .created_at(Some(created_at.to_string()))
         .author(Some("Geordi La Forge".to_string()))
-        .body(format!("about {uuid}"))
+        .words(format!("about {uuid}"))
         .document_uuid(Some(markdown.to_string()))
         .parent_uuid(Some(parent.to_string()))
         .build()
@@ -115,7 +115,7 @@ pub(crate) fn node_document(node: DataNodeRow, minute: u32) -> RenderedDocument 
         .item_count(Some(1))
         .created_at(Some(stamp(minute)))
         .author(Some("Geordi La Forge".to_string()))
-        .body(format!("about {t}"))
+        .words(format!("about {t}"))
         .document_uuid(Some(t.clone()))
         .build()
         .expect("a valid row");
@@ -210,7 +210,9 @@ pub(crate) async fn sync(
         })
         .collect();
     tokio::task::spawn_blocking(move || {
-        let store = IndexedMarkdownStore::open(&rendered).expect("open the render store");
+        let store =
+            IndexedMarkdownStore::open(&rendered, datalib_schema::providers::Provider::Test)
+                .expect("open the render store");
         store.put_nodes(&nodes).expect("emit the containers");
         for d in &docs {
             store.put_document(d).expect("render a document");

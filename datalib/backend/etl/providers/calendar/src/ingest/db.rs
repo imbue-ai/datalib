@@ -374,30 +374,6 @@ impl RawDb {
             .collect()
     }
 
-    /// The stored occurrences of these series.
-    pub async fn google_occurrences_of(
-        tx: &mut Transaction<'_, Sqlite>,
-        calendar_id: &str,
-        series_ids: &[String],
-    ) -> Result<Vec<String>> {
-        let mut out = Vec::new();
-        for series in series_ids {
-            let ids: Vec<String> = sql!(
-                "calendar.list_google_occurrences_of_series",
-                "SELECT event_id FROM google_events
-                 WHERE calendar_id = ? AND recurring_event_id = ?"
-            )
-            .query_scalar()
-            .bind(calendar_id)
-            .bind(series)
-            .fetch_all(&mut **tx)
-            .await
-            .context("select google occurrences")?;
-            out.extend(ids);
-        }
-        Ok(out)
-    }
-
     pub async fn delete_google_events(
         tx: &mut Transaction<'_, Sqlite>,
         calendar_id: &str,

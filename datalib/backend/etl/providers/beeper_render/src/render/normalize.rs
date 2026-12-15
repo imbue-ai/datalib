@@ -13,8 +13,7 @@ use datalib_etl_chat_common::types::{
     NormalizedChatItem, NormalizedDoc, NormalizedReaction, OrphanReactions, UpstreamRef,
 };
 use datalib_etl_chat_common::RenderProfile;
-use datalib_etl_chat_common::TextFormat;
-use datalib_etl_render::html::{escape_md_block, md_code_span};
+use datalib_etl_render::blocks::{self, typed, Block, Inline};
 use datalib_etl_render::inputs::Inputs;
 use datalib_schema::providers::Provider;
 
@@ -23,7 +22,7 @@ use super::parse::{Blob, DocRenderUnit, Event, ParsedBeeper, Person, Room};
 use super::RENDER_VERSION;
 
 /// Everything one network's chats need to render: the profile that
-/// names its grid-row taxonomy, and the chats themselves.
+/// names its node taxonomy, and the chats themselves.
 pub struct NetworkChats {
     pub profile: RenderProfile,
     pub chats: Vec<NormalizedChat>,
@@ -103,7 +102,6 @@ pub fn profile_for(network: &str) -> RenderProfile {
         // below the second, and its `created_at` has always said so.
         stamp_precision: ids::STAMP_PRECISION,
         render_version: RENDER_VERSION,
-        text_format: TextFormat::Markdown,
         layout: datalib_etl_chat_common::Layout::Chat,
         remote_media: None,
     }
@@ -249,7 +247,7 @@ fn to_item(
             author_display: m.sender_label.clone().unwrap_or_default(),
             date_ms: Some(m.timestamp_ms),
             date_offset_secs: None,
-            text: None,
+            text: Vec::new(),
             kind: ItemKind::System,
             attachments: Vec::new(),
             reactions,
@@ -344,16 +342,15 @@ fn to_reaction(source_id: &str, r: &Event) -> NormalizedReaction {
     }
 }
 
-/// A message's markdown: what was typed, escaped, under a line naming
-/// the message it replies to, by the id upstream gave it; the reply
-/// edge is what links the two.
-fn message_body(reply_to: Option<&str>, text: Option<&str>) -> Option<String> {
-    let reply_line = reply_to.map(|id| format!("> ↪ in reply to {}", md_code_span(id)));
-    let typed = text.filter(|s| !s.is_empty()).map(escape_md_block);
-    match (reply_line, typed) {
-        (Some(r), Some(t)) => Some(format!("{r}\n\n{t}")),
-        (r, t) => r.or(t),
-    }
+/// What was typed, under a line naming the message it replies to, by the
+/// id upstream gave it; the reply edge is what links the two.
+fn message_body(reply_to: Option<&str>, text: Option<&str>) -> Vec<Block> {
+    let reply_line = reply_to.map(|id| {
+        let of = Inline::Code(id.to_string());
+        Block::Quote(vec![Block::Para(vec![blocks::text("↪ in reply to "), of])])
+    });
+    let text = typed(text.unwrap_or_default());
+    reply_line.into_iter().chain(text).collect()
 }
 
 fn hidden_summary(m: &Event) -> String {
@@ -427,14 +424,18 @@ mod tests {
 
     #[test]
     fn a_message_in_markup_renders_escaped_under_its_reply_line() {
+        let drawn = |said: Vec<Block>| datalib_etl_render::blocks::draw(&said);
         assert_eq!(
-            message_body(Some("$evt`1"), Some("<script>x</script> & co")).as_deref(),
-            Some("> ↪ in reply to `` $evt`1 ``\n\n&lt;script&gt;x&lt;/script&gt; &amp; co")
+            drawn(message_body(
+                Some("$evt`1"),
+                Some("<script>x</script> & co")
+            )),
+            "> ↪ in reply to `` $evt`1 ``\n\n&lt;script&gt;x&lt;/script&gt; &amp; co\n\n"
         );
         assert_eq!(
-            message_body(None, Some("# Engage")).as_deref(),
-            Some("\\# Engage")
+            drawn(message_body(None, Some("# Engage"))),
+            "\\# Engage\n\n"
         );
-        assert_eq!(message_body(None, Some("")), None);
+        assert_eq!(message_body(None, Some("")), Vec::new());
     }
 }

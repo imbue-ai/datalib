@@ -814,10 +814,9 @@ impl Captures<'_> {
                     file_id: id.to_string(),
                     version: version.to_string(),
                     modified_time: str_of(entry, "modifiedTime"),
-                    native_revision_id,
                     head_revision_id: revisions.last().and_then(|r| str_of(r, "id")),
                 },
-                volatile: shape::image_links_volatile(&links),
+                volatile: shape::capture_volatile(&links, native_revision_id.as_deref()),
             },
             revisions: children(id, &revisions, REVISION_VOLATILE_PATHS, |p| RevisionRow {
                 id_and_payload: p,

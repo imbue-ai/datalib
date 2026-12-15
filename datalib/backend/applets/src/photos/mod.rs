@@ -1,5 +1,5 @@
 //! `datalib-applet photos` — a photo's details and its pictures, by the
-//! uuid of its grid row. Details are the `NormalizedPhoto` its render
+//! uuid of its node. Details are the `NormalizedPhoto` its render
 //! stored in the grid index (`source_photos`); pictures are the source's
 //! own previews, looked up when asked, else its original drawn turned and
 //! cropped as the source shows it (where originals are not drawn, the

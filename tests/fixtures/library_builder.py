@@ -129,7 +129,7 @@ params = {toml_value(params)}
 """
 
 
-def _source_blocks(source: Source, occurrence_params: dict | None) -> tuple[str, str]:
+def _source_blocks(source: Source) -> tuple[str, str]:
     """The source's group and steps in the build's config and in the
     library's. In the library every source has an ingest, if only one that
     keeps what it holds, so each render reads it."""
@@ -170,8 +170,6 @@ type = "{type_str}"
             "pinned",
             None,
         )
-        if occurrence_params:
-            occurrences_block += f"\nparams = {toml_value(occurrence_params)}"
 
     def tail(inputs: str) -> str:
         return (
@@ -199,7 +197,6 @@ def config_texts(
     preamble: str,
     sources: Sequence[Source],
     extra_groups: Sequence[ExtraGroup] = (),
-    occurrence_params: dict | None = None,
     image_groups: Sequence[str] = (),
 ) -> tuple[str, str]:
     """Two config texts over `sources`: the build's, which syncs them under
@@ -211,7 +208,7 @@ def config_texts(
     blocks = [preamble, DISK_FLOOR]
     root_blocks = [preamble]
     for source in sources:
-        dag, library = _source_blocks(source, occurrence_params)
+        dag, library = _source_blocks(source)
         blocks.append(dag)
         root_blocks.append(library)
     type_args = {s.id: s.type for s in sources}

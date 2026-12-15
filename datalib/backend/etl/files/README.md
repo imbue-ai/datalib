@@ -21,11 +21,9 @@ host-local cache rather than in the provider's versioned store:
 - **Branching it is a category error.** The cursor describes the live
   filesystem, which has no history; rolling a branch back does not un-modify
   the files on disk.
-- **It was half the store.** Measured at 100k entries on doltlite 0.50.13,
-  `files` + `file_stats` in one store is 322 B/row against 171 B/row for
-  `files` alone,
-  because the cursor re-stores the full path as its own primary key
-  (`providers/file_inventory/src/ingest/STORAGE_NOTES.md` has the table).
+- **It would be half the store**, since the cursor repeats the full path
+  as its own primary key
+  (`providers/file_inventory/src/ingest/STORAGE_NOTES.md` measures it).
 
 It is plain SQLite (via the `doltlite_engine=sqlite` URI parameter, the same
 way `datalib_runs::store` opens its file), because losing a cache costs a rehash
@@ -33,9 +31,7 @@ rather than correctness, and it needs no commits, no history and no prolly
 tree.
 
 Keys are **absolute paths**, so there is one cache per host rather than
-per root. This is the part Unison gets wrong: its `fpcache` is per replica *pair*, so
-syncing one tree against two peers hashes the same bytes twice, and scanning
-a directory tells you nothing about its parent.
+per root, and two sources that scan overlapping trees hash a file once.
 
 It lives at `$DATALIB_CACHE_DIR/fingerprints.sqlite`, else under
 `$XDG_CACHE_HOME/datalib`, else `~/Library/Caches/datalib` (macOS) or
@@ -86,9 +82,7 @@ touched comes back `None`, read once and neither parsed nor stamped.
 rollback journal makes one write per file slow. `wanted`, in `changes_since`,
 says which files are this source's: a file it left out is not one it failed to
 read, and a file it named and did not read holds back every deletion, since a
-vanished file may have gone there. `agent_sessions`, `calendar`, `contacts`, `markdown`,
-`airvisual`, `pdf`, `whatsapp`, email's Apple Mail copy and Takeout's
-feeds read this way.
+vanished file may have gone there. Most sources read this way.
 
 **A source that needs hashes before it reads calls `file_changes_scan::scan`**, which is
 `list` then `Listing::hashed`, hashing on every core. Three reasons to: it never
@@ -112,12 +106,12 @@ source that reads an unchanged file again commits nothing for it.
 keyed by path (a `.vcf` file is one address book, an `.ics` file one calendar)
 reads each file through `read_if_changed_by_path`, which reads a moved file as
 new at its new path, then deletes the rows of each path in
-`gone_by_path(&read)` and calls `delete_file_stamp` in the same transaction. The path is removed from the cursor
-only then, so a crash in between just retries. `gone_by_path` is empty
-whenever the walk reported an error, because a folder that failed to list
-looks the same as one whose files were deleted. Report `scan.walk_problems()`
-to the run's `RunProblems`, so the skipped deletions show on
-the Manage row. Key rows against `scan.given_resolved`, not the configured
+`gone_by_path(&read)` and calls `delete_file_stamp` in the same transaction.
+The path is removed from the cursor only then, so a crash in between just
+retries. `gone_by_path` is empty whenever the walk reported an error, because a
+folder that failed to list looks the same as one whose files were deleted.
+Report `scan.walk_problems()` to the run's `RunProblems`, so a person learns of
+the skipped deletions. Key rows against `scan.given_resolved`, not the configured
 path: the scan's paths are resolved, and stripping an unresolved prefix
 fails whenever a symlink is in the way.
 
@@ -180,7 +174,7 @@ there, so a source keyed by path keeps their rows, and `changes_since`
 does not count them as removed.
 
 **A file over `max_bytes`** is in `over_max_bytes` too.
-`Scan::report_problems` makes it a `record:<name>:<path>` warning
+`Scan::report_problems` makes it a `<name>:<path>` warning
 (`Reason::OverSizeLimit`), which is how a person learns of a file no scan has
 ever read, since it has no row to keep. The warning is deleted on the run
 in which the file is read, or is gone: the file shrank, the limit rose or
@@ -190,7 +184,7 @@ the file was deleted.
 read it) is there too: it goes in `present_unread` and in `unreadable`, not
 in `errors`. A walk error says the walk may have missed paths, so it holds
 back every deletion under the root; one unopenable file says nothing about
-any other path. `Scan::report_problems` makes it a `record:<name>:<path>`
+any other path. `Scan::report_problems` makes it a `<name>:<path>`
 row beside the walk's `listing:<name>` row, and the row is deleted on the
 run in which the file opens. A source that deletes only after reading
 every file still holds back while one is unread, since that file may hold
@@ -244,8 +238,8 @@ Takeout's part names; parts of two exports are refused), and
 a reader. An entry nobody reads is skipped (a zip) or read past (a
 `.tgz`). `safe_rel` refuses an entry name that would resolve to a
 path outside the folder it is unpacked into. `google_takeout` unpacks
-the entries its feeds read into a temporary folder; the `email` source streams a Takeout's `.mbox`
-entries straight into its reader.
+the entries its feeds read into a temporary folder; the `email` source
+streams a Takeout's `.mbox` entries straight into its reader.
 
 ## An export can be made by anyone
 

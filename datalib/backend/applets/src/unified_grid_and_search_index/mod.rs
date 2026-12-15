@@ -47,7 +47,8 @@ use datalib_schema::datalib_nodes::{DatalibNode, DatalibNodeColumn};
 use datalib_unified_grid_and_search_index::grid_columns::GridColumn;
 use datalib_unified_grid_and_search_index::group::Within;
 use datalib_unified_grid_and_search_index::hits::index_state::{DocReport, IndexStamp};
-use datalib_unified_grid_and_search_index::hits::{display_snippet, GridIndex, IndexSummary};
+use datalib_unified_grid_and_search_index::hits::{GridIndex, IndexSummary};
+use datalib_unified_grid_and_search_index::kind_columns::{self, RowValue};
 use datalib_unified_grid_and_search_index::query::{parse_query, ParsedQuery, Semantic};
 use datalib_unified_grid_and_search_index::repo::{DocRow, DynIndexRepo, EdgeRowOut};
 use datalib_unified_grid_and_search_index::search::SearchRow;
@@ -445,7 +446,7 @@ pub struct DocumentResponse {
     pub source_label: Option<String>,
     pub source_url: Option<String>,
     /// The configured source this document came from, as the grid's
-    /// Source column shows it. `None` when no grid row points at it.
+    /// Source column shows it. `None` when no node points at it.
     pub source_ref: Option<Identity>,
     /// The picture the document is, where it is one (`datalib:photo/…`):
     /// such a document has no page, so it has no markdown and the UI draws
@@ -786,7 +787,7 @@ async fn group_list(
     s: &Index,
     q: &str,
     parsed: &ParsedQuery,
-    by: &[DatalibNodeColumn],
+    by: &[RowValue<DatalibNodeColumn>],
 ) -> Result<datalib_unified_grid_and_search_index::group::Grouping, SearchFailure> {
     let among = if parsed.free_text.is_empty() {
         None
@@ -985,7 +986,7 @@ async fn land(
             let found = at.map_or((document, String::new()), |at| {
                 let said = at.quote.as_ref().and_then(|uuid| texts.get(uuid));
                 let quoted = said.map_or_else(|| hit.snippet.clone(), |t| idx.quote(t));
-                (at.row.uuid, display_snippet(&quoted))
+                (at.row.uuid, datalib_schema::datalib_nodes::preview(&quoted))
             });
             // Another page may have landed it first, on the same row.
             let _ = cell.set(found);
@@ -1491,7 +1492,7 @@ async fn documents_of_hits(
     for (document, hit) in hits {
         if !present.contains(&document) {
             if parsed.terms.is_empty() {
-                tracing::error!(document = %document, score = hit.score, "a hit resolved to no grid rows");
+                tracing::error!(document = %document, score = hit.score, "a hit resolved to no nodes");
             }
             continue;
         }
@@ -1582,7 +1583,7 @@ async fn index_state(
     Json(req): Json<IndexStateRequest>,
 ) -> Json<IndexStateResponse> {
     let mut errors: Vec<String> = Vec::new();
-    // Dedupe first: many grid rows share one markdown, and the caller
+    // Dedupe first: many nodes share one markdown, and the caller
     // is not required to have collapsed them.
     let mut uuids: Vec<String> = req.document_uuids;
     uuids.sort();
@@ -2040,6 +2041,22 @@ async fn search_values(
                 )
             });
     }
+    if let Some(column) = kind_columns::key(&p.key) {
+        if let Some(words) = column.vocabulary {
+            return Ok(Json(columns::words_holding(&words(), &p.typed)));
+        }
+        return s
+            .repo
+            .kind_value_counts(&parse_query(&p.q), column, &p.typed)
+            .await
+            .map(|values| Json(columns::counted(values)))
+            .map_err(|e| {
+                (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    format!("suggest values: {e}"),
+                )
+            });
+    }
     let suggested = match columns::value_source::<DatalibNode>(&p.key) {
         columns::ValueSource::Words(words) => Ok(columns::words_holding(&words, &p.typed)),
         columns::ValueSource::Column(column) => s
@@ -2318,7 +2335,7 @@ mod tests {
             .source_label("Claude")
             .is_document(true)
             .created_at(Some(created_at.to_string()))
-            .body("")
+            .words("")
             .document_uuid(Some(uuid.to_string()))
             .item_count(Some(1))
     }
@@ -2366,6 +2383,7 @@ mod tests {
             for source in sources_of(&docs) {
                 let store = datalib_etl_render::indexed_markdown::IndexedMarkdownStore::open(
                     &datalib_etl::layout::render_markdown_root(&at, &source),
+                    datalib_schema::providers::Provider::Test,
                 )
                 .unwrap();
                 for d in docs.iter().filter(|d| d.source_id == source) {
@@ -2438,15 +2456,24 @@ mod tests {
         let uuid = "00000000-0000-4000-8000-0000000000d1";
         let class = || "msg msg--claude".to_string();
         let sections = vec![
-            Section::unkeyed("# Ten Forward\n\n".into()),
+            Section::says(
+                None,
+                datalib_etl_render::blocks::markdown("# Ten Forward\n\n"),
+            ),
             Section::fold_open("tool-group", "🛠 1 tool step"),
-            Section::boxed(
+            Section::in_box(
                 "m1",
                 class(),
-                "Tea, Earl Grey 🫖 <div style=\"display:none\">\n\n",
+                datalib_etl_render::blocks::markdown(
+                    "Tea, Earl Grey 🫖 <div style=\"display:none\">\n\n",
+                ),
             ),
             Section::fold_close(),
-            Section::boxed("m2", class(), "Make it so.\n\n"),
+            Section::in_box(
+                "m2",
+                class(),
+                datalib_etl_render::blocks::markdown("Make it so.\n\n"),
+            ),
         ];
         let body = Some(datalib_etl_render::section::join(&sections));
         let mut doc = own_document(
@@ -2497,9 +2524,13 @@ mod tests {
         assert_eq!(whole.pieces, None, "pieces only when asked");
 
         let mut since = doc.clone();
-        since.sections = vec![Section::unkeyed("rewritten since\n".into())];
+        since.sections = vec![Section::says(
+            None,
+            datalib_etl_render::blocks::markdown("rewritten since\n"),
+        )];
         let store = datalib_etl_render::indexed_markdown::IndexedMarkdownStore::open(
             &datalib_etl::layout::render_markdown_root(root, &doc.source_id),
+            datalib_schema::providers::Provider::Test,
         )
         .unwrap();
         let rerendered = since.clone();
@@ -2522,7 +2553,7 @@ mod tests {
         let got = pieces_of(&s, uuid).await;
         assert_eq!(
             datalib_etl_render::layout::joined(&got),
-            "rewritten since\n"
+            "rewritten since\n\n"
         );
     }
 
@@ -2541,8 +2572,15 @@ mod tests {
                 .unwrap(),
         );
         doc.sections = vec![
-            datalib_etl_render::section::Section::unkeyed("# Ten Forward\n\n".into()),
-            datalib_etl_render::section::Section::boxed("m1", "msg".into(), "m1 said\n\n"),
+            datalib_etl_render::section::Section::says(
+                None,
+                datalib_etl_render::blocks::markdown("# Ten Forward\n\n"),
+            ),
+            datalib_etl_render::section::Section::in_box(
+                "m1",
+                "msg".into(),
+                datalib_etl_render::blocks::markdown("m1 said\n\n"),
+            ),
         ];
         render_and_index(root, vec![doc]).await;
         let app = routes().with_state(index_over(root).await);
@@ -2578,12 +2616,14 @@ mod tests {
                 .build()
                 .unwrap(),
         );
-        doc.sections = vec![datalib_etl_render::section::Section::unkeyed(
-            "# Ten Forward\n\nfirst render\n".into(),
+        doc.sections = vec![datalib_etl_render::section::Section::says(
+            None,
+            datalib_etl_render::blocks::markdown("# Ten Forward\n\nfirst render\n"),
         )];
         render_and_index(root, vec![doc.clone()]).await;
-        doc.sections = vec![datalib_etl_render::section::Section::unkeyed(
-            "# Ten Forward\n\nsecond render\n".into(),
+        doc.sections = vec![datalib_etl_render::section::Section::says(
+            None,
+            datalib_etl_render::blocks::markdown("# Ten Forward\n\nsecond render\n"),
         )];
         render_and_index(root, vec![doc.clone()]).await;
 
@@ -2623,14 +2663,25 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let root = tmp.path();
         let uuid = "00000000-0000-4000-8000-0000000000d2";
-        let boxed = |u: &str| Section::boxed(u, "msg".into(), &format!("{u} said\n\n"));
+        let boxed = |u: &str| {
+            Section::in_box(
+                u,
+                "msg".into(),
+                datalib_etl_render::blocks::markdown(&format!("{u} said\n\n")),
+            )
+        };
         let mut doc = own_document(
             document_row(uuid, "2026-01-01T00:00:00Z", "Chat")
                 .build()
                 .unwrap(),
         );
         doc.sections = vec![
-            Section::unkeyed("---\nname: \"Ten Forward\"\n---\n\n# Ten Forward\n\n".into()),
+            Section::says(
+                None,
+                datalib_etl_render::blocks::markdown(
+                    "---\nname: \"Ten Forward\"\n---\n\n# Ten Forward\n\n",
+                ),
+            ),
             boxed("m1"),
             Section::fold_open("tool-group", "🛠 2 tool steps"),
             boxed("m2"),
@@ -2715,23 +2766,29 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let root = tmp.path();
         let uuid = "00000000-0000-4000-8000-0000000000e1";
-        let wrapper = |m: &str, text: &str| {
-            format!(
-                "<div id=\"m-{m}\" data-section-uuid=\"{m}\" class=\"msg msg--claude\">\n\n{text}\n\n</div>\n\n"
-            )
-        };
         let (m1, m2, m3) = (
             "00000000-0000-4000-8000-0000000000f1",
             "00000000-0000-4000-8000-0000000000f2",
             "00000000-0000-4000-8000-0000000000f3",
         );
         let sections = vec![
-            Section::unkeyed("---\nname: \"Engineering\"\n---\n\n# Engineering\n\n".into()),
-            Section::keyed(m1, wrapper(m1, "The warp core is stable.")),
-            Section::keyed(m2, wrapper(m2, "Deck twelve reports a coolant leak.")),
-            Section::keyed(
-                m3,
-                wrapper(m3, "Seal the warp core, the coolant is venting."),
+            Section::says(
+                None,
+                datalib_etl_render::blocks::markdown(
+                    "---\nname: \"Engineering\"\n---\n\n# Engineering\n\n",
+                ),
+            ),
+            Section::says(
+                Some(m1),
+                datalib_etl_render::blocks::markdown("The warp core is stable."),
+            ),
+            Section::says(
+                Some(m2),
+                datalib_etl_render::blocks::markdown("Deck twelve reports a coolant leak."),
+            ),
+            Section::says(
+                Some(m3),
+                datalib_etl_render::blocks::markdown("Seal the warp core, the coolant is venting."),
             ),
         ];
         let mut doc = own_document(
@@ -2764,8 +2821,9 @@ mod tests {
                 sections: sections
                     .iter()
                     .map(|s| IndexSection {
+                        parts: Vec::new(),
                         uuid: s.uuid.clone(),
-                        text: s.md.clone(),
+                        text: s.md(),
                         lead: None,
                     })
                     .collect(),
@@ -2838,6 +2896,7 @@ mod tests {
                     .iter()
                     .filter(|r| !r.is_document)
                     .map(|r| IndexSection {
+                        parts: Vec::new(),
                         uuid: Some(r.uuid.clone()),
                         text: text.to_string(),
                         lead: Some("Holodeck log".to_string()),
@@ -2845,6 +2904,7 @@ mod tests {
                     .collect();
                 let sections = if messages.is_empty() {
                     vec![IndexSection {
+                        parts: Vec::new(),
                         uuid: None,
                         text: text.to_string(),
                         lead: None,

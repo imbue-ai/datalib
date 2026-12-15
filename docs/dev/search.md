@@ -4,9 +4,9 @@ For someone changing search: what a search does from the typed line to
 the rows shown, what it reads, how its SQL is kept fast, and how to
 measure it. The query language is in
 [`searching.md`](../user/searching.md); the columns searched are in
-[`datalib_nodes.md`](datalib_nodes.md). Where search is going is in two plans:
-[`documents_to_blocks.md`](plans/documents_to_blocks.md) §"How search
-works" and [`index_management.md`](plans/index_management.md).
+[`datalib_nodes.md`](datalib_nodes.md). Plans:
+[`documents_to_blocks.md`](plans/documents_to_blocks.md),
+[`index_management.md`](plans/index_management.md).
 
 ## Where things are
 
@@ -31,46 +31,32 @@ source together. Neither is doltlite.
 **The grid index**, `unified_grid_and_search_index/db.sqlite`, written by
 the `unified_grid_and_search_index` step alone:
 
-- `datalib_nodes`: one wide row per thing the grid can show, each node of the
-  tree among them, with its indexes.
-- `rows`: the same rows, narrow: each one's row id, uuid and document.
-  A uuid typed as it is keeps its row and its document's rows off
-  `rows`' own indexes, its unique `uuid` and `rows_by_doc`: no term
-  holds a row's own uuid, which is text no other row shares.
+- `datalib_nodes`: one wide row per node, with its indexes.
+- `rows`: the same rows, narrow: each one's row id, uuid and document. A
+  uuid typed as it is finds its row and its document's rows here, since no
+  term holds a row's own uuid.
 - `terms`, `vals`, `names` and their full-text tables: who and what each
   row names, for `from:`, `label:` and an address or an upstream id
   typed as it is.
-- `row_people`: each person a row's `people` names, with the name it
-  showed beside them. A row's author is on the row itself
-  (`datalib_nodes.author`, `author_handle`), read through
-  `nodes_by_author`. The two together are what `names` is filled
-  from.
-  `term_kinds` gives the word for each number in `terms.kind`
-  (`SearchTermKind`), and `edge_kinds` the word for each in
-  `edges.kind`. A number missing from `term_kinds` was given once and
-  retired, and is never given again: 1 was the row's own uuid, which
-  `rows` holds, and 5 a name the row showed (its channel, its account),
-  which the nodes above the row now hold.
+- `row_people`: each person a row's `people` names. With the row's own
+  author (`nodes_by_author`), it is what `names` is filled from.
+- `term_kinds` and `edge_kinds`: the word for each number in `terms.kind`
+  (`SearchTermKind`) and `edges.kind`. A number missing from `term_kinds` is
+  retired, and is never given again.
 - `search_fts`, `search_sections`, `search_nodes`, `search_documents`: the
   keyword index. One row per *piece* of a document, a message or a
   stretch of a page, filed under its node (a message, or the document's
   own part before its first message); the postings and which node each
   piece is in, never the text.
-- `node_descendants`: each node beside every row not inside a document
-  under it, filings and a source's top node included, so `under:` and
+- `node_descendants`: each node beside everything under it, so `under:` and
   the keys like it read what is under a node as one range
   ([`datalib_nodes.md`](datalib_nodes.md) §"`parent_uuid`, `sort_key`, `document_uuid`, `place_uuid`: where a row sits").
-- `node_filings`, `contact_records` and the rest of what the grid
-  shows.
+- `node_filings`, `contact_records` and the other typed tables.
 
 **The inference cache**, `search_index/inference_cache.sqlite`, written by
-each source's `embed` step, one at a time: where each chunk of a document
-falls, and the slot of each chunk's vector under the hash of the prompt
-the model was shown. The vectors are in a file per model beside it,
-`search_index/vectors.<model>.<n>.f16`, unit length and in half
-precision. The applet maps the pinned model's file
-read-only and holds only each chunk's slot, and a search reads the
-vectors it compares in the order they lie in the file
+each source's `embed` and `embed_images` steps, one at a time: where each
+chunk of a document falls, and the slot of its vector in the vectors file
+of its model beside it. The applet maps the pinned model's file read-only
 ([`search_index/README.md`](../../datalib/backend/search_index/README.md)
 §"The vectors files").
 
@@ -94,11 +80,15 @@ by uuid.
 
 1. **The terms become the rows they keep** (`keyed`), and per document
    either all of it or certain messages (`kept_of`). Nothing is ranked
-   that a term would drop, so a cut never empties a filtered search.
+   that a term would drop, so a cut never empties a filtered search. The
+   answer is worked out once, and a words statement takes it as two bound
+   JSON arrays (`KeptRows`): a person filter can take a second, too long to
+   evaluate in each statement.
 2. **Words rank documents** (`word_hits`): BM25 over the pieces holding
    the words, each document at its best piece. A page, whose pieces are
    parts of one thing, may hold the words between its pieces; a
-   conversation's message must hold them itself.
+   conversation's message must hold them itself. Every word is required, and
+   none is matched as a prefix.
 3. **Meaning ranks documents** (`meaning_ranking`), unless `semantic:off`:
    the query is embedded once and scored by cosine against every chunk
    vector of the kept documents, and separately against every picture
@@ -144,32 +134,27 @@ the model.
 The two numbers were chosen on a private set of about 600 queries against
 one real library (`scripts/search_eval.py run --modes 0 --rankings 1000`
 keeps every ranking of each query, so a fusion can be scored offline):
-three quarters of its targets to choose them, the rest to check them, and
-47 queries written without looking at what any model returned. Against
-the equal weights and `K` of 60 the search had before:
+three quarters of its targets to choose them, the rest to check them.
+Against equal weights and a `K` of 60, the textbook values:
 
-| queries | before: MRR@10, found first | after |
+| queries | equal, `K` 60: MRR@10, found first | ours |
 |---|---|---|
 | the held-out quarter, 162 | 0.44, 31% | 0.62, 49% |
-| written blind, 47 | 0.31, 15% | 0.63, 51% |
+| written without looking at any model's answers, 47 | 0.31, 15% | 0.63, 51% |
 | a picture's description, 21 | 0.74, 52% | 0.92, 86% |
 | in another language than the document, 56 | 0.22, 2% | 0.54, 41% |
 | a few of the document's own words, 130 | 0.49, 37% | 0.46, 30% |
 | words and a filter, 131 | 0.78, 69% | 0.75, 65% |
 
-The last two rows are the price: a document a few typed words were
-copied from now and then falls to second or third behind one that means
-them.
+The last two rows are the price: a document a few typed words were copied
+from now and then falls to second or third behind one that means them. With
+`K` at 60 ranks count so evenly that a long document far down both lists
+beats the best match by meaning.
 
-Before, the top of each ranking scored `1/61` and a tie went to the words,
-so a question asked in other words than its answer lost to any document
-holding one of them; and with ranks counting so evenly, a long document
-that sat in both lists, far down each, beat the best match by meaning.
-Two things tried did no better on the held-out queries: fusing the
-scores themselves (BM25 over the query's best, plus the cosine above a
-floor) lost the questions in another language, whose cosines run low,
-and keeping pictures a ranking of their own, at any weight, traded the
-pictures' queries against everyone else's.
+Two things tried did no better on the held-out queries: fusing the scores
+themselves lost the questions in another language, whose cosines run low,
+and keeping pictures a ranking of their own traded the pictures' queries
+against everyone else's.
 
 ## The statements, and what each reads
 
@@ -212,6 +197,10 @@ the key beside `source:` be too. A key whose one value many rows share
 value names one thing (`id`) has few rows to read. Each is
 about 0.1 GB on a 1.2M-row index, `source_id` about 22 MB of it.
 
+`source:`, `kind:` and the other keys on a column stay columns rather than
+search terms: as terms they saved 0.6 GB of a 5.4 GB file, and made a listing,
+a grouping and a sort by such a column slower.
+
 A filter with no index (`email:`) and a negated key read
 every row of whatever else the search names, or of the table.
 
@@ -228,9 +217,9 @@ index's shape.
 |---|---|---|
 | flag | 100,000 | `is:document` |
 | source | 10,000 | `source` |
-| many | 1,000 | kind, account, project, change |
+| many | 1,000 | kind, change |
 | some | 100 | place, author |
-| few | 10 | conversation, parent, page, location |
+| few | 10 | a document's rows, a parent's, a node by name, location |
 | one | 1 | id |
 
 **These are ranks, not counts.** The planner compares them and nothing
@@ -294,10 +283,10 @@ that changes one says which:
 
 It measures what a store holds when it runs, so two libraries plan one
 statement two ways ([`etl/README.md`](../../datalib/backend/etl/README.md)
-§"Indexes"), and it was measured to be wrong here. On a library of 1.2M
-rows in 21 sources it took 133 s over `datalib_nodes`, rated the
-`channel` column it then had at 64,760 rows a value against a source's 58,592, and so started at the
-source. The same plain statements, each given up at 30 s:
+§"Indexes"), and it was measured to be wrong here. On a library of 1.2M rows
+in 21 sources it took 133 s over `datalib_nodes`, rated one channel as
+holding more rows than one source, and so started at the source. The same
+plain statements, each given up at 30 s:
 
 | search | nothing said | `ANALYZE` | ranks |
 |---|---|---|---|

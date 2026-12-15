@@ -74,8 +74,7 @@ that shape is written down. The download side writes through it
   (an image a document loads from another host) is named
   `<source>_remote_media`
   ([`REMOTE_EDGE_SUFFIX`](src/lib.rs)): loading one tells its host who
-  read the document, so a page holds it back until a person lets the
-  source's download fetch it, rather than offering **Fetch this file**.
+  read the document, so a viewer asks a person before it is fetched.
 
 A step written by anyone, in any language, that keeps a file of this
 shape in its tree has its attachments served with no change to
@@ -86,9 +85,9 @@ Datalib.
 `datalib-http` checks that `<group>` is one of the config's groups,
 that `<function>` is a plain directory name, that what follows `blob/`
 is a hash or a hash, `/part/` and a hash, and that each hash is 64
-lowercase hex digits, then reads the row (and the part). The step itself need not be
-in the config: a render-only source's pages link the blob store in an
-`ingest` tree no step of the config writes. It never reads a file from
+lowercase hex digits, then reads the row (and the part). The step itself
+need not be in the config: a page may link the blob store of an `ingest`
+tree no step of the config writes. It never reads a file from
 the data root by the path it was given: the root also holds
 `system/api-token`. An unknown group, a missing store, a missing row, a
 row that is not an email and a part the email does not have are all
@@ -102,8 +101,7 @@ come only from the step's own download. `POST /api/data/held` takes the
 key addresses a page found in a body and answers the ones that hold
 bytes, reading each step's store once (`held_refs`); it reads an address
 back only in the exact spelling `ref_address` writes
-(`parse_ref_address`). A page draws a key that is not held as a file not
-downloaded yet.
+(`parse_ref_address`).
 
 A row never changes, so the answer tells the browser to keep it. A
 key's answer is asked again every time (`no-cache`, and `no-store` while

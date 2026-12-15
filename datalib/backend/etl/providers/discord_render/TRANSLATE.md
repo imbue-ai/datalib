@@ -16,29 +16,20 @@ group's. A message that changes renders its whole conversation again.
 A channel is two things: the place its conversation and its threads are
 in, and that conversation. They have an id each (`ids.rs`).
 
-Each server and channel is emitted once, owning itself
-(`RenderCtx::emit_containers`, [`datalib_nodes.md`](../../../../../docs/dev/datalib_nodes.md)
-§"`parent_uuid`, …"), under the render unit `servers and channels`,
-which reads `channels`, `guilds` and `messages` whole. Only those a
-stored message's conversation is in are emitted: the listing names every
+Only the servers (`Discord Server`) and channels (`Discord Channel`) a
+stored message's conversation is in are nodes: the listing names every
 channel of every server the account can see, and the download walks the
-ones its config asks for. A conversation's document carries its own
-node alone, pointing at its channel.
-
-A server's node has the kind `Discord Server`, which `org:` finds by
-name, and a channel's `Discord Channel`, which `channel:` finds. Ids
-take no account: a snowflake is unique
-across the service, so two accounts that can read a message mirror one
-message.
+ones its config asks for. Ids take no account: a snowflake is unique
+across the service.
 
 ## A message's text
 
-Discord's markdown is nearly CommonMark. `markdown.rs` writes over what
-differs and escapes what Discord shows as typed:
+Discord's markdown is nearly CommonMark. `markdown.rs` reads it into
+blocks by Discord's own rules:
 
 | typed | becomes |
 |---|---|
-| a line break | a hard break: Discord breaks the line |
+| a line break | one: Discord breaks the line |
 | `__x__`, `~~x~~` | `<u>x</u>`, struck; CommonMark reads the first as bold |
 | `# x`, `## x`, `### x` | `**x**`: a `##` in a body would be styled as a message's header |
 | `-# x` | `<small>x</small>` |
@@ -46,10 +37,10 @@ differs and escapes what Discord shows as typed:
 | `<@id>` | a chip link naming the person |
 | `<#id>`, `<@&id>`, `</cmd:id>`, `<:name:id>` | `#name`, `@name`, `/cmd`, `:name:` |
 | `<t:…>` | a `<time>`, as every stamp is |
-| a bare link | `<link>`, without the punctuation typed after it |
+| a bare link | a link, without the punctuation typed after it |
 | `\|\|x\|\|` (a spoiler) | as typed, bars and all |
 | `![x](link)` | `!` and the link: Discord draws no picture there |
-| raw HTML, a table, `####` | as typed, escaped |
+| raw HTML, a table, `####` | as typed |
 
 Only a web address becomes a link.
 
@@ -80,10 +71,7 @@ Every user the store holds has a card, a `Contact` under the source's
 one `People` (kind `People`, which Discord has no record of): their
 display name and username, their handle and their avatar's address; the
 account's card also has its email, which Discord tells an account and
-nobody else, and is marked as the account. `People` and the cards are one
-render unit, `people`, which reads `users` and `account` whole
-(`contact_common::emit_directory`). A conversation carries no record of
-anyone.
+nobody else, and is marked as the account.
 
 Discord counts reactions and names nobody. A reaction is the account's
 own, under its name, and one more for everyone else, whose `count` is
@@ -98,6 +86,3 @@ changed. Everything else reaches a conversation through what it declared
 reading: each user, channel, role and server it looked up, its files'
 edges, and the account. A change to the account renders every
 conversation again, since each names it.
-
-Conversations are read 20 at a time, fewer than the shared page: a busy
-channel is a great many messages.

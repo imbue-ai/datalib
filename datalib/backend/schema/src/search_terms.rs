@@ -1,4 +1,4 @@
-// What a grid row answers to beyond its own columns' search keys: its ids,
+// What a node answers to beyond its own columns' search keys: its ids,
 // the people it names, its title, its names. One row of the grid index's
 // `terms` table per term, so a pasted id or address is one lookup, whatever
 // column holds it.
@@ -282,7 +282,7 @@ pub fn search_terms_of(row: &SearchTermSource) -> Vec<SearchTerm> {
 /// starts to supply needs no change: it arrives as its rows are written.
 pub const TERMS_SHAPE: &str = "16";
 
-/// The search terms' tables in the grid index, dictionary-encoded: each grid row once in
+/// The search terms' tables in the grid index, dictionary-encoded: each node once in
 /// `rows`, each distinct value once in `vals`, and a term is three
 /// integers. A row's `row_id` is its `rowid` in `datalib_nodes`, which every
 /// index of `datalib_nodes` ends in, so a filter on a column and one on the

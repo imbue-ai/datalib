@@ -7,8 +7,6 @@ and with the model's image projector it puts an image in the same space
 (§ "Images"). `tests/parity.rs` holds its tokens and vectors against a
 golden of the model's reference implementation, Google's release run in
 float32 (`scripts/embeddinggemma2_golden.py`).
-What the search does with the vectors is in
-[`../search_index/README.md`](../search_index/README.md).
 
 llama.cpp rather than a pure-Rust runtime such as `candle` (already a
 dependency, through perseus): llama.cpp is what runs GGUF files, so
@@ -103,12 +101,9 @@ having no GPU, is in § "Measured by hand".
   | 4, patched | 23.5 s | 70 s | 84 s |
   | 2, patched | 38.9 s | 70 s | 81 s |
 
-  `//datalib/backend/applets:applet_unittests` beside 3 busy processes
-  timed out at 300 s on upstream's barrier; patched, it took 50 s at
-  four threads and 44 s at two. Tests run the embedder on two
-  (`.bazelrc`'s `--test_env`), since several of them share CI's four
-  cores; the steps and applets a test starts inherit it
-  (`datalib_env::hands_down`).
+  Tests run the embedder on two threads (`.bazelrc`'s `--test_env`), since
+  several of them share CI's four cores; the steps and applets a test starts
+  inherit it (`datalib_env::hands_down`).
 
 ## Images
 

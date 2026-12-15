@@ -283,6 +283,7 @@ expression: source.render()
   title: Poisoned: a message with an unreadable stamp
   participant: ai_model:claude-opus-4-7
   upstream_id: c0000006-1701-4d00-8000-00000000c006
+00000000-0000-8ca5-8d66-23a72e8fac26  Problem
 0b75c4b3-d900-8b7b-8e0c-d46db3ce97ce  User Input
   from: me:self
   author: Me

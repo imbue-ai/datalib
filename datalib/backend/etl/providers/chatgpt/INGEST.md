@@ -48,16 +48,15 @@ authenticate as when more than one is stored for the service
 | `account`             | account                    |                                                     |
 | `conversations`       | conversation               | `title`, `update_time`                              |
 | `chatgpt_attachments` | (conversation, attachment) | `owner_id`, `name`, `blake3`                        |
+| `chatgpt_remote_media` | (conversation, URL) an image its messages load from another host ([`etl/README.md`](../../README.md#a-documents-remote-media)) | `owner_id`, `name`, `blake3` |
 | `ingested_files`      | file of the export, as last read whole | `scope`, `rel_path`, `blake3` (`file_checkpoint`) |
 
 `conversations_by_gizmo` indexes each conversation's
 `json_extract(payload, '$.gizmo_id')`, the project or custom GPT it was
-held in, so the render lists them without reading a payload. It is an
-expression index, not a column: an open adds it over the rows a store
-already holds, with no rung and no refetch.
+held in, so they are listed without reading a payload.
 
-`payload` is the endpoint's JSON response, stored as JSONB, with two
-changes, both because an unchanged conversation has to serialize
+`payload` is the endpoint's JSON response, stored as JSONB, with these
+changes, each because an unchanged record has to serialize
 identically to itself:
 
 - The top-level arrays the API returns as a *set* (`safe_urls`,
@@ -69,20 +68,16 @@ identically to itself:
 - Each message's `metadata.model_switcher_deny`, the models ChatGPT's
   switcher refuses there, is in the sidecar's `volatile_payload`
   (`CONVERSATION_VOLATILE_PATHS`): it grows whenever OpenAI ships a
-  model, with the conversation's `update_time` unmoved. A row stored
-  before it moved keeps the list in its payload until that conversation
-  is fetched again, which changes the row once.
+  model, with the conversation's `update_time` unmoved.
 - The account's `first_name` in `/me` is in `account_bookkeeping`'s
   `volatile_payload` (`ACCOUNT_VOLATILE_PATHS`): `/me` answers it on some
-  calls and null on others for the same account. Every conversation
-  reads the `account` row, so in the payload the flip would re-render every
-  conversation on most syncs. Render never reads it.
+  calls and null on others for the same account.
 
-A message id is unique within its
-conversation, not across them: a conversation branched into a new chat
-repeats the original's (`../chatgpt_render/TRANSLATE.md` §"A message id
-is not unique across conversations"). Stock `sqlite3` cannot open the store;
-`docs/dev/doltlite.md` has the one-pipe export.
+A message id is unique within its conversation, not across them: a
+conversation branched into a new chat repeats the original's
+([`TRANSLATE.md`](../chatgpt_render/TRANSLATE.md#a-message-id-is-not-unique-across-conversations)).
+Stock `sqlite3` cannot open the store; `docs/dev/doltlite.md` has the
+one-pipe export.
 
 Per-fetch state (`held_version`, `last_error`, …) is in each table's
 `_bookkeeping` sidecar; `datalib/backend/etl/README.md` explains the
@@ -148,12 +143,12 @@ request and requires the store an uninterrupted run leaves.
 5. **Attachments owed**, from the edges the store lists (below).
 
 `conv_uuids` replaces steps 2–4 with exactly the named conversations
-(bare ids or paste-able `https://chatgpt.com/c/<id>` URLs), each
-fetched every run since nothing lists them; nothing is pruned. The
-listing's settings (`since`, `max_listing_pages`,
-`max_conversations_per_run`, `refetch_newest_conversations`) then do
-nothing, and each one set is a warning row (`ignored`) on the Manage
-screen. `seconds_between_requests` still applies.
+(bare ids or paste-able `https://chatgpt.com/c/<id>` URLs), each fetched
+every run since nothing lists them; nothing is pruned. The listing's
+settings (`since`, `max_listing_pages`, `max_conversations_per_run`,
+`refetch_newest_conversations`) then do nothing, and each one set is an
+`ignored` warning row in `problems`. `seconds_between_requests` still
+applies.
 
 ### The version is the update time in whole seconds
 
@@ -193,14 +188,13 @@ bytes behind it, both through `latchkey_curl`, and stores them in
 `blobs.sqlite` keyed by blake3. Signed URLs rotate; bytes do not, so a
 file whose bytes the CAS already holds under any conversation is not
 fetched again (delete `blobs.sqlite` *and* reset the ingest step, and
-the next sync re-pulls). The name and MIME type render needs stay in
-the conversation payload.
+the next sync re-pulls). A file's name and MIME type are in the
+conversation payload.
 
-A file that does not land is owed, with its edge's `problems` row
-saying why, which render shows on the conversation's page; the next
-run asks again. A file chatgpt.com answers `404` or `410` for is gone,
-not failed: its edge is held with a `not_found` warning, and asked for
-again only when its conversation changes.
+A file that does not land is owed, with its edge's `problems` row saying
+why; the next run asks again. A file chatgpt.com answers `404` or `410`
+for is gone, not failed: its edge is held with a `not_found` warning,
+and asked for again only when its conversation changes.
 
 ### When part of a sync fails
 
@@ -210,10 +204,10 @@ stored to fall back on. Anything else is a `problems` row, and the sync
 goes on with what it has:
 
 - **A conversation that will not fetch** is owed, with its
-  `conversations:<id>` row; render shows it on that conversation. The
-  row clears when it lands. A `404` on the detail of a conversation
-  the listing names is such a failure: what the mirror holds stays, and
-  only a complete listing that leaves it out deletes it.
+  `conversations:<id>` row. The row clears when it lands. A `404` on the
+  detail of a conversation the listing names is such a failure: what the
+  mirror holds stays, and only a complete listing that leaves it out
+  deletes it.
 - **A listing page that fails** after the first keeps the pages before
   it. The walk is then incomplete, so nothing is pruned, and the run
   records `listing:conversations`. Every run lists again, so the next
@@ -241,7 +235,7 @@ and clears none, and does not rewrite the `config:` rows, since it did
 not check every named conversation. A run that was asked to stop
 clears none, and records nothing about a request the stop refused.
 
-A reset (`datalib-pipeline reset`) empties all three tables and their
+A reset (`datalib-pipeline reset`) empties the tables and their
 bookkeeping, so the next sync's diff against the pre-reset commit is
 exactly what upstream changed. The CAS bytes survive, but with the
 edge rows gone every attachment is fetched over the wire again and
@@ -285,8 +279,8 @@ the API walk writes, and makes no request, so no rate limit applies:
   the assistant's messages and nothing else: no tool messages (code
   output, a file read, a generated image's step), no system prompt, and
   no node's `children`, with each `parent` pointing past what was left
-  out. Render walks `parent`s and never reads `children`, so a page from
-  an export is the page from the API less its tool steps
+  out. So a reader has to follow `parent`s, and finds the API's
+  conversation less its tool steps
   (`an_export_renders_every_message_but_tool_and_system_ones`). The API
   fills them in when it next fetches the conversation, which it does only
   once the conversation changes.
@@ -296,14 +290,14 @@ the API walk writes, and makes no request, so no rate limit applies:
   mirror.
 - **Attachments.** The edges are the files each conversation names, as
   for the API. Their bytes come from the export's own copy, found by the
-  file id that starts its name (`file_00ab….dat`; `file-AbC123-notes.pdf`
-  in an older export) anywhere under the root; the name and MIME type
-  render shows come from the message, as for the API. A file the export
-  does not have stays owed, counted in one `phase:attachments` row: an
-  `api` run fetches it (beside `api`, no row: the API run that follows
-  does). A generated file (an image, a diff) is in the
-  export with a `library_files.json` row, but the tool message that
-  named it is not, so nothing names it and it is not stored.
+  file id that starts its name (`file_00ab….dat`;
+  `file-AbC123-notes.pdf` in an older export) anywhere under the root. A
+  file the export does not have stays owed, counted in one
+  `phase:attachments` row: an `api` run fetches it (beside `api`, no
+  row: the API run that follows does). A generated file (an image, a
+  diff) is in the export with a `library_files.json` row, but the tool
+  message that named it is not, so nothing names it and it is not
+  stored.
 - **Deletions.** The export is a complete snapshot, so a stored
   conversation it does not list is deleted with its edges, in the
   transaction that writes the rest, unless `when_deleted_upstream =
@@ -369,12 +363,11 @@ What follows from the order:
 
 So the first sync fetches only the conversations that moved since the
 export was taken, and no file the export holds, and later ones do not
-read the export at all (`tests/chatgpt_tests/export_then_api.rs`).
-Identity is the same either way: render mints a conversation's uuid
-from its ChatGPT id under the group id. A store already filled by an
-`export`-only step takes an `api` table beside it the same way, and
-from then on only the listing prunes; swapping `export` for `api`
-works too.
+read the export at all (`tests/chatgpt_tests/export_then_api.rs`). A
+conversation is keyed by its ChatGPT id either way. A store already
+filled by an `export`-only step takes an `api` table beside it the same
+way, and from then on only the listing prunes; swapping `export` for
+`api` works too.
 
 ## Auth + Cloudflare
 
@@ -514,31 +507,14 @@ A TNG-themed fixture of the API's shapes lives at
 `conversations/<id>.json` per conversation, and `files/<file_id>.<ext>`
 for the attachment bytes the synthesizer serves behind each file's
 metadata call and signed URL), exposed as the Bazel `tng_fixture`
-filegroup. Every hermetic test is a module of
-`:chatgpt_tests`: `chatgpt_render` renders the fixture, and
-`incremental_skip`, `playback_roundtrip`, `run_problems` (what a
-partial failure records, and when it clears), `interrupt` (a run cut
-off anywhere resumes to the same store), `token_renewal` (an expired
-token is signed in again once, and kept only for the account held), `upgrade` (an older store
-opens holding what it had) and `export_then_api` (below) replay small snapshots of the same shape
-through a playback tape (`docs/dev/testing.md` § "Watching a sync stream" explains the
-tapes). The shared `tests/fixtures` root ingests it too.
+filegroup. Every hermetic test is a module of `:chatgpt_tests`, and
+those that replay do it through a playback tape (`docs/dev/testing.md` §
+"Watching a sync stream").
 
 `tests/fixtures/chatgpt_export/` is the same TNG account laid out as a
 data export in the real one's shape (`export_manifest.json`, two
 `conversations-NNN.json` parts, `file_<id>.dat`, `library_files.json`,
 tool and system messages left out), the Bazel `tng_export_fixture`.
-`export_then_api` zips it and reads the zip: an API run over the
-store it seeds, or one step naming both, fetches only what moved and no
-file the export holds, and the next sync does not read the export; with
-`since`, the export still seeds everything; a conversation the listing
-drops stays gone though the export has it; and the export's pages hold
-every message the API's do but the tool steps. The export reader's own
-cases (a shrinking export, a file it lacks, another account's export,
-an unchanged one not read again, gaps filled beside `api`) are unit
-tests in `src/ingest/export.rs`, `plan_ingest`'s order is in
-`src/processor.rs`, and
-the zip and folder layouts are in `src/ingest/export_archive.rs`.
 
 The `live` module downloads one real conversation and snapshots it.
 `:chatgpt_tests` skips it (`--skip live::`); run it with
