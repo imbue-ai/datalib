@@ -261,9 +261,9 @@ struct IntentReader<'a> {
     deferred: BTreeMap<String, Vec<String>>,
     /// Requests asked to stop, closed only once a save has let go of them.
     stopped: Vec<Open>,
-    /// A request named a step the config file has and this graph does
-    /// not: the loop re-reads the file before it waits again, rather than
-    /// waiting for the server's watch to say it moved.
+    /// A new request came: the loop re-reads the config file before it
+    /// starts anything for it, rather than waiting for the server's watch
+    /// to say the file moved.
     reload: bool,
 }
 
@@ -1563,6 +1563,9 @@ impl Runner {
                         continue;
                     }
                     deferred.remove(&row.id);
+                    // The config may have been saved just before the request
+                    // was, with more downstream of these roots.
+                    *reload |= self.reload.is_some();
                     admit(row.id, row.roots, row.opened_by, row.opened_at, open);
                 }
                 *turned_off = all_turned_off;
@@ -2913,6 +2916,45 @@ mod tests {
             Some(RequestOutcome::Done)
         );
         assert_eq!(t.runs(1), 1);
+
+        stop.send(true).unwrap();
+        task.await.unwrap().unwrap();
+    }
+
+    /// The sample library's build, 2026-12-15: the server saved a config
+    /// that adds a step reading `a/raw` and opened a request for `a/raw` at
+    /// once, and the request reached the idle loop before the server's watch
+    /// said the config moved. It closed done with the new step never run.
+    #[tokio::test]
+    async fn a_request_runs_what_the_config_file_has_downstream_of_it() {
+        let root = tempfile::tempdir().unwrap();
+        let [a, b] = std::array::from_fn(|_| Arc::new(AtomicU32::new(0)));
+        let raw = || counted("a/raw", &[], a.clone());
+        let graph = Graph::build(vec![raw()]).unwrap();
+        let config = Swappable::new(&graph);
+        let (stop, rx) = watch::channel(false);
+        let runner = Runner::new(root.path())
+            .reload_from(config.clone())
+            .stop_on(rx);
+        let path = root.path().to_path_buf();
+        let task = tokio::spawn(async move {
+            let store = Store::open(&path).await?;
+            let ran = runner.run_forever(&graph, &store, &Told::default()).await;
+            store.close().await;
+            ran
+        });
+        let other = Store::open(root.path()).await.unwrap();
+        // The loop is up and idle before the config moves.
+        let warm = other.open_request(&["a/raw".into()], "ui").await.unwrap();
+        until_closed(&other, &warm, "the first request").await;
+
+        config.set(vec![raw(), counted("b/out", &["a/raw"], b.clone())]);
+        let id = other.open_request(&["a/raw".into()], "ui").await.unwrap();
+        assert_eq!(
+            until_closed(&other, &id, "the second request").await,
+            Some(RequestOutcome::Done)
+        );
+        assert_eq!(b.load(Ordering::SeqCst), 1);
 
         stop.send(true).unwrap();
         task.await.unwrap().unwrap();
