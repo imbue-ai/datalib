@@ -4619,7 +4619,7 @@ One row per message; a message deleted upstream is deleted.
 | column | what it holds |
 |---|---|
 | `id` | `<space>#<createTime in microseconds, padded to 20 digits>#<message id>` |
-| `payload` | Google's message object: `text`, `formattedText`, `createTime`, `lastUpdateTime`, `thread`, `threadReply`, `attachment`, `annotations`, `emojiReactionSummaries` |
+| `payload` | Google's message object: `text`, `formattedText` in the syntax `markupSyntax` names, `createTime`, `lastUpdateTime`, `thread`, `threadReply`, `attachment`, `annotations`, `emojiReactionSummaries` |
 | `space` | the space it is in |
 | `name` | `spaces/<id>/messages/<id>`, which an event names it by |
 
