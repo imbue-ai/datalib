@@ -38,28 +38,32 @@ units = "metric"
 
 That step writes `<data_root>/weather/ingest/`, and another step reads
 it with `inputs = ["weather/ingest"]`. The id's first part is the
-step's group: a `[[groups]]` entry with that id labels it, and the
-runner uses it for nothing else. A step whose first part names no group
-is a step outside any group. The runner never reads a group's `type`.
+step's group, the `[[groups]]` entry the step is filed under, if one
+has that id; the runner never reads a group's `type`, and what else it
+does with a group is in [the runner's
+README](../../datalib/backend/dag/README.md#a-step-is-an-id-and-a-command).
 
-| key | what the runner does with it |
-| --- | --- |
-| `id` | the directory `<data_root>/<id>/`; only this step writes there, and no two ids are equal or nested |
-| `command` | required: the argv, below |
-| `network` | `"any"` (the default) or `"none"`: with `"none"` the step's process, and every process it starts, cannot open an internet socket, even to `localhost`, and such a call fails with `EPERM` and is reported as an error problem in the step's `sandbox.sqlite` ([config model](config_model.md) § "What a step may reach: `network`") |
-| `inputs` | the ids of the steps it reads: it waits for each one's first output and runs again when one's version moves |
-| `params` | any TOML, handed to the step as JSON in `DATALIB_DAG_PARAMS`; at most 64 KiB |
-| `env` | variables added to the step's environment |
-| `reads` | `"files"` (the default) or `"pinned"`: § "When you are started" |
-| `start` | `"on_each_seal"` (the default) or `"after_inputs_settle"`: § "When you are started" |
-| `locks` | named locks it holds while it runs ([the runner's README](../../datalib/backend/dag/README.md) § "What keeps steps apart") |
-| `code_version` | any string; changing it runs the step again |
-| `config_entries` | `true` to be handed the config's groups and steps in `DATALIB_DAG_CONFIG_ENTRIES`, and run again when they change (§ "What your command receives"); `false` by default |
+| key | what the runner does with it | in the fingerprint |
+| --- | --- | --- |
+| `id` | the directory `<data_root>/<id>/`; only this step writes there, and no two ids are equal or nested | yes |
+| `command` | required: the argv, below | yes |
+| `network` | `"any"` (the default) or `"none"`: with `"none"` the step's process, and every process it starts, cannot open an internet socket, even to `localhost`, and such a call fails with `EPERM` and is reported as an error problem in the step's `sandbox.sqlite` ([config model](config_model.md) § "What a step may reach: `network`") | no |
+| `inputs` | the ids of the steps it reads: it waits for each one's first output and runs again when one's version moves | yes, as the ids a pattern stood for |
+| `params` | any TOML, handed to the step as JSON in `DATALIB_DAG_PARAMS`; at most 64 KiB | yes |
+| `env` | variables added to the step's environment | yes |
+| `reads` | `"files"` (the default) or `"pinned"`: § "When you are started" | no |
+| `start` | `"on_each_seal"` (the default) or `"after_inputs_settle"`: § "When you are started" | no |
+| `locks` | named locks it holds while it runs ([the runner's README](../../datalib/backend/dag/README.md) § "What keeps steps apart") | no |
+| `code_version` | any string; changing it runs the step again | yes |
+| `config_entries` | `true` to be handed the config's groups and steps in `DATALIB_DAG_CONFIG_ENTRIES`, and run again when they change (§ "What your command receives"); `false` by default | yes, with the groups and steps it hands |
 
-A step's fingerprint, which decides whether its definition changed
-since its last success, covers `id`, `command`, `inputs`, `params`,
-`env`, `code_version` and, with `config_entries`, the config's groups
-and steps, and not `network`, `reads`, `start` or `locks`.
+A step's **fingerprint** is a hash of what that column marks, and
+nothing else: not a group's keys, and not the config's `[env]` or
+`log_level`, which reach the step's next invocation without making it
+stale. A step whose fingerprint differs from the one recorded at its
+last success is due again, and the fingerprint is folded into every
+version it reports ([the runner's
+README](../../datalib/backend/dag/README.md#versions-reported-by-the-step)).
 
 Two top-level tables concern every step:
 
@@ -187,27 +191,18 @@ The loop decides when your step runs ([the runner's
 README](../../datalib/backend/dag/README.md#what-the-loop-runs-and-what-makes-a-step-stale)).
 What that means from your side:
 
-* **By default you never run beside a writer of what you read.** With
-  `reads = "files"`, the default, no producer of your inputs runs while
-  you do, in either order: read the input directories as they are on
-  disk. That is the safe choice for a program that does not know about
+* **With `reads = "files"`, the default, read your input directories
+  as they are on disk**: no producer of your inputs runs while you do.
+  That is the safe choice for a program that does not know about
   versions.
-* **With `reads = "pinned"` you may be started while an input is still
-  being written, and run again.** You then promise to read only the
-  version `DATALIB_READS` names (below), and writers carry on beside
-  you. A producer that declares `streams_output` (below, under
-  "checkpoint") lets the steps that read it this way start on each of
-  its seals while it carries on. You are run again after each later seal, and
-  once more when the producer ends if it moved since your last run;
-  never twice at once.
-* **Or start only once nothing upstream is running.** A step whose config entry
-  says `start = "after_inputs_settle"` is not started on seals: it
-  waits until nothing upstream of it is running or about to run, then
-  runs once, on what its producers ended with. Unlike `reads = "files"`
-  it keeps no writer from starting while it runs; if a sync that starts
-  meanwhile moves what it read, it runs again once nothing upstream of
-  it is running or about to run. The default,
-  `start = "on_each_seal"`, is the behaviour above.
+* **With `reads = "pinned"`, read only the version `DATALIB_READS`
+  names** (below). Writers carry on beside you, and a producer that
+  declares `streams_output` (below, under "checkpoint") starts you on
+  each of its seals, so you may run several times in one sync, never
+  twice at once. `start = "after_inputs_settle"` instead waits until
+  nothing upstream is running. What each key holds back is in [the
+  runner's README](../../datalib/backend/dag/README.md) § "What keeps
+  steps apart: locks".
 * **Reading pinned, read the commit you were started against, never
   `main`.**
   `DATALIB_READS` holds, for each input, the version you were started
@@ -309,8 +304,8 @@ out, so the sum is a floor. Nothing caps it. On macOS the runner also
 raises the peak to your process's own lifetime peak footprint once you
 exit, which catches a step shorter than one sample. On macOS the runner
 starts you with `MallocLargeCache=0`, so freed large blocks are not
-counted as yours (a Claude Code first sync peaked at 2.9 GB with it on
-and under 0.4 GB with it off); a step's `env` can set it back to `1`.
+counted as yours, which can otherwise make the peak several times what
+you hold; a step's `env` can set it back to `1`.
 
 A step that counts one thing and knows its total may use the shorter
 form, which the runner turns into the `done_total` and `queued` metrics:
@@ -398,10 +393,9 @@ invocation saying how it went. How to read it is in
 
 A problem is one thing your step could not fully do: a record it could
 not fetch, a file it could not read. It is a row of the `problems`
-table, the same table in every store. A reader finds a step's problems
-in the stores directly in its folder (`<data
-root>/<group>/<function>/`): each `.doltlite_db` as its `main` commit
-has it, and each plain `.sqlite` file. While your step runs, its
+table every store holds, read from the stores directly in the step's
+folder ([`etl/README.md`](../../datalib/backend/etl/README.md#problems-stay-in-the-step-that-found-them)
+has where and how). While your step runs, its
 `.doltlite_db` files are not opened to count them: the `problems` metric
 you last reported in this run is the count, so a step that keeps its
 problems in one reports that whole-store count each time it seals. A
@@ -574,11 +568,10 @@ runner also writes as the step's last log line at `error` level. A step that
 exits after a cancel (`failure: cancelled`) is recorded as stopped, and
 its line is a `warn`.
 
-A step that reads a streaming producer is started once per seal, and a
-process of it that fails runs again on the producer's next seal. The run
-reports the last process, but a failed one that was run again still
-shows: as an `error` line of its own (`pass 1 failed: …`) and in
-`datalib-pipeline`'s report.
+A process that fails and is run again on a producer's next seal still
+shows, as an `error` line of its own (`pass 1 failed: …`) and in
+`datalib-pipeline`'s report ([the runner's
+README](../../datalib/backend/dag/README.md#what-the-loop-runs-and-what-makes-a-step-stale)).
 
 Each line records which pipe it came from and is timestamped as the
 runner reads it; the two pipes are read concurrently, so the log is in
@@ -642,19 +635,13 @@ it:
 
 `datalib-pipeline reset <data_root> <step-id>…` (or the app's
 Reset, `POST /api/reset`) empties what a step wrote so the next run
-does its work from the start. Either one writes a reset row in the
-`jobs` table of `system/supervisor.sqlite`, and the loop carries it
-out: it invokes a step whose program
-takes the verb once with `--reset` appended, and deletes the tree of
-any other; then it replaces the step's row in
-`system/supervisor.sqlite` with one that has never succeeded and
-holds the version the reset reports, or a new one if it reports none,
-so everything reading the tree runs again. Given the verb, empty your
-tree, keep whatever history you keep, commit if you commit, exit 0,
-and do nothing else. The loop then opens a request
-(`wipe::after_reset`): a step that reads an input is run again at
-once, and what reads it follows; a download is not refilled, so only
-the steps that read it run.
+does its work from the start. The loop invokes a step whose program
+takes the verb once with `--reset` appended, deletes the tree of any
+other, and runs again what reads it ([the runner's
+README](../../datalib/backend/dag/README.md#resets-and-purges)). Given
+the verb, empty your tree, keep whatever history you keep, commit if
+you commit, report your output's version as a run would, exit 0, and
+do nothing else.
 
 `datalib-step` resets `ingest`, `render_markdown` and `embedding_map`
 and refuses the rest. For a download or a render it deletes every row of
@@ -663,9 +650,7 @@ tree's documents, so the history still has the rows, the run log
 included, and a reader takes the emptiness in as ordinary deletions. A
 reset also reports the `problems` (and for a render, `documents`) counts
 of the emptied store, since a reset download does not run again until
-its next sync. The loop does not wait for a sync to end: it stops the
-step if it runs and resets it there and then ([the runner's
-README](../../datalib/backend/dag/README.md#resets-and-purges)).
+its next sync.
 
 Nothing resets an ingest step's blob store, `blobs.sqlite`: a reset
 keeps the bytes, and the refetch lands on them. To get the space back,
@@ -691,18 +676,18 @@ step decides, and says which of these it did in its outcome line:
   has written nothing yet: exit 0, report nothing.
 * **brought up to date** — it brought what it wrote to this program's
   shape in place, fetching nothing: report the output's new version as
-  a run would. The runner records it and keeps the step's last success,
-  so what reads the output is stale.
+  a run would, and what reads the output runs again.
 * **needs a rerun** — what it wrote is in a shape it cannot reach in
-  place: add `"needs_rerun": true` to the outcome. The runner keeps the
-  step due until it next succeeds, opens one request for every such
-  step once the launch's prepare pass is over, and keeps the upgrade
-  open until each has run again or been turned off.
+  place: add `"needs_rerun": true` to the outcome, and the runner runs
+  the step again before the upgrade is over.
 * **refused** — what it wrote is in a shape this program cannot use,
   such as a newer build's: exit non-zero with `"failure":"incompatible"`
-  and say why on stderr. The runner turns the step off, as turned off
-  by `the runner, because the step refused --prepare`, and turns it
-  back on at a later start whose `--prepare` does not refuse.
+  and say why on stderr. The runner turns the step off until a later
+  start's `--prepare` does not refuse.
+
+What the runner does with each is in [the runner's
+README](../../datalib/backend/dag/README.md#upgrading-a-root) §
+"Upgrading a root".
 
 ```json
 {"event":"outcome","needs_rerun":true,"outputs":[]}
@@ -803,11 +788,14 @@ not delete.
 
 ## Check
 
-`datalib-pipeline check`, and the app each time a config is saved
-(through `datalib-pipeline check --stdin --json`), run the command of
-every step whose program takes the verb with `--check` appended, before anything runs, to learn whether it would run its
-params as written. The step reads its params as a run would, opens and
-writes nothing, and exits:
+`datalib-pipeline check` (`datalib/backend/dag/src/check.rs`), and the
+app's `PUT /api/config` and `POST /api/config/check` on the text before
+they save it (through `datalib-pipeline check <root> --stdin --json`,
+`datalib/backend/http/src/params_check.rs`), run the command of every
+step whose program takes the verb with `--check` appended, before
+anything runs, to learn whether it would run its params as written.
+The step reads its params as a run would, opens and writes nothing, and
+exits:
 
 * **runs as written**: exit 0. A key that does nothing, or anything
   else that runs but is probably a mistake, goes in the outcome's
@@ -871,24 +859,18 @@ answered within two minutes is killed.
 ## Compact and collect
 
 `datalib-pipeline compact`, or the app's `POST /api/compact`
-(the status bar's "Compact the library…"), writes a row in the
-`jobs` table of `system/supervisor.sqlite`, and the loop carries it
-out: it runs the command of every step that takes the verbs once, to
-give back the disk its store holds, with
-`--compact` appended when old versions of derived data are to be
+(the status bar's "Compact the library…"), runs the command of every
+step that takes the verbs once, to give back the disk its store holds,
+with `--compact` appended when old versions of derived data are to be
 dropped (`--drop-old-versions-on-derived-data`,
-`"drop_old_versions_on_derived_data": true`), else `--collect`. Once an
-upgrade has run steps again to rebuild what they wrote, the loop writes
-such a row itself, a compaction of every one of those steps whose
-program takes `--compact` (`dag/README.md` §"Upgrading a root"). Nothing
-that reads a store may be reading it while it is rewritten: the loop
-stops and does not start the steps it runs this way, or any step that
-reads them, until it is done (`dag/README.md`
-§"Resets and purges"). The step decides what the verb means for what it
-wrote, runs nothing else, and reports its version as a run would; the
-runner records it, so a step that kept its content and reports a
-content version moves nothing downstream. Report nothing when there is
-nothing to give back.
+`"drop_old_versions_on_derived_data": true`), else `--collect`. An
+upgrade that ran steps again sends `--compact` to each whose program
+takes it (`dag/README.md` §"Upgrading a root"). No step that
+reads your store runs while you do (`dag/README.md` §"Resets and
+purges"). Decide what the verb means for what you wrote, run nothing
+else, and report your version as a run would: a step that kept its
+content and reports a content version moves nothing downstream. Report
+nothing when there is nothing to give back.
 
 A step that shrank a store also says how big it was, in bytes, before and
 after, which is what the app's compaction pill adds up:
