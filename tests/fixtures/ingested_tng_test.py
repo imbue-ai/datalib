@@ -422,12 +422,16 @@ DRIVE_IMAGES_LEFT_OUT = (
 # Each is a problem of its own, on the slide it is missing from.
 DRIVE_SECOND_SLIDE = "00000000-0000-88fd-b596-80c647a4bac4"
 DRIVE_IMAGES_MISSING = [
-    "97d0f089-3893-5acd-b984-7e9aea359c20"
-    f"|warning|render|markdown|{DRIVE_DECK}|{DRIVE_SECOND_SLIDE}"
-    "|image|blob_missing|The Bandi city, simulated",
-    "341ff42a-457e-5b05-8a31-1afa4bd87fc0"
-    f"|warning|render|markdown|{DRIVE_DECK}|{DRIVE_SECOND_SLIDE}"
-    "|image|blob_missing|The tunnels below it, simulated",
+    (
+        "97d0f089-3893-5acd-b984-7e9aea359c20"
+        f"|warning|render|markdown|{DRIVE_DECK}|{DRIVE_SECOND_SLIDE}"
+        "|image|blob_missing|The Bandi city, simulated"
+    ),
+    (
+        "341ff42a-457e-5b05-8a31-1afa4bd87fc0"
+        f"|warning|render|markdown|{DRIVE_DECK}|{DRIVE_SECOND_SLIDE}"
+        "|image|blob_missing|The tunnels below it, simulated"
+    ),
 ]
 # The Klingon reception is on three calendars, and the second and third
 # copies each say something else: a problem for each.
