@@ -97,7 +97,10 @@ fn until_date(until: &str, tz: Option<&str>) -> String {
     if t.is_all_day() {
         return t.display_date();
     }
-    tz.at(&instant.at).format("%a %-d %b %Y").to_string()
+    tz.at(instant.at.timestamp())
+        .wall()
+        .strftime("%a %-d %b %Y")
+        .to_string()
 }
 
 /// `MO,TH` → "Monday and Thursday"; `1TU` → "the first Tuesday";

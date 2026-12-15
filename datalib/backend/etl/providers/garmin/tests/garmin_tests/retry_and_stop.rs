@@ -65,12 +65,12 @@ async fn the_default_window_stays_where_the_first_run_put_it() {
     // default window opens on it; `until` keeps the walk inside the
     // fixture.
     let first_day = "2369-04-03";
-    let first_run = chrono::NaiveDate::parse_from_str(first_day, "%Y-%m-%d").unwrap()
-        + chrono::Duration::days(365);
+    let first_run =
+        datalib_time::parse_day(first_day).unwrap() + jiff::SignedDuration::from_hours(24 * 365);
     a.spec["since"] = first_day.into();
     a.resynthesize();
     a.api.since = None;
-    a.api.until = Some(TODAY.format("%Y-%m-%d").to_string());
+    a.api.until = Some(TODAY.to_string());
     a.api.metrics = Some(vec!["sleep".into()]);
     a.answer(
         &daily_path("sleep", DISPLAY_NAME, first_day),
@@ -82,7 +82,9 @@ async fn the_default_window_stays_where_the_first_run_put_it() {
     assert_eq!(a.problems().await.keys().collect::<Vec<_>>(), [&key]);
 
     a.resynthesize();
-    let s2 = a.run_on(first_run + chrono::Duration::days(3)).await;
+    let s2 = a
+        .run_on(first_run + jiff::SignedDuration::from_hours(24 * 3))
+        .await;
     assert_eq!(s2.errors, 0, "{}", s2.line());
     assert!(a.problems().await.is_empty(), "{:?}", a.problems().await);
     assert_eq!(

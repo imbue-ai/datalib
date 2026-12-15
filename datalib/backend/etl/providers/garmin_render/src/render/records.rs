@@ -164,8 +164,7 @@ impl Item {
         let gmt = self.payload["prStartTimeGmt"].as_i64()?;
         let local = self.payload["prStartTimeLocal"].as_i64()?;
         let offset = i32::try_from((local - gmt) / 1000).ok()?;
-        let tz = chrono::FixedOffset::east_opt(offset)?;
-        chrono::DateTime::from_timestamp_millis(gmt).map(|t| t.with_timezone(&tz).to_rfc3339())
+        super::stamps::iso_at(jiff::Timestamp::from_millisecond(gmt).ok()?, offset)
     }
 }
 

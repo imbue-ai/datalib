@@ -60,10 +60,8 @@ async fn dump_held(pool: &sqlx::SqlitePool) -> Result<String> {
 }
 
 fn iso(epoch: f64) -> String {
-    chrono::DateTime::from_timestamp_micros((epoch * 1_000_000.0).round() as i64)
-        .unwrap()
-        .format("%Y-%m-%dT%H:%M:%S%.6f+00:00")
-        .to_string()
+    let at = jiff::Timestamp::from_microsecond((epoch * 1_000_000.0).round() as i64).unwrap();
+    datalib_time::IsoOffsetTimestamp::utc(at).to_rfc3339_micros()
 }
 
 fn with_files(id: &str, update_time: f64, files: &[&str]) -> Value {

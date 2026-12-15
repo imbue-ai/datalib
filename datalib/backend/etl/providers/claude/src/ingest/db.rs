@@ -20,6 +20,7 @@ use datalib_etl::sweep::{self, Sweeps};
 use datalib_etl_claude_config::WhenDeletedUpstream;
 use datalib_etl_web::owed::{self, Listed};
 use datalib_time::IsoOffsetTimestamp;
+use jiff::SignedDuration;
 
 use super::schema_raw::{
     full_ddl, ClaudeRemoteMediaRow, ConversationAttachmentRow, ConversationRow, CoworkEventRow,
@@ -78,7 +79,7 @@ impl RawDb {
         &self,
         key: &str,
         now: &IsoOffsetTimestamp,
-    ) -> Result<Option<chrono::Duration>> {
+    ) -> Result<Option<SignedDuration>> {
         SWEEPS.age(self.pool(), key, now).await
     }
 
@@ -88,7 +89,7 @@ impl RawDb {
     pub async fn project_docs_sweep_ages(
         &self,
         now: &IsoOffsetTimestamp,
-    ) -> Result<HashMap<String, chrono::Duration>> {
+    ) -> Result<HashMap<String, SignedDuration>> {
         let rows: Vec<(String, String)> = sql!(
             "claude.list_project_docs_listing_ages",
             "SELECT id, fetched_at_utc FROM project_docs_listings_bookkeeping \
@@ -975,10 +976,9 @@ mod tests {
     }
 
     fn later(minutes: i64) -> datalib_time::IsoOffsetTimestamp {
-        datalib_time::IsoOffsetTimestamp::try_from(
-            now().inner() + chrono::Duration::minutes(minutes),
-        )
-        .unwrap()
+        now()
+            .checked_add(SignedDuration::from_mins(minutes))
+            .unwrap()
     }
 
     fn make_user(id: &str, email: &str, name: &str) -> UserRow {
@@ -1079,7 +1079,7 @@ mod tests {
             .await
             .unwrap()
             .expect("marker recorded");
-        assert_eq!(age, chrono::Duration::minutes(5));
+        assert_eq!(age, SignedDuration::from_mins(5));
         assert!(
             age < super::super::ORGS_TTL,
             "a just-recorded sweep must be inside the TTL"
@@ -1147,7 +1147,7 @@ mod tests {
         let ages = db.project_docs_sweep_ages(&later(5)).await.unwrap();
         assert_eq!(
             ages.into_iter().collect::<Vec<_>>(),
-            [("p-1".to_string(), chrono::Duration::minutes(5))]
+            [("p-1".to_string(), SignedDuration::from_mins(5))]
         );
         let markers: i64 = test_sql!("SELECT COUNT(*) FROM sync_scope_state")
             .query_scalar()

@@ -282,8 +282,8 @@ fn person(name: &str, handle: Option<&str>) -> Option<String> {
 /// the same way on every machine. A stamp that does not parse is kept as
 /// written.
 fn when(stamp: &str) -> String {
-    match chrono::DateTime::parse_from_rfc3339(stamp) {
-        Ok(t) => t.format("%a %-d %b %Y %H:%M").to_string(),
+    match datalib_time::parse_strict(stamp) {
+        Ok(t) => t.wall().strftime("%a %-d %b %Y %H:%M").to_string(),
         Err(_) => stamp.to_string(),
     }
 }

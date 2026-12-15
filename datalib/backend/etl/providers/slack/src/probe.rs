@@ -215,8 +215,8 @@ fn dm_items(
 /// rendered as UTC with the offset written out — the timestamp
 /// convention in AGENTS.md.
 fn millis_to_iso(ms: i64) -> String {
-    chrono::DateTime::from_timestamp_millis(ms)
-        .map(|t| t.to_rfc3339_opts(chrono::SecondsFormat::Millis, false))
+    datalib_time::IsoOffsetTimestamp::from_unix_millis(ms)
+        .map(|t| t.to_rfc3339_millis())
         .unwrap_or_else(|| ms.to_string())
 }
 

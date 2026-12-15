@@ -45,7 +45,6 @@ candle-core = "0.11"
 candle-nn = "0.11"
 candle-transformers = "0.11"
 cbc = { version = "0.2", features = ["block-padding"] }
-chrono = { version = "0.4", features = ["serde"] }
 cipher = { version = "0.5", features = ["block-padding"] }
 clap = { version = "4.5", features = ["derive", "env"] }
 csv = "1"
@@ -75,8 +74,9 @@ objc2-image-io = { version = "0.3", default-features = false, features = ["std",
 indicatif = "0.18"
 # Named zones come only from the tz database bundled in `jiff-tzdb`, never
 # the host's (`datalib/backend/time/src/zone.rs`); `cargo update -p
-# jiff-tzdb` takes a newer IANA release.
-jiff = { version = "1", default-features = false, features = ["std", "tzdb-bundle-always"] }
+# jiff-tzdb` takes a newer IANA release. `tz-system` is the machine's own
+# clock, for a stamp made now (`IsoOffsetTimestamp::now_local`).
+jiff = { version = "1", default-features = false, features = ["std", "tz-system", "tzdb-bundle-always"] }
 kamadak-exif = "0.6"
 imagesize = "0.14"
 libc = "0.2"
@@ -155,7 +155,6 @@ similar = "3"
 # again in the repository name MODULE.bazel's `use_repo` gives it and
 # third-party/doltlite/BUILD.bazel's `bindings_match_header` reads.
 sqlx = { version = "0.9", default-features = false, features = [
-    "chrono",
     "macros",
     "runtime-tokio",
     "sqlite",

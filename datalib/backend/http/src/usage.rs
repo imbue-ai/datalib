@@ -367,7 +367,7 @@ impl MonitorState {
 fn parse_ms(at: &str) -> Option<i64> {
     datalib_time::parse_strict(at)
         .ok()
-        .map(|t| t.inner().timestamp_millis())
+        .map(|t| t.to_unix_millis())
 }
 
 /// Samples read back from a store, in any order, as a series' history:
@@ -375,7 +375,7 @@ fn parse_ms(at: &str) -> Option<i64> {
 /// — the value the window opens at. With nothing inside, only the last
 /// known value, which draws as a flat line until a new sample lands.
 pub(crate) fn seeded_window(samples: Vec<UsageSample>) -> VecDeque<UsageSample> {
-    let cutoff = chrono::Utc::now().timestamp_millis() - HISTORY_WINDOW.as_millis() as i64;
+    let cutoff = jiff::Timestamp::now().as_millisecond() - HISTORY_WINDOW.as_millis() as i64;
     let mut timed: Vec<(i64, UsageSample)> = samples
         .into_iter()
         .filter_map(|s| Some((parse_ms(&s.at)?, s)))
@@ -876,18 +876,18 @@ command = "my-step"
     #[tokio::test]
     async fn seeding_keeps_one_sample_from_before_the_window() {
         let mon = UsageMonitor::new();
-        let old = chrono::Utc::now() - chrono::Duration::hours(2);
-        let older = old - chrono::Duration::hours(1);
+        let old = jiff::Timestamp::now() - jiff::SignedDuration::from_hours(2);
+        let older = old - jiff::SignedDuration::from_hours(1);
         mon.seed(vec![
             DiskUsageRow {
                 path: "a/raw".into(),
-                measured_at_utc: old.to_rfc3339(),
+                measured_at_utc: datalib_time::IsoOffsetTimestamp::utc(old).to_rfc3339(),
                 tz_offset: None,
                 bytes: 42,
             },
             DiskUsageRow {
                 path: "a/raw".into(),
-                measured_at_utc: older.to_rfc3339(),
+                measured_at_utc: datalib_time::IsoOffsetTimestamp::utc(older).to_rfc3339(),
                 tz_offset: None,
                 bytes: 41,
             },

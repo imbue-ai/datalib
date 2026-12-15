@@ -42,7 +42,7 @@ async fn ingest(raw: &Path, playback: &Path) {
             since: Some("2369-04-01".into()),
             ..Default::default()
         },
-        today: chrono::NaiveDate::from_ymd_opt(2369, 4, 15).unwrap(),
+        today: jiff::civil::date(2369, 4, 15),
         progress: Progress::noop(),
         control: DownloadControl::default(),
         sealer: None,

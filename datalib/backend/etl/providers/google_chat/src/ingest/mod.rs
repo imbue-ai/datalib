@@ -37,6 +37,7 @@ use datalib_etl_web::owed;
 use datalib_etl_web::owed_files::{HeldFiles, SizeLimit};
 use datalib_etl_web::run_ended::{self, RunEnded};
 use datalib_time::IsoOffsetTimestamp;
+use jiff::SignedDuration;
 use serde::Serialize;
 use serde_json::Value;
 
@@ -212,7 +213,7 @@ impl Ctx<'_> {
     }
 
     /// Whether the listing `key` is due again.
-    async fn due(&mut self, key: &str, every: chrono::Duration) -> Result<bool> {
+    async fn due(&mut self, key: &str, every: SignedDuration) -> Result<bool> {
         let age = db::SWEEPS
             .age(&mut **self.writes.tx().await?, key, &self.opts.now)
             .await?;
@@ -277,7 +278,7 @@ impl Ctx<'_> {
     async fn members(&mut self, space: &str, now: bool) -> Result<()> {
         let key = format!("members:{space}");
         let hours = self.opts.sync.list_every_hours;
-        let every = chrono::Duration::hours(hours.unwrap_or(DEFAULT_LIST_EVERY_HOURS));
+        let every = SignedDuration::from_hours(hours.unwrap_or(DEFAULT_LIST_EVERY_HOURS));
         if !now && !self.due(&key, every).await? {
             return Ok(());
         }

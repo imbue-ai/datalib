@@ -5,6 +5,7 @@
 use anyhow::{Context, Result};
 use datalib_sql::sql;
 use datalib_time::IsoOffsetTimestamp;
+use jiff::SignedDuration;
 use sqlx::SqliteExecutor;
 
 /// One source type's markers, kept in `sync_scope_state` as
@@ -30,7 +31,7 @@ impl Sweeps {
         db: impl SqliteExecutor<'e>,
         key: &str,
         now: &IsoOffsetTimestamp,
-    ) -> Result<Option<chrono::Duration>> {
+    ) -> Result<Option<SignedDuration>> {
         let stamp: Option<String> = sql!(
             "etl.sweep.read_marker_stamp",
             "SELECT last_seen_at_utc FROM sync_scope_state WHERE scope = ?"
@@ -69,8 +70,8 @@ impl Sweeps {
 }
 
 /// How long before `now` a marker's `stamp` is.
-pub fn age_of(stamp: &str, now: &IsoOffsetTimestamp) -> Result<chrono::Duration> {
+pub fn age_of(stamp: &str, now: &IsoOffsetTimestamp) -> Result<SignedDuration> {
     let at = datalib_time::parse_strict(stamp)
         .with_context(|| format!("parse the sweep marker {stamp:?}"))?;
-    Ok(now.inner() - at.inner())
+    Ok(now.timestamp() - at.timestamp())
 }

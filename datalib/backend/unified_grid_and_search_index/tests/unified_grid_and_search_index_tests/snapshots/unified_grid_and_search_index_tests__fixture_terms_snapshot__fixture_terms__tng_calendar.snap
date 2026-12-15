@@ -42,6 +42,10 @@ expression: source.render()
   author: Deanna Troi
 00000000-0000-886c-8da1-d29bed392fdb  Recurring Event
   title: Data's activation day
+00000000-0000-8aeb-bdcd-d6fc06647223  Event
+  from: email:riker@enterprise.test
+  title: Away team: Lord Howe Island tide survey
+  author: William Riker
 00000000-0000-8c23-a41f-562ad94ef8b1  Recurring Event
   title: Officers' poker night
 00000000-0000-8e84-b1b4-36b2c92cc0a2  Event

@@ -32,6 +32,7 @@ use datalib_etl_web::coverage::{self, Span};
 use datalib_etl_web::owed::{self, BatchError, Fetched, Fetcher, Loop, Outcome};
 use datalib_sql::{sql, sql_id, Sql};
 use datalib_time::IsoOffsetTimestamp;
+use jiff::{SignedDuration, Timestamp};
 use serde::Serialize;
 use serde_json::Value;
 use sqlx::{Sqlite, SqliteConnection, SqlitePool, Transaction};
@@ -458,13 +459,8 @@ fn bounds_of(gap: &Span, now: &str) -> Bounds {
 /// no forge has anything that old, and a year below 1 neither sorts as
 /// a `coverage` bound nor is a date a search accepts.
 fn refresh_floor(now: &IsoOffsetTimestamp, days: u32) -> Option<IsoOffsetTimestamp> {
-    let at = now
-        .inner()
-        .checked_sub_signed(chrono::Duration::days(days.into()))?;
-    if at.timestamp() < 0 {
-        return None;
-    }
-    IsoOffsetTimestamp::try_from(at).ok()
+    let at = now.checked_add(-SignedDuration::from_hours(24 * i64::from(days)))?;
+    (at.timestamp() >= Timestamp::UNIX_EPOCH).then_some(at)
 }
 
 /// How the searches of one gap ended.
@@ -1018,7 +1014,7 @@ mod tests {
             assert!(refresh_floor(&now, days).is_none(), "{days}");
         }
         let floor = refresh_floor(&now, 30).unwrap();
-        assert_eq!(floor.inner().to_rfc3339(), "2369-03-02T00:00:00+00:00");
+        assert_eq!(floor.to_rfc3339(), "2369-03-02T00:00:00+00:00");
     }
 
     fn listed(number: u32, updated_at: &str) -> Listed {

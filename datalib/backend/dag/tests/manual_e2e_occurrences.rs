@@ -368,11 +368,8 @@ fn google_start(t: &Value) -> String {
 
 /// An RFC 3339 time as `YYYY-MM-DDTHH:MM:SSZ`, the way `start_utc` is.
 fn utc_text(rfc3339: &str) -> String {
-    chrono::DateTime::parse_from_rfc3339(rfc3339)
-        .map(|t| {
-            t.with_timezone(&chrono::Utc)
-                .to_rfc3339_opts(chrono::SecondsFormat::Secs, true)
-        })
+    datalib_time::parse_strict(rfc3339)
+        .map(|t| datalib_time::IsoOffsetTimestamp::from_timestamp(t.timestamp()).to_rfc9557_secs())
         .unwrap_or_else(|_| rfc3339.to_string())
 }
 
