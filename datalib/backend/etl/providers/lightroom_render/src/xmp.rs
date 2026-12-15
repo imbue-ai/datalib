@@ -11,6 +11,7 @@ use std::sync::LazyLock;
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct XmpFields {
     pub date_time_original: Option<String>,
+    pub date_created: Option<String>,
     pub create_date: Option<String>,
     pub title: Option<String>,
     pub headline: Option<String>,
@@ -40,6 +41,7 @@ fn decompress_up_to(blob: &[u8], largest: u64) -> Option<String> {
 pub fn fields(packet: &str) -> XmpFields {
     XmpFields {
         date_time_original: property(packet, "exif", "DateTimeOriginal"),
+        date_created: property(packet, "photoshop", "DateCreated"),
         create_date: property(packet, "xmp", "CreateDate"),
         title: alt_default(packet, "dc", "title"),
         headline: property(packet, "photoshop", "Headline"),
@@ -105,6 +107,7 @@ mod tests {
     const PACKET: &str = r#"<x:xmpmeta><rdf:RDF><rdf:Description
    xmp:CreateDate="2364-03-02T08:00:00+01:00"
    exif:DateTimeOriginal="2364-03-02T07:59:12-08:00"
+   photoshop:DateCreated="2364-03-02T07:59:12.30-08:00"
    photoshop:Headline="Ten Forward">
    <dc:title><rdf:Alt>
      <rdf:li xml:lang="de">Zehn Vorne</rdf:li>
@@ -119,6 +122,7 @@ mod tests {
             fields(&text),
             XmpFields {
                 date_time_original: Some("2364-03-02T07:59:12-08:00".into()),
+                date_created: Some("2364-03-02T07:59:12.30-08:00".into()),
                 create_date: Some("2364-03-02T08:00:00+01:00".into()),
                 title: Some("Riker & Troi".into()),
                 headline: Some("Ten Forward".into()),
