@@ -52,12 +52,15 @@ each call. That applet is the one the app cannot run without, and the
 one that already reads the problems, so the route sits beside the rows
 it changes. It opens the store with `doltlite_raw::open_curated`, as the
 contacts applet opens its store, climbing `datalib_problem_mutes::LADDER`,
-and holds it, with the file's writer
-lock, from its first mute (or its first read of a store an earlier run
-made) for its life. `datalib-http` only reads it, at `main`'s head
+and holds it, with the file's writer lock, for its life. A store an
+earlier run made is opened when the applet starts, before it tells the
+gateway it is ready, so an upgrade brings the store to this build's shape
+as soon as the server has started its applets; a root with no store gets
+one at its first mute. `datalib-http` only reads it, at `main`'s head
 (`read_published`), and refuses a store whose `_datalib_meta` records
-another shape than `datalib_problem_mutes::shape()`; until the applet's
-open climbs it, the Manage counts are not drawn.
+another shape than `datalib_problem_mutes::shape()`. Until the applet's
+open climbs it, or if that open fails, the Manage counts are not drawn,
+and the server logs `could not count the problems in the index`.
 
 ## How a count is made, and why it is the list it opens
 
