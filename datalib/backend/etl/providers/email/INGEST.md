@@ -514,6 +514,35 @@ stored as it came. Fastmail adds keys of its own to a mailbox
 it has been seen to drop them from one mailbox between two syncs, so a
 changed mailbox row does not mean its name or parent moved.
 
+### Google Talk chats
+
+Before Hangouts (May 2013), Gmail kept each Google Talk chat as one
+email under the label `Chat`, and an import of that mail (Fastmail's
+"Gmail Import", a Takeout mbox) keeps them as ordinary emails. Such an
+email:
+
+- has no `Subject`, no `Date`, and a `Message-ID` ending in
+  `.chat@gmail.com`;
+- is `From` the other person, named by their address (`"addr" <addr>`,
+  which the render shows once), and `To` the account;
+- is `multipart/alternative`: a `text/xml` part holding the chat, and a
+  `text/html` copy of it as bold names and lines.
+
+The XML is a `<conversation>` in the namespace
+`google:archive:conversation`, holding one Jabber `<message>` per line
+said, each with `from` and `to` (bare addresses, or with a `/resource`),
+a plain `<body>`, sometimes an XHTML copy of it, and
+`<time ms="…" xmlns="google:timestamp"/>`, Unix milliseconds.
+
+The render (`email_render/src/render/google_talk.rs`) draws each line as
+a `Google Talk Message` of the email's thread, after the email's own
+row. That row keeps the email's ids and labels and says how many lines
+follow, in place of the HTML copy. A line's uuid is
+`ids::talk_message`, the email's id and the line's place in the chat. A
+thread of chats alone, with no subject, is named after the person the
+chats are from. An XML part the render cannot read leaves the email as
+it was, with a problem on it.
+
 ### Tables
 
 | table | shape |

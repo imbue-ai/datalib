@@ -24,6 +24,8 @@ expression: source.render()
   title: Bridge
 00000000-0000-8c34-a0c1-4371cac63ae7  Email Label
   title: Category Promotions
+00000000-0000-8f3e-a820-50a1ae7179cf  Email Label
+  title: Chat
 00000000-0000-80b3-8c56-6d41b85ab9c6  Email Thread
   title: Captain's Log — Stardate 80124.1
   participant: email:command@starfleet.gov
@@ -112,3 +114,26 @@ expression: source.render()
   mention: email:laforge@enterprise.starfleet
   author: LCARS Status <lcars@enterprise.starfleet>
   message_id: bridge-001@enterprise.starfleet
+00000000-0000-8f7d-9c2c-0d472e9e7e01  Email Thread
+  title: riker@enterprise.starfleet
+  participant: email:picard@enterprise.starfleet
+  participant: email:riker@enterprise.starfleet
+  subject: email:riker@enterprise.starfleet
+00000000-0000-8108-97ff-ff40b98bebe3  Email
+  from: email:riker@enterprise.starfleet
+  to: email:picard@enterprise.starfleet
+  label: Chat
+  author: riker@enterprise.starfleet
+  message_id: 80124.7192.chat@enterprise.starfleet
+019ba9f9-47c8-8b99-86cc-f3c1e7056c67  Google Talk Message
+  from: email:riker@enterprise.starfleet
+  to: email:picard@enterprise.starfleet
+  author: riker@enterprise.starfleet
+019ba9fa-2288-8bff-8425-a424c87f13fa  Google Talk Message
+  from: email:picard@enterprise.starfleet
+  to: email:riker@enterprise.starfleet
+  author: picard@enterprise.starfleet
+019ba9fa-93d0-8655-9ee4-0f77b42fe138  Google Talk Message
+  from: email:riker@enterprise.starfleet
+  to: email:picard@enterprise.starfleet
+  author: riker@enterprise.starfleet
