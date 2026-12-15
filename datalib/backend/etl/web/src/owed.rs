@@ -206,12 +206,13 @@ pub enum Outcome<T> {
     /// Fetched: `store` writes it, and the record is held at the
     /// version it was listed at.
     Got(T),
-    /// Fetched, and part of it cannot be used (a file that will not
-    /// decode, a body cut short): `store` writes what there is, the
-    /// record is held at its version, and the loss is a warning on it
-    /// with the reason it names. It is not asked for again until the
-    /// listing moves.
-    Unusable(T, datalib_problems::Reason, String),
+    /// Fetched, and some or all of it cannot be used: `store` writes
+    /// what there is, the record is held at its version, and each loss
+    /// is a warning on it. The outcome says what the mirror has: the
+    /// record less a part (`nulled`: a body cut short, an image left
+    /// out) or nothing of it (`dropped`: a file that will not decode).
+    /// It is not asked for again until the listing moves.
+    Unusable(T, datalib_problems::Outcome, Vec<datalib_problems::Problem>),
     /// Upstream no longer has it: `store` removes it, and nothing holds
     /// it any more.
     Gone,
@@ -580,10 +581,10 @@ async fn write_in<T: Send, F: Fetcher<T>>(
                 hold(tx, l.table, key, version, now).await?;
                 done.got += 1;
             }
-            Outcome::Unusable(_, reason, said) => {
+            Outcome::Unusable(_, outcome, lost) => {
                 hold(tx, l.table, key, version, now).await?;
                 datalib_etl::doltlite_raw::record_object_unusable(
-                    tx, l.table, key, *reason, said, now,
+                    tx, l.table, key, *outcome, lost, now,
                 )
                 .await?;
                 done.got += 1;
@@ -753,9 +754,15 @@ mod tests {
                 .filter_map(|listed| {
                     let outcome = match answers.get(&listed.key).cloned() {
                         None => Outcome::Got(format!("log of {}", listed.key)),
-                        Some(Answer::Unusable(body, why)) => {
-                            Outcome::Unusable(body, Reason::DeliberateLoss, why)
-                        }
+                        Some(Answer::Unusable(body, why)) => Outcome::Unusable(
+                            body,
+                            datalib_problems::Outcome::Nulled,
+                            vec![datalib_problems::Problem::explained(
+                                Reason::DeliberateLoss,
+                                None,
+                                &why,
+                            )],
+                        ),
                         Some(Answer::Gone) => Outcome::Gone,
                         Some(Answer::Failed(why)) => Outcome::Failed(why),
                         Some(Answer::Skipped(why)) => Outcome::Skipped(Reason::OverSizeLimit, why),

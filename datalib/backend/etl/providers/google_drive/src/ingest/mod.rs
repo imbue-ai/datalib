@@ -390,16 +390,16 @@ impl Fetcher<RevisionExport> for RevisionExports<'_> {
                 Ok(bytes) => Outcome::Got(export(Some(bytes))),
                 Err(e) if api::is_not_found(&e) => {
                     self.gone.fetch_add(1, Ordering::Relaxed);
-                    Outcome::Unusable(
+                    not_kept(
                         export(None),
                         datalib_problems::Reason::NotFound,
-                        "Drive no longer has this revision's content".to_string(),
+                        "Drive no longer has this revision's content",
                     )
                 }
-                Err(e) if api::is_too_large(&e) => Outcome::Unusable(
+                Err(e) if api::is_too_large(&e) => not_kept(
                     export(None),
                     datalib_problems::Reason::OverSizeLimit,
-                    format!("{e:#}"),
+                    &format!("{e:#}"),
                 ),
                 Err(e) if api::is_service(&e) => return Err(BatchError::Terminal(e)),
                 Err(e) if self.stop.requested() => return Err(BatchError::Batch(e)),
@@ -747,19 +747,23 @@ impl Captures<'_> {
             .buffer_unordered(IMAGES_AT_ONCE)
             .try_collect()
             .await?;
-        let mut images_too_large = 0;
-        let mut not_googles = Vec::new();
-        for ((name, held), (_, url)) in held_at.into_iter().zip(&links) {
+        let mut lost = Vec::new();
+        for ((name, held), (pointer, url)) in held_at.into_iter().zip(&links) {
             let body = match held {
                 Some(blake3) => Body::Held(blake3.to_string()),
                 None => match &fetched[url.as_str()] {
                     Image::Stashed(blake3) => Body::Held(blake3.clone()),
                     Image::TooLarge => {
-                        images_too_large += 1;
+                        lost.push(LeftOut::ImageTooLarge {
+                            pointer: pointer.clone(),
+                        });
                         Body::Declined
                     }
                     Image::NotGoogles => {
-                        not_googles.push(ShownUrl::new(api::HTTP_SERVICE, url).to_string());
+                        lost.push(LeftOut::ImageNotOnGoogle {
+                            pointer: pointer.clone(),
+                            link: ShownUrl::new(api::HTTP_SERVICE, url).to_string(),
+                        });
                         Body::Declined
                     }
                 },
@@ -770,7 +774,7 @@ impl Captures<'_> {
         // An owner can turn off download for those who may not edit, and
         // then Drive refuses every export (`cannotExportFile`).
         let may_download = can("canDownload");
-        let (mut too_large, mut not_allowed) = (Vec::new(), Vec::new());
+        let (mut too_large, mut not_allowed): (Vec<&str>, Vec<&str>) = (Vec::new(), Vec::new());
         for format in self.exports {
             let (mime, ext) = api::export_type(self.kind, *format);
             let got = if may_download {
@@ -828,16 +832,20 @@ impl Captures<'_> {
             })?,
             parts,
         };
-        Ok(
-            match left_out(
-                declined_exports(&too_large, &not_allowed),
-                images_too_large,
-                &not_googles,
-            ) {
-                None => Outcome::Got(capture),
-                Some((reason, why)) => Outcome::Unusable(capture, reason, why),
-            },
-        )
+        if !too_large.is_empty() {
+            lost.push(LeftOut::ExportTooLarge(too_large));
+        }
+        if !not_allowed.is_empty() {
+            lost.push(LeftOut::ExportNotAllowed(not_allowed));
+        }
+        Ok(match lost.is_empty() {
+            true => Outcome::Got(capture),
+            false => Outcome::Unusable(
+                capture,
+                datalib_problems::Outcome::Nulled,
+                lost.iter().map(LeftOut::problem).collect(),
+            ),
+        })
     }
 
     /// Drive's first listing after a quiet spell can leave out a file's
@@ -886,57 +894,79 @@ enum Image {
     NotGoogles,
 }
 
-/// What a capture left out, and the reason it is reported under: over
-/// the size limit when that is all it left out.
-fn left_out(
-    exports: Option<String>,
-    images_too_large: usize,
-    not_googles: &[String],
-) -> Option<(datalib_problems::Reason, String)> {
-    let reason = if exports.is_none() && not_googles.is_empty() {
-        datalib_problems::Reason::OverSizeLimit
-    } else {
-        datalib_problems::Reason::FetchFailed
-    };
-    let mut why: Vec<String> = exports.into_iter().collect();
-    if images_too_large > 0 {
-        why.push(format!(
-            "{images_too_large} image(s) larger than one download takes were left out"
-        ));
-    }
-    if !not_googles.is_empty() {
-        why.push(format!(
-            "{} image(s) were left out, their links not on docs.google.com or \
-             googleusercontent.com: {}",
-            not_googles.len(),
-            not_googles.join(", ")
-        ));
-    }
-    (!why.is_empty()).then(|| (reason, why.join("; ")))
+/// A part a capture holds no bytes for. The native JSON and every other
+/// part are kept.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum LeftOut<'a> {
+    /// Google would not export this version in these formats: past its
+    /// 10 MB export limit.
+    ExportTooLarge(Vec<&'a str>),
+    /// Nor in these: the owner turned off download for those who may
+    /// not edit (`cannotExportFile`).
+    ExportNotAllowed(Vec<&'a str>),
+    /// An image larger than one plain request takes.
+    ImageTooLarge { pointer: String },
+    /// An image whose link is not on one of Google's hosts, never asked
+    /// for; `link` is its scheme, host and path.
+    ImageNotOnGoogle { pointer: String, link: String },
 }
 
-/// What a capture whose exports Google declined says about them.
-fn declined_exports(too_large: &[&str], not_allowed: &[&str]) -> Option<String> {
-    let mut why = Vec::new();
-    if !too_large.is_empty() {
-        why.push(format!(
-            "Google declined to export this version as {} (over its 10 MB export limit)",
-            too_large.join(", ")
-        ));
+/// The rule [`LeftOut::ImageNotOnGoogle`] is filed under.
+const GOOGLE_HOSTS_ONLY: &str = "google_hosts_only";
+
+impl LeftOut<'_> {
+    /// Its problem. Images left out for one cause share an id, and the
+    /// store folds them into one row that counts them.
+    fn problem(&self) -> datalib_problems::Problem {
+        use datalib_problems::{Problem, Reason};
+        match self {
+            LeftOut::ExportTooLarge(formats) => Problem::explained(
+                Reason::OverSizeLimit,
+                None,
+                &format!(
+                    "Google declined to export this version as {} (over its 10 MB export limit)",
+                    formats.join(", ")
+                ),
+            ),
+            LeftOut::ExportNotAllowed(formats) => Problem::explained(
+                Reason::Forbidden,
+                None,
+                &format!(
+                    "Google does not let this account export it as {} (its owner turned off \
+                     download for viewers and commenters)",
+                    formats.join(", ")
+                ),
+            ),
+            LeftOut::ImageTooLarge { pointer } => Problem::explained(
+                Reason::OverSizeLimit,
+                None,
+                "an image larger than one download takes was left out",
+            )
+            .at(pointer.as_str()),
+            LeftOut::ImageNotOnGoogle { pointer, link } => Problem::lossy_explained(
+                GOOGLE_HOSTS_ONLY,
+                None,
+                &format!(
+                    "an image on a host that is not docs.google.com or googleusercontent.com \
+                     was left out: {link}"
+                ),
+            )
+            .at(pointer.as_str()),
+        }
     }
-    if !not_allowed.is_empty() {
-        why.push(format!(
-            "Google does not let this account export it as {} (its owner turned off \
-             download for viewers and commenters)",
-            not_allowed.join(", ")
-        ));
-    }
-    (!why.is_empty()).then(|| {
-        format!(
-            "{}; the native JSON and the other parts are kept",
-            why.join("; ")
-        )
-    })
+}
+
+/// A revision's export that holds no bytes, and why.
+fn not_kept(
+    export: RevisionExport,
+    reason: datalib_problems::Reason,
+    why: &str,
+) -> Outcome<RevisionExport> {
+    Outcome::Unusable(
+        export,
+        datalib_problems::Outcome::Dropped,
+        vec![datalib_problems::Problem::explained(reason, None, why)],
+    )
 }
 
 /// Every item of a paged Drive list.

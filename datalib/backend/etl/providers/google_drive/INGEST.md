@@ -27,11 +27,15 @@ signed by Google for about 30 minutes and go out as plain `curl`
 taken out of the JSON that is stored (`shape::take_image_links`). The
 image bytes, which do not change, are stored by where each link was.
 An image larger than one plain request takes (1 GiB) is left out: its
-part has no bytes, the rest of the capture is kept, and a warning on the
-file says how many were left out. So is an image whose link is not
-https on `docs.google.com` or `googleusercontent.com`, written exactly
-as it parses (`datalib_etl_web::google::is_google_image_link`): it is
-never asked for, and the warning names its scheme, host and path.
+part has no bytes, the rest of the capture is kept, and the file has an
+`over_size_limit` warning. So is an image whose link is not https on
+`docs.google.com` or `googleusercontent.com`, written exactly as it
+parses (`datalib_etl_web::google::is_google_image_link`): it is never
+asked for, and its warning is `deliberate_loss`, rule
+`google_hosts_only`, naming the link's scheme, host and path. Each
+cause is one `nulled` row on `files:<id>` (`LeftOut`), with the image's
+JSON pointer as its `path`; images left out for one cause fold into
+that row (`datalib_problems::one_per_id`).
 
 A refusal from one service (latchkey has no sign-in for it, the token
 lacks a scope, or the API is off for the OAuth project) ends that kind

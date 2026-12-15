@@ -3407,22 +3407,33 @@ pub async fn record_object_skipped(
     record_fetch_problem(tx, table, id, Some(skipped), now).await
 }
 
-/// A record that was fetched and stored with part of it lost — a file
-/// that will not decode, a body cut short by a rule. The bookkeeping
-/// carries what was lost in `last_error`; the `problems` row is a
-/// warning with the reason, since the mirror holds the record. The
-/// caller has already stamped the fetch.
+/// A record that was fetched and held at its version with something
+/// lost: a body cut short by a rule or an image left out (`outcome`
+/// `nulled`), or all of it, as a file that will not decode (`dropped`).
+/// The bookkeeping carries what was lost in `last_error`, and each loss
+/// is a warning of its own. The caller has already stamped the fetch.
 pub async fn record_object_unusable(
     tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
     table: &str,
     id: &str,
-    reason: datalib_problems::Reason,
-    detail: &str,
+    outcome: datalib_problems::Outcome,
+    lost: &[datalib_problems::Problem],
     now: &datalib_time::IsoOffsetTimestamp,
 ) -> Result<()> {
-    record_object_bookkeeping(tx, table, id, Some(detail), OnRepeat::Count, now).await?;
-    let skipped = NotFetched::Skipped { reason, detail };
-    record_fetch_problem(tx, table, id, Some(skipped), now).await
+    use crate::download_problems::{take_fetch_problems, write_fetch_problems, ProblemKey};
+    anyhow::ensure!(
+        !lost.is_empty(),
+        "{table}:{id} is unusable and names no loss"
+    );
+    let said: Vec<&str> = lost.iter().map(|p| p.sample.as_str()).collect();
+    record_object_bookkeeping(tx, table, id, Some(&said.join("; ")), OnRepeat::Count, now).await?;
+    let key = ProblemKey::record(table, id);
+    let earlier = take_fetch_problems(tx, &key).await?;
+    let warnings = lost.iter().cloned().map(|p| datalib_problems::Problem {
+        severity: p.severity.or(Some(datalib_problems::Severity::Warning)),
+        ..p
+    });
+    write_fetch_problems(tx, &key, outcome, warnings, &earlier, now).await
 }
 
 /// Why a record has no payload after this run touched it. A failure is
@@ -3461,10 +3472,10 @@ async fn record_fetch_problem(
     result: Option<NotFetched<'_>>,
     now: &datalib_time::IsoOffsetTimestamp,
 ) -> Result<()> {
-    use crate::download_problems::{not_fetched_outcome, take_fetch_problem, ProblemKey};
+    use crate::download_problems::{not_fetched_outcome, take_fetch_problems, ProblemKey};
     use datalib_problems::{Problem, Reason, Severity};
     let key = ProblemKey::record(table, id);
-    let earlier = take_fetch_problem(tx, &key).await?;
+    let earlier = take_fetch_problems(tx, &key).await?;
     let Some(not_fetched) = result else {
         return Ok(());
     };
@@ -3491,11 +3502,12 @@ async fn record_fetch_problem(
         NotFetched::Failed(_) => (Severity::Error, Reason::FetchFailed),
     };
     let problem = Problem::explained(reason, None, not_fetched.detail()).severity(severity);
-    crate::download_problems::write_fetch_problem(
+    crate::download_problems::write_fetch_problems(
         tx,
         &key,
-        (not_fetched_outcome(fetched_before), problem),
-        earlier.as_ref(),
+        not_fetched_outcome(fetched_before),
+        [problem],
+        &earlier,
         now,
     )
     .await
@@ -7209,16 +7221,15 @@ mod tests {
             record_object_attempt(&mut tx, "widgets", "w1", None, &at)
                 .await
                 .unwrap();
-            record_object_unusable(
-                &mut tx,
-                "widgets",
-                "w1",
+            use datalib_problems::Outcome;
+            let cut = datalib_problems::Problem::explained(
                 datalib_problems::Reason::OverSizeLimit,
+                None,
                 "cut short",
-                &at,
-            )
-            .await
-            .unwrap();
+            );
+            record_object_unusable(&mut tx, "widgets", "w1", Outcome::Nulled, &[cut], &at)
+                .await
+                .unwrap();
             tx.commit().await.unwrap();
             let attempts: i64 =
                 test_sql!("SELECT attempt_count FROM widgets_bookkeeping WHERE id = 'w1'")
@@ -7228,6 +7239,54 @@ mod tests {
                     .unwrap();
             assert_eq!(attempts, expected, "after the sync at {at:?}");
         }
+    }
+
+    /// A record held with parts left out for two causes has a `nulled`
+    /// row for each, not one `ok` row naming the first; the same cause
+    /// twice is one row, and a cause the next fetch no longer has goes.
+    #[tokio::test]
+    async fn each_cause_of_a_loss_is_a_nulled_row_of_its_own() {
+        use datalib_problems::{Outcome, Problem, Reason};
+        let d = tempdir().unwrap();
+        let pool = open_test(&d.path().join("a.doltlite_db")).await;
+        let too_big = |at: &str| {
+            Problem::explained(Reason::OverSizeLimit, None, "an image over the cap").at(at)
+        };
+        let off_host = Problem::lossy_explained("only_these_hosts", None, "https://x.example/a");
+        let rows = |pool: sqlx::SqlitePool| async move {
+            test_sql!(
+                "SELECT reason || ' ' || outcome || ' ' || severity || ' ' || \
+                 coalesce(rule, '-') FROM problems ORDER BY reason"
+            )
+            .query_scalar::<String>()
+            .fetch_all(&pool)
+            .await
+            .unwrap()
+        };
+        for lost in [
+            vec![too_big("/a"), too_big("/b"), off_host.clone()],
+            vec![off_host],
+        ] {
+            let mut tx = pool.begin().await.unwrap();
+            ensure_object_row(&mut tx, "widgets", "w1").await.unwrap();
+            record_object_unusable(&mut tx, "widgets", "w1", Outcome::Nulled, &lost, &now())
+                .await
+                .unwrap();
+            tx.commit().await.unwrap();
+            if lost.len() == 3 {
+                assert_eq!(
+                    rows(pool.clone()).await,
+                    [
+                        "deliberate_loss nulled warning only_these_hosts",
+                        "over_size_limit nulled warning -",
+                    ]
+                );
+            }
+        }
+        assert_eq!(
+            rows(pool.clone()).await,
+            ["deliberate_loss nulled warning only_these_hosts"]
+        );
     }
 
     /// Regression guard for "pool size 1 against doltlite" (see the README).

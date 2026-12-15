@@ -676,11 +676,18 @@ Reading a download's problem (`stage = 'fetch'`):
 - **`severity`** is `error` for a record the mirror never got, and
   `warning` where an earlier fetch left a copy that may be stale, or
   where a limit in the config kept the record out on purpose.
-- **`reason`** is why: `fetch_failed`; `over_size_limit` (the source's
-  size limit kept an attachment, an `.eml` or a local file out); `not_found` or
-  `forbidden` for something the config names that the service does not
-  have or will not show (a misspelled label or channel, reported every
-  run until the config is fixed).
+- **`outcome`** is what the mirror has of the record: `dropped`,
+  nothing; `nulled`, the record less a part (an image, an export, a body
+  cut short), with one row for each cause; `ok`, a copy an earlier fetch
+  left.
+- **`reason`** is why: `fetch_failed`; `over_size_limit` (a size limit,
+  the source's or the service's own, kept an attachment, an `.eml`, a
+  local file or an export out); `not_found` or `forbidden` for something
+  the config names that the service does not have or will not show (a
+  misspelled label or channel, reported every run until the config is
+  fixed), or a part of a record the service will not give this account;
+  `deliberate_loss` for a rule of Datalib's that left something out on
+  purpose, named in `rule`.
 - **`sample`** is what the service or the download said.
 
 So before your app concludes that something does not exist, look for a

@@ -1161,8 +1161,12 @@ impl Fetcher<Option<Vec<u8>>> for Fits<'_> {
                 }
                 Err(e) => Outcome::Unusable(
                     None,
-                    datalib_problems::Reason::Undeserializable,
-                    format!("the download held no readable FIT file: {e:#}"),
+                    datalib_problems::Outcome::Dropped,
+                    vec![datalib_problems::Problem::explained(
+                        datalib_problems::Reason::Undeserializable,
+                        None,
+                        &format!("the download held no readable FIT file: {e:#}"),
+                    )],
                 ),
             })
         })
