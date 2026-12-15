@@ -360,7 +360,8 @@ test("the top is Data, Applets, Home and Manage, and Manage shows the Sources ta
   await data.click();
   await expect(data).toHaveAttribute("aria-expanded", "false");
   const top = page.locator('vs-tree .monaco-list-row[aria-level="1"]');
-  await expect(top).toHaveText(["Data", "Applets", "Home", "Manage"]);
+  await expect(top.locator(".label")).toHaveText(["Data", "Applets", "Home", "Manage"]);
+  await expect(data.locator(".count")).toHaveText(/^[\d,]+$/);
   await data.click();
   await expect(data).toHaveAttribute("aria-expanded", "true");
 
