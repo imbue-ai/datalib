@@ -898,16 +898,20 @@ mod tests {
                 .trim_end()
                 .to_string()
         };
-        let shown = "[@William Riker](mailto:riker@enterprise.starfleet \
-                     \"@William Riker <riker@enterprise.starfleet>\"), **engage** ~~the~~ \
-                     [plan](https://e.test/p) and \
-                     [@users/9](datalib:handle/google/id/9 \"@users/9 (google:id/9)\").";
+        let shown = |strike: &str| {
+            format!(
+                "[@William Riker](mailto:riker@enterprise.starfleet \
+                 \"@William Riker <riker@enterprise.starfleet>\"), **engage** {strike} \
+                 [plan](https://e.test/p) and \
+                 [@users/9](datalib:handle/google/id/9 \"@users/9 (google:id/9)\")."
+            )
+        };
         assert_eq!(
             drawn(
                 "MARKUP_SYNTAX_CHAT",
                 "<users/1702>, *engage* ~the~ <https://e.test/p|plan> and <users/9>."
             ),
-            shown
+            shown("<s>the</s>")
         );
         assert_eq!(
             drawn(
@@ -915,7 +919,7 @@ mod tests {
                 "<chat-user data-user=\"users/1702\"></chat-user>, **engage** ~~the~~ \
                  [plan](https://e.test/p) and <chat-user data-user=\"users/9\"></chat-user>.\n"
             ),
-            shown
+            shown("~~the~~")
         );
     }
 
