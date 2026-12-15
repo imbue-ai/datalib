@@ -28,32 +28,38 @@ copy of Google Chat renders to the same kinds: a space whose
 ## A message's text
 
 A message's text comes from its `formattedText`, Google's text with its
-formatting. That is Slack's markup, and chat-common's reader
-(`chat-common/src/mrkdwn.rs`) reads both into blocks, but for
-Google's backslash escapes: Google writes a character it shows as typed
-the way CommonMark does, `\!`, `\*`, `\<`, outside code. Slack's markup
-has no escapes, so `formatted.rs` holds each escaped character aside
-while the rest is read: it shows as the character alone and opens no
-bold, bullet, link or mention. Before that, `formatted.rs` also rewrites the three
-things Google writes differently:
+formatting. Google writes it in one of two syntaxes, and the message's
+`markupSyntax` says which. `*x*` is italic in one and bold in the other,
+so `formatted.rs` reads each in its own:
 
-1. An app writes a link `[label](url)`, and Google draws it as a link;
-   it becomes `<url|label>`. Where the message's plain `text` holds the
-   same characters, someone typed them, and they stay as typed.
-2. A `* ` that opens a line outside code is a bullet Google draws: `•`.
-3. A `<…>` that names no one and is no link is text someone typed.
+**`MARKUP_SYNTAX_MARKDOWN`** is what every message seen live is in.
+Google wraps it at 80 columns and escapes what it shows as typed (`\!`,
+`\*`, `\<`), so it goes into the page as Google wrote it, but for the
+tags outside code:
 
-Then:
+| Google writes | becomes |
+|---|---|
+| `<chat-user data-user="users/{id}">` | a chip link naming the person, by their address, else their account's id; `@all` for `users/all` |
+| `<chat-emoji data-emoji-name=":x:">` | `:x:`: a custom emoji's picture is not held |
+| `<chat-citation data-id="…">x</chat-citation>` | `x` |
+| `<u>` | underlined |
+| any other tag | text |
 
-| typed | becomes |
+**Anything else** is Chat's own markup (`MARKUP_SYNTAX_CHAT`), which a
+project whose Chat app is set to it answers in. That is Slack's markup,
+and chat-common's reader (`chat-common/src/mrkdwn.rs`) reads both into
+blocks. It has no escapes: a backslash is one someone typed.
+`formatted.rs` first writes a `* ` that opens a line as the bullet
+Google draws, and a `<…>` that names no one and is no link as text:
+
+| Google writes | becomes |
 |---|---|
 | `*x*`, `_x_`, `~x~` | bold, italic, struck |
 | `` `x` ``, ```` ```x``` ```` | code |
-| `<users/{id}>` | a chip link naming the person, by their address, else their account's id |
-| `<users/all>` | `@all` |
+| `<users/{id}>` | a chip link naming the person, as above |
 | `<url\|label>`, `<url>` | a link; only a web or mail address becomes one |
-| markdown's own syntax: `#`, `[x](y)` someone typed, `\|` | as typed |
-| `:name:` | as typed: a custom emoji's picture is not held |
+| markdown's own syntax: `#`, `[x](y)`, `\|` | as typed, escaped |
+| `:name:` | as typed |
 
 A message with no `formattedText` shows its `text` as typed.
 
@@ -79,8 +85,9 @@ Every person has a card, a `Contact` under the source's one `People`:
 
 - each member, with the names and the address their memberships give
   and their account's id, so the two handles are one person;
-- each sender no membership names, such as a deleted account, with the
-  name Google gave them and their account's id.
+- each sender no membership names, with the name Google gave them on
+  their messages: a deleted account, which no membership lists, and an
+  app, whose membership gives no name.
 
 A card is keyed by the handle on the person's messages: the address
 where there is one, else the account's id. `People` and the cards are

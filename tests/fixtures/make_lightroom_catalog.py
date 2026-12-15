@@ -47,17 +47,22 @@ every search key a photo has (`//tests/fixtures:ingested_lightroom`):
     `Adobe_imageDevelopSettings`, straightened (Picard's), in the Lua
     table Lightroom keeps develop settings in; the photo's original is
     drawn with both where Lightroom drew no preview,
-  * two photos (Troi's and Worf's) whose camera recorded no time zone:
-    `captureTime` is a bare clock reading, as in most real catalogs, and
-    no XMP packet here holds a date, so with no `capture_time_zone` the
-    render reads both as UTC.
+  * a time zone kept each of the ways Lightroom keeps one
+    (`lightroom/INGEST.md` §"The offset"): `captureTime` is a bare clock
+    reading, as in most real catalogs, and Picard's XMP carries the offset
+    on `exif:DateTimeOriginal`; Data's on `photoshop:DateCreated` alone,
+    as an IPTC date comes in; Worf's `captureTime` carries one, as a file
+    whose only date is a modify date does; and Troi's is kept nowhere, so
+    with no `capture_time_zone` the render reads it as UTC.
 
 Content is TNG-themed, per this repo's fixture convention.
 """
 
 import hashlib
 import sqlite3
+import struct
 import sys
+import zlib
 
 # Verbatim from a real catalog, minus columns no test touches. Indexes and
 # triggers are created below too — the mirror is expected to ignore them.
@@ -311,7 +316,7 @@ IMAGES = [
     (
         101,
         "IMAGE-0101-PICARD",
-        "2364-03-12T09:15:00-07:00",
+        "2364-03-12T09:15:00",
         "RAW",
         6000,
         4000,
@@ -322,7 +327,7 @@ IMAGES = [
     (
         102,
         "IMAGE-0102-DATA",
-        "2364-03-12T09:41:30-07:00",
+        "2364-03-12T09:41:30",
         "RAW",
         6000,
         4000,
@@ -331,8 +336,28 @@ IMAGES = [
         "BC",
     ),
     (103, "IMAGE-0103-TROI", "2364-03-13T20:02:11", "JPG", 4032, 3024, 3, 13, "AB"),
-    (104, "IMAGE-0104-WORF", "2364-03-14T06:00:00", "RAW", 6000, 4000, None, 14, "AB"),
+    (
+        104,
+        "IMAGE-0104-WORF",
+        "2364-03-14T06:00:00+02:00",
+        "RAW",
+        6000,
+        4000,
+        None,
+        14,
+        "AB",
+    ),
 ]
+
+# image id_local -> the dates its XMP packet carries, as attributes of its
+# `rdf:Description`.
+XMP_DATES = {
+    101: {"exif:DateTimeOriginal": "2364-03-12T09:15:00-07:00"},
+    102: {
+        "exif:DateTimeOriginal": "2364-03-12T09:41:30",
+        "photoshop:DateCreated": "2364-03-12T09:41:30-07:00",
+    },
+}
 
 # (id_local, image, text): Lightroom's develop settings, a Lua table with
 # one setting a line. Picard's is cropped and straightened; Troi's has
@@ -491,25 +516,28 @@ IPTC_HARVESTED = [
 MIN_XMP_BYTES = 20_000
 
 
-def xmp_packet(subject: str) -> bytes:
-    """A stand-in for the per-image XMP packet, as raw bytes.
+def xmp_packet(subject: str, dates: dict[str, str]) -> bytes:
+    """A stand-in for the per-image XMP packet, as Lightroom stores it: a
+    4-byte big-endian length, then the packet, zlib-compressed.
 
     Stored into an untyped column, so it lands as a SQLite BLOB — which is
-    what a real catalog does and what the mirror must preserve. Padded to
-    at least `MIN_XMP_BYTES` with content derived from `subject`, so every
-    photo's packet is distinct, deterministic, and large enough to matter.
+    what a real catalog does and what the mirror must preserve. Padded with
+    a run of hashes derived from `subject`, so every photo's packet is
+    distinct, deterministic, and still past `MIN_XMP_BYTES` compressed.
     """
+    attributes = "".join(f' {name}="{value}"' for name, value in dates.items())
     head = (
-        '<?xpacket begin="﻿"?>'
+        '<?xpacket begin="\ufeff"?>'
         '<x:xmpmeta xmlns:x="adobe:ns:meta/">'
-        f'<rdf:Description dc:subject="{subject}"/>'
+        f'<rdf:Description dc:subject="{subject}"{attributes}/>'
     )
     tail = '</x:xmpmeta><?xpacket end="w"?>'
-    # Distinct per subject and incompressible enough to be a real
-    # comparison, without needing a PRNG the fixture would have to seed.
-    filler = hashlib.sha256(subject.encode()).hexdigest()
-    pad = (filler * (MIN_XMP_BYTES // len(filler) + 1))[:MIN_XMP_BYTES]
-    return (head + f"<!--{pad}-->" + tail).encode("utf-8")
+    hashes = (
+        hashlib.sha256(f"{subject}:{i}".encode()).hexdigest()
+        for i in range(2 * MIN_XMP_BYTES // 64 + 1)
+    )
+    text = (head + f"<!--{''.join(hashes)}-->" + tail).encode("utf-8")
+    return struct.pack(">I", len(text)) + zlib.compress(text)
 
 
 def main(out_path: str) -> None:
@@ -611,7 +639,7 @@ def main(out_path: str) -> None:
                     f"META-{img[1]}",
                     img[0],
                     f"digest-{img[0]}",
-                    xmp_packet(img[1]),
+                    xmp_packet(img[1], XMP_DATES.get(img[0], {})),
                 ),
             )
             con.execute(

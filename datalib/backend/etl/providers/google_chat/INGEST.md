@@ -235,6 +235,11 @@ waiting out 429s and retrying 5xx answers.
   message. Google's directory would need another scope.
 - **Read state, pins, space sections, custom emoji pictures.**
 - **Drive files' bytes**, as above.
+- **Choosing a message's syntax.** Google writes `formattedText` in
+  markdown or in Chat's own markup, whichever the project's Chat app is
+  set to, and a message's `markupSyntax` says which. `messages` takes a
+  `markupSyntax` parameter and `spaceEvents` does not, so a store could
+  hold both whatever was asked for, and render reads both.
 - **A space the account leaves** stays as it was: it is no longer
   listed, and nothing says why.
 - **Threads as documents of their own.** Render draws one document per
@@ -260,9 +265,20 @@ On 2026-12-14, after a browser sign-in to the same account,
 one credential, keyed by the address that signed in, the address on
 the account's memberships.
 
+On 2026-12-15, all 19 messages of that account were asked for three
+times: in Chat's markup, in markdown and naming neither. Each answer's
+`markupSyntax` named the syntax its `formattedText` was in, and naming
+neither answered in markdown. Markdown came wrapped at 80 columns, a
+link's label included, with `!` escaped and a mention as
+`<chat-user data-user="users/…"></chat-user>`; Chat's markup had no
+escapes and no wrapping. Two of the direct messages were with apps,
+whose memberships give a `name` and a `type` of `BOT` and no name to
+show.
+
 Not yet seen live: an event of any kind (the account had nothing in the
-28 days the feed reaches), a named space and its threads, a reaction, an
-uploaded file, a 429. Their shapes are from Google's reference.
+28 days the feed reaches), and so whether an event's message carries its
+`markupSyntax`; bold text, a list or a line break someone typed, in
+either syntax; a named space and its threads, a reaction, a 429. Their shapes are from Google's reference.
 
 ## Looking at it
 
@@ -281,7 +297,9 @@ is signed in and what the account can see, and so every response a
 request about it can get, and the file a message carries. It has a direct message with Tasha
 Yar, whose account is deleted: her messages come from "Deleted User",
 and the space refuses its members and its changes. Guinan, a guest in
-the group chat, has a membership that gives no address.
+the group chat, has a membership that gives no address. The ship's
+computer, an app Picard has a direct message with, has one that gives no
+name either.
 `tests/fixtures/make_google_chat_fixtures.py` writes it, and its header
 lists the cases it covers. A replayed download runs no latchkey, so the
 TNG source names Picard's address as its `latchkey_settings.account`. `src/synthesize.rs` turns it into playback

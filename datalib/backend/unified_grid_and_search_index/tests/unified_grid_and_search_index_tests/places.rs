@@ -210,7 +210,9 @@ pub(crate) async fn sync(
         })
         .collect();
     tokio::task::spawn_blocking(move || {
-        let store = IndexedMarkdownStore::open(&rendered).expect("open the render store");
+        let store =
+            IndexedMarkdownStore::open(&rendered, datalib_schema::providers::Provider::Test)
+                .expect("open the render store");
         store.put_nodes(&nodes).expect("emit the containers");
         for d in &docs {
             store.put_document(d).expect("render a document");

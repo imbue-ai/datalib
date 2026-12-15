@@ -679,7 +679,7 @@ faster.
 │   └── …
 ├── datalib_curated/                # what you made by hand: contacts, annotations, Home's folders, muted problems
 ├── unified_grid_and_search_index/                  # the shared indexes, rebuildable
-│   ├── unified_grid_and_search_index/db.sqlite  #   grid rows + documents + edges + the search index
+│   ├── unified_grid_and_search_index/db.sqlite  #   nodes + documents + edges + the search index
 │   └── search_index/                #   each passage's vector, for search by meaning
 └── system/                         # everything that isn't a source
     ├── supervisor.sqlite           # syncs asked for, and which steps are up to date
@@ -807,7 +807,7 @@ the documents and the databases into open formats:
   the render stores under `<group>/render_markdown/` included.
   Attachments are not in those: their bytes live beside them in
   `<group>/ingest/blobs.sqlite`, which is plain SQLite already and
-  opens as it is. So is the grid's table,
+  opens as it is. So is the table of every node,
   `unified_grid_and_search_index/unified_grid_and_search_index/db.sqlite`, which is rebuilt from
   the stores and keeps no history; the same pipe makes a copy of it
   that opens anywhere.

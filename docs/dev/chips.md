@@ -24,7 +24,7 @@ they are (handles, each source's record, the contacts app) is
 | **chip link** | how a chip is written down: a markdown link with a title (below) |
 | **entity URI** | the href, which names the entity (see [The link](#the-link)) |
 | **resolver** | the one place in the page that asks the server what an entity is now, for one kind of entity |
-| **producer** | whoever writes a chip down: a render writing markdown, or a server sending a grid row |
+| **producer** | whoever writes a chip down: a render writing markdown, or a server sending a node |
 
 ## The link
 

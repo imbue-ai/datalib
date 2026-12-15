@@ -15,6 +15,12 @@ product's own API, `export` an unpacked export, `backup` a phone backup,
 ways in (email's are `jmap`, `gmail`, `mbox` and `apple_mail`). A table
 that reads files carries its own `path`.
 
+A **node** is one thing in your library: a conversation, a message in
+it, a page, a photo, a folder. Each has a place in the Library's tree
+and is one row of the table `datalib_nodes`, which is what a search
+answers from. Some nodes are documents, which open as a page of their
+own.
+
 Conventions: exports land under `~/backups/`; adjust to taste and point
 the source at them. `latchkey` is the one the Datalib installer put on
 your `PATH`. Wherever a command takes a secret, it is written as
@@ -108,7 +114,7 @@ through Mail and through [Gmail](#gmail) is two separate copies.
 ### Reading the copy
 
 One rendered document is one email conversation (thread) in one
-account. Its grid rows are `kind = "Email Thread"` for the document
+account. Its nodes are `kind = "Email Thread"` for the document
 and `kind = "Email"` for each message. Each account and each label is
 also a place in the containers tree (`Email Account`, `Email Label`).
 The render step's `only_render_labels` (unset: every thread) limits
@@ -214,7 +220,7 @@ Every chat renders as one page, however long it runs.
 
 ### Reading the copy
 
-Each chat is one rendered document, however long it runs. Its grid rows
+Each chat is one rendered document, however long it runs. Its nodes
 are one `Messages Chat` row for the chat, one `Messages Message` row per
 message (a group event, such as someone added or the group renamed, is a
 message row too, drawn as a note), and one `Messages Tapback` row per
@@ -342,7 +348,7 @@ at that folder gives you their EXIF and content hashes.
 
 ### Reading the copy
 
-Each photo and video is a grid row with the search keys every photo
+Each photo and video is a node with the search keys every photo
 source has (`keyword:`, `pictured:`, `collection:`, `caption:`,
 `title:`, `place:`), filed under the albums, keywords and people it has
 in the Library tree. Its card is the `photos` applet's. There is no
@@ -431,7 +437,7 @@ was read stays in the copy.
 ### Reading the copy
 
 - One rendered document per child, titled with the child's name, holding every entry for that child: a heading per day, then each entry in clock order with its time, its kind, who logged it, Baby Connect's sentence for it (`Txt`) and the note typed with it (`n`). A child with no entry has no document.
-- Grid rows: the child's document has kind `Child`; each entry has the kind's name (`Nursing`, `Diaper`, `Sleep`, `Diary`, `Bottle`, …, or `Entry (<code>)`). Each entry is a row of its child's document, so the grid's In column ends at the child's name; `author` is who logged it, with an `email:` handle when Baby Connect gave that person's address.
+- Nodes: the child's document has kind `Child`; each entry has the kind's name (`Nursing`, `Diaper`, `Sleep`, `Diary`, `Bottle`, …, or `Entry (<code>)`). Each entry is a row of its child's document, so the grid's In column ends at the child's name; `author` is who logged it, with an `email:` handle when Baby Connect gave that person's address.
 - No time series and no occurrences are rendered: a weight or a temperature is an entry with text, not a number over time.
 - The raw store is `<data_root>/<group id>/ingest/entities.doltlite_db`. `entries` holds the entries, `kids` the children, `users` the people who logged them.
 - An entry's child is `payload.Kid`, and who logged it is `payload.By`; both are Baby Connect ids that join `kids.id` and `users.id` once cast to text. The ids are numbers larger than 2^53, so compare them as text, never as floating-point numbers.
@@ -532,7 +538,7 @@ mirroring it, so nothing is ever deleted from the copy.
 
 ### Reading the copy
 
-- **One document per chat** (a Beeper "room"). Grid rows are labelled
+- **One document per chat** (a Beeper "room"). Nodes are labelled
   by network: `source_label` is `Beeper:<Network>` (`Beeper:Signal`,
   `Beeper:Google Chat`), so `source_label LIKE 'Beeper:%'` is everything
   from Beeper. The chat's row has kind `<Network> Chat`; a message's
@@ -559,7 +565,7 @@ mirroring it, so nothing is ever deleted from the copy.
   the chat's `threads.threadID`, in `timestamp` order, with reactions
   from both `mx_reactions` and `mx_room_messages` rows of type
   `REACTION`. A reply names the event it answers in `inReplyToID`.
-- A grid row's `upstream_id` is the Matrix id: the event id for a
+- A node's `upstream_id` is the Matrix id: the event id for a
   message, the thread id for a chat.
 
 ## Calendar (CalDAV)
@@ -570,7 +576,7 @@ events. Calendly, Fastmail and Google have sections of their own:
 [Calendly](#calendly), [Fastmail Calendar](#fastmail-calendar),
 [Google Calendar](#google-calendar).
 
-Every event becomes a page and a row in the grid, dated by when it
+Every event becomes a page and a node, dated by when it
 happens, whichever way the calendar was reached. A recurring event is
 one page that says how it repeats, which dates were cancelled, and
 which were moved or edited; each moved or edited date gets a page of
@@ -612,9 +618,9 @@ table, which is windowed already, rather than windowing the download.
 
 Every way in (CalDAV, `.ics`, Fastmail, Google, Calendly):
 
-- **A date a series simply repeats on is not a page and not a grid row.** Only one-off events, series and moved or edited dates are documents; a cancelled date is a line on its series' page. This is Datalib's design, so a series with no end does not produce infinitely many pages. To ask what is on given days, read the `render_occurrences` step's `occurrences` table, which covers 30 days back and 400 ahead of its last run unless `days_back` and `days_ahead` say otherwise.
+- **A date a series simply repeats on has no page and no node of its own.** Only one-off events, series and moved or edited dates are documents; a cancelled date is a line on its series' page. This is Datalib's design, so a series with no end does not produce infinitely many pages. To ask what is on given days, read the `render_occurrences` step's `occurrences` table, which covers 30 days back and 400 ahead of its last run unless `days_back` and `days_ahead` say otherwise.
 - **The occurrences table can be days or weeks old.** The `render_occurrences` step only runs when the download stored something new, so on a calendar where nothing changed its window stays where the last change left it. This is how Datalib's step runner decides what to run. Nothing changes it except a change upstream or a reset of the step; read `occurrences_window` before trusting a missing date.
-- **Some repeat rules are not expanded into dates.** A rule that repeats hourly, by the minute or by the second, or uses `BYWEEKNO`, is refused by Datalib's own rule reader; so is an event whose time zone name is not in the IANA database, a Windows name or a bare offset (Outlook's `Customized Time Zone`, for example). Such an event is in the `unlisted` table of the occurrences store and in its `problems`, and nothing is guessed. Its page still shows the rule and the wall-clock time, but its grid row has no start. This is a limitation of Datalib's implementation; nothing in the config changes it.
+- **Some repeat rules are not expanded into dates.** A rule that repeats hourly, by the minute or by the second, or uses `BYWEEKNO`, is refused by Datalib's own rule reader; so is an event whose time zone name is not in the IANA database, a Windows name or a bare offset (Outlook's `Customized Time Zone`, for example). Such an event is in the `unlisted` table of the occurrences store and in its `problems`, and nothing is guessed. Its page still shows the rule and the wall-clock time, but its node has no start. This is a limitation of Datalib's implementation; nothing in the config changes it.
 - **A deleted event leaves the copy at the next run.** There is no `when_deleted_upstream` for calendars; the old version stays only in the store's history. Nothing changes this.
 - **`since` and `until` are whole days in UTC, not in your own zone.** `since = "2026-09-01"` starts at `2026-09-01T00:00:00Z`, and `until` ends at midnight UTC after the day named. This is Datalib's implementation. An event late in the evening in a zone west of UTC can fall on the other side of the line.
 - **A window costs a whole listing every run, and drops what slides out of it.** Neither Google nor CalDAV can resume a listing bounded by dates (Google refuses `syncToken` beside `timeMin`/`timeMax`, and `sync-collection` has no time bound), so a windowed calendar is listed whole each run. Whatever that listing does not name is deleted from the copy, including an event that only moved out of a relative window (`since = "-30d"`). Leave `since` and `until` out to keep everything and get incremental runs.
@@ -1589,7 +1595,7 @@ closed, until it opens again.
 ### Reading the copy
 
 One rendered document is one conversation: a channel, a thread, a forum
-post, or a direct message, read as one transcript. Its grid rows are one
+post, or a direct message, read as one transcript. Its nodes are one
 `Discord Chat` row per document, one `Discord Message` row per message
 and `Discord Reaction` rows (the account's own reaction, and one row for
 everyone else's together). A server and a channel are places the rows
@@ -2026,7 +2032,7 @@ source's raw store.
 
 ### Reading the copy
 
-`file_inventory` renders no documents and has no rows in the grid; the Manage screen counts its files. Everything is in the raw store, `<data_root>/<group id>/ingest/entities.doltlite_db`: `files` has one row per file or symbolic link, `dirs` one per folder (the scan root is the row whose `id` is the empty string), and `scan_meta` one row naming the root that was scanned.
+`file_inventory` renders no documents and has no nodes; the Manage screen counts its files. Everything is in the raw store, `<data_root>/<group id>/ingest/entities.doltlite_db`: `files` has one row per file or symbolic link, `dirs` one per folder (the scan root is the row whose `id` is the empty string), and `scan_meta` one row naming the root that was scanned.
 
 - **An `id` is a path relative to the scan root**, with `/` between parts and no leading `/`. The absolute path is `scan_meta.abs_path || '/' || id`.
 - **`blake3` is 32 raw bytes, not text.** Compare it as is, or show it with `hex(blake3)`, which prints uppercase hex; `lower(hex(blake3))` matches the hashes other sources store as text.
@@ -2042,7 +2048,7 @@ goals. The weigh-ins, each family of daily metrics (sleep, heart rate
 and HRV, stress and Body Battery, steps, respiration and SpO₂,
 training) and the daily log render as pages with charts; each
 activity's page charts its heart rate and speed from its FIT file;
-each activity, day, personal record and badge is a row in the grid.
+each activity, day, personal record and badge is a node.
 
 latchkey reaches Garmin through its Garmin plugin, which the Add a
 source dialog installs into `~/.latchkey/plugins/garmin` the first time
@@ -2553,7 +2559,7 @@ listed every 6 hours (`list_every_hours`).
 
 One rendered document is one space, group chat or direct message, its
 messages in time order. A reply in a thread says whose thread it is in
-and points at the thread's first message. Its grid rows are one
+and points at the thread's first message. Its nodes are one
 `Google Chat Space` row per named space, which `channel:` finds by
 its name, one `Google Chat` row per group chat or direct message, one
 `Google Chat Message` row per
@@ -2767,7 +2773,7 @@ file with a long history then fetches every revision.
 - One rendered document per Google Doc, from its newest stored version: the text as markdown (headings, lists, tables, images linked to the stored bytes, suggestions as `<ins>`/`<del>`), with each comment thread folded in after the paragraph it was made on. One per Google Sheet: each tab a table of what its cells show, the first row as the header. One per Google Slides deck: each slide a heading, what is on it from top to bottom, then its speaker notes.
 - Each heading in a Doc is a row of its own, kind `Heading`, named by its text. Its row is under the nearest heading above it with a lower level (`HEADING_2` under `HEADING_1`; `TITLE` counts as level 1), or under the Doc when there is none, so `under:` on a heading finds it and the headings below it. A heading's row holds its text up to the next heading, whatever that heading's level, and a link to it opens the Doc there. A heading is known by the id Google Docs gives it, so renaming it keeps its row and the links to it. A comment thread made on text in a heading's part is under that heading. A heading has no date or place of its own. A Sheet's tabs are not rows.
 - Each slide of a deck is a row of its own, kind `Slide`, directly under the deck. It is named by its title, or `Slide 3` by where it is when it has none. Its row holds the slide's text and speaker notes, a link to it opens the deck there, and a comment made on its text is under it. A slide is known by the id Google Slides gives it, so adding, moving or editing slides keeps its row and the links to it.
-- Grid rows: a Doc has kind `Google Doc`, a Sheet `Google Sheet`, a deck `Google Slides`; each comment and each reply has kind `Google Doc Comment`, `Google Sheet Comment` or `Google Slides Comment`. Each row's `source_url` opens the file in Google Docs, Sheets or Slides; a comment's opens that comment.
+- Nodes: a Doc has kind `Google Doc`, a Sheet `Google Sheet`, a deck `Google Slides`; each comment and each reply has kind `Google Doc Comment`, `Google Sheet Comment` or `Google Slides Comment`. Each row's `source_url` opens the file in Google Docs, Sheets or Slides; a comment's opens that comment.
 - Each Doc, Sheet and deck sits under its folders, named, from `My Drive` or its shared drive down. A Doc in several folders sits in the one with the lowest folder id and is filed under the others, and under each folder a shortcut to it is in. A Doc in no folder the account can see (most Docs shared with it) sits in the folder its shortcut is in.
 - No time series and no occurrences.
 - The raw store is `<data_root>/<group id>/ingest/entities.doltlite_db`, beside `blobs.sqlite`. `files` holds each file's Drive listing entry; `captures` one row per stored version; `capture_parts` points at the bytes (the native JSON, gzipped, the images, the exports) in `blobs.sqlite`; `comments` and `revisions` hang off a file by `file_id`.
@@ -3275,8 +3281,8 @@ then mirrors the catalog on top.
   fails it copies the file with its `-wal`/`-shm`/`-journal` files, which
   can be caught mid-write while Lightroom runs. Cause: Datalib's
   implementation. Closing Lightroom before a sync avoids it.
-- **An image with no file record in the catalog is left out of the grid
-  without a problem row.** Cause: Datalib's implementation (the render
+- **An image with no file record in the catalog is left out of the
+  Library's tree without a problem.** Cause: Datalib's implementation (the render
   joins each image to its `AgLibraryFile` row).
 - **An uncollected store grows on every sync, a sync that changed
   nothing included.** `gc` (off unless set) runs `dolt_gc()` at the
@@ -3285,8 +3291,7 @@ then mirrors the catalog on top.
 
 ### Reading the copy
 
-Each photo or video is one document with a grid row of kind `Photo` or
-`Video`; a virtual copy is a document of its own. A document has no
+Each photo or video is a node of kind `Photo` or `Video`, a document; a virtual copy is a document of its own. A document has no
 markdown body beyond a one-line summary; the `photos` applet draws it.
 Its search terms are its keywords (`keyword:`), the people tagged on its
 faces or by person keywords (`pictured:`, which `with:` reads too), its
@@ -3448,7 +3453,7 @@ into Linear (`uploads.linear.app` links) are not copied.
 
 ### Reading the copy
 
-Nothing is rendered: Linear has no documents, no grid rows and nothing
+Nothing is rendered: Linear's issues are not in the Library's tree or
 in search. Its Items count on the Manage screen is the number of rows in
 `issues`. The copy is the raw store,
 `<data_root>/<source id>/ingest/entities.doltlite_db`: one table per
@@ -3509,7 +3514,7 @@ shows a profile only to someone signed in.
   invitations, reactions, job applications, ad-targeting data, search
   queries, endorsements, recommendations, positions, education and the
   rest) and your long-form articles are stored in the raw store but
-  rendered by nothing, so they do not appear in the grid or in search.
+  rendered by nothing, so they do not appear in the Library's tree or in search.
   A note on the source's Manage row names the first five of those
   tables and counts their rows. Cause: Datalib's implementation; there
   is no option to turn more on. Read those tables from the raw store
@@ -3772,11 +3777,11 @@ link made before then stops working; one made after keeps working.
 
 ### Reading the copy
 
-- **One document per note**, with one grid row of kind `Note` and
+- **One node per note**, a document of kind `Note` and
   `source_label` `Markdown`. Its title is the file name without `.md`
   or `.markdown`, and a `#` heading the note opens with that says the
   same is not shown again; its front matter carries `source_path` (the path
-  under the folder) and `modified_at`. The grid row's `source_url` is a
+  under the folder) and `modified_at`. The node's `source_url` is a
   `file://` link to the note on disk, or a `datalib:file/<path>` link
   when `fswalk.path` names the folder relative to the library, and its
   `modified_at` is the
@@ -3827,7 +3832,7 @@ retagging. Query the raw store directly with `datalib-doltlite`:
 
 ### Limitations
 
-- **Nothing in the library is searchable or shown in the grid.** `media` renders no documents and has no rows in the grid; the Manage screen counts its files. Everything it learns is in the raw store, for SQL. Cause: Datalib's own implementation (no render side is built). Nothing changes it.
+- **None of the files is searchable or shown in the Library's tree.** `media` renders no documents and has no nodes; the Manage screen counts its files. Everything it learns is in the raw store, for SQL. Cause: Datalib's own implementation (no render side is built). Nothing changes it.
 - **Only files with a known extension are looked at.** Audio: `mp3 flac wav wave aif aiff aifc m4a m4b aac alac ogg oga opus wma`. Images: `jpg jpeg jpe png gif tif tiff dng cr2 cr3 nef arw orf raf rw2 heic heif avif webp bmp`. Video: `mp4 m4v mov avi mkv webm wmv mpg mpeg m2ts mts 3gp`. Playlists: `m3u m3u8`. The match ignores case. Anything else (`.mp2`, `.ape`, `.jxl`, `.ts`) is not seen. Cause: Datalib's own implementation. Nothing changes it.
 - **Many files are recorded with little or no metadata.** What a file is comes from its first bytes, so a file whose bytes match no format Datalib parses has `container = 'unknown'`. Tags and EXIF are read where the format allows; when a reader fails, the file is still recorded, without those fields and without any `problems` row. Cause: Datalib's own implementation (a metadata read failure is only logged at debug level). Nothing changes it.
 - **Keywords, ratings, faces and other XMP or IPTC fields are not read.** Only EXIF fields (camera, lens, exposure, GPS, capture time, `ImageDescription`, `UserComment`) and audio tags (title, artist, album, album artist, composer, genre, date, track and disc numbers) are kept. Cause: Datalib's own implementation (no XMP reader). Nothing changes it.
@@ -3847,7 +3852,7 @@ retagging. Query the raw store directly with `datalib-doltlite`:
 
 ### Reading the copy
 
-`media` renders nothing: no documents, no grid rows of its own, no time series. Query the raw store, `<data_root>/<group id>/ingest/entities.doltlite_db`.
+`media` renders nothing: no documents, no nodes of its own, no time series. Query the raw store, `<data_root>/<group id>/ingest/entities.doltlite_db`.
 
 - `media_files` has one row per file, its `id` the path under the scan root and its `blake3` the item it holds; `media_items` has one row per distinct content, keyed by `blake3`. Join them on `blake3`. `media_audio` (tags) and `media_visual` (EXIF, dimensions, video codecs) hang off `media_items.blake3` and exist only when something was found, so use `LEFT JOIN`.
 - A file whose item could not be read has no `media_files` row; it is in `problems`.
@@ -3963,7 +3968,7 @@ scanned, image-only PDF is recorded (`needs_ocr = 1` in the source's
 - **What a document is said to be is decided once.** A document is classified (scanned or text, page counts, title, author, dates) the first time a scan meets its bytes, and never again, even after a Datalib upgrade that classifies better. Cause: Datalib's own implementation. Only a change to the file's bytes, or a reset of the step, classifies it again. The rendered text is not affected: a new render version re-converts every document.
 - **Copies of one PDF are one document.** Files with identical bytes share one `pdf_documents` row and one rendered document, whose shown location is the first of its paths in sort order. A PDF whose metadata alone was changed (retitled, or its `/ID` regenerated) is a different document; `content_blake3` links the two. Cause: Datalib's own implementation (a document is named by the hash of its bytes).
 - **The author and title are what the file says, which is often wrong.** `author` is frequently a producer's username or an internal code rather than a person; `title` falls back to a title the converter guessed from the first page, and the grid shows the file name when the title looks like a path. A multi-author list shows as `First Author et al.` in the grid. Cause: the PDF format (producers fill these fields as they like). Nothing changes it.
-- **A document's date is the date written inside the PDF, never the file's date.** The grid row's time is the PDF's `CreationDate`, else its `ModDate`; a PDF with neither has no date. A date given only as a year reads as 1 January of that year at midnight; one with no time zone is stored with none. Cause: the PDF format and Datalib's own implementation. Nothing changes it.
+- **A document's date is the date written inside the PDF, never the file's date.** The node's time is the PDF's `CreationDate`, else its `ModDate`; a PDF with neither has no date. A date given only as a year reads as 1 January of that year at midnight; one with no time zone is stored with none. Cause: the PDF format and Datalib's own implementation. Nothing changes it.
 - **The PDF's bytes are not kept in Datalib.** The raw store records what each document is; the render step reads the file from disk to convert it. If a file changes between the sync and the render, its document shows a note saying its pages are not shown until the next sync, with a warning in `problems`. Cause: Datalib's own implementation.
 - **A deletion is noticed on the next complete scan and the document leaves the current copy.** A file gone from the tree loses its `pdf_paths` row, and a document no path names is deleted with its rendered page. There is no `when_deleted_upstream` option; the rows stay readable in earlier commits of the store. A scan that could not read part of the tree deletes nothing that run. Cause: Datalib's own implementation.
 - **Hidden files and folders are scanned.** Names starting with a dot are walked (a `.Trash` folder included), `.ignore` files are obeyed everywhere and `.gitignore` files only inside a git repository. Links to files are read as those files; links to folders are not followed. Cause: Datalib's own implementation. `ignore` adds gitignore-style patterns (none by default).
@@ -3971,7 +3976,7 @@ scanned, image-only PDF is recorded (`needs_ocr = 1` in the source's
 - **A first scan reads every PDF in full; later scans read only new or changed files.** A file whose size, modified time, change time, inode and device match the last scan is not opened again. Cause: Datalib's own implementation.
 - **A scan cannot be stopped part way, and a scan that is killed keeps nothing.** Nothing is committed until the whole tree is done, so a killed scan leaves the copy as the previous scan left it. Cause: Datalib's own implementation.
 - **`since` has no effect.** Every scan covers the whole tree. Cause: Datalib's own implementation.
-- **Rendered rows hold this computer's absolute path when `fswalk.path` is absolute.** A grid row's `source_url` is then a `file://` URL, so moving the folder changes every row, and two computers indexing the same files produce different rows. A folder inside the library, named relative to it, gives `datalib:file/<path>` links instead, which do not change when the library moves. Cause: Datalib's own implementation, deliberate (it is what lets the app reveal the file).
+- **Rendered rows hold this computer's absolute path when `fswalk.path` is absolute.** A node's `source_url` is then a `file://` URL, so moving the folder changes every row, and two computers indexing the same files produce different rows. A folder inside the library, named relative to it, gives `datalib:file/<path>` links instead, which do not change when the library moves. Cause: Datalib's own implementation, deliberate (it is what lets the app reveal the file).
 
 ### Reading the copy
 
@@ -4054,7 +4059,7 @@ checked against its pinned sha256 on every load.
 - **Documents**: one per book (`kind` `Book`, a page with no text that
   the chapters sit under in the source's tree) and one per chapter per edition (`kind`
   `Chapter (<edition id>)`, such as `Chapter (perseus-grc2)`). Each
-  section of a chapter is a grid row of its own, `kind`
+  section of a chapter is a node of its own, `kind`
   `Section (<edition id>)`. Every row has `source_label` `Perseus`, and
   every document sits under the work, a node of kind `Work` named
   `Thucydides, Histories`; a chapter sits in its edition (kind
@@ -4068,7 +4073,7 @@ checked against its pinned sha256 on every load.
 - **There is no raw store.** The source's folder,
   `<data_root>/<group>/ingest/`, holds the TEI XML files as downloaded
   (`tlg0003.tlg001.<edition id>.xml`, `__cts__.xml`), and the render
-  reads them directly. Read the documents and grid rows, or the XML.
+  reads them directly. Read the documents and nodes, or the XML.
 - The edition id's last part names the language: `perseus-grc2` is
   Greek (`grc`), `1st1K-eng1` English. Edition titles come from
   `__cts__.xml`.
@@ -4199,7 +4204,7 @@ params name.
 ### Reading the copy
 
 - **One rendered document per chat**: a one-to-one chat, a group, or
-  Note to Self, with every message in it. Grid rows have kind
+  Note to Self, with every message in it. Nodes have kind
   `Signal Chat` (the document) and `Signal Message` (one per message
   shown). No time series.
 - **Everyone the backup holds a number or an account id for has a
@@ -4216,7 +4221,7 @@ params name.
 - **A chat's id is the id of who it is with**: `chats.id` equals
   `chats.recipient_id` (`aci:…`, `e164:+…`, `group:…`, `self`), except
   for the rare chat that has nothing stable to go by.
-- **A message's id is `<chat>#<author>#<date_sent>`**, and the grid row's
+- **A message's id is `<chat>#<author>#<date_sent>`**, and the node's
   `upstream_id` is that same string. `date_sent` is milliseconds since
   1970.
 - **Each backup is a version of the store.** `dolt_log()` has one commit
@@ -4361,7 +4366,7 @@ new unless Slack unarchives it.
 ### Reading the copy
 
 One rendered document is one thread: a top-level message and all its
-replies; a message no one replied to is a thread of one. Its grid rows
+replies; a message no one replied to is a thread of one. Its nodes
 are one `Slack Thread` row per document, one `Slack Message` row per
 message and one `Slack Reaction` row per reaction; the workspace, and the
 channel or DM, are places the rows sit in (`Slack Workspace`,
@@ -4441,12 +4446,12 @@ is stored twice.
 
 ### Reading the copy
 
-One rendered document per conversation: every text, MMS and call with one number (or one group), its whole history in one document, oldest first. Calls appear in the conversation as notes ("Missed call", "Outgoing call · 1:35"). The grid rows are kind `SMS Conversation` for the document and `SMS Message` for each text, MMS and call; the Source column says `SMS`. It renders no time series and no occurrences.
+One rendered document per conversation: every text, MMS and call with one number (or one group), its whole history in one document, oldest first. Calls appear in the conversation as notes ("Missed call", "Outgoing call · 1:35"). The nodes are kind `SMS Conversation` for the document and `SMS Message` for each text, MMS and call; the Source column says `SMS`. It renders no time series and no occurrences.
 
 The raw store is `<data_root>/<source id>/ingest/entities.doltlite_db`. Texts and MMS are in `sms_messages`, calls in `sms_calls`, both with a `conversation_key` that is the number reduced to `+` and digits; MMS media bytes are in `blobs.sqlite`, joined through `sms_attachments`.
 
 - **Telling "me" from others:** a message you sent has `box_kind = 'sent'` (and `is_me` true in its payload); everything else is `'inbox'`. In the rendered document your messages are by "Me". An MMS's sender is the `addrs` entry with `type` 137.
-- **Assembling a conversation:** take `sms_messages` and `sms_calls` rows with the same `conversation_key` and order them by `occurred_at`. A grid row's `upstream_id` is the `sms_messages.id` or `sms_calls.id` it came from.
+- **Assembling a conversation:** take `sms_messages` and `sms_calls` rows with the same `conversation_key` and order them by `occurred_at`. A node's `upstream_id` is the `sms_messages.id` or `sms_calls.id` it came from.
 
 ## Todoist
 
@@ -4588,7 +4593,7 @@ section in Todoist's order, each section's open tasks as a tree
 section's completed tasks, newest first, folded under "✓ N completed".
 Tasks in no section, or in a deleted section, come first, under no
 heading. A subtask whose parent is completed, deleted or in another
-project is shown at the top level. Grid rows have the kinds
+project is shown at the top level. Nodes have the kinds
 `Todoist Project` (the document), `Todoist Task` and `Todoist Comment`.
 A task in a section sits under the section, a node of kind `Todoist
 section`; a project sits under the project above it; `project:` finds a
@@ -4752,7 +4757,7 @@ so a backup with no new messages makes no new commit.
 ### Reading the copy
 
 One rendered document is one chat, with every message in it, whatever
-its age. Its grid rows carry the kinds `WhatsApp Chat` (the chat),
+its age. Its nodes carry the kinds `WhatsApp Chat` (the chat),
 `WhatsApp Message` and `WhatsApp Reaction`. No time series and no
 occurrences.
 
@@ -4849,8 +4854,8 @@ yourself. `all_sources.toml` shows the shape.
 
 The render writes one page for the whole source: a chart per quantity
 (temperature, relative humidity, liquid volume, with the water meter's
-lifetime total on a second chart), and a section per device. Grid
-`kind` values: `Sensor Timeseries` (the page) and `Sensor Device` (one
+lifetime total on a second chart), and a section per device. The
+nodes' `kind` values: `Sensor Timeseries` (the page) and `Sensor Device` (one
 row per device, its text starting with its name). Plots convert to SI (°C,
 litres); the raw store and the time series keep the unit YoLink sent.
 

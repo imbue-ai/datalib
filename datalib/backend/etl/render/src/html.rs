@@ -14,8 +14,6 @@
 //! - on one markdown line — a list item, a table cell, link text, a
 //!   heading, a paragraph: [`escape_md_inline`];
 //! - a multi-line plain-text body: [`escape_md_block`];
-//! - text in another markup that must not open markdown's own
-//!   constructs (Slack's mrkdwn): [`escape_md_syntax`];
 //! - markdown someone else wrote goes in as written: the page renders
 //!   each message alone and sanitizes it
 //!   (docs/dev/data_architecture_parse_and_render.md), and
@@ -158,43 +156,6 @@ pub fn typed_md(s: &str) -> String {
     out
 }
 
-/// Text written in another markup — Slack's mrkdwn — with markdown's
-/// own syntax escaped, so only that markup's constructs survive: links
-/// and images (`[`, `]`), table cells (`|`), backslash escapes, and
-/// whatever would open a block at the start of a line, which the first
-/// line is only when `starts_line`. HTML entities, `*`, `_`, `~` and
-/// backticks are the other markup's and left alone.
-pub fn escape_md_syntax(text: &str, starts_line: bool) -> String {
-    let mut out = String::with_capacity(text.len() + 8);
-    for (n, line) in text.split('\n').enumerate() {
-        if n > 0 {
-            out.push('\n');
-        }
-        let at_line_start = n > 0 || starts_line;
-        let body = if at_line_start {
-            line.trim_start()
-        } else {
-            line
-        };
-        push_indent(&mut out, &line[..line.len() - body.len()], body);
-        let marker = block_marker_at(body).filter(|_| at_line_start);
-        let chars: Vec<(usize, char)> = body.char_indices().collect();
-        for (k, &(i, c)) in chars.iter().enumerate() {
-            let next = chars.get(k + 1).map(|&(_, c)| c);
-            let syntax = match c {
-                '[' | ']' | '|' => true,
-                '\\' => next.is_none_or(|n| n.is_ascii_punctuation()),
-                _ => false,
-            };
-            if syntax || Some(i) == marker {
-                out.push('\\');
-            }
-            out.push(c);
-        }
-    }
-    out
-}
-
 /// A URL as a markdown link destination. One that markdown would read
 /// to its end is left as it is; anything else goes in `<…>`, which takes
 /// spaces and parentheses, with the angle brackets and line breaks that
@@ -231,17 +192,6 @@ pub fn safe_url(url: &str) -> Option<&str> {
         .iter()
         .any(|scheme| lower.starts_with(scheme))
         .then_some(url)
-}
-
-/// A file the source knows of but has no key for, and does not hold, on
-/// one markdown line: `name — why`. The one spelling every render
-/// writes. A file with a key is written as its key address instead,
-/// and the page draws it missing while it is not held.
-pub fn missing_file(name: &str, why: &str) -> String {
-    format!(
-        "<span class=\"file-missing\">{} — {why}</span>",
-        escape_md_inline(name)
-    )
 }
 
 /// `md` as a block quote.

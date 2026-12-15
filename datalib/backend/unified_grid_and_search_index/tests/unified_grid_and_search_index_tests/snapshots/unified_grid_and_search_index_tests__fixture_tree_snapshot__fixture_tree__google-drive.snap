@@ -30,6 +30,8 @@ Folder "My Drive"  00000000-0000-853e-9284-51c842a4df55 [place]
       Slide "Who goes"  00000000-0000-88fd-b596-80c647a4bac4
         Google Slides Comment "Tricorder sweeps of the lower levels"  0b759b1c-43c0-8828-ba1d-b980d2955a3c
           Google Slides Comment  0b759b25-6b80-8790-9a08-05e67e0d6c17
+        Problem "image was fetched once, but its bytes are not in the blob store: The Bandi city, simulated"  00000000-0000-8ada-8fdf-996f56a41955
+        Problem "image was fetched once, but its bytes are not in the blob store: The tunnels below it, simulated"  00000000-0000-8fb7-805a-dd6015698010
       Slide "Schedule"  00000000-0000-8b5e-abcb-793010d19762
 People "People"  00000000-0000-8705-bfd8-2502133dbf9c [place]
   Contact "Jean-Luc Picard"  00000000-0000-8555-8237-96f7d7563dd9 [document]

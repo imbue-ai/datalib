@@ -81,6 +81,14 @@ pub mod source_photos {
     include!("source_photos.rs");
 }
 
+pub mod problem_nodes {
+    include!("problem_nodes.rs");
+}
+
+pub mod kept_documents {
+    include!("kept_documents.rs");
+}
+
 pub mod row_images {
     include!("row_images.rs");
 }

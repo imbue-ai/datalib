@@ -318,7 +318,7 @@ mod tests {
                 ..Marks::default()
             },
         )]);
-        assert_eq!(md(&[b.clone()]), "**Riker**<br>**Worf**");
+        assert_eq!(md(std::slice::from_ref(&b)), "**Riker**<br>**Worf**");
         assert_eq!(b.text(), "Riker Worf");
     }
 
@@ -366,7 +366,7 @@ mod tests {
             ]],
         });
         assert_eq!(
-            md(&[t.clone()]),
+            md(std::slice::from_ref(&t)),
             "| Officer | Post | |\n| --- | --- | --- |\n| Data | Ops<br>• a \\| b | extra |"
         );
         assert_eq!(t.text(), "Officer Post Data Ops a | b extra");
@@ -379,7 +379,7 @@ mod tests {
             rows: vec![vec![vec![para("Tea")], vec![para("Earl Grey")]]],
         });
         assert_eq!(
-            md(&[t.clone()]),
+            md(std::slice::from_ref(&t)),
             "| | |\n| --- | --- |\n| Tea | Earl Grey |"
         );
     }
@@ -423,7 +423,7 @@ mod tests {
                 src: None,
             },
         ]);
-        let md = md(&[b.clone()]);
+        let md = md(std::slice::from_ref(&b));
         assert!(
             md.starts_with("[William Riker](mailto:riker@enterprise.test"),
             "{md}"
@@ -471,7 +471,7 @@ mod tests {
                 items: vec![vec![para("Docked")]],
             }],
         };
-        let md = md(&[b.clone()]);
+        let md = md(std::slice::from_ref(&b));
         assert!(
             md.starts_with("<details>\n\n<summary><time datetime=\"2369-04-15\">"),
             "{md}"
@@ -519,7 +519,7 @@ mod tests {
             header: None,
             rows: vec![vec![vec![para("Picard\nRiker")]]],
         });
-        assert_eq!(md(&[t.clone()]), "| |\n| --- |\n| Picard<br>Riker |");
+        assert_eq!(md(std::slice::from_ref(&t)), "| |\n| --- |\n| Picard<br>Riker |");
     }
 
     #[test]

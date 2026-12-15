@@ -499,7 +499,8 @@ mod tests {
         for row in rows.iter_mut().filter(|row| row.uuid == md) {
             row.set_node(&thread);
         }
-        let store = IndexedMarkdownStore::open(dir).unwrap();
+        let store =
+            IndexedMarkdownStore::open(dir, datalib_schema::providers::Provider::Test).unwrap();
         store
             .put_nodes(&[
                 RenderedNode::new(channel_node, Provider::Slack, "Slack", "channels", 1).into(),

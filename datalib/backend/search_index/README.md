@@ -24,7 +24,7 @@ by the grid's filters through `datalib_nodes`' own indexes and rank what is
 left. They are a *part* of that file (`grid_index::Part::Keywords`): the
 file records each part's shape under its own key, and a change of shape
 empties only that part's tables, so a new grid column does not cost every
-source's keyword index, and a new keyword table costs no grid row
+source's keyword index, and a new keyword table costs no node
 (`datalib/backend/store_meta/README.md`). Every table this crate owns
 starts with `search_` (`TABLE_PREFIX`).
 

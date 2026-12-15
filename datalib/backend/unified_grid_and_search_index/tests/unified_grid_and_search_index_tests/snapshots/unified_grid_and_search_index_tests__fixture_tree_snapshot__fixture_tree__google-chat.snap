@@ -19,6 +19,8 @@ Google Chat Space "Senior Staff"  00000000-0000-82f5-9a07-7e4db469f8e5 [document
   Google Chat Message  0b757c2c-f47b-8ed5-a0c7-957863cea0a9
   Google Chat Message  0b757c2f-b39b-873b-b04b-94763685629f
   Google Chat Message  0b757c30-9dfb-82b7-9cd5-e29720e4117a
+Google Chat "Ship's Computer"  00000000-0000-8421-8b3a-c47c3c5c0ad7 [document] [place]
+  Google Chat Message  0b758bd6-f6fb-81c0-97ed-5fc2b7694159
 Google Chat "Deleted User"  00000000-0000-843c-9287-1bd388089c4f [document] [place]
   Google Chat Message  0b758679-ac7b-81c4-a3f3-3eb8424ffc00
   Google Chat Message  0b75867a-96db-87eb-8387-0f4a2ed550ce
@@ -38,3 +40,4 @@ People "People"  00000000-0000-8c64-b269-1581b42d2139 [place]
   Contact "Data"  00000000-0000-8402-ba8d-608b2a79dc99 [document]
   Contact "Geordi La Forge"  00000000-0000-8632-83c4-6c881b83c515 [document]
   Contact "Deanna Troi"  00000000-0000-8e4c-bc7d-1d509bde4808 [document]
+  Contact "Ship's Computer"  00000000-0000-8ea6-b3d2-8c8b83da1bbe [document]

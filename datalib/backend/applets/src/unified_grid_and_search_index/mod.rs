@@ -48,6 +48,7 @@ use datalib_unified_grid_and_search_index::grid_columns::GridColumn;
 use datalib_unified_grid_and_search_index::group::Within;
 use datalib_unified_grid_and_search_index::hits::index_state::{DocReport, IndexStamp};
 use datalib_unified_grid_and_search_index::hits::{GridIndex, IndexSummary};
+use datalib_unified_grid_and_search_index::kind_columns::{self, RowValue};
 use datalib_unified_grid_and_search_index::query::{parse_query, ParsedQuery, Semantic};
 use datalib_unified_grid_and_search_index::repo::{DocRow, DynIndexRepo, EdgeRowOut};
 use datalib_unified_grid_and_search_index::search::SearchRow;
@@ -786,7 +787,7 @@ async fn group_list(
     s: &Index,
     q: &str,
     parsed: &ParsedQuery,
-    by: &[DatalibNodeColumn],
+    by: &[RowValue<DatalibNodeColumn>],
 ) -> Result<datalib_unified_grid_and_search_index::group::Grouping, SearchFailure> {
     let among = if parsed.free_text.is_empty() {
         None
@@ -2040,6 +2041,22 @@ async fn search_values(
                 )
             });
     }
+    if let Some(column) = kind_columns::key(&p.key) {
+        if let Some(words) = column.vocabulary {
+            return Ok(Json(columns::words_holding(&words(), &p.typed)));
+        }
+        return s
+            .repo
+            .kind_value_counts(&parse_query(&p.q), column, &p.typed)
+            .await
+            .map(|values| Json(columns::counted(values)))
+            .map_err(|e| {
+                (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    format!("suggest values: {e}"),
+                )
+            });
+    }
     let suggested = match columns::value_source::<DatalibNode>(&p.key) {
         columns::ValueSource::Words(words) => Ok(columns::words_holding(&words, &p.typed)),
         columns::ValueSource::Column(column) => s
@@ -2366,6 +2383,7 @@ mod tests {
             for source in sources_of(&docs) {
                 let store = datalib_etl_render::indexed_markdown::IndexedMarkdownStore::open(
                     &datalib_etl::layout::render_markdown_root(&at, &source),
+                    datalib_schema::providers::Provider::Test,
                 )
                 .unwrap();
                 for d in docs.iter().filter(|d| d.source_id == source) {
@@ -2512,6 +2530,7 @@ mod tests {
         )];
         let store = datalib_etl_render::indexed_markdown::IndexedMarkdownStore::open(
             &datalib_etl::layout::render_markdown_root(root, &doc.source_id),
+            datalib_schema::providers::Provider::Test,
         )
         .unwrap();
         let rerendered = since.clone();

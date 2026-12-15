@@ -104,6 +104,13 @@ per-file tables (`datalib_etl_files::export_files`).
 
 ## Problems stay in the step that found them
 
+Render's own are nodes too: its store files each as a row of
+`datalib_nodes` under what it is about, which the grid index copies with
+the rest (`docs/dev/data_architecture_parse_and_render.md` §4). The table
+below is what the Manage counts, the problems list and a document's
+banner still read, for every step; `docs/dev/plans/problems_as_nodes.md`
+is the way from one to the other.
+
 Every store a step owns holds a `problems` table (`datalib_problems`,
 in every raw store's `SHARED_DDL`): one row per thing the step could
 not fully do to one record, with a severity, a deterministic id and a
@@ -141,7 +148,7 @@ package that writes a store's `problems` table
 table needs a reason"). A download's problem names
 only its raw entity (`<table>:<id>`, `ProblemKey::record`) and, where it knows them, the
 upstream record (`upstream_entity_kind`, `upstream_id`,
-`upstream_account`); the grid row it is about is not stored on it.
+`upstream_account`); the node it is about is not stored on it.
 Render knows that row: for each record the download's problems name,
 it asks its processors which row the record is or belongs to
 (`RenderProcessor::item_of_entity`, else `upstream_of_entity` and the

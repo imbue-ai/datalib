@@ -423,16 +423,18 @@ pub fn edge_id(
         .to_string()
 }
 
-/// Id for a problem's node: what went wrong (`code`, which the writer
-/// picks: `fetch_failed`, `render_failed`) for the step `step_id` found
-/// it, under the node it is about. Not the message, so a fetch that
-/// failed with one status and fails again with another is one problem.
-/// The parent's uuid carries its source, so this mints in Datalib's own
-/// space, as the Library's nodes do, and with no stamp: a problem's
+/// Id for a problem's node, from the problem's own ([`problem_id`]), which
+/// alone decides what makes two problems two. With no stamp: a problem's
 /// `created_at` is when it was first seen, which the recipe cannot know.
-pub fn problem_node_id(parent_uuid: &str, step_id: &str, code: &str) -> String {
-    let key = composite_key(&[parent_uuid, step_id, code]);
-    entity_id_str(IdNamespace::Datalib, "datalib", None, "problem", &key, None)
+pub fn problem_node_id(problem_uuid: &str) -> String {
+    entity_id_str(
+        IdNamespace::Datalib,
+        "datalib",
+        None,
+        "problem",
+        problem_uuid,
+        None,
+    )
 }
 
 /// Id for one `problems` row — one thing a step could not do to one
@@ -552,22 +554,12 @@ mod tests {
         );
     }
 
-    /// A problem's id moves with its parent, its step and its code, and
-    /// with nothing else.
     #[test]
-    fn problem_node_ids_follow_parent_step_and_code() {
-        let parent = slack(Some("T1"), "message", "C1#1.0").to_string();
-        let id = problem_node_id(&parent, "slack/ingest", "fetch_failed");
-        assert_eq!(id, problem_node_id(&parent, "slack/ingest", "fetch_failed"));
+    fn a_problems_node_has_an_id_per_problem() {
+        let id = problem_node_id("p1");
+        assert_eq!(id, problem_node_id("p1"));
+        assert_ne!(id, problem_node_id("p2"));
         assert!(id.starts_with("00000000-0000-8"), "{id}");
-        let other = slack(Some("T1"), "message", "C1#2.0").to_string();
-        for moved in [
-            problem_node_id(&other, "slack/ingest", "fetch_failed"),
-            problem_node_id(&parent, "slack/render_markdown", "fetch_failed"),
-            problem_node_id(&parent, "slack/ingest", "render_failed"),
-        ] {
-            assert_ne!(id, moved);
-        }
     }
 
     #[test]

@@ -794,6 +794,7 @@ mod tests {
         // Render says which message that record belongs to.
         let render = datalib_etl_render::indexed_markdown::IndexedMarkdownStore::open(
             &root.join("riker/render_markdown"),
+            datalib_schema::providers::Provider::Test,
         )
         .unwrap();
         render

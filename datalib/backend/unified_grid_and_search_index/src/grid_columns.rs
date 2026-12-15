@@ -4,6 +4,7 @@
 use datalib_schema::datalib_nodes::DatalibNodeColumn;
 use strum::{EnumString, IntoStaticStr, VariantArray};
 
+use crate::kind_columns;
 use crate::sort::SortBy;
 use crate::view::View;
 
@@ -28,6 +29,9 @@ pub enum GridColumn {
     ItemCount,
     DiffStatus,
     DiffChangedColumns,
+    Severity,
+    Code,
+    StepId,
 }
 
 impl GridColumn {
@@ -77,6 +81,9 @@ impl View for GridColumn {
             GridColumn::ItemCount => same(G::ItemCount),
             GridColumn::DiffStatus => same(G::DiffStatus),
             GridColumn::DiffChangedColumns => same(G::DiffChangedColumns),
+            GridColumn::Severity => (SortBy::OfKind(&kind_columns::SEVERITY), None),
+            GridColumn::Code => (SortBy::OfKind(&kind_columns::CODE), None),
+            GridColumn::StepId => (SortBy::OfKind(&kind_columns::STEP), None),
         }
     }
 
@@ -167,6 +174,14 @@ mod tests {
         );
         assert!(crate::view::filters_by_terms::<GridColumn>("author_ref"));
         assert!(!crate::view::filters_by_terms::<GridColumn>("name_ref"));
+        for k in kind_columns::KIND_COLUMNS {
+            assert_eq!(
+                for_column::<GridColumn>(k.column),
+                Some((k.key, k.column)),
+                "a column of one kind's table is its own grid column"
+            );
+            assert!(!crate::view::filters_by_terms::<GridColumn>(k.column));
+        }
         assert_eq!(for_column::<GridColumn>("score"), None);
         assert_eq!(for_column::<GridColumn>("snippet"), None);
     }

@@ -2,7 +2,7 @@
 //! group chat or direct message, its messages in time order. A reply in
 //! a thread points at the thread's first message.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use anyhow::{Context, Result};
 use datalib_contact_schema::{ContactHandle, ContactKind, NormalizedContact};
@@ -35,7 +35,7 @@ use crate::store::{text, Conversation, Member, Message, Shared, Space, Store};
 
 /// Bump when the rendered output changes in a way that must invalidate
 /// stale documents.
-pub const RENDER_VERSION: u32 = 6;
+pub const RENDER_VERSION: u32 = 7;
 
 /// Spaces read at once: a busy space is a great many messages, so far
 /// fewer than the shared page of render units.
@@ -273,7 +273,7 @@ impl Building<'_> {
         let senders = messages
             .iter()
             .filter_map(|m| m.raw.pointer("/sender/name")?.as_str());
-        let users: std::collections::BTreeSet<&str> = match self.members.is_empty() {
+        let users: BTreeSet<&str> = match self.members.is_empty() {
             true => senders.collect(),
             false => self.members.keys().copied().collect(),
         };
@@ -355,14 +355,14 @@ impl Building<'_> {
         }
     }
 
-    /// The message's text, from its `formattedText`, which says how Google
-    /// draws it; a message without one, from its plain `text`.
+    /// What the message says, from its `formattedText`, which says how
+    /// Google draws it; a message without one, from its plain `text`.
     fn body(&self, raw: &Value) -> Vec<Block> {
-        let plain = raw.get("text").and_then(Value::as_str).unwrap_or("");
-        match text(raw, "/formattedText") {
-            Some(formatted) => formatted::read(&formatted, plain, self),
-            None => blocks::typed(plain),
-        }
+        let Some(formatted) = text(raw, "/formattedText") else {
+            return blocks::typed(raw.get("text").and_then(Value::as_str).unwrap_or(""));
+        };
+        let syntax = raw.get("markupSyntax").and_then(Value::as_str);
+        formatted::read(&formatted, syntax, self)
     }
 
     /// The people the text mentions, where the space says who they are.
@@ -428,7 +428,7 @@ impl Dialect for Building<'_> {
     }
 
     fn text(&self, text: &str) -> Vec<Inline> {
-        vec![blocks::text(formatted::typed(text))]
+        vec![blocks::text(text)]
     }
 }
 
@@ -459,10 +459,10 @@ pub const PEOPLE_READ: &[&str] = &[MEMBERS, USERS, ACCOUNT];
 
 /// The source's `People`, and a card there for every person: each member,
 /// by the names and the address their memberships give and their
-/// account's id, and each sender no membership names (a deleted account),
-/// by the name Google gave them and their account's id. A card is keyed
-/// by the person's handle on their messages, the address where there is
-/// one. The card of the address the account signs in as is marked as the
+/// account's id, and each sender no membership names (a deleted account,
+/// an app), by the name Google gave them and their account's id. A card
+/// is keyed by the person's handle on their messages, the address where
+/// there is one. The card of the address the account signs in as is marked as the
 /// account; one is made for it when no membership gives that address.
 pub fn directory(source_id: &str, shared: &Shared) -> (Vec<DataNodeRow>, Vec<ContactDoc>) {
     let people = people_node(source_id, ids::people(source_id).uuid);
@@ -477,10 +477,14 @@ pub fn directory(source_id: &str, shared: &Shared) -> (Vec<DataNodeRow>, Vec<Con
         .values()
         .flatten()
         .map(|m| (m.user.as_str(), m.display.as_ref()));
+    let named: BTreeSet<&str> = memberships
+        .clone()
+        .filter_map(|(user, name)| name.map(|_| user))
+        .collect();
     let senders = shared
         .users
         .iter()
-        .filter(|(user, _)| !shared.anywhere.contains_key(*user))
+        .filter(|(user, _)| !named.contains(user.as_str()))
         .map(|(user, name)| (user.as_str(), Some(name)));
     let mut by_key: BTreeMap<String, NormalizedContact> = BTreeMap::new();
     for (user, name) in memberships.chain(senders) {
@@ -854,26 +858,64 @@ mod tests {
         assert_eq!(card.unwrap().contact.names, ["Guinan"]);
     }
 
-    /// Google's `*bold*` showed as italic, a mention as the plain text
-    /// `@Name` and an app's link as its brackets and address.
+    /// An app's membership has no name; only its messages name it. Its
+    /// card was titled by its account's number.
+    #[test]
+    fn an_app_is_named_as_its_messages_name_it() {
+        let mut s = shared();
+        s.members.entry(DM.into()).or_default().push(Member {
+            display: None,
+            email: None,
+            ..member("users/1709", "", "")
+        });
+        s.users
+            .insert("users/1709".into(), "Ship's Computer".into());
+        // A member is named as their membership names them.
+        s.users.insert("users/1701".into(), "Locutus".into());
+        s.index_people();
+        let (_, cards) = directory("src", &s);
+        let names = |key: &str| {
+            let card = cards.iter().find(|c| c.contact.key == key);
+            card.unwrap().contact.names.clone()
+        };
+        assert_eq!(names("google:id/1709"), ["Ship's Computer"]);
+        assert_eq!(
+            names("email:picard@enterprise.starfleet"),
+            ["Jean-Luc Picard"]
+        );
+    }
+
+    /// The same message in each of the syntaxes Google writes: a mention
+    /// is a chip, bold is bold and a link is a link.
     #[test]
     fn formatted_text_is_drawn_as_google_draws_it() {
-        let mut m = message(
-            BRIDGE,
-            1,
-            "users/1701",
-            "Number One, engage the plan.",
-            "t1",
-        );
-        m.raw["formattedText"] =
-            json!("<users/1702>, *engage* ~the~ [plan](https://e.test/p) and <users/9>.\n");
-        let c = chat(BRIDGE, vec![m]);
+        let drawn = |syntax: &str, formatted: &str| {
+            let mut m = message(BRIDGE, 1, "users/1701", "", "t1");
+            m.raw["markupSyntax"] = json!(syntax);
+            m.raw["formattedText"] = json!(formatted);
+            let c = chat(BRIDGE, vec![m]);
+            blocks::draw(&c.render_units[0].items[0].text)
+                .trim_end()
+                .to_string()
+        };
+        let shown = "[@William Riker](mailto:riker@enterprise.starfleet \
+                     \"@William Riker <riker@enterprise.starfleet>\"), **engage** ~~the~~ \
+                     [plan](https://e.test/p) and \
+                     [@users/9](datalib:handle/google/id/9 \"@users/9 (google:id/9)\").";
         assert_eq!(
-            datalib_etl_render::blocks::draw(&c.render_units[0].items[0].text).trim_end(),
-            "[@William Riker](mailto:riker@enterprise.starfleet \
-                 \"@William Riker <riker@enterprise.starfleet>\"), **engage** <s>the</s> \
-                 [plan](https://e.test/p) and \
-                 [@users/9](datalib:handle/google/id/9 \"@users/9 (google:id/9)\")."
+            drawn(
+                "MARKUP_SYNTAX_CHAT",
+                "<users/1702>, *engage* ~the~ <https://e.test/p|plan> and <users/9>."
+            ),
+            shown
+        );
+        assert_eq!(
+            drawn(
+                "MARKUP_SYNTAX_MARKDOWN",
+                "<chat-user data-user=\"users/1702\"></chat-user>, **engage** ~~the~~ \
+                 [plan](https://e.test/p) and <chat-user data-user=\"users/9\"></chat-user>.\n"
+            ),
+            shown
         );
     }
 

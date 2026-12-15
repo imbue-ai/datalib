@@ -16,7 +16,7 @@ use serde::{Deserialize, Serialize};
 
 /// One row in the datalib_nodes table. Provider render steps emit one or more
 /// per source entity; the grid backend and UI read them as a single union.
-#[derive(Debug, Clone, Serialize, Deserialize, PortableTable, sqlx::FromRow)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, PortableTable, sqlx::FromRow)]
 #[portable_table(
     table = "datalib_nodes",
     primary_key = "uuid",

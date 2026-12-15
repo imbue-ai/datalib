@@ -2,7 +2,7 @@
 
 The address book, LinkedIn's connections and Facebook's friends each
 hand this crate a `NormalizedContact` per person (in a `ContactDoc`) and
-get back a rendered document and the person's grid row. Who a person is,
+get back a rendered document and the person's node. Who a person is,
 and what a handle is, is [`docs/dev/contacts.md`](../../../../docs/dev/contacts.md).
 
 ## The page

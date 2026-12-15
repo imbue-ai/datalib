@@ -645,6 +645,11 @@ runner defaults to `~/data_liberation_manual_e2e_test_data`).
 checkout `DATALIB_MANUAL_E2E_DIR` names and no other. A `path` that is
 absolute or starts with `~` fails the bake before it fetches anything.
 
+Each pass runs at the real time, since some upstreams answer only for a
+while back from now (Google Chat's change feed: 28 days). So two bakes
+differ where a source reads a window that moves with today: a calendar's
+occurrences gain the days that entered it and lose the days that left.
+
 ```bash
 datalib/backend/dag/manual_e2e_run.sh --config   # validate config only: offline, no creds
 datalib/backend/dag/manual_e2e_run.sh            # bake: run the pipeline, write new goldens
