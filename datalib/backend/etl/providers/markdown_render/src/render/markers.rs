@@ -5,7 +5,7 @@
 
 use std::ops::Range;
 
-use datalib_etl_render::message::{stamp_html, stamp_text_html};
+use datalib_etl_render::blocks::Inline;
 
 /// What the lines directly under a heading say. `date` is the stamp as
 /// a row stores it, or the text as written when it is no date
@@ -47,30 +47,30 @@ pub fn read(text: &str) -> Markers {
     found
 }
 
-/// `text` with the `date::` line [`read`] found in it drawn as the date
-/// every page writes, a `<time>` chip; as written when it names no date.
-pub fn with_date_chip(text: &str, found: &Markers) -> String {
-    let Some(range) = found.date_line.clone() else {
-        return text.to_string();
-    };
-    let value = text[range.clone()]
-        .trim()
-        .strip_prefix("date::")
-        .map_or("", str::trim);
-    match chip(value) {
-        Some(chip) => format!("{}{chip}{}", &text[..range.start], &text[range.end..]),
-        None => text.to_string(),
-    }
+/// `text` cut around the `date::` line [`read`] found in it: the date it
+/// names, as every page writes one, and the text before and after it. All
+/// of it before where there is no such line, or it names no date.
+pub fn around_date<'t>(text: &'t str, found: &Markers) -> (&'t str, Option<Inline>, &'t str) {
+    let cut = found.date_line.clone().and_then(|at| {
+        let value = text[at.clone()].trim().strip_prefix("date::")?;
+        Some((
+            &text[..at.start],
+            Some(shown(value.trim())?),
+            &text[at.end..],
+        ))
+    });
+    cut.unwrap_or((text, None, ""))
 }
 
-/// The `<time>` a `date::` value is drawn as: a day as a day, a moment
-/// with its clock. `None` for a value that is no date.
-fn chip(value: &str) -> Option<String> {
+/// A `date::` value as a page shows it: a day as a day, a moment with its
+/// clock. `None` for a value that is no date.
+fn shown(value: &str) -> Option<Inline> {
     if datalib_time::short_day(value).is_some() {
-        return Some(stamp_text_html(value));
+        return Some(Inline::Time(value.to_string()));
     }
-    let t = datalib_time::parse_strict(&stamp(value)).ok()?;
-    Some(stamp_html(&t))
+    let t = stamp(value);
+    datalib_time::parse_strict(&t).ok()?;
+    Some(Inline::Time(t))
 }
 
 /// A date as Dataview reads one, made RFC 3339: `1811-11-26`,

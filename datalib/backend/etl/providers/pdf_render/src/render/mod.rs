@@ -11,11 +11,12 @@ use anyhow::{Context, Result};
 
 use datalib_etl::blob_cas::blake3_hex;
 use datalib_etl::progress::Progress;
+use datalib_etl_render::blocks::{em, markdown, name, Block};
 use datalib_etl_render::front_matter::Front;
 use datalib_etl_render::grid_index::RenderedDocument;
-use datalib_etl_render::html::{close_open_blocks, escape_name_inline};
 use datalib_etl_render::inputs::{Input, RawRange, RenderUnit, RenderUnits};
 use datalib_etl_render::section::{msg_class, Section, PAGE_PART};
+use datalib_etl_render::words::of_markdown;
 use datalib_schema::problems::{Outcome, Problem, ProblemRow, Reason, Scope, Stage};
 
 pub use convert::RENDER_VERSION;
@@ -286,13 +287,8 @@ fn render_one(
             (page_rows, problems.into_iter().collect())
         }
         Content::FileChanged => {
-            sections.push(Section::unkeyed(format!(
-                "# {}
-
-*{FILE_CHANGED}*
-",
-                escape_name_inline(&title)
-            )));
+            let note = Block::Para(vec![em(FILE_CHANGED)]);
+            sections.push(Section::says(None, vec![heading(&title), note]));
             let problem = ProblemRow::new(
                 source_id,
                 Stage::Render,
@@ -345,6 +341,10 @@ fn render_one(
     }
 }
 
+fn heading(title: &str) -> Block {
+    Block::Heading(1, vec![name(title)])
+}
+
 /// The document under its title: one section per readable page, and the
 /// note for a page that could not be read. Returns the sections and each
 /// readable page's number and text, for its grid row.
@@ -354,7 +354,7 @@ fn pages_markdown(
     page_uuid: impl Fn(u32) -> String,
 ) -> (Vec<Section>, Vec<(u32, String)>) {
     let mut sections = Vec::new();
-    let mut body = format!("# {}\n\n", escape_name_inline(title));
+    let mut frame = vec![heading(title)];
     let mut page_rows: Vec<(u32, String)> = Vec::with_capacity(pages.len());
     for p in pages {
         if p.non_textual {
@@ -363,32 +363,28 @@ fn pages_markdown(
             // no section wrapper and no grid row: there is no content to
             // navigate to, and the note is the same sentence on every
             // such page in every document. See `convert::note_for_page`.
-            body.push_str(&p.text);
-            body.push_str("\n\n");
+            frame.push(Block::Para(vec![em(&p.text)]));
             continue;
         }
         // Per-page section wrapper, and a section of its own, so the page
         // renders each page alone. The `data-section-uuid` must be
         // byte-equal to the page grid row's `uuid` or row→preview
         // navigation silently fails (see `etl::section` docs).
-        // The blank line ends the wrapper's HTML block, so the page's
-        // first paragraph is read as markdown.
-        if !body.is_empty() {
-            sections.push(Section::unkeyed(std::mem::take(&mut body)));
+        if !frame.is_empty() {
+            sections.push(Section::says(None, std::mem::take(&mut frame)));
         }
         let uuid = page_uuid(p.number);
         // pdf-inspector writes the page as markdown, the words in it as
         // the PDF had them.
-        let page = format!("{}\n", close_open_blocks(&p.text));
-        sections.push(Section::boxed(
+        sections.push(Section::in_box(
             &uuid,
             msg_class(datalib_nodes::PROVIDER, &[PAGE_PART]),
-            &page,
+            markdown(&p.text),
         ));
-        page_rows.push((p.number, p.text.clone()));
+        page_rows.push((p.number, of_markdown(&p.text).text));
     }
-    if !body.is_empty() {
-        sections.push(Section::unkeyed(body));
+    if !frame.is_empty() {
+        sections.push(Section::says(None, frame));
     }
     (sections, page_rows)
 }

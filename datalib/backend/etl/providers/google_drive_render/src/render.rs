@@ -7,10 +7,11 @@ use std::ops::Range;
 
 use datalib_blob_store::ref_address;
 use datalib_etl_doc_common::outline::{outline_of, Heading, HeadingNodes};
-use datalib_etl_doc_common::{markdown, Block};
+use datalib_etl_doc_common::{drawn, Block};
 use datalib_etl_google_drive::ingest::api::kind_of_mime;
 use datalib_etl_google_drive::ingest::schema_raw::{image_pointer, CAPTURE_PARTS};
 use datalib_etl_google_drive_config::FileKind;
+use datalib_etl_render::blocks::{self, note};
 use datalib_etl_render::front_matter::Front;
 use datalib_etl_render::grid_index::RenderedDocument;
 use datalib_etl_render::inputs::Inputs;
@@ -131,13 +132,9 @@ pub fn render_file(
         (Err(_), _) => doc::DocBody::default(),
     };
     if native.is_err() {
-        body.blocks.push(Block::Raw {
-            md: format!(
-                "*The text of this {} is not in the mirror.*",
-                file.kind.noun()
-            ),
-            text: String::new(),
-        });
+        let what = file.kind.noun();
+        let missing = note(format!("The text of this {what} is not in the mirror."));
+        body.blocks.push(Block::Page(missing));
     }
     let threads = comments::threads(source_id, comment_rows, file.me.as_ref());
     let placed = comments::place(&threads, &body.blocks);
@@ -150,7 +147,7 @@ pub fn render_file(
     };
 
     let front = file.front();
-    let mut sections = vec![Section::unkeyed(file.head())];
+    let mut sections = vec![Section::says(None, vec![file.head()])];
     sections.extend(interleave(&body.blocks, &threads, &placed, &headings));
 
     let mut problems: Vec<ProblemRow> = Vec::new();
@@ -329,39 +326,38 @@ fn interleave(
         }
     }
     let class = msg_class(Provider::GoogleDrive, &[PAGE_PART]);
-    let piece = |part: Range<usize>, tail: &str| match headings.starting_at(part.start) {
-        Some(node) => Section::boxed(
-            &node.uuid,
-            class.clone(),
-            &format!("{}\n", markdown(&blocks[part])),
-        ),
-        None => Section::unkeyed(format!("{}{tail}", markdown(&blocks[part]))),
+    let piece = |part: Range<usize>| {
+        let node = headings.starting_at(part.start);
+        let says = drawn(&blocks[part]);
+        match node {
+            Some(node) => Section::in_box(&node.uuid, class.clone(), says),
+            None => Section::says(None, says),
+        }
     };
     let mut out = Vec::new();
     let mut pending: Vec<&Thread> = Vec::new();
     let mut start = 0;
     for i in 0..blocks.len() {
         if i > start && headings.starting_at(i).is_some() {
-            out.push(piece(start..i, "\n\n"));
+            out.push(piece(start..i));
             start = i;
         }
         pending.extend(after.remove(&i).unwrap_or_default());
         if pending.is_empty() {
             continue;
         }
-        out.push(piece(start..i + 1, "\n\n"));
+        out.push(piece(start..i + 1));
         for t in pending.drain(..) {
             out.extend(comments::sections(t));
         }
         start = i + 1;
     }
     if start < blocks.len() {
-        out.push(piece(start..blocks.len(), "\n"));
+        out.push(piece(start..blocks.len()));
     }
     if !unplaced.is_empty() {
-        out.push(Section::unkeyed(
-            "\n## Comments not tied to the text\n\n".to_string(),
-        ));
+        let title = blocks::heading(2, "Comments not tied to the text");
+        out.push(Section::says(None, vec![title]));
         for t in unplaced {
             out.extend(comments::sections(t));
         }
@@ -518,7 +514,7 @@ impl FileFacts {
             .node(node)
             .provider(Provider::GoogleDrive)
             .source_label(SOURCE_LABEL)
-            .body(text.to_string())
+            .words(text.to_string())
             .document_uuid(Some(self.id.uuid.clone()))
             .build_or_record(&self.source_id, &self.file_id, RENDER_VERSION, problems)
     }
@@ -551,14 +547,14 @@ impl FileFacts {
             .text_if("source_url", self.url.as_deref())
     }
 
-    fn head(&self) -> String {
+    fn head(&self) -> blocks::Block {
         Title {
             text: &self.title,
             suffix: None,
             document_uuid: Some(&self.id.uuid),
             source_url: self.url.as_deref(),
         }
-        .render()
+        .block()
     }
 
     fn row(
@@ -584,7 +580,7 @@ impl FileFacts {
             .modified_at(self.modified.clone())
             .author(author)
             .author_handle(handle)
-            .body(format!("{}\n{text}", self.title))
+            .words(format!("{}\n{text}", self.title))
             .source_url(self.url.clone())
             .document_uuid(Some(self.id.uuid.clone()))
             .build_or_record(&self.source_id, &self.file_id, RENDER_VERSION, problems)
@@ -633,7 +629,7 @@ fn comment_rows_of(
                 .author(Some(m.author.clone()))
                 .author_handle(m.handle.as_ref().map(|h| h.as_str().to_string()))
                 .message_index(Some(first + i as i64))
-                .body(body)
+                .words(body)
                 .source_url(url.clone())
                 .document_uuid(Some(file.id.uuid.clone()))
                 .build_or_record(&file.source_id, &t.key, RENDER_VERSION, problems)

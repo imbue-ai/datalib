@@ -11,7 +11,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::html::{
     close_open_blocks, emoji_image, escape_attr, escape_md_inline, escape_name_inline,
-    escape_name_text, escape_text, md_code_block, md_code_span, md_link_dest, md_quote, typed_md,
+    escape_name_text, escape_text, md_code_block, md_code_span, md_link_dest, md_quote, safe_url,
+    typed_md,
 };
 use crate::message::{chip_link, entity_link, stamp_text, stamp_text_html};
 use crate::words::{Out, Words};
@@ -154,6 +155,24 @@ pub fn code(lang: &str, s: &str) -> Vec<Block> {
 /// One line of text.
 pub fn para(s: impl Into<String>) -> Block {
     Block::Para(vec![text(s)])
+}
+
+pub fn heading(level: u8, s: impl Into<String>) -> Block {
+    Block::Heading(level, vec![text(s)])
+}
+
+/// What the page says of itself rather than of the record ("no
+/// comments"), set apart from what the record says.
+pub fn note(s: impl Into<String>) -> Block {
+    Block::Para(vec![em(s)])
+}
+
+/// A table of two columns and no header, each fact beside its name.
+pub fn facts<'a>(rows: impl IntoIterator<Item = (&'a str, Vec<Inline>)>) -> Block {
+    let rows = rows
+        .into_iter()
+        .map(|(label, v)| vec![vec![text(label)], v]);
+    Block::Table(std::iter::once(Vec::new()).chain(rows).collect())
 }
 
 /// A bulleted list, one item a line.
@@ -349,7 +368,14 @@ fn draw_block(block: &Block) -> String {
                 let cells = (0..width).map(|n| format!(" {}", cell(n)));
                 format!("|{} |", cells.collect::<Vec<_>>().join(" |")).replace("  |", " |")
             };
-            let rule = format!("|{}", " --- |".repeat(width));
+            let rule = (0..width).map(|n| {
+                if numbers(rows, n) {
+                    " ---: |"
+                } else {
+                    " --- |"
+                }
+            });
+            let rule = format!("|{}", rule.collect::<String>());
             let mut lines: Vec<String> = rows.iter().map(|r| row(r)).collect();
             if !lines.is_empty() {
                 lines.insert(1, rule);
@@ -370,6 +396,22 @@ fn draw_block(block: &Block) -> String {
         Block::Rule => "---".to_string(),
         Block::Marked { md, .. } => md.trim_end().to_string(),
     }
+}
+
+/// Whether column `n` holds nothing but numbers under its header, which
+/// are set to the right.
+fn numbers(rows: &[Vec<Vec<Inline>>], n: usize) -> bool {
+    let number = |cell: &[Inline]| match cell {
+        [Inline::Text(s)] => {
+            s.starts_with(|c: char| c.is_ascii_digit() || "+-".contains(c))
+                && s.chars()
+                    .all(|c| c.is_ascii_digit() || "+-.,:% ".contains(c))
+        }
+        _ => false,
+    };
+    let cells = rows.iter().skip(1).filter_map(|r| r.get(n));
+    let mut cells = cells.filter(|c| !c.is_empty()).peekable();
+    cells.peek().is_some() && cells.all(|c| number(c))
 }
 
 /// What the `n`th item of a list opens with.
@@ -459,12 +501,14 @@ fn draw_inline(run: &Inline) -> String {
 fn html_inline(runs: &[Inline]) -> String {
     runs.iter()
         .map(|run| match run {
-            Inline::Text(s) | Inline::Code(s) => escape_text(s),
+            Inline::Text(s) => escape_text(s),
+            Inline::Code(s) => format!("<code>{}</code>", escape_text(s)),
             Inline::Name(s) | Inline::Chip { shown: s, .. } | Inline::Entity { text: s, .. } => {
                 escape_name_text(s)
             }
             Inline::Strong(r) => format!("<strong>{}</strong>", html_inline(r)),
             Inline::Em(r) => format!("<em>{}</em>", html_inline(r)),
+            Inline::Link { href, text } if !html_href(href) => html_inline(text),
             Inline::Link { href, text } => {
                 format!(
                     "<a href=\"{}\">{}</a>",
@@ -487,6 +531,12 @@ fn html_inline(runs: &[Inline]) -> String {
             Inline::Break => "<br>".to_string(),
         })
         .collect()
+}
+
+/// Nothing checks an `href` in HTML after this, as the viewer does a
+/// markdown link's.
+fn html_href(href: &str) -> bool {
+    safe_url(href).is_some() || datalib_uri::Name::parse(href).is_some()
 }
 
 /// What `blocks` say as the plain words a person reads, with where each

@@ -6,11 +6,13 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
+use datalib_etl_render::blocks::{
+    chip, em, joined, link, markdown, name, text, words, Block, Inline,
+};
 use datalib_etl_render::front_matter::Front;
 use datalib_etl_render::grid_index::RenderedDocument;
-use datalib_etl_render::html::{escape_md_inline, escape_name_inline, escape_text, md_link_dest};
 use datalib_etl_render::inputs::Inputs;
-use datalib_etl_render::message::{chip_link, stamp_text_html, MessageHeader};
+use datalib_etl_render::message::MessageHeader;
 use datalib_etl_render::section::{msg_class, Section};
 use datalib_etl_render::title::Title;
 use datalib_handle::Handle;
@@ -293,7 +295,7 @@ pub fn build(
         in_project,
         in_section,
         task_uuids,
-        sections: vec![Section::unkeyed(head(&facts, project))],
+        sections: vec![Section::says(None, head(&facts, project))],
         rows: Vec::new(),
         problems: Vec::new(),
         stamps: Vec::new(),
@@ -306,9 +308,8 @@ pub fn build(
         out.stamp(s);
     }
     if !project_notes.is_empty() {
-        out.sections.push(Section::unkeyed(
-            "## Comments on the project\n\n".to_string(),
-        ));
+        let heading = Block::Heading(2, vec![text("Comments on the project")]);
+        out.sections.push(Section::says(None, vec![heading]));
         for (id, n) in &project_notes {
             out.comment(id, n, None);
         }
@@ -316,15 +317,15 @@ pub fn build(
     for (at, group) in grouped {
         let section_name =
             (at > 0).then(|| str_of(sections[at - 1].1, "name").unwrap_or("(untitled section)"));
-        if let Some(name) = section_name {
+        if let Some(section) = section_name {
             let archived = if flag(sections[at - 1].1, "is_archived") {
                 " (archived)"
             } else {
                 ""
             };
-            out.sections.push(Section::keyed(
-                &ids::section(source_id, sections[at - 1].0).uuid,
-                format!("## {}{archived}\n\n", escape_name_inline(name)),
+            out.sections.push(Section::says(
+                Some(&ids::section(source_id, sections[at - 1].0).uuid),
+                vec![Block::Heading(2, vec![name(section), text(archived)])],
             ));
         }
         let open: Vec<&Task> = group.iter().copied().filter(|t| !t.done).collect();
@@ -336,7 +337,7 @@ pub fn build(
         if !done.is_empty() {
             out.sections.push(Section::fold_open(
                 "todoist-completed",
-                &escape_text(&format!("✓ {} completed", done.len())),
+                &format!("✓ {} completed", done.len()),
             ));
             for t in done {
                 out.task(t, 0, notes.get(t.id));
@@ -356,7 +357,7 @@ pub fn build(
     let created = stamps.iter().min().map(|(_, s)| s.clone());
     let modified = stamps.iter().max().map(|(_, s)| s.clone());
     let body = match project.and_then(|p| str_of(p, "description")) {
-        Some(d) => format!("{}\n{d}", facts.name),
+        Some(d) => format!("{}\n{}", facts.name, words(&markdown(d)).text),
         None => facts.name.clone(),
     };
     let doc_row = DatalibNode::builder()
@@ -367,7 +368,7 @@ pub fn build(
         .item_count(Some(items))
         .created_at(created)
         .modified_at(modified)
-        .body(body)
+        .words(body)
         .source_url(Some(facts.url.clone()))
         .document_uuid(Some(facts.id.uuid.clone()))
         .build_or_record(source_id, project_id, RENDER_VERSION, &mut problems);
@@ -378,7 +379,7 @@ pub fn build(
                 .node(node)
                 .provider(Provider::Todoist)
                 .source_label(SOURCE_LABEL)
-                .body(node.name.clone().unwrap_or_default())
+                .words(node.name.clone().unwrap_or_default())
                 .document_uuid(Some(facts.id.uuid.clone()))
                 .build_or_record(source_id, project_id, RENDER_VERSION, &mut problems)
         })
@@ -543,33 +544,26 @@ fn front(facts: &ProjectFacts, project: Option<&Value>) -> Front {
     front.text("source_url", &facts.url)
 }
 
-fn head(facts: &ProjectFacts, project: Option<&Value>) -> String {
-    let mut s = String::new();
-    s.push_str(
-        &Title {
-            text: &facts.name,
-            suffix: None,
-            document_uuid: Some(&facts.id.uuid),
-            source_url: Some(&facts.url),
-        }
-        .render(),
-    );
+fn head(facts: &ProjectFacts, project: Option<&Value>) -> Vec<Block> {
+    let title = Title {
+        text: &facts.name,
+        suffix: None,
+        document_uuid: Some(&facts.id.uuid),
+        source_url: Some(&facts.url),
+    };
+    let note = |said: &str| Block::Para(vec![em(said)]);
+    let mut says = vec![title.block()];
     if !facts.known {
-        s.push_str(
-            "*Todoist's sync did not send this project, so only its tasks are known; it may be \
-             archived.*\n\n",
-        );
+        says.push(note(
+            "Todoist's sync did not send this project, so only its tasks are known; it may be \
+             archived.",
+        ));
     }
     if let Some(p) = project {
-        if flag(p, "is_archived") {
-            s.push_str("*Archived.*\n\n");
-        }
-        if let Some(d) = str_of(p, "description") {
-            s.push_str(d);
-            s.push_str("\n\n");
-        }
+        says.extend(flag(p, "is_archived").then(|| note("Archived.")));
+        says.extend(markdown(str_of(p, "description").unwrap_or("")));
     }
-    s
+    says
 }
 
 struct Out<'f, 'p, 'a> {
@@ -611,36 +605,31 @@ impl Out<'_, '_, '_> {
         let content = str_of(row, "content").unwrap_or("(no text)");
         let description = str_of(row, "description");
 
-        let level = "#".repeat((3 + depth).min(6));
         let check = if t.done { "☑" } else { "☐" };
-        let mut s = String::new();
-        s.push_str(&format!(
-            "{level} {check} {}\n\n",
-            content.replace(['\r', '\n'], " ")
-        ));
+        let level = "#".repeat((3 + depth).min(6));
+        // The task's own words are markdown, so the line is.
+        let line = content.replace(['\r', '\n'], " ");
+        let mut says = markdown(&format!("{level} {check} {line}"));
         let meta = self.meta(t);
         if !meta.is_empty() {
-            s.push_str(&meta.join(" · "));
-            s.push_str("\n\n");
+            says.push(Block::Para(joined(meta, text(" · "))));
         }
-        if let Some(d) = description {
-            s.push_str(d);
-            s.push_str("\n\n");
-        }
-        self.sections.push(Section::boxed(
+        let described = markdown(description.unwrap_or(""));
+        says.extend(described.clone());
+        self.sections.push(Section::in_box(
             &id.uuid,
             msg_class(Provider::Todoist, &["todoist-task"]),
-            &s,
+            says,
         ));
 
         let adder = self
             .people
             .get(uid_of(row, "added_by_uid").or_else(|| uid_of(row, "user_id")));
         let labels = labels(row);
-        let mut body = content.to_string();
-        if let Some(d) = description {
+        let mut body = words(&markdown(content)).text;
+        if !described.is_empty() {
             body.push('\n');
-            body.push_str(d);
+            body.push_str(&words(&described).text);
         }
         if !labels.is_empty() {
             body.push('\n');
@@ -665,7 +654,7 @@ impl Out<'_, '_, '_> {
             .author(adder.as_ref().map(|p| p.name.clone()))
             .author_handle(adder.and_then(|p| p.handle).map(|h| h.as_str().to_string()))
             .message_index(Some(index))
-            .body(body)
+            .words(body)
             .source_url(Some(task_url(t.id)))
             .upstream_id(Some(id.natural_key.clone()))
             .upstream_entity_kind(Some(id.entity_kind.to_string()))
@@ -688,58 +677,50 @@ impl Out<'_, '_, '_> {
 
     /// The line under a task's text: its priority, dates, labels, who
     /// is to do it, and when it was done.
-    fn meta(&self, t: &Task) -> Vec<String> {
+    fn meta(&self, t: &Task) -> Vec<Vec<Inline>> {
         let row = t.row;
+        let dated = |said: &str, at: &str| vec![text(said), Inline::Time(at.to_string())];
         let mut out = Vec::new();
         // The API counts priority up (4 is most urgent); the app shows
         // it down (p1).
         if let Some(p @ 2..=4) = row.get("priority").and_then(Value::as_i64) {
-            out.push(format!("p{}", 5 - p));
+            out.push(vec![text(format!("p{}", 5 - p))]);
         }
         if let Some(due) = row.get("due").filter(|d| d.is_object()) {
             if let Some(date) = str_of(due, "date") {
-                let mut s = format!("due {}", stamp_text_html(date));
-                if flag(due, "is_recurring") {
-                    if let Some(said) = str_of(due, "string") {
-                        s.push_str(&format!(" ({})", escape_md_inline(said)));
-                    }
-                }
+                let mut s = dated("due ", date);
+                let said = str_of(due, "string").filter(|_| flag(due, "is_recurring"));
+                s.extend(said.map(|said| text(format!(" ({said})"))));
                 out.push(s);
             }
         }
         if let Some(date) = row.get("deadline").and_then(|d| str_of(d, "date")) {
-            out.push(format!("deadline {}", stamp_text_html(date)));
+            out.push(dated("deadline ", date));
         }
         if let Some(d) = row.get("duration").filter(|d| d.is_object()) {
             if let (Some(n), Some(unit)) =
                 (d.get("amount").and_then(Value::as_i64), str_of(d, "unit"))
             {
-                let unit = if n == 1 {
-                    unit.to_string()
-                } else {
-                    format!("{unit}s")
-                };
-                out.push(format!("takes {n} {}", escape_md_inline(&unit)));
+                let s = if n == 1 { "" } else { "s" };
+                out.push(vec![text(format!("takes {n} {unit}{s}"))]);
             }
         }
-        let labels = labels(row);
+        let labels: Vec<String> = labels(row).iter().map(|l| format!("@{l}")).collect();
         if !labels.is_empty() {
-            out.push(
-                labels
-                    .iter()
-                    .map(|l| escape_name_inline(&format!("@{l}")))
-                    .collect::<Vec<_>>()
-                    .join(" "),
-            );
+            out.push(vec![name(labels.join(" "))]);
         }
         if let Some(p) = self.people.get(uid_of(row, "responsible_uid")) {
-            out.push(format!("assigned to {}", person_md(&p)));
+            let who = match &p.handle {
+                Some(h) => chip(&p.name, h),
+                None => name(&p.name),
+            };
+            out.push(vec![text("assigned to "), who]);
         }
         if t.done {
-            match t.completed_at {
-                Some(at) => out.push(format!("completed {}", stamp_text_html(at))),
-                None => out.push("completed".to_string()),
-            }
+            out.push(match t.completed_at {
+                Some(at) => dated("completed ", at),
+                None => vec![text("completed")],
+            });
         }
         out
     }
@@ -781,42 +762,33 @@ impl Out<'_, '_, '_> {
         self.stamp(posted);
         let author = self.people.get(uid_of(n, "posted_uid"));
         let content = str_of(n, "content").unwrap_or("");
-        let mut s = String::new();
-        s.push_str(
-            &MessageHeader {
-                author: author.as_ref().map_or("", |p| p.name.as_str()),
-                handle: author.as_ref().and_then(|p| p.handle.as_ref()),
-                date_ms: posted.and_then(datalib_time::record_stamp_ms),
-                offset_secs: posted.and_then(datalib_time::written_offset_secs),
-                source_url: None,
-                ..Default::default()
-            }
-            .render(),
-        );
-        s.push_str("\n\n");
-        if !content.is_empty() {
-            s.push_str(content);
-            s.push_str("\n\n");
-        }
+        let header = MessageHeader {
+            author: author.as_ref().map_or("", |p| p.name.as_str()),
+            handle: author.as_ref().and_then(|p| p.handle.as_ref()),
+            date_ms: posted.and_then(datalib_time::record_stamp_ms),
+            offset_secs: posted.and_then(datalib_time::written_offset_secs),
+            source_url: None,
+            ..Default::default()
+        };
+        let said = markdown(content);
+        let mut body = words(&said).text;
+        let mut says = vec![header.block()];
+        says.extend(said);
         let attachment = n.get("file_attachment").filter(|a| a.is_object());
         if let Some(a) = attachment {
-            let name = str_of(a, "file_name").unwrap_or("attachment");
-            match str_of(a, "file_url") {
-                Some(url) => s.push_str(&format!(
-                    "📎 [{}]({})\n\n",
-                    escape_name_inline(name),
-                    md_link_dest(url)
-                )),
-                None => s.push_str(&format!("📎 {}\n\n", escape_name_inline(name))),
-            }
+            let file = name(str_of(a, "file_name").unwrap_or("attachment"));
+            let file = match str_of(a, "file_url") {
+                Some(url) => link(url, vec![file]),
+                None => file,
+            };
+            says.push(Block::Para(vec![text("📎 "), file]));
         }
-        self.sections.push(Section::boxed(
+        self.sections.push(Section::in_box(
             &id.uuid,
             msg_class(Provider::Todoist, &["todoist-comment"]),
-            &s,
+            says,
         ));
 
-        let mut body = content.to_string();
         if let Some(name) = attachment.and_then(|a| str_of(a, "file_name")) {
             body.push('\n');
             body.push_str(name);
@@ -836,7 +808,7 @@ impl Out<'_, '_, '_> {
                     .map(|h| h.as_str().to_string()),
             )
             .message_index(Some(index))
-            .body(body)
+            .words(body)
             .source_url(Some(match str_of(n, "item_id") {
                 Some(task) => task_url(task),
                 None => self.facts.url.clone(),
@@ -863,11 +835,4 @@ fn labels(row: &Value) -> Vec<&str> {
         .flatten()
         .filter_map(Value::as_str)
         .collect()
-}
-
-fn person_md(p: &Person) -> String {
-    match &p.handle {
-        Some(h) => chip_link(&p.name, h),
-        None => escape_name_inline(&p.name),
-    }
 }

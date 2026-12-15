@@ -72,7 +72,7 @@ impl Runs {
 
     fn text(&self, text: &str, typed: &dyn Fn(&str) -> Vec<Inline>, out: &mut Vec<Inline>) {
         let mut from = 0;
-        let mut put = |part: &str| match part.is_empty() {
+        let put = |part: &str| match part.is_empty() {
             true => Vec::new(),
             false => typed(part),
         };

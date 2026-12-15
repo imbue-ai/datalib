@@ -3,10 +3,8 @@
 //! each is written. Reading them is `parse.rs`; this file is pure.
 
 use std::collections::BTreeMap;
-use std::fmt::Write as _;
 
-use datalib_etl_render::html::escape_md_inline;
-use datalib_etl_render::message::stamp_text_html;
+use datalib_etl_render::blocks::{text as plain, Block, Inline};
 use datalib_etl_timeseries_render::text::thousands;
 use serde_json::Value;
 
@@ -209,7 +207,7 @@ pub fn has_any(days: &Days, family: Family) -> bool {
 /// The value as a table cell: no unit, which the column header carries.
 pub fn cell(f: &Field, v: &DayValue) -> String {
     match (f.show, v) {
-        (_, DayValue::Text(s)) => escape_md_inline(&s.to_lowercase().replace('_', " ")),
+        (_, DayValue::Text(s)) => s.to_lowercase().replace('_', " "),
         (Number(decimals), DayValue::Num(x)) => format!("{x:.decimals$}"),
         (Count, DayValue::Num(x)) => thousands(x.round() as i64),
         (Duration, DayValue::Num(x)) => {
@@ -284,33 +282,27 @@ pub fn headline(day: &Day) -> Option<String> {
 /// of them.
 pub const TABLE_DAYS: usize = 90;
 
-pub fn family_table(out: &mut String, family: Family, days: &Days) {
+pub fn family_table(family: Family, days: &Days) -> Block {
     let fields: Vec<&Field> = fields_of(family)
         .filter(|f| days.values().any(|d| d.values.contains_key(f.key)))
         .collect();
-    out.push_str("| Day |");
-    for f in &fields {
-        let _ = write!(out, " {} |", column_header(f));
-    }
-    out.push_str("\n| --- |");
-    for f in &fields {
-        out.push_str(if f.show == Text { " --- |" } else { " ---: |" });
-    }
-    out.push('\n');
+    let header = std::iter::once("Day".to_string()).chain(fields.iter().map(|f| column_header(f)));
+    let header = header.map(|h| vec![plain(h)]).collect();
     let rows = days
         .iter()
         .rev()
         .filter(|(_, d)| fields.iter().any(|f| d.values.contains_key(f.key)))
-        .take(TABLE_DAYS);
-    for (date, d) in rows {
-        let _ = write!(out, "| {} |", stamp_text_html(date));
-        for f in &fields {
-            let c = d.values.get(f.key).map(|v| cell(f, v)).unwrap_or_default();
-            let _ = write!(out, " {c} |");
-        }
-        out.push('\n');
-    }
-    out.push('\n');
+        .take(TABLE_DAYS)
+        .map(|(date, d)| {
+            let cells = fields
+                .iter()
+                .map(|f| d.values.get(f.key).map(|v| plain(cell(f, v))));
+            std::iter::once(Some(Inline::Time(date.clone())))
+                .chain(cells)
+                .map(|cell| cell.into_iter().collect())
+                .collect()
+        });
+    Block::Table(std::iter::once(header).chain(rows).collect())
 }
 
 #[cfg(test)]

@@ -14,11 +14,9 @@ use datalib_schema::sections::{
     AddressRole, Addressee, ItemForm, Reaction, SectionRow,
 };
 
-use crate::blocks::Block;
+use crate::blocks::{self, Block, Inline};
 use crate::html::escape_md_inline;
-use crate::message::{
-    chip_link, labels_html, message_stamp_text_html, source_link, timestamp_html, MessageHeader,
-};
+use crate::message::{chip_link, labels_run, message_stamp, timestamp, MessageHeader};
 
 /// What an item's piece says and shows.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -81,7 +79,7 @@ impl Item {
         match self.form {
             ItemForm::Event => format!(
                 "*<small>{ts} — system: {body}</small>*\n\n",
-                ts = self.stamp(),
+                ts = blocks::inline(&[self.stamp()]),
                 body = crate::blocks::draw(&self.body).trim_end(),
             ),
             ItemForm::Message | ItemForm::Chat => {
@@ -111,18 +109,18 @@ impl Item {
     /// its time and its link, small, and no `##`, so the viewer finds no
     /// header in it.
     fn continued(&self) -> String {
-        let link = self
-            .link
-            .as_deref()
-            .map(|url| format!(" {}", source_link(url)))
-            .unwrap_or_default();
-        let labels = labels_html(&self.labels())
-            .map(|l| format!(" {l}"))
-            .unwrap_or_default();
-        format!(
-            "<span class=\"msg-cont\">{}{labels}{link}</span>",
-            self.stamp()
-        )
+        let parts = std::iter::once(self.stamp())
+            .chain(labels_run(&self.labels()))
+            .chain(self.link.as_deref().map(blocks::source_link));
+        let parts = blocks::joined(parts.map(|run| vec![run]), blocks::text(" "));
+        blocks::inline(&[blocks::span("msg-cont", parts)])
+    }
+
+    fn stamp(&self) -> Inline {
+        match &self.at {
+            Some(at) => message_stamp(at),
+            None => timestamp(None, None),
+        }
     }
 
     fn labels(&self) -> Vec<&str> {
@@ -144,13 +142,6 @@ impl Item {
             ..Default::default()
         }
         .render()
-    }
-
-    fn stamp(&self) -> String {
-        match &self.at {
-            Some(at) => message_stamp_text_html(at),
-            None => timestamp_html(None, None),
-        }
     }
 
     /// The item as the render store keeps it, at `seq` of `document_uuid`:

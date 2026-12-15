@@ -1,14 +1,10 @@
 //! The one document model a source of documents renders into (a Google
-//! Doc or Sheet, a Notion page), and the one writer that turns it into the markdown a
-//! render store keeps and the plain text search reads. Its blocks follow
-//! pandoc's (pandoc-types, BSD-3-Clause, Copyright (C) 2006-2023 John
-//! MacFarlane); its text is runs with marks. README.md says why.
+//! Doc or Sheet, a Notion page), and what it says as a page's blocks
+//! ([`drawn`]). Its blocks follow pandoc's (pandoc-types, BSD-3-Clause,
+//! Copyright (C) 2006-2023 John MacFarlane); its text is runs with
+//! marks. README.md says why.
 
-use datalib_etl_render::html::{
-    escape_attr, escape_md_inline, escape_text, md_code_block, md_code_span, md_link_dest,
-    md_quote, safe_url,
-};
-use datalib_etl_render::message::{chip_link, stamp_text_html};
+use datalib_etl_render::blocks::{self as page, Inline as PageInline};
 use datalib_handle::Handle;
 
 pub mod outline;
@@ -41,12 +37,9 @@ pub enum Block {
         summary: Vec<Inline>,
         blocks: Vec<Block>,
     },
-    /// Markdown the source made itself (the JSON of something it could
-    /// not read), with the text search reads of it.
-    Raw {
-        md: String,
-        text: String,
-    },
+    /// What a page has and a document does not (the JSON of something the
+    /// source could not read); none of the document's own text.
+    Page(page::Block),
 }
 
 /// A cell is the blocks inside it, written on one line.
@@ -54,8 +47,6 @@ pub type Cell = Vec<Block>;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Table {
-    /// `None` for a table with no header row: a markdown table must have
-    /// one, so it is written empty.
     pub header: Option<Vec<Cell>>,
     pub rows: Vec<Vec<Cell>>,
 }
@@ -74,12 +65,11 @@ pub enum Inline {
     Time(String),
     /// A task item's box, ticked or not, first in its item.
     Check(bool),
-    /// HTML the source made itself (a video's player), with the text
-    /// search reads of it.
-    Raw { md: String, text: String },
+    /// What a page has and a document does not (a video's player).
+    Page(PageInline),
 }
 
-/// How a run of text is set, as far as markdown can say it.
+/// How a run of text is set, as far as a page can show it.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Marks {
     pub bold: bool,
@@ -100,42 +90,7 @@ impl Inline {
     }
 }
 
-/// The blocks as one markdown body, a blank line between two.
-pub fn markdown(blocks: &[Block]) -> String {
-    blocks
-        .iter()
-        .map(Block::markdown)
-        .collect::<Vec<_>>()
-        .join("\n\n")
-}
-
 impl Block {
-    pub fn markdown(&self) -> String {
-        match self {
-            Block::Heading { level, content, .. } => format!(
-                "{} {}",
-                "#".repeat(usize::from(*level).clamp(1, 6)),
-                inlines_md(content).replace('\n', " ")
-            ),
-            Block::Para(content) => inlines_md(content),
-            Block::List { ordered, items } => list_md(*ordered, items),
-            Block::CodeBlock { lang, text } => md_code_block(lang, text),
-            Block::Quote(blocks) => md_quote(&markdown(blocks)),
-            Block::Table(t) => table_md(t),
-            Block::Rule => "---".to_string(),
-            Block::Details { summary, blocks } => {
-                let mut md = format!("<details>\n\n<summary>{}</summary>", inlines_html(summary));
-                if !blocks.is_empty() {
-                    md.push_str("\n\n");
-                    md.push_str(&markdown(blocks));
-                }
-                md.push_str("\n\n</details>");
-                md
-            }
-            Block::Raw { md, .. } => md.clone(),
-        }
-    }
-
     /// What it says, as a reader would quote it: no markup, a
     /// paragraph's whitespace squashed to single spaces.
     pub fn text(&self) -> String {
@@ -151,7 +106,7 @@ impl Block {
                 .filter(|t| !t.is_empty())
                 .collect::<Vec<_>>()
                 .join(" "),
-            Block::Raw { text, .. } => text.clone(),
+            Block::Page(_) => String::new(),
         }
     }
 
@@ -159,7 +114,8 @@ impl Block {
     pub fn is_empty(&self) -> bool {
         match self {
             Block::Heading { content, .. } | Block::Para(content) => {
-                inlines_md(content).trim().is_empty()
+                let blank = |run: &Inline| matches!(run, Inline::Text(s, _) if s.trim().is_empty());
+                content.iter().all(blank)
             }
             _ => false,
         }
@@ -174,192 +130,126 @@ fn texts<'b>(blocks: impl Iterator<Item = &'b Block>) -> String {
         .join(" ")
 }
 
-/// Each item after its marker, the lines after its first hung under it;
-/// a list nested right under the item's first line four spaces in, kept
-/// tight to it.
-fn list_md(ordered: bool, items: &[Vec<Block>]) -> String {
-    let marker = if ordered { "1." } else { "-" };
-    let hang = " ".repeat(marker.len() + 1);
-    let nested = "    ";
-    items
-        .iter()
-        .map(|item| {
-            let mut out = String::new();
-            for (k, b) in item.iter().enumerate() {
-                let md = b.markdown();
-                if k == 0 {
-                    out.push_str(&indent(&md, &format!("{marker} "), &hang));
-                } else if k == 1 && matches!(b, Block::List { .. }) {
-                    out.push('\n');
-                    out.push_str(&indent(&md, nested, nested));
-                } else {
-                    out.push_str("\n\n");
-                    out.push_str(&indent(&md, &hang, &hang));
-                }
-            }
-            out
-        })
-        .collect::<Vec<_>>()
-        .join("\n")
+/// The document as a page's blocks.
+pub fn drawn(blocks: &[Block]) -> Vec<page::Block> {
+    blocks.iter().filter(|b| !b.is_empty()).map(block).collect()
 }
 
-/// `first` before the first line, `rest` before every later one that is
-/// not empty.
-fn indent(md: &str, first: &str, rest: &str) -> String {
-    md.split('\n')
-        .enumerate()
-        .map(|(i, line)| match (i, line.is_empty()) {
-            (0, _) => format!("{first}{line}"),
-            (_, true) => String::new(),
-            _ => format!("{rest}{line}"),
-        })
-        .collect::<Vec<_>>()
-        .join("\n")
-}
-
-fn table_md(t: &Table) -> String {
-    let cells = |row: &[Cell]| row.iter().map(|c| cell_md(c)).collect::<Vec<String>>();
-    let header = t.header.as_deref().map(cells).unwrap_or_default();
-    let rows: Vec<Vec<String>> = t.rows.iter().map(|r| cells(r)).collect();
-    let width = rows
-        .iter()
-        .chain([&header])
-        .map(Vec::len)
-        .max()
-        .unwrap_or(0);
-    if width == 0 {
-        return String::new();
-    }
-    let line = |cells: &[String]| {
-        let mut s = String::from("|");
-        for i in 0..width {
-            s.push(' ');
-            s.push_str(cells.get(i).map(String::as_str).unwrap_or(""));
-            s.push_str(" |");
+fn block(b: &Block) -> page::Block {
+    match b {
+        Block::Heading { level, content, .. } => {
+            page::Block::Heading((*level).clamp(1, 6), runs(content))
         }
-        s
-    };
-    let mut md = line(&header);
-    md.push_str(&format!("\n|{}", " --- |".repeat(width)));
-    for row in &rows {
-        md.push('\n');
-        md.push_str(&line(row));
+        Block::Para(content) => page::Block::Para(runs(content)),
+        Block::List { ordered, items } => page::Block::List {
+            start: ordered.then_some(1),
+            items: items.iter().map(|item| drawn(item)).collect(),
+        },
+        Block::CodeBlock { lang, text } => page::Block::Code {
+            lang: lang.clone(),
+            text: text.clone(),
+        },
+        Block::Quote(blocks) => page::Block::Quote(drawn(blocks)),
+        Block::Table(t) => {
+            let header = t.header.clone().unwrap_or_default();
+            let rows = std::iter::once(&header).chain(&t.rows);
+            page::Block::Table(rows.map(|r| r.iter().map(|c| cell(c)).collect()).collect())
+        }
+        Block::Rule => page::Block::Rule,
+        Block::Details { summary, blocks } => page::fold(runs(summary), drawn(blocks)),
+        Block::Page(b) => b.clone(),
     }
-    md
 }
 
-/// A cell's blocks on one line: joined by `<br>`, a list's items each
+/// A cell's blocks on one line, a break between two, a list's items each
 /// after a `•`.
-fn cell_md(cell: &[Block]) -> String {
-    let mut parts: Vec<String> = Vec::new();
-    for b in cell {
-        match b {
-            Block::Para(content) => parts.push(inlines_md(content).trim().to_string()),
-            Block::List { items, .. } => {
-                for item in items {
-                    parts.push(format!("• {}", markdown(item).trim()));
-                }
-            }
-            _ => parts.push(b.markdown()),
+fn cell(blocks: &[Block]) -> Vec<PageInline> {
+    let parts = blocks.iter().flat_map(|b| match b {
+        Block::Para(content) | Block::Heading { content, .. } => vec![runs(content)],
+        Block::List { items, .. } => {
+            let item = |i: &Vec<Block>| [vec![page::text("• ")], cell(i)].concat();
+            items.iter().map(item).collect()
         }
-    }
-    parts
-        .into_iter()
-        .filter(|p| !p.is_empty())
-        .collect::<Vec<_>>()
-        .join("<br>")
-        .replace("<br>\n", "<br>")
-        .replace("\n\n", "<br>")
-        .replace('\n', " ")
+        other => vec![vec![page::text(page::words(&[block(other)]).text)]],
+    });
+    page::joined(parts.filter(|p| !p.is_empty()), PageInline::Break)
 }
 
-/// The runs as one line of markdown. Neighbouring text set alike is
-/// merged first, so a word a source split in two is not `**a****b**`.
-fn inlines_md(content: &[Inline]) -> String {
-    let mut md = String::new();
-    for run in merged(content) {
-        match run {
-            Inline::Text(s, marks) => md.push_str(&styled(&s, &marks)),
-            Inline::Person { name, handle } => md.push_str(&chip_link(&name, &handle)),
-            Inline::Image {
-                alt,
-                src: Some(src),
-            } => md.push_str(&format!(
-                "![{}]({})",
-                escape_md_inline(&alt),
-                md_link_dest(&src)
-            )),
-            Inline::Image { alt, src: None } => md.push_str(&format!(
-                "*(image not downloaded: {})*",
-                escape_md_inline(&alt)
-            )),
-            Inline::NoteRef(n) => md.push_str(&format!("<sup>{}</sup>", escape_md_inline(&n))),
-            Inline::Time(s) => md.push_str(&stamp_text_html(&s)),
-            Inline::Check(done) => md.push_str(if done { "[x]" } else { "[ ]" }),
-            Inline::Raw { md: raw, .. } => md.push_str(&raw),
+/// Neighbouring text set alike is one run, so a word a source split in
+/// two is not `**a****b**`, and the line ends where its text does.
+fn runs(content: &[Inline]) -> Vec<PageInline> {
+    let mut merged: Vec<Inline> = Vec::new();
+    for run in content {
+        match (merged.last_mut(), run) {
+            (Some(Inline::Text(prev, a)), Inline::Text(s, b)) if a == b => prev.push_str(s),
+            _ => merged.push(run.clone()),
         }
     }
-    md.trim_end().to_string()
-}
-
-/// The runs as HTML, for a line markdown does not read: a toggle's
-/// `<summary>`. A link is drawn only to a web or mail address or a
-/// `datalib:` name, since nothing checks HTML's `href` after this; a
-/// person is their name after `@`.
-fn inlines_html(content: &[Inline]) -> String {
-    let mut html = String::new();
-    for run in merged(content) {
-        match run {
-            Inline::Text(s, marks) => html.push_str(
-                &s.split('\n')
-                    .map(|line| styled_html(line, &marks))
-                    .collect::<Vec<_>>()
-                    .join("<br>"),
-            ),
-            Inline::Person { name, .. } => html.push_str(&format!("@{}", escape_text(&name))),
-            Inline::Image { alt, .. } => html.push_str(&escape_text(&alt)),
-            Inline::NoteRef(n) => html.push_str(&format!("<sup>{}</sup>", escape_text(&n))),
-            Inline::Time(s) => html.push_str(&stamp_text_html(&s)),
-            Inline::Check(done) => html.push_str(if done { "[x]" } else { "[ ]" }),
-            Inline::Raw { md, .. } => html.push_str(&md),
+    while let Some(Inline::Text(s, _)) = merged.last_mut() {
+        s.truncate(s.trim_end().len());
+        if !s.is_empty() {
+            break;
         }
+        merged.pop();
     }
-    html.trim().to_string()
+    merged.into_iter().flat_map(run).collect()
 }
 
-fn styled_html(s: &str, marks: &Marks) -> String {
+fn run(run: Inline) -> Vec<PageInline> {
+    vec![match run {
+        Inline::Text(s, marks) => {
+            let lines = s.split('\n').map(|line| styled(line, &marks));
+            return page::joined(lines, PageInline::Break);
+        }
+        Inline::Person { name, handle } => page::chip(&name, &handle),
+        Inline::Image { alt, src } => match src {
+            Some(src) => PageInline::Image { alt, src },
+            None => page::em(format!("(image not downloaded: {alt})")),
+        },
+        Inline::NoteRef(n) => page::tagged("sup", vec![page::text(n)]),
+        Inline::Time(s) => PageInline::Time(s),
+        Inline::Check(done) => page::text(if done { "☑" } else { "☐" }),
+        Inline::Page(i) => i,
+    }]
+}
+
+/// One line of a run with its marks: the whitespace at either end stays
+/// outside them, since markdown does not close a mark after a space.
+fn styled(s: &str, marks: &Marks) -> Vec<PageInline> {
     let core = s.trim();
     if core.is_empty() {
-        return s.to_string();
+        return Vec::from_iter((!s.is_empty()).then(|| page::text(s)));
+    }
+    let mut out = match marks.code {
+        true => PageInline::Code(core.to_string()),
+        false => page::text(core),
+    };
+    if marks.strike {
+        out = page::tagged("s", vec![out]);
+    }
+    if marks.italic {
+        out = PageInline::Em(vec![out]);
+    }
+    if marks.bold {
+        out = PageInline::Strong(vec![out]);
+    }
+    if marks.sup || marks.sub {
+        out = page::tagged(if marks.sup { "sup" } else { "sub" }, vec![out]);
+    }
+    if let Some(url) = &marks.link {
+        out = page::link(url, vec![out]);
+    }
+    if marks.deleted || marks.inserted {
+        out = page::tagged(if marks.deleted { "del" } else { "ins" }, vec![out]);
     }
     let lead = &s[..s.len() - s.trim_start().len()];
     let trail = &s[s.trim_end().len()..];
-    let mut out = escape_text(core);
-    for (on, tag) in [
-        (marks.code, "code"),
-        (marks.strike, "s"),
-        (marks.italic, "em"),
-        (marks.bold, "strong"),
-        (marks.sup, "sup"),
-        (marks.sub && !marks.sup, "sub"),
-    ] {
-        if on {
-            out = format!("<{tag}>{out}</{tag}>");
-        }
-    }
-    if let Some(url) = marks.link.as_deref().filter(|u| html_href(u)) {
-        out = format!("<a href=\"{}\">{out}</a>", escape_attr(url));
-    }
-    if marks.deleted {
-        out = format!("<del>{out}</del>");
-    } else if marks.inserted {
-        out = format!("<ins>{out}</ins>");
-    }
-    format!("{lead}{out}{trail}")
-}
-
-fn html_href(url: &str) -> bool {
-    safe_url(url).is_some() || datalib_uri::Name::parse(url).is_some()
+    let space = |s: &str| (!s.is_empty()).then(|| page::text(s));
+    space(lead)
+        .into_iter()
+        .chain([out])
+        .chain(space(trail))
+        .collect()
 }
 
 fn inlines_text(content: &[Inline]) -> String {
@@ -369,66 +259,10 @@ fn inlines_text(content: &[Inline]) -> String {
             Inline::Text(s, _) => text.push_str(s),
             Inline::Person { name, .. } => text.push_str(name),
             Inline::Time(s) => text.push_str(s),
-            Inline::Raw { text: t, .. } => text.push_str(t),
-            Inline::Image { .. } | Inline::NoteRef(_) | Inline::Check(_) => {}
+            Inline::Image { .. } | Inline::NoteRef(_) | Inline::Check(_) | Inline::Page(_) => {}
         }
     }
     text.split_whitespace().collect::<Vec<_>>().join(" ")
-}
-
-fn merged(content: &[Inline]) -> Vec<Inline> {
-    let mut out: Vec<Inline> = Vec::new();
-    for run in content {
-        match (out.last_mut(), run) {
-            (Some(Inline::Text(prev, a)), Inline::Text(s, b)) if a == b => prev.push_str(s),
-            _ => out.push(run.clone()),
-        }
-    }
-    out
-}
-
-/// One run with its marks, each line on its own: whitespace at either end
-/// stays outside the markers, which markdown does not close across.
-fn styled(s: &str, marks: &Marks) -> String {
-    let lines: Vec<String> = s.split('\n').map(|line| styled_line(line, marks)).collect();
-    lines.join("<br>\n")
-}
-
-fn styled_line(s: &str, marks: &Marks) -> String {
-    let core = s.trim();
-    if core.is_empty() {
-        return s.to_string();
-    }
-    let lead = &s[..s.len() - s.trim_start().len()];
-    let trail = &s[s.trim_end().len()..];
-    let mut out = if marks.code {
-        md_code_span(core)
-    } else {
-        escape_md_inline(core)
-    };
-    for (on, marker) in [
-        (marks.strike, "~~"),
-        (marks.italic, "*"),
-        (marks.bold, "**"),
-    ] {
-        if on {
-            out = format!("{marker}{out}{marker}");
-        }
-    }
-    if marks.sup {
-        out = format!("<sup>{out}</sup>");
-    } else if marks.sub {
-        out = format!("<sub>{out}</sub>");
-    }
-    if let Some(url) = &marks.link {
-        out = format!("[{out}]({})", md_link_dest(url));
-    }
-    if marks.deleted {
-        out = format!("<del>{out}</del>");
-    } else if marks.inserted {
-        out = format!("<ins>{out}</ins>");
-    }
-    format!("{lead}{out}{trail}")
 }
 
 #[cfg(test)]
