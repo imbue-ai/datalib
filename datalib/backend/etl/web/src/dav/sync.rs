@@ -289,7 +289,7 @@ async fn store_page<S: ObjectStore>(
                 rows.push(row);
                 Outcome::Got(())
             }
-            Err(why) => Outcome::Unusable((), datalib_problems::Reason::NoIdentity, why),
+            Err(why) => no_identity((), &why),
         };
         hold(&mut tx, id, etag, &outcome, run.found.now()).await?;
         synced.count(stored_before.contains(id), &outcome);
@@ -315,6 +315,20 @@ async fn store_page<S: ObjectStore>(
     Ok(())
 }
 
+/// An object whose data names nothing to key it on: held at its version,
+/// so it is not asked for again until it changes, and none of it stored.
+fn no_identity<T>(nothing: T, why: &str) -> Outcome<T> {
+    Outcome::Unusable(
+        nothing,
+        datalib_problems::Outcome::Dropped,
+        vec![datalib_problems::Problem::explained(
+            datalib_problems::Reason::NoIdentity,
+            None,
+            why,
+        )],
+    )
+}
+
 /// The sidecar half of storing an object that came with the listing:
 /// what [`owed::drain`] writes for a fetched one.
 async fn hold(
@@ -325,8 +339,8 @@ async fn hold(
     now: &datalib_time::IsoOffsetTimestamp,
 ) -> Result<()> {
     owed::hold(tx, RESOURCES, id, etag, now).await?;
-    if let Outcome::Unusable(_, reason, why) = outcome {
-        datalib_etl::doltlite_raw::record_object_unusable(tx, RESOURCES, id, *reason, why, now)
+    if let Outcome::Unusable(_, kept, lost) = outcome {
+        datalib_etl::doltlite_raw::record_object_unusable(tx, RESOURCES, id, *kept, lost, now)
             .await?;
     }
     Ok(())
@@ -409,9 +423,7 @@ impl<S: ObjectStore> Fetcher<Option<S::Row>> for Multiget<'_, S> {
                             .row(self.collection, href, listed.version.as_deref(), data)
                         {
                             Ok(row) => Outcome::Got(Some(row)),
-                            Err(why) => {
-                                Outcome::Unusable(None, datalib_problems::Reason::NoIdentity, why)
-                            }
+                            Err(why) => no_identity(None, &why),
                         }
                     }
                     None => Outcome::Failed(format!(
