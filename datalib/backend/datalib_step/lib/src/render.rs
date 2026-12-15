@@ -83,6 +83,7 @@ async fn run_unboxed(
 
     let source = RenderSource {
         name: name.clone(),
+        provider: env.provider()?,
         data_root: data_root.to_path_buf(),
         rendered_root: rendered_root.clone(),
         // The run-pinned "now" (`--now` / `$DATALIB_DAG_NOW`), so every
@@ -231,6 +232,8 @@ fn decode_render_pages(s: &str) -> Option<(Option<u64>, Option<u64>)> {
 /// resolved from its environment, and nothing the step protocol knows.
 pub struct RenderSource {
     pub name: String,
+    /// What the rows the store writes itself, its problems', are of.
+    pub provider: datalib_schema::providers::Provider,
     pub data_root: PathBuf,
     /// The tree the store lives under — `<data_root>/<group>/render_markdown`.
     pub rendered_root: PathBuf,
@@ -275,6 +278,7 @@ pub fn render_source(
 ) -> Result<RenderReport> {
     let RenderSource {
         name,
+        provider,
         data_root,
         rendered_root,
         now,
@@ -288,7 +292,7 @@ pub fn render_source(
     let declared = declared_render_versions(processors);
     let declared_params = declared_render_params(processors);
     let declared_params_text = declared_params.to_string();
-    let store = IndexedMarkdownStore::open(&rendered_root)
+    let store = IndexedMarkdownStore::open(&rendered_root, provider)
         .map(|s| s.with_now(&now))
         .with_context(|| format!("open render store for {}", name))?;
     let on_disk = store.render_versions()?;
@@ -860,13 +864,13 @@ pub(crate) fn seal_run(store: &IndexedMarkdownStore, end: RunEnd<'_>) -> Result<
             ));
         }
         store
-            .put_problems(&problems)
+            .keep_documents(&problems)
             .context("record why kept render units kept their documents")?;
         let kept_documents: BTreeSet<&str> =
             held_by_kept.iter().map(|(_, uuid)| uuid.as_str()).collect();
         if end.sweep {
             let gone: Vec<String> = store
-                .all_owners()?
+                .rendered_owners()?
                 .into_iter()
                 .filter(|uuid| !end.keep.contains(uuid) && !kept_documents.contains(uuid.as_str()))
                 .collect();
@@ -1547,7 +1551,8 @@ mod plan_tests {
     }
 
     fn write_doc_in(root: &Path, uuid: &str, render_unit_key: Option<&str>) {
-        let store = IndexedMarkdownStore::open(root).unwrap();
+        let store =
+            IndexedMarkdownStore::open(root, datalib_schema::providers::Provider::Test).unwrap();
         let row = datalib_schema::datalib_nodes::DatalibNode::builder()
             .uuid(uuid)
             .provider(datalib_schema::providers::Provider::Test)
@@ -1609,7 +1614,8 @@ mod plan_tests {
         write_doc(&root, "kept");
         write_doc(&root, "swept");
 
-        let store = IndexedMarkdownStore::open(&root).unwrap();
+        let store =
+            IndexedMarkdownStore::open(&root, datalib_schema::providers::Provider::Test).unwrap();
         let keep: BTreeSet<String> = ["kept".to_string()].into_iter().collect();
         seal_run(
             &store,
@@ -1655,7 +1661,8 @@ mod plan_tests {
         write_doc(&root, "kept");
         write_doc(&root, "stale");
 
-        let store = IndexedMarkdownStore::open(&root).unwrap();
+        let store =
+            IndexedMarkdownStore::open(&root, datalib_schema::providers::Provider::Test).unwrap();
         let keep: BTreeSet<String> = ["kept".to_string()].into_iter().collect();
         let sealed = seal_run(
             &store,
@@ -1689,7 +1696,8 @@ mod plan_tests {
     async fn a_full_walk_forgets_the_inputs_of_render_units_it_did_not_declare() {
         let td = tempfile::tempdir().unwrap();
         let root = td.path().join("src/render_markdown");
-        let store = IndexedMarkdownStore::open(&root).unwrap();
+        let store =
+            IndexedMarkdownStore::open(&root, datalib_schema::providers::Provider::Test).unwrap();
         let read = |unit: &str| {
             store
                 .put_inputs(unit, &[Input::new("messages", format!("{unit}-m1"))])
@@ -1743,7 +1751,8 @@ mod plan_tests {
         let root = td.path().join("src/render_markdown");
         write_doc_in(&root, "doc", Some("held"));
 
-        let store = IndexedMarkdownStore::open(&root).unwrap();
+        let store =
+            IndexedMarkdownStore::open(&root, datalib_schema::providers::Provider::Test).unwrap();
         let unexplained = || Ending {
             fate: Fate::Kept(Kept::Unexplained),
             inputs_unwritten: true,
@@ -1780,7 +1789,8 @@ mod plan_tests {
         write_doc(&root, "a");
         write_doc(&root, "b");
 
-        let store = IndexedMarkdownStore::open(&root).unwrap();
+        let store =
+            IndexedMarkdownStore::open(&root, datalib_schema::providers::Provider::Test).unwrap();
         let sealed = seal_run(
             &store,
             RunEnd {
@@ -1888,7 +1898,8 @@ mod stale_tree_tests {
     use datalib_schema::providers::Provider;
 
     fn write_doc(root: &Path, chat_uuid: &str, version: u32) {
-        let store = IndexedMarkdownStore::open(root).unwrap();
+        let store =
+            IndexedMarkdownStore::open(root, datalib_schema::providers::Provider::Test).unwrap();
         let row = DatalibNode::builder()
             .uuid(chat_uuid)
             .provider(Provider::Test)
@@ -1924,14 +1935,16 @@ mod stale_tree_tests {
     }
 
     fn stored_versions(root: &Path) -> BTreeSet<u32> {
-        let store = IndexedMarkdownStore::open(root).unwrap();
+        let store =
+            IndexedMarkdownStore::open(root, datalib_schema::providers::Provider::Test).unwrap();
         let v = store.render_versions().unwrap();
         store.close();
         v
     }
 
     fn document_count(root: &Path) -> usize {
-        let store = IndexedMarkdownStore::open(root).unwrap();
+        let store =
+            IndexedMarkdownStore::open(root, datalib_schema::providers::Provider::Test).unwrap();
         let n = store.all_document_uuids().unwrap().len();
         store.close();
         n

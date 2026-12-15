@@ -1,6 +1,6 @@
 # A problem is a node
 
-*Proposal (2026-12-10); steps 1 to 3 of §"Order of work" built, the
+*Proposal (2026-12-10); steps 1 to 5 of §"Order of work" built, the
 rest not. Decided 2026-12-14: everything is a `datalib_node`, the
 config's groups and steps included, indexed and kept current in the
 grid index (§"The config's entries are rows"); Manage keeps reading the
@@ -76,9 +76,11 @@ found it, is not on the row; it is in the problem's own table
 (§"A problem's own table").
 
 Its **uuid** is minted (`docs/dev/entity_ids.md`) from the parent's
-uuid, the id of the step that found it, and a short code the writer
+uuid, the id of the step that found it, a short code the writer
 picks for what went wrong (`fetch_failed`, `render_failed`,
-`no_picture`). The message is not in the recipe: a fetch that failed
+`no_picture`), and what tells it from its siblings of that code: the
+record, where its parent is not that record, and the field
+(`datalib_id::ProblemDetail`). The message is not in the recipe: a fetch that failed
 with HTTP 503 and fails again with 504 is still one problem, with a
 new `modified_at`.
 
@@ -100,6 +102,8 @@ for a problem, `problem_nodes`.
 | column | what |
 |---|---|
 | `uuid` | the problem's row in `datalib_nodes` |
+| `source_id` | its source, for the index to replace a source's copy by |
+| `scope_key` | what it was found in, a document or a raw record: reading that again writes its problems anew |
 | `severity` | `error` or `warning` (`datalib_etl_render::problem::Severity`) |
 | `code` | what went wrong, as the writer names it: `fetch_failed` |
 | `step_id` | the step that found it: `slack/ingest` |
@@ -119,14 +123,13 @@ two grids, and "Keep only" had to know which grid it was in to decide
 whether to quote. As a column it is one key, matched whole, that a
 statement can compare, count and sort by.
 
-**A column key over a kind's table.** No key reads such a table today:
-`source_photos` and `contact_records` are read only to draw a row. The
-query layer gains a column key whose column is in a kind's table: the
-statement joins the table by `uuid`, and a row with no row in that
-table does not match. The value counts under the search bar count it
-like any column, and the grid draws its cell from the same join.
-`severity:` is the first such key; `code:` and the step follow the same
-way. Other kinds' facts that are one per row (a photo's camera and
+**A column key over a kind's table**
+(`unified_grid_and_search_index::kind_columns`). Such a key compares a
+column of a kind's table and finds the rows by `uuid`; a row with no
+row in that table has no value, so `severity:error` leaves it out and
+`-severity:error` keeps it. The grid sorts, groups and counts by these
+columns as by its own, and draws each as a cell. `severity:`, `code:`
+and `step:` are the three there are. Other kinds' facts that are one per row (a photo's camera and
 lens) could move to the same shape later; that is not this plan.
 
 **The problems grid** is then the main grid searching `kind:Problem`,
@@ -296,8 +299,12 @@ changes.
   where the sidecar lacks one; a run-level row into the new table) and
   drops the table. Where a row maps to nothing, it is dropped and the
   next run finds it again.
-- **Render stores, the grid index, the time-series and occurrences
-  stores** are rebuilt from the raw stores: one full re-render.
+- **Render stores** climb to `problem_nodes` and `kept_documents` on
+  their ladder, and the owner's next open files the problems they hold,
+  so steps 4 and 5 re-render nothing. A later step that changes what a
+  render writes costs one re-render.
+- **The grid index, the time-series and occurrences stores** are rebuilt
+  from what they read.
 - **Mutes**: dropped (above).
 - `//datalib/backend/dag:sample_upgrade_test` covers the raw rungs.
 
@@ -320,9 +327,12 @@ changes.
    under its data node, and a top row's place is its source's data.
 4. **A problem's own table, and a key over it** (§"A problem's own
    table"): `problem_nodes` in the render store and the grid index, and
-   the column key that joins a kind's table, `severity:` first.
+   the keys over it. Built.
 5. **Render writes its own problems as nodes**, and its kept documents
-   move to their own table.
+   move to their own table. Built: whatever writes a document or a
+   problem to a render store files the problems of what it wrote
+   (`IndexedMarkdownStore::file_problems`), so no renderer changed. The
+   `problems` rows stay beside the nodes until step 8 stops reading them.
 6. **Render writes a download's problems as nodes**, and each raw store
    gets its rung. The shared download helpers (`record_object_error`,
    `RunProblems`) change once; which container each source names comes

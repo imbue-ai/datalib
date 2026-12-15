@@ -8,6 +8,7 @@ use async_trait::async_trait;
 use crate::db::ChatMeta;
 use crate::group::{Grouping, Within};
 use crate::hits::DatalibNodeRef;
+use crate::kind_columns::{KindColumn, RowValue};
 use crate::problems::{Ids, ProblemsQuery};
 use crate::query::ParsedQuery;
 use crate::search::SearchRow;
@@ -124,12 +125,12 @@ pub trait IndexRepo: Send + Sync {
     ) -> Result<Listing, RepoError>;
 
     /// The groups the rows `query`'s structured terms match fall into, by
-    /// the `datalib_nodes` columns `by`, and among `among` alone when given
+    /// the values `by`, and among `among` alone when given
     /// (the search's ranking, for free text).
     async fn group_counts(
         &self,
         query: &ParsedQuery,
-        by: &[datalib_schema::datalib_nodes::DatalibNodeColumn],
+        by: &[RowValue<datalib_schema::datalib_nodes::DatalibNodeColumn>],
         among: Option<&[String]>,
     ) -> Result<Grouping, RepoError>;
 
@@ -269,6 +270,14 @@ pub trait IndexRepo: Send + Sync {
     /// a bare data root just means there's nothing to pick yet.
     async fn list_docs(&self, limit: usize) -> Result<Vec<DocRow>, RepoError>;
 
+    /// [`Self::value_counts`] of what only one kind of row has.
+    async fn kind_value_counts(
+        &self,
+        query: &ParsedQuery,
+        column: &'static KindColumn,
+        typed: &str,
+    ) -> Result<Vec<(String, u64)>, RepoError>;
+
     /// Every problem `query` matches, in the group `within` names, as
     /// their ids in `sort`'s order, or the table's own (last changed first).
     /// Empty for a root with no index, or an index without the table.
@@ -289,7 +298,7 @@ pub trait IndexRepo: Send + Sync {
         &self,
         query: &ProblemsQuery,
         ids: &Ids,
-        by: &[ProblemRowColumn],
+        by: &[RowValue<ProblemRowColumn>],
     ) -> Result<Grouping<LocatedProblem>, RepoError>;
 
     /// The problems on one document: the markdown-scoped rows keyed on

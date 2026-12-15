@@ -16,10 +16,10 @@ use datalib_schema::providers::Provider;
 /// shape, as the terms' is, and an index in another shape is built again:
 /// change it whenever what a node's row holds, or which nodes get a row,
 /// changes.
-pub(super) const NODES_SHAPE: &str = "8";
+pub(super) const NODES_SHAPE: &str = "9";
 
-/// The row a node is shown as. A node has no author, no time and no text
-/// of its own, so those stay empty; its name is its title.
+/// The row a node is shown as. A node has no author and no text of its
+/// own, so those stay empty; its name is its title.
 pub(super) fn node_row(
     node: &DataNodeRow,
     provider: Provider,
@@ -27,6 +27,8 @@ pub(super) fn node_row(
 ) -> Option<DatalibNode> {
     let mut row = DatalibNode::builder()
         .node(node)
+        .created_at(node.created_at.clone())
+        .modified_at(node.modified_at.clone())
         .provider(provider)
         .source_label(source_label)
         .build()

@@ -40,6 +40,7 @@ const AS_THEY_STAND: &[&str] = &[
     "node_counts",
     "node_descendants",
     "node_filings",
+    "problem_nodes",
     "problems",
     "row_images",
     "source_photos",

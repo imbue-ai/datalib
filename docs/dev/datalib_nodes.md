@@ -240,6 +240,25 @@ never shown or sorted, is a search term, not a column: a Notion
 comment's page is a `Container` term its render supplies, and
 `under:` finds the page's rows as the rows under the page's node.
 
+## What only one kind of row has
+
+A value that only one kind of row has, and has one of, goes in a table of
+that kind keyed by the row's `uuid`, not in a column every other row
+leaves null. A problem, something a step could not fully do, is a row
+like any other (its kind is `Problem`, its `name` says what happened, and
+its parent is what it is about); its severity, its code and the step
+that found it are its row of `problem_nodes`
+(`schema/src/problem_nodes.rs`), in the render store and the grid index
+alike.
+
+Such a column is a key, a sort, a grouping and a cell like one of the
+row's own: `kind_columns.rs` in `unified_grid_and_search_index` lists
+them (`severity:`, `code:`, `step:`), and the repo reads their values
+beside the page's rows (`SearchRow::severity`). A row with no row in the
+table has no value there. To add one, add the column and its index to
+the kind's table, a `KindColumn`, a `GridColumn` and a column of the
+grid (`applets/…/columns.rs`).
+
 ## Column conventions
 
 The rules every provider follows. What a given provider puts in a given

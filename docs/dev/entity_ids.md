@@ -173,8 +173,10 @@ reads them.
 A **problem**, something a step could not fully do, is a node under the
 node it is about (`datalib_etl_render::problem`). Its id
 (`datalib_id::problem_node_id`) is minted the same way, kind `problem`,
-from the parent's uuid, the id of the step that found it and a short
-code the writer picks (`fetch_failed`), joined as a composite key. The
+from the parent's uuid, the id of the step that found it, a short code
+the writer picks (`fetch_failed`), and what tells it from others of that
+code there: the record, where the parent is not that record, and the
+field (`datalib_id::ProblemDetail`), joined as a composite key. The
 message is not in it, so a failure that comes back with other words is
 the same problem. It carries no stamp: its `created_at` is when it was
 first seen, which the recipe cannot know.
