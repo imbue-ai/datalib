@@ -30,7 +30,7 @@ sh_test(
         "//datalib/backend/runtime:BUILD.bazel",
         "//datalib/backend/step_protocol:Cargo.toml",
     ],
-    deps = ["@bazel_tools//tools/bash/runfiles"],
+    use_bash_launcher = True,
 )
 
 # Asserts the `datalib-crates` entry in Cargo.lock is pinned
@@ -47,7 +47,7 @@ sh_test(
         "Cargo.lock",
         "Cargo.toml",
     ],
-    deps = ["@bazel_tools//tools/bash/runfiles"],
+    use_bash_launcher = True,
 )
 
 # Set of binaries bundled into the install.sh release tarball (all of
@@ -218,5 +218,5 @@ sh_test(
         ":bin_unstamped",
         "//datalib/backend/etl/providers/contacts:tng_fixture",
     ],
-    deps = ["@bazel_tools//tools/bash/runfiles"],
+    use_bash_launcher = True,
 )

@@ -9,7 +9,9 @@
 pub mod schema_raw;
 
 use anyhow::{anyhow, bail, Context, Result};
-use chrono::{NaiveDate, TimeZone, Utc};
+use jiff::civil::Time;
+use jiff::tz::Offset;
+use jiff::Timestamp;
 use md5::{Digest, Md5};
 use serde::Serialize;
 use sqlx::sqlite::SqlitePool;
@@ -112,8 +114,7 @@ pub fn parse(body: &str, kind: &str) -> Result<Vec<Reading>> {
         };
         let ts_ms = datalib_time::parse_custom_strftime(ts, "%Y/%m/%d %H:%M:%S%z")
             .with_context(|| format!("row {}: bad ts {ts:?}", i + 2))?
-            .inner()
-            .timestamp_millis();
+            .to_unix_millis();
         // Build the per-CSV-row payload once: `{header: value}` for
         // every column in the source record. Every Reading derived
         // from this CSV row carries the same payload string, so the
@@ -264,11 +265,11 @@ pub(crate) async fn fetch_from<S: WindowSource>(
 
 /// `YYYY-MM-DD` as the epoch milliseconds of that day's start, UTC.
 pub fn start_of_day_ms(date: &str) -> Option<i64> {
-    let d = NaiveDate::parse_from_str(date, "%Y-%m-%d").ok()?;
-    Some(
-        Utc.from_utc_datetime(&d.and_hms_opt(0, 0, 0)?)
-            .timestamp_millis(),
-    )
+    let d = datalib_time::parse_day(date)?;
+    let at = Offset::UTC
+        .to_timestamp(d.to_datetime(Time::midnight()))
+        .ok()?;
+    Some(datalib_time::IsoOffsetTimestamp::utc(at).to_unix_millis())
 }
 
 /// The stretch of a device's history a run wants: from its configured
@@ -420,10 +421,10 @@ fn silence(last_ts_ms: Option<i64>, now_ms: i64) -> Option<String> {
     if now_ms - last <= SILENT_AFTER_MS {
         return None;
     }
-    let since = Utc
-        .timestamp_millis_opt(last)
-        .single()
-        .map_or_else(|| last.to_string(), |t| t.to_rfc3339());
+    let since = Timestamp::from_millisecond(last).map_or_else(
+        |_| last.to_string(),
+        |t| datalib_time::IsoOffsetTimestamp::utc(t).to_rfc3339(),
+    );
     Some(format!(
         "no readings since {since}; the device may be offline"
     ))
@@ -937,10 +938,7 @@ mod walk_tests {
     const DEVICE: &str = "warp-core-coolant";
 
     fn day(n: i64) -> i64 {
-        Utc.with_ymd_and_hms(2369, 4, 1, 0, 0, 0)
-            .unwrap()
-            .timestamp_millis()
-            + n * DAY
+        start_of_day_ms("2369-04-01").unwrap() + n * DAY
     }
 
     fn device(name: &str, start: &str) -> YolinkDevice {
@@ -1015,10 +1013,10 @@ mod walk_tests {
             let mut noon = self.deployed + DAY / 2;
             while noon < end.min(self.until) {
                 if noon >= start {
-                    let t = Utc.timestamp_millis_opt(noon).unwrap();
+                    let t = Timestamp::from_millisecond(noon).unwrap();
                     csv.push_str(&format!(
                         "d88b,{},{}.0,1.0\n",
-                        t.format("%Y/%m/%d %H:%M:%S+0000"),
+                        t.strftime("%Y/%m/%d %H:%M:%S+0000"),
                         (noon - self.deployed) / DAY
                     ));
                 }

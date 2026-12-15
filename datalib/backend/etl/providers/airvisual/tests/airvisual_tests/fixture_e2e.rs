@@ -174,10 +174,11 @@ async fn the_tng_fixture_ingests_and_renders() {
         [610.0, 620.0, 630.0, 640.0, 650.0, 660.0]
     );
     let at = |s: &str| {
-        chrono::NaiveDateTime::parse_from_str(s, "%Y-%m-%d %H:%M:%S")
+        let wall = jiff::civil::DateTime::strptime("%Y-%m-%d %H:%M:%S", s).unwrap();
+        jiff::tz::Offset::UTC
+            .to_timestamp(wall)
             .unwrap()
-            .and_utc()
-            .timestamp_millis()
+            .as_millisecond()
     };
     assert_eq!(co2.ts_ms[last], at("2024-11-03 09:30:10"));
     assert_eq!(co2.ts_ms[last + 2], at("2024-11-03 10:30:10"));
@@ -227,11 +228,14 @@ fn the_tng_fixture_has_the_clock_of_a_real_device() {
     use datalib_etl_airvisual::ingest::clock::{clock_model, parse_history};
 
     let wall = |date: &str, time: &str| {
-        let date = chrono::NaiveDate::parse_from_str(date, "%Y/%m/%d")
-            .or_else(|_| chrono::NaiveDate::parse_from_str(date, "%m/%d/%Y"))
+        let date = jiff::civil::Date::strptime("%Y/%m/%d", date)
+            .or_else(|_| jiff::civil::Date::strptime("%m/%d/%Y", date))
             .unwrap();
-        let time = chrono::NaiveTime::parse_from_str(time, "%H:%M:%S").unwrap();
-        date.and_time(time).and_utc().timestamp()
+        let time = jiff::civil::Time::strptime("%H:%M:%S", time).unwrap();
+        jiff::tz::Offset::UTC
+            .to_timestamp(date.to_datetime(time))
+            .unwrap()
+            .as_second()
     };
     for device in ["sickbay", "ten-forward"] {
         let dir = fixture_dir().join(device);

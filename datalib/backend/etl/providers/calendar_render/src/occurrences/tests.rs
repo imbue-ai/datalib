@@ -1,4 +1,3 @@
-use chrono::NaiveDate;
 use datalib_etl_calendar::ingest::db::{LoadedCalendar, LoadedCalendlyEvent};
 use serde_json::json;
 
@@ -10,11 +9,10 @@ const LA: &str = "America/Los_Angeles";
 
 fn window(from: &str, until: &str) -> Window {
     let p = |s: &str| {
-        NaiveDate::parse_from_str(s, "%Y-%m-%d")
+        let midnight = datalib_time::parse_day(s)
             .unwrap()
-            .and_hms_opt(0, 0, 0)
-            .unwrap()
-            .and_utc()
+            .to_datetime(jiff::civil::Time::midnight());
+        jiff::tz::Offset::UTC.to_timestamp(midnight).unwrap()
     };
     Window {
         from: Some(p(from)),

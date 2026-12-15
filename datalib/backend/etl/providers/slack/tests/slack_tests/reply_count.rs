@@ -200,7 +200,7 @@ async fn a_reply_past_the_newest_top_level_message_counts_as_mirrored() {
         json!({"ok": true, "has_more": false,
                "messages": [root(), msg(REPLY_1, "aye"), msg(REPLY_2, "make it so")]}),
     );
-    let walked_at = chrono::DateTime::from_timestamp(1735693200, 0).unwrap();
+    let walked_at = jiff::Timestamp::from_second(1735693200).unwrap();
     serve(&api, &d.path().join("playback"));
     fetch_into(&d.path().join("playback"), &out, |o| {
         datalib_etl_slack::ingest::FetchOptions {

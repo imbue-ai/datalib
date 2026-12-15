@@ -445,8 +445,8 @@ async fn a_window_is_listed_whole_every_run_and_keeps_no_token() {
     );
     std::fs::create_dir_all(&store).unwrap();
     let window = Window {
-        start: chrono::NaiveDate::from_ymd_opt(2026, 3, 1),
-        end: chrono::NaiveDate::from_ymd_opt(2026, 4, 1),
+        start: Some(jiff::civil::date(2026, 3, 1)),
+        end: Some(jiff::civil::date(2026, 4, 1)),
     };
     let url = windowed_events_url(PRIMARY, &window, None);
     assert!(url.contains("timeMin=2026-03-01T00%3A00%3A00Z"), "{url}");
@@ -687,8 +687,8 @@ async fn a_whole_listing_it_cannot_fully_read_deletes_nothing() {
     );
     std::fs::create_dir_all(&store).unwrap();
     let window = Window {
-        start: chrono::NaiveDate::from_ymd_opt(2026, 3, 1),
-        end: chrono::NaiveDate::from_ymd_opt(2026, 4, 1),
+        start: Some(jiff::civil::date(2026, 3, 1)),
+        end: Some(jiff::civil::date(2026, 4, 1)),
     };
     let url = windowed_events_url(PRIMARY, &window, None);
     let series = json!({"id": "staff01", "status": "confirmed", "summary": "Senior staff briefing",

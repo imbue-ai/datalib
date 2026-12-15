@@ -3,21 +3,21 @@
 //! 1970, the finest Google writes, so it is one number that keys,
 //! `coverage` spans and the history walk can share.
 
-use chrono::{DateTime, SecondsFormat, Utc};
+use datalib_time::IsoOffsetTimestamp;
+use jiff::Timestamp;
 
 /// The microseconds since 1970 an RFC 3339 time names; `None` for text
 /// that is not one, or a time before 1970.
 pub fn parse(rfc3339: &str) -> Option<u64> {
-    let at = DateTime::parse_from_rfc3339(rfc3339).ok()?;
-    u64::try_from(at.timestamp_micros()).ok()
+    let at = datalib_time::parse_strict(rfc3339).ok()?.timestamp();
+    u64::try_from(at.as_nanosecond().div_euclid(1_000)).ok()
 }
 
 /// `micros` as Google's filters take it, in UTC.
 pub fn rfc3339(micros: u64) -> String {
     let micros = i64::try_from(micros).unwrap_or(i64::MAX);
-    DateTime::<Utc>::from_timestamp_micros(micros)
-        .unwrap_or(DateTime::<Utc>::MAX_UTC)
-        .to_rfc3339_opts(SecondsFormat::Micros, true)
+    let at = Timestamp::from_microsecond(micros).unwrap_or(Timestamp::MAX);
+    IsoOffsetTimestamp::from_timestamp(at).to_rfc9557_micros()
 }
 
 pub fn from_millis(ms: i64) -> u64 {

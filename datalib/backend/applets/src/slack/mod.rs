@@ -132,14 +132,14 @@ struct ThreadData {
     author: String,
     text: String,
     when_raw: String,
-    when: Option<chrono::DateTime<chrono::Utc>>,
+    when: Option<jiff::Timestamp>,
     messages: usize,
 }
 
-fn when_key(created_at: &str) -> Option<chrono::DateTime<chrono::Utc>> {
-    chrono::DateTime::parse_from_rfc3339(created_at)
+fn when_key(created_at: &str) -> Option<jiff::Timestamp> {
+    datalib_time::parse_strict(created_at)
         .ok()
-        .map(|dt| dt.with_timezone(&chrono::Utc))
+        .map(|t| t.timestamp())
 }
 
 type Channels = BTreeMap<String, BTreeMap<String, ThreadData>>;

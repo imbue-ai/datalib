@@ -269,7 +269,7 @@ sh_binary(
         "pyproject.toml",
         ":lint_repo",
     ],
-    deps = ["@bazel_tools//tools/bash/runfiles"],
+    use_bash_launcher = True,
 )
 
 # `bazelisk run //:rustfmt -- <file or directory>...` formats Rust the way the
@@ -287,7 +287,7 @@ sh_binary(
         "RUST_EDITION": "$(RUST_DEFAULT_EDITION)",
     },
     toolchains = ["@rules_rust//rust/toolchain:current_rust_toolchain"],
-    deps = ["@bazel_tools//tools/bash/runfiles"],
+    use_bash_launcher = True,
 )
 
 # The hermetic lint/typecheck gate, grouped for `bazelisk test //:lint`.

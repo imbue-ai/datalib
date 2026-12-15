@@ -45,7 +45,6 @@ candle-core = "0.11"
 candle-nn = "0.11"
 candle-transformers = "0.11"
 cbc = { version = "0.2", features = ["block-padding"] }
-chrono = { version = "0.4", features = ["serde"] }
 cipher = { version = "0.5", features = ["block-padding"] }
 clap = { version = "4.5", features = ["derive", "env"] }
 csv = "1"
@@ -75,8 +74,9 @@ objc2-image-io = { version = "0.3", default-features = false, features = ["std",
 indicatif = "0.18"
 # Named zones come only from the tz database bundled in `jiff-tzdb`, never
 # the host's (`datalib/backend/time/src/zone.rs`); `cargo update -p
-# jiff-tzdb` takes a newer IANA release.
-jiff = { version = "1", default-features = false, features = ["std", "tzdb-bundle-always"] }
+# jiff-tzdb` takes a newer IANA release. `tz-system` is the machine's own
+# clock, for a stamp made now (`IsoOffsetTimestamp::now_local`).
+jiff = { version = "1", default-features = false, features = ["std", "tz-system", "tzdb-bundle-always"] }
 kamadak-exif = "0.6"
 imagesize = "0.14"
 libc = "0.2"
@@ -116,12 +116,12 @@ quick-xml = { version = "0.42", features = ["escape-html"] }
 quote = "1"
 rayon = "1.10"
 regex = "1.11"
-# rustls on ring with webpki's bundled roots: no native-tls (openssl on
+# rustls on aws-lc with webpki's bundled roots: no native-tls (openssl on
 # Linux, which cannot be linked into the fully static musl release
-# binaries), no aws-lc (a second C crypto library in that link), and no
-# /etc/ssl. reqwest's own `rustls` feature is aws-lc plus the platform's
-# root store, hence `rustls-no-provider` and `datalib_fetch::tls_config()`
-# on every client.
+# binaries) and no /etc/ssl. aws-lc and not ring, which rustls deprecates
+# for having no post-quantum key exchange. reqwest's own `rustls` feature
+# is aws-lc plus the platform's root store, hence `rustls-no-provider` and
+# `datalib_fetch::tls_config()` on every client.
 reqwest = { version = "0.13", default-features = false, features = ["blocking", "rustls-no-provider"] }
 runfiles = "0.3"
 # `datalib_sql_guard`'s safe way into the SQLite C API: the authorizer,
@@ -134,7 +134,7 @@ rust-embed = { version = "8", features = ["debug-embed", "interpolate-folder-pat
 # The syscalls std does not wrap (kill, statvfs, mkfifo, prctl), as
 # safe functions: what `libc` called through `unsafe`.
 rustix = { version = "1", features = ["event", "fs", "process", "std", "stdio", "thread"] }
-rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "std", "tls12"] }
 # The config crates' params as JSON Schema: `datalib-step help <type>
 # <method>` prints each field from it, and a test holds every source's
 # complete example to it.
@@ -155,7 +155,6 @@ similar = "3"
 # again in the repository name MODULE.bazel's `use_repo` gives it and
 # third-party/doltlite/BUILD.bazel's `bindings_match_header` reads.
 sqlx = { version = "0.9", default-features = false, features = [
-    "chrono",
     "macros",
     "runtime-tokio",
     "sqlite",

@@ -814,7 +814,7 @@ impl PipelineRun {
 /// Each pass runs at the real time: Google Chat keeps a space's changes
 /// for 28 days, and answers 400 when a pass asks further back.
 fn real_now() -> String {
-    chrono::Local::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, false)
+    datalib_time::IsoOffsetTimestamp::now_local().to_rfc3339_secs()
 }
 
 fn run_pipeline(

@@ -7,7 +7,9 @@
 use std::collections::BTreeMap;
 
 use anyhow::Result;
-use chrono::{DateTime, NaiveDate, Utc};
+use jiff::civil::Date;
+use jiff::tz::Offset;
+use jiff::{Timestamp, ToSpan};
 use serde_json::Value;
 
 use datalib_etl_web::coverage::Span;
@@ -22,29 +24,23 @@ const MAX_PAGES: u64 = 100;
 const PER_PAGE: &str = "100";
 
 /// A `ts` key as the day it falls on, in UTC.
-fn day_of(key: &str) -> NaiveDate {
+fn day_of(key: &str) -> Date {
     let secs: i64 = key_ts(key)
         .split('.')
         .next()
         .and_then(|s| s.parse().ok())
         .unwrap_or(0);
-    DateTime::<Utc>::from_timestamp(secs, 0)
-        .unwrap_or(DateTime::UNIX_EPOCH)
-        .date_naive()
+    let at = Timestamp::from_second(secs).unwrap_or(Timestamp::UNIX_EPOCH);
+    Offset::UTC.to_datetime(at).date()
 }
 
 /// The `after:` and `before:` filters for `span`. They take whole days,
 /// excluded, in the account's own time zone, so each reaches two days
 /// past the span's ends.
 pub(super) fn days_clause(span: &Span) -> String {
-    let pad = chrono::Days::new(2);
-    let after = day_of(&span.lo) - pad;
-    let before = day_of(&span.hi) + pad;
-    format!(
-        "after:{} before:{}",
-        after.format("%Y-%m-%d"),
-        before.format("%Y-%m-%d")
-    )
+    let after = day_of(&span.lo).saturating_sub(2.days());
+    let before = day_of(&span.hi).saturating_add(2.days());
+    format!("after:{after} before:{before}")
 }
 
 /// One page of a [`SearchWalk`]: every match it returned, and the span

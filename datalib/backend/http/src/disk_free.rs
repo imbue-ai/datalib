@@ -275,9 +275,12 @@ mod tests {
     #[tokio::test]
     async fn seeding_restores_the_value_and_the_window() {
         let m = DiskFreeMonitor::default();
-        let now = chrono::Utc::now();
+        let now = jiff::Timestamp::now();
         let row = |ago_secs: i64, available: i64| DiskFreeRow {
-            measured_at_utc: (now - chrono::Duration::seconds(ago_secs)).to_rfc3339(),
+            measured_at_utc: datalib_time::IsoOffsetTimestamp::utc(
+                now - jiff::SignedDuration::from_secs(ago_secs),
+            )
+            .to_rfc3339(),
             tz_offset: None,
             available_bytes: available,
             total_bytes: 100,

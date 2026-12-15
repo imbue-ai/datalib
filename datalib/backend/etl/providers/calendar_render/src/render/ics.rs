@@ -216,11 +216,11 @@ pub(crate) fn end_from_duration(start: Option<&EventTime>, dur: &Property) -> Op
     };
     take(date_part, &[('W', 604_800), ('D', 86_400)])?;
     take(time_part, &[('H', 3_600), ('M', 60), ('S', 1)])?;
-    let delta = chrono::Duration::seconds(if neg { -secs } else { secs });
+    let delta = jiff::SignedDuration::from_secs(if neg { -secs } else { secs });
     match start? {
-        EventTime::Date(day) => Some(EventTime::Date(*day + delta)),
+        EventTime::Date(day) => Some(EventTime::Date(day.checked_add(delta).ok()?)),
         EventTime::At { local, zone } => Some(EventTime::At {
-            local: *local + delta,
+            local: local.checked_add(delta).ok()?,
             zone: zone.clone(),
         }),
     }

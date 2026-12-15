@@ -15,7 +15,6 @@ use std::time::Duration;
 
 use anyhow::{Context, Result};
 use async_trait::async_trait;
-use chrono::Utc;
 use datalib_etl::bulk::BulkUpsertable;
 use datalib_etl::raw_store::Sealer;
 use datalib_etl_forge_ingest_common::{
@@ -290,10 +289,7 @@ pub fn search_url(scope: &str, user_id: i64, bounds: &Bounds) -> String {
 
 /// `at` as GitLab spells `updated_at`: UTC, to the millisecond, `Z`.
 pub fn stamp(at: &IsoOffsetTimestamp) -> String {
-    at.inner()
-        .with_timezone(&Utc)
-        .format("%Y-%m-%dT%H:%M:%S%.3fZ")
-        .to_string()
+    IsoOffsetTimestamp::from_timestamp(at.timestamp()).to_rfc9557_millis()
 }
 
 /// The client the uploads are fetched with.

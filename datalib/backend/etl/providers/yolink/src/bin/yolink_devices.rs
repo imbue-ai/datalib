@@ -104,7 +104,7 @@ async fn list_devices(token: &str) -> Result<Vec<Value>> {
     // `time` and `msgid` are Unix seconds for the YoLink API's
     // request envelope. Funnel through `datalib-time` so even
     // the binary's two-line `now()` honors the workspace policy.
-    let now = IsoOffsetTimestamp::now_local().inner().timestamp();
+    let now = IsoOffsetTimestamp::now_local().timestamp().as_second();
     let body = json!({
         "method": "Home.getDeviceList",
         "time": now,

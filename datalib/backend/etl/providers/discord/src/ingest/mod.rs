@@ -36,6 +36,7 @@ use datalib_etl_web::owed;
 use datalib_etl_web::owed_files::{HeldFiles, SizeLimit};
 use datalib_etl_web::run_ended::{self, RunEnded};
 use datalib_time::IsoOffsetTimestamp;
+use jiff::SignedDuration;
 use serde::Serialize;
 use serde_json::Value;
 
@@ -180,15 +181,15 @@ impl Ctx<'_> {
     }
 
     /// Whether the listing `key` is due again.
-    async fn due(&mut self, key: &str, every: chrono::Duration) -> Result<bool> {
+    async fn due(&mut self, key: &str, every: SignedDuration) -> Result<bool> {
         let age = db::SWEEPS
             .age(&mut **self.writes.tx().await?, key, &self.opts.now)
             .await?;
         Ok(age.is_none_or(|age| age >= every))
     }
 
-    fn list_every(&self) -> chrono::Duration {
-        chrono::Duration::hours(
+    fn list_every(&self) -> SignedDuration {
+        SignedDuration::from_hours(
             self.opts
                 .sync
                 .list_every_hours
@@ -414,7 +415,7 @@ impl Ctx<'_> {
     fn window_start(&self) -> Option<u64> {
         let days = self.opts.sync.refresh_window_days;
         let days = days.unwrap_or(DEFAULT_REFRESH_WINDOW_DAYS);
-        let window = chrono::Duration::days(days).num_milliseconds();
+        let window = SignedDuration::from_hours(24 * days).as_millis() as i64;
         (days > 0).then(|| snowflake::floor_at(self.opts.now.to_unix_millis() - window))
     }
 
@@ -422,7 +423,7 @@ impl Ctx<'_> {
     /// and there is anything in it to find changed.
     async fn reread_from(&mut self, id: &str, from: u64) -> Result<Option<u64>> {
         let every = self.opts.sync.refresh_every_minutes;
-        let every = chrono::Duration::minutes(every.unwrap_or(DEFAULT_REFRESH_EVERY_MINUTES));
+        let every = SignedDuration::from_mins(every.unwrap_or(DEFAULT_REFRESH_EVERY_MINUTES));
         if !db::holds_messages_since(self.writes.tx().await?, id, from).await? {
             return Ok(None);
         }

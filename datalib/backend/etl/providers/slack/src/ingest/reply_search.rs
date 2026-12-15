@@ -13,7 +13,7 @@
 use std::collections::{BTreeMap, HashSet};
 
 use anyhow::Result;
-use chrono::Duration as ChronoDuration;
+use jiff::SignedDuration;
 use serde_json::Value;
 use tracing::info;
 
@@ -30,7 +30,7 @@ use super::{call, history_message_input, ts_key};
 /// How far behind the run's now the searched range stops: a reply is
 /// searchable a little after it is posted, and one the index has not
 /// reached yet would otherwise sit inside a span already covered.
-pub const SEARCH_LAG: ChronoDuration = ChronoDuration::minutes(30);
+pub const SEARCH_LAG: SignedDuration = SignedDuration::from_mins(30);
 
 /// Conversations named in one query. Slack ORs `in:` filters.
 const CONVERSATIONS_PER_QUERY: usize = 20;

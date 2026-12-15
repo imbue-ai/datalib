@@ -16,17 +16,7 @@
 #   * scripts/lint_repo.py — has to enumerate every file in the repo
 #   * clippy               — needs the bazel server lock released, which
 #                            only the `bazel run` path does
-set -eo pipefail
-
-# --- bazel runfiles bootstrap ---
-f=bazel_tools/tools/bash/runfiles/runfiles.bash
-# shellcheck disable=SC1090
-source "${RUNFILES_DIR:-/dev/null}/$f" 2>/dev/null \
-  || source "$(grep -sm1 "^$f " "${RUNFILES_MANIFEST_FILE:-/dev/null}" | cut -f 2- -d ' ')" 2>/dev/null \
-  || source "$0.runfiles/$f" 2>/dev/null \
-  || source "$0.runfiles/_main/$f" 2>/dev/null \
-  || { echo>&2 "ERROR: cannot find bazel runfiles bootstrap"; exit 1; }
-set -u
+set -euo pipefail
 
 WORKSPACE="${BUILD_WORKSPACE_DIRECTORY:-}"
 if [[ -z "$WORKSPACE" ]]; then

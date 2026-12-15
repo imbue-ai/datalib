@@ -169,9 +169,9 @@ fn connected_on_to_stamp(s: &str) -> Option<String> {
     if s.is_empty() {
         return None;
     }
-    chrono::NaiveDate::parse_from_str(s, "%d %b %Y")
+    jiff::civil::Date::strptime("%d %b %Y", s)
         .ok()
-        .map(|d| format!("{}T00:00:00+00:00", d.format("%Y-%m-%d")))
+        .map(|d| format!("{d}T00:00:00+00:00"))
 }
 
 fn full_name(p: &Value) -> String {

@@ -117,7 +117,7 @@ sh_binary(
         "//datalib/backend/applets:datalib_applet",
     ],
     visibility = ["//visibility:public"],
-    deps = ["@bazel_tools//tools/bash/runfiles"],
+    use_bash_launcher = True,
 )
 
 # Cacheable, ingested-fixture artifact.

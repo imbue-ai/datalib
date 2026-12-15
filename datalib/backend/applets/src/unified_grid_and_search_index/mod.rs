@@ -645,16 +645,15 @@ const SEARCH_NOW_ENV: &str = "DATALIB_SEARCH_NOW";
 
 /// Now, in the stamps' own form: UTC, `…Z`, to the microsecond.
 fn now_utc() -> String {
-    let utc =
-        |t: chrono::DateTime<chrono::Utc>| t.to_rfc3339_opts(chrono::SecondsFormat::Micros, true);
+    let clock = || datalib_time::IsoOffsetTimestamp::now_local().to_utc_micros();
     let Ok(pinned) = std::env::var(SEARCH_NOW_ENV) else {
-        return utc(chrono::Utc::now());
+        return clock();
     };
-    match chrono::DateTime::parse_from_rfc3339(&pinned) {
-        Ok(t) => utc(t.with_timezone(&chrono::Utc)),
+    match datalib_time::parse_strict(&pinned) {
+        Ok(t) => t.to_utc_micros(),
         Err(e) => {
             tracing::error!(%pinned, error = %e, "{SEARCH_NOW_ENV} is not an RFC 3339 instant; using the clock");
-            utc(chrono::Utc::now())
+            clock()
         }
     }
 }
