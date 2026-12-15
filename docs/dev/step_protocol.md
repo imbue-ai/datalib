@@ -393,9 +393,10 @@ invocation saying how it went. How to read it is in
 
 A problem is one thing your step could not fully do: a record it could
 not fetch, a file it could not read. It is a row of the `problems`
-table every store holds, read from the stores directly in the step's
-folder ([`etl/README.md`](../../datalib/backend/etl/README.md#problems-stay-in-the-step-that-found-them)
-has where and how). While your step runs, its
+table, the same table in every store. A reader finds a step's problems
+in the stores directly in its folder (`<data
+root>/<group>/<function>/`): each `.doltlite_db` as its `main` commit
+has it, and each plain `.sqlite` file. While your step runs, its
 `.doltlite_db` files are not opened to count them: the `problems` metric
 you last reported in this run is the count, so a step that keeps its
 problems in one reports that whole-store count each time it seals. A
@@ -788,10 +789,9 @@ not delete.
 
 ## Check
 
-`datalib-pipeline check` (`datalib/backend/dag/src/check.rs`), and the
-app's `PUT /api/config` and `POST /api/config/check` on the text before
-they save it (through `datalib-pipeline check <root> --stdin --json`,
-`datalib/backend/http/src/params_check.rs`), run the command of every
+`datalib-pipeline check`, and the app's `PUT /api/config` and
+`POST /api/config/check` on the text before they save it (through
+`datalib-pipeline check <root> --stdin --json`), run the command of every
 step whose program takes the verb with `--check` appended, before
 anything runs, to learn whether it would run its params as written.
 The step reads its params as a run would, opens and writes nothing, and
