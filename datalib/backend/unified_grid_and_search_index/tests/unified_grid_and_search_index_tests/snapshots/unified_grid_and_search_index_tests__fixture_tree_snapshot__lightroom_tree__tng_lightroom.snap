@@ -2,7 +2,7 @@
 source: datalib/backend/unified_grid_and_search_index/tests/unified_grid_and_search_index_tests/fixture_tree_snapshot.rs
 expression: text
 ---
-Problem "created_at of Adobe_images:captureTime was trimmed by the rule capture_time_assumed_utc: 1 photo records no time zone and the source names none (`capture_time_zone`), so their times are read as UTC; `time_zone:unknown` lists them"  00000000-0000-8262-b5f5-a3743c721688
+Problem "created_at of a record of Adobe_images was trimmed by the rule capture_time_assumed_utc: 1 photo records no time zone and the source names none (`capture_time_zone`), so their times are read as UTC; `time_zone:unknown` lists them (captureTime)"  00000000-0000-8262-b5f5-a3743c721688
 Lightroom Catalog  00000000-0000-8fab-84e9-09a0cbe98f42 [place]
   Lightroom Section "Folders"  00000000-0000-8019-9aa4-27f8beac1d79 [place]
     Lightroom Folder "Pictures"  00000000-0000-8628-bc92-41435e1a7fca [place]

@@ -7,6 +7,8 @@ use std::path::Path;
 
 use anyhow::{Context, Result};
 use async_trait::async_trait;
+use datalib_etl::blob_cas::CasEdgeRow;
+use datalib_etl::bulk::BulkUpsertable;
 use datalib_etl::processor::PlanContext;
 use datalib_etl::progress::Progress;
 use datalib_etl_chat_common::render::ChatRenderer;
@@ -16,9 +18,10 @@ use datalib_etl_contact_common::{
     people_node, render_all as contact_render_all, ContactDoc, PEOPLE_RENDER_UNIT,
 };
 use datalib_etl_facebook::ingest::schema_raw::{
-    ALBUMS_TABLE, COMMENTS_TABLE, COMMENT_EDITS_TABLE, FRIENDS_TABLE, GROUPS_JOINED_TABLE,
-    GROUP_COMMENTS_TABLE, GROUP_POSTS_TABLE, MESSENGER_MESSAGES_TABLE, MESSENGER_THREADS_TABLE,
-    OTHER_POSTS_TABLE, POSTS_TABLE, POST_EDITS_TABLE, PROFILE_TABLE, REACTIONS_TABLE,
+    MediaBlobRow, ALBUMS_TABLE, COMMENTS_TABLE, COMMENT_EDITS_TABLE, FRIENDS_TABLE,
+    GROUPS_JOINED_TABLE, GROUP_COMMENTS_TABLE, GROUP_POSTS_TABLE, MESSENGER_MESSAGES_TABLE,
+    MESSENGER_THREADS_TABLE, OTHER_POSTS_TABLE, POSTS_TABLE, POST_EDITS_TABLE, PROFILE_TABLE,
+    REACTIONS_TABLE,
 };
 use datalib_etl_facebook::ingest::{db_path_for, RawDb};
 use datalib_etl_facebook_config::FacebookRenderConfig;
@@ -26,7 +29,7 @@ use datalib_etl_render::grid_index::RenderedDocument;
 use datalib_etl_render::inputs::{changed_rows, Input, RawRange, RenderUnit, RenderUnits};
 use datalib_etl_render::not_read::{self, tables_not_read, tables_not_read_row};
 use datalib_etl_render::processor::{
-    plan_source_render, Containers, ReadScope, RenderCtx, RenderProcessor, SourceRender,
+    plan_source_render, Containers, NodeName, ReadScope, RenderCtx, RenderProcessor, SourceRender,
 };
 use datalib_handle::Handle;
 use datalib_schema::data_nodes::DataNodeRow;
@@ -443,6 +446,21 @@ impl SourceRender for FacebookRender {
 
     fn render_params(&self) -> serde_json::Value {
         datalib_etl_chat_common::render::layout_params()
+    }
+
+    fn nodes_of_record(&self, source_id: &str, table: &str, id: &str) -> Vec<NodeName> {
+        if table != MediaBlobRow::TABLE {
+            return Vec::new();
+        }
+        let Some(record) = MediaBlobRow::owner_id_of(id) else {
+            return Vec::new();
+        };
+        vec![
+            crate::ids::post(source_id, record).into(),
+            crate::ids::album(source_id, record).into(),
+            NodeName::Upstream(crate::ids::KIND_MESSAGE, record.to_string()),
+            NodeName::Upstream(crate::ids::KIND_COMMENT, record.to_string()),
+        ]
     }
 
     async fn run(&self, raw_path: &Path, ctx: &RenderCtx<'_>) -> Result<String> {

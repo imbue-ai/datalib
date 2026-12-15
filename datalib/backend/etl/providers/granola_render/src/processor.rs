@@ -9,7 +9,7 @@ use datalib_etl::processor::PlanContext;
 use datalib_etl_granola::ingest::schema_raw::{ACCOUNT, MEETINGS, TRANSCRIPTS};
 use datalib_etl_granola_config::GranolaRenderConfig;
 use datalib_etl_render::processor::{
-    plan_source_render, ReadScope, RenderCtx, RenderProcessor, SourceRender,
+    plan_source_render, NodeName, ReadScope, RenderCtx, RenderProcessor, SourceRender,
 };
 
 use crate::ids;
@@ -41,11 +41,11 @@ impl SourceRender for GranolaRender {
         datalib_etl_chat_common::render::layout_params()
     }
 
-    /// A fetch problem names a meeting by its id; it belongs on that
-    /// meeting's document.
-    fn item_of_entity(&self, source_id: &str, table: &str, id: &str) -> Option<String> {
-        (table == MEETINGS.table || table == TRANSCRIPTS.table)
-            .then(|| ids::meeting(source_id, id).uuid)
+    fn nodes_of_record(&self, source_id: &str, table: &str, id: &str) -> Vec<NodeName> {
+        if table != MEETINGS.table && table != TRANSCRIPTS.table {
+            return Vec::new();
+        }
+        vec![ids::meeting(source_id, id).into()]
     }
 
     async fn run(&self, raw_path: &Path, ctx: &RenderCtx<'_>) -> Result<String> {

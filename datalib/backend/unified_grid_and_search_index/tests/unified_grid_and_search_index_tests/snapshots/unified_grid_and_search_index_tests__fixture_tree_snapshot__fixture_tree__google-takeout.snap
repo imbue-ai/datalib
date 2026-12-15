@@ -19,6 +19,9 @@ Google Product "Google Maps"  00000000-0000-83a2-93ac-5ffa5d0a6517 [place]
     Google Maps Review  019de88f-5200-8106-81bc-0461c67fa1d5
     Google Maps Review  019e8ef6-cec0-89e5-9c9f-538486290dbd
     Google Maps Photo  019e941d-2ac0-8086-8756-df018957d9d2
+Problem "file of an entry in unread_files has a type Datalib does not read and was left empty: Tasks/Tasks.json: 1 file (716 bytes) that no feed reads"  00000000-0000-84ac-b58d-e81a818767cd
+Problem "videoUrl of an entry in youtube_watch_history was trimmed by the rule youtube_watch_not_a_video: www.youtube.com/post"  00000000-0000-84b5-9d49-5d05dfa7900e
+Problem "date of an entry in maps_saved_places has no identity, so the record was dropped"  00000000-0000-879b-a499-aab3570c8420
 Google Product "YouTube"  00000000-0000-879f-be1b-506b3721eefe [place]
   YouTube Subscriptions "YouTube subscriptions"  00000000-0000-8cce-a52f-e56db2f9fc70 [document]
     YouTube Subscription  00000000-0000-88ec-afae-edb151ee18be
@@ -34,7 +37,9 @@ Google Product "Google Chat"  00000000-0000-88d5-a111-c25fbb2476b5 [place]
       Google Chat Reaction  00000000-0000-84e9-99d2-2044bf06e053
     Google Chat Message Version  0194f4c9-3698-843e-8c00-2bb666b7355c
     Google Chat Message  0195683a-d140-87f9-bdf6-234da6d6880c
+      Problem "A record of chat_attachments is not there upstream: <name>.png is not in the export (TNG-BRIDGE/T2/T2#TNG-BRIDGE/T2/T2/risa-shore-leave.png)"  00000000-0000-8ef2-9a21-daf777c5d81a
     Google Chat Message  01956840-4f80-8afb-8f82-3320564eac1a
+      Problem "A record of chat_attachments is not there upstream: <name> could be any of 2 files in the export (TNG-BRIDGE/T3/T3#TNG-BRIDGE/T3/T3/File-tricorder-scan)"  00000000-0000-8a64-906c-7d988cc2606b
   Google Chat Space "Ten Forward regulars"  00000000-0000-8e5f-8eb1-967f63ffb4eb [document] [place]
     Google Chat Message  019573e8-ee00-8ccc-bca0-7b369a4046d2
     Google Chat Message  019573ed-81e0-850e-823e-0bd667fb26ce
@@ -70,6 +75,8 @@ Google Product "Google Voice"  00000000-0000-8c29-87ec-7f4986b06e12 [place]
     Google Voice Message  0b503713-4920-867c-9ccd-20aa374a86f4
   Google Voice Conversation "Reginald E Barclay"  00000000-0000-8fd5-be55-fabeaf291ce0 [document]
     Google Voice Message  0b503818-3600-867e-92f3-78e2d3e191c6
+Problem "file of an entry in unread_files has a type Datalib does not read and was left empty: Gemini/gemini_scheduled_actions_data.html: 1 file (14 bytes) that no feed reads"  00000000-0000-8dc8-b807-4166659ab191
+Problem "file of an entry in unread_files has a type Datalib does not read and was left empty: Gemini/gemini_gems_data.html: 1 file (14 bytes) that no feed reads"  00000000-0000-8e9e-a78b-db74d8f324a9
 Google Product "Gemini"  00000000-0000-8eb9-9585-5981e7bd8726 [place]
   Gemini Activity "Gemini"  00000000-0000-88ab-b54c-6183150810df [document]
     Gemini Response  019c5d7b-bf88-8170-aa67-ff5dba6a09b2
@@ -78,6 +85,7 @@ Google Product "Gemini"  00000000-0000-8eb9-9585-5981e7bd8726 [place]
     Gemini Prompt  019cb47b-37a0-8569-a994-f8d76ad88c90
     Gemini Prompt  019d5ea4-0220-8071-872a-454306cb7e22
     Gemini Response  019d5ea4-0220-84d4-9b5a-34be1729073e
+Problem "file of an entry in unread_files has a type Datalib does not read and was left empty: Keep/<name>.json: 1 file (419 bytes) that no feed reads"  00000000-0000-8f15-84c2-f237790ed9cb
 Google Product "Play Books"  00000000-0000-8f21-b6be-b4c9ed605b1b [place]
   Play Books Book "The Art of Diplomacy"  00000000-0000-842f-b9a6-cc14dbeb0fbc [document]
     Note  00000000-0000-8905-844e-7082704a238c

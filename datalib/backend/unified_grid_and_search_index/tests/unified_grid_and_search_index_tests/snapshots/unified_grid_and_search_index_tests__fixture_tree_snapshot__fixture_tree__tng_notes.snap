@@ -21,3 +21,4 @@ Folder "Sickbay"  00000000-0000-8fdd-b15a-8ac24f5013ea [place]
   Note "Medical log"  00000000-0000-8a8b-b97f-9bc9dc02c83c [document]
     Heading "Medical log"  00000000-0000-8351-b765-a078e1f0e0e1
       Heading "Follow-up"  00000000-0000-8db4-a4c2-9ad0dd121224
+    Problem "text of a record of ingested_files was not in the form expected and was left empty: not UTF-8 from byte 132: each byte that is not is stored as U+FFFD (markdown/files:Sickbay/Medical log.md)"  00000000-0000-855c-b699-15141b498f4a

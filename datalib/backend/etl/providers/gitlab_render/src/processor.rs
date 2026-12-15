@@ -5,7 +5,9 @@ use anyhow::{Context, Result};
 use async_trait::async_trait;
 use datalib_etl::processor::PlanContext;
 use datalib_etl_gitlab_config::GitlabRenderConfig;
-use datalib_etl_render::processor::{plan_source_render, RenderCtx, RenderProcessor, SourceRender};
+use datalib_etl_render::processor::{
+    plan_source_render, NodeName, RenderCtx, RenderProcessor, SourceRender,
+};
 use std::path::Path;
 
 /// One render processor, always (it renders whatever is in the raw store).
@@ -28,6 +30,17 @@ impl SourceRender for GitlabRender {
 
     fn render_version(&self) -> u32 {
         crate::render::RENDER_VERSION
+    }
+
+    fn nodes_of_record(&self, _source_id: &str, table: &str, id: &str) -> Vec<NodeName> {
+        use datalib_etl::bulk::BulkUpsertable;
+        use datalib_etl_gitlab::ingest::schema_raw::{MergeRequestRow, ATTACHMENTS, REMOTE_MEDIA};
+        datalib_etl_forge_render_common::nodes_of_record(
+            table,
+            id,
+            MergeRequestRow::TABLE,
+            &[ATTACHMENTS, REMOTE_MEDIA],
+        )
     }
 
     async fn run(&self, raw_path: &Path, ctx: &RenderCtx<'_>) -> Result<String> {

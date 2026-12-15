@@ -7,7 +7,7 @@ use datalib_etl::processor::PlanContext;
 use datalib_etl_contacts::ingest;
 use datalib_etl_contacts_config::ContactsRenderConfig;
 use datalib_etl_render::processor::{
-    plan_source_render, Containers, RenderCtx, RenderProcessor, SourceRender,
+    plan_source_render, Containers, NodeName, RenderCtx, RenderProcessor, SourceRender,
 };
 use datalib_schema::providers::Provider;
 use std::path::Path;
@@ -37,8 +37,8 @@ impl SourceRender for ContactsRender {
         crate::render::render::RENDER_VERSION
     }
 
-    fn item_of_entity(&self, source_id: &str, table: &str, id: &str) -> Option<String> {
-        crate::render::google::document_of(source_id, table, id)
+    fn nodes_of_record(&self, source_id: &str, table: &str, id: &str) -> Vec<NodeName> {
+        crate::render::nodes_of_record(source_id, table, id)
     }
 
     async fn run(&self, raw_path: &Path, ctx: &RenderCtx<'_>) -> Result<String> {

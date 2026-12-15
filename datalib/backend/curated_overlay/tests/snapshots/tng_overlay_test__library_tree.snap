@@ -211,6 +211,7 @@ Data  [area]
       - Hull Integrity Survey  (PDF Document)
       - warp_core_manual.pdf  (PDF Document)
     holodeck  [Folder]
+      - A record of pdf_paths could not be fetched from the source: classify: Invalid PDF structure (holodeck/corrupt.pdf)  (Problem)
   garmin  [data]
   ship-air  [data]
   facebook  [data]
