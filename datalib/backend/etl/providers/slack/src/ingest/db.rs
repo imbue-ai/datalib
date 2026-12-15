@@ -7,7 +7,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use anyhow::{Context, Result};
-use chrono::{DateTime, Utc};
+use jiff::{SignedDuration, Timestamp};
 use serde_json::Value;
 use sqlx::{Row, Sqlite, SqliteConnection, Transaction};
 
@@ -72,16 +72,16 @@ impl RawDb {
     pub async fn manifest_sweep_age(
         &self,
         key: &str,
-        now: &DateTime<Utc>,
-    ) -> Result<Option<chrono::Duration>> {
-        SWEEPS.age(self.pool(), key, &stamp(now)?).await
+        now: &Timestamp,
+    ) -> Result<Option<SignedDuration>> {
+        SWEEPS.age(self.pool(), key, &stamp(now)).await
     }
 
     pub async fn delete_manifest_sweep(&self, key: &str) -> Result<()> {
         SWEEPS.delete_marker(self.pool(), key).await
     }
 
-    pub async fn record_manifest_sweep(&self, key: &str, now: &DateTime<Utc>) -> Result<()> {
+    pub async fn record_manifest_sweep(&self, key: &str, now: &Timestamp) -> Result<()> {
         record_sweep(self.pool(), key, now).await
     }
 
@@ -1152,15 +1152,15 @@ impl RawDb {
 pub async fn record_sweep<'e>(
     db: impl sqlx::SqliteExecutor<'e>,
     key: &str,
-    now: &DateTime<Utc>,
+    now: &Timestamp,
 ) -> Result<()> {
-    SWEEPS.record(db, key, &stamp(now)?).await
+    SWEEPS.record(db, key, &stamp(now)).await
 }
 
 const SWEEPS: Sweeps = Sweeps::new("slack");
 
-pub(super) fn stamp(now: &DateTime<Utc>) -> Result<IsoOffsetTimestamp> {
-    IsoOffsetTimestamp::try_from(now.fixed_offset()).context("the run's now")
+pub(super) fn stamp(now: &Timestamp) -> IsoOffsetTimestamp {
+    IsoOffsetTimestamp::utc(*now)
 }
 
 /// The `coverage` scope of one channel's history.

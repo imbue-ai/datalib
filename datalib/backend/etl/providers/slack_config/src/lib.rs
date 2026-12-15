@@ -3,6 +3,7 @@
 
 use datalib_source_common::{LatchkeySettings, SourceCommon};
 use datalib_time::TimeBound;
+use jiff::SignedDuration;
 use serde::{Deserialize, Serialize};
 use strum::{EnumString, IntoStaticStr, VariantArray};
 
@@ -230,12 +231,12 @@ pub const DEFAULT_CONTEXT_BEFORE: &str = "-1d";
 /// An offset from a message, as `context_before` or `context_after`
 /// write it: the offset form of the shared window grammar, signed
 /// `sign`. A day or an instant names no distance from a message.
-fn context_offset(field: &str, s: &str, sign: i32) -> anyhow::Result<chrono::Duration> {
+fn context_offset(field: &str, s: &str, sign: i32) -> anyhow::Result<SignedDuration> {
     let expected = if sign < 0 { "-1d" } else { "+1d" };
     match TimeBound::parse(s) {
         Ok(TimeBound::Relative(d))
-            if (sign < 0 && d <= chrono::Duration::zero())
-                || (sign > 0 && d >= chrono::Duration::zero()) =>
+            if (sign < 0 && d <= SignedDuration::ZERO)
+                || (sign > 0 && d >= SignedDuration::ZERO) =>
         {
             Ok(d)
         }
@@ -346,7 +347,7 @@ impl SlackApiSync {
     }
 
     /// `context_before` as a duration, at most zero.
-    pub fn context_before(&self) -> anyhow::Result<chrono::Duration> {
+    pub fn context_before(&self) -> anyhow::Result<SignedDuration> {
         context_offset(
             "context_before",
             self.context_before
@@ -357,7 +358,7 @@ impl SlackApiSync {
     }
 
     /// `context_after` as a duration, at least zero; `None` is up to now.
-    pub fn context_after(&self) -> anyhow::Result<Option<chrono::Duration>> {
+    pub fn context_after(&self) -> anyhow::Result<Option<SignedDuration>> {
         self.context_after
             .as_deref()
             .map(|s| context_offset("context_after", s, 1))
@@ -501,7 +502,10 @@ mod tests {
         };
         sync.validate().unwrap();
         assert_eq!(sync.involves_me_kinds(), InvolvesMe::VARIANTS);
-        assert_eq!(sync.context_before().unwrap(), chrono::Duration::days(-1));
+        assert_eq!(
+            sync.context_before().unwrap(),
+            SignedDuration::from_hours(-24)
+        );
         assert_eq!(sync.context_after().unwrap(), None);
     }
 
@@ -518,10 +522,13 @@ mod tests {
             api.involves_me_kinds(),
             [InvolvesMe::Mention, InvolvesMe::FromMe]
         );
-        assert_eq!(api.context_before().unwrap(), chrono::Duration::hours(-3));
+        assert_eq!(
+            api.context_before().unwrap(),
+            SignedDuration::from_hours(-3)
+        );
         assert_eq!(
             api.context_after().unwrap(),
-            Some(chrono::Duration::days(2))
+            Some(SignedDuration::from_hours(48))
         );
     }
 

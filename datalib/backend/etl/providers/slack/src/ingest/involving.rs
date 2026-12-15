@@ -5,7 +5,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use anyhow::Result;
-use chrono::Duration;
+use jiff::SignedDuration;
 use serde_json::{json, Value};
 
 use datalib_etl::doltlite_raw::WirePayload;
@@ -73,13 +73,13 @@ impl Query {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Context {
     /// At most zero: how far before each message to start.
-    pub before: Duration,
+    pub before: SignedDuration,
     /// How far after each message to walk; `None` is up to now.
-    pub after: Option<Duration>,
+    pub after: Option<SignedDuration>,
 }
 
 /// A `ts` key moved by `by`, never before the epoch.
-fn shift(key: &str, by: Duration) -> String {
+fn shift(key: &str, by: SignedDuration) -> String {
     let ts = key_ts(key);
     let (secs, frac) = ts.split_once('.').unwrap_or((ts.as_str(), ""));
     let frac: String = frac.chars().chain(std::iter::repeat('0')).take(6).collect();
@@ -89,11 +89,13 @@ fn shift(key: &str, by: Duration) -> String {
         .saturating_mul(1_000_000)
         .saturating_add(frac.parse::<i64>().unwrap_or(0));
     let moved = micros
-        .saturating_add(by.num_microseconds().unwrap_or(if by < Duration::zero() {
-            i64::MIN
-        } else {
-            i64::MAX
-        }))
+        .saturating_add(
+            i64::try_from(by.as_micros()).unwrap_or(if by.is_negative() {
+                i64::MIN
+            } else {
+                i64::MAX
+            }),
+        )
         .max(0);
     ts_key(&format!("{}.{:06}", moved / 1_000_000, moved % 1_000_000))
 }
@@ -340,22 +342,22 @@ mod tests {
     }
 
     const WIDE: Context = Context {
-        before: Duration::days(-1),
+        before: SignedDuration::from_hours(-24),
         after: None,
     };
 
     #[test]
     fn shift_moves_a_key_and_stops_at_the_epoch() {
         assert_eq!(
-            shift(&key("1790000000.000100"), Duration::hours(-1)),
+            shift(&key("1790000000.000100"), SignedDuration::from_hours(-1)),
             key("1789996400.000100")
         );
         assert_eq!(
-            shift(&key("1790000000.999999"), Duration::microseconds(1)),
+            shift(&key("1790000000.999999"), SignedDuration::from_micros(1)),
             key("1790000001.000000")
         );
         assert_eq!(
-            shift(&key("100.000000"), Duration::days(-1)),
+            shift(&key("100.000000"), SignedDuration::from_hours(-24)),
             key("0.000000")
         );
     }
@@ -412,8 +414,8 @@ mod tests {
     fn context_after_walks_a_window_around_each_hit() {
         let h = 1_790_100_000;
         let ctx = Context {
-            before: Duration::hours(-3),
-            after: Some(Duration::hours(6)),
+            before: SignedDuration::from_hours(-3),
+            after: Some(SignedDuration::from_hours(6)),
         };
         let p = plan(
             &key(SINCE),
@@ -479,8 +481,8 @@ mod tests {
     fn a_counted_mention_walks_up_to_now() {
         let read = 1_790_100_000;
         let ctx = Context {
-            before: Duration::hours(-3),
-            after: Some(Duration::hours(1)),
+            before: SignedDuration::from_hours(-3),
+            after: Some(SignedDuration::from_hours(1)),
         };
         let p = plan(
             &key(SINCE),

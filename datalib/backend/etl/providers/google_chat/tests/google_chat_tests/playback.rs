@@ -374,7 +374,7 @@ async fn the_first_rung_makes_the_account_table_and_keeps_the_cursors() {
         .age(db.pool(), &format!("members:{BRIDGE}"), &world::now())
         .await
         .unwrap();
-    assert_eq!(age.map(|a| a.num_seconds()), Some(0), "the cursor is kept");
+    assert_eq!(age.map(|a| a.as_secs()), Some(0), "the cursor is kept");
     let accounts: i64 = test_sql!("SELECT COUNT(*) FROM account")
         .query_scalar()
         .fetch_one(db.pool())

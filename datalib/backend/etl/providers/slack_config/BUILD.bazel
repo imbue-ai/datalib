@@ -12,7 +12,7 @@ rust_library(
         "//datalib/backend/source_common:datalib_source_common",
         "//datalib/backend/time:datalib_time",
         "@datalib_crates//:anyhow",
-        "@datalib_crates//:chrono",
+        "@datalib_crates//:jiff",
         "@datalib_crates//:schemars",
         "@datalib_crates//:serde",
         "@datalib_crates//:strum",

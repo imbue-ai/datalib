@@ -27,7 +27,6 @@ use std::sync::Mutex;
 use std::time::Duration;
 
 use anyhow::{Context, Result};
-use chrono::{DateTime, Utc};
 use datalib_etl::bulk::bulk_upsert_in_tx;
 use datalib_etl::doltlite_raw::{self as dr, WirePayload};
 use datalib_etl::download_problems::{ignored_beside, DownloadProblem, RunProblem};
@@ -38,6 +37,7 @@ use datalib_etl::upstream::Upstream;
 use datalib_etl_web::http::LatchkeySettings;
 use datalib_etl_web::owed::{self, Fetcher, Held, Listed, Loop};
 use datalib_time::IsoOffsetTimestamp;
+use jiff::{SignedDuration, Timestamp};
 use serde::Serialize;
 use serde_json::Value;
 use tokio::time::sleep;
@@ -60,12 +60,12 @@ pub(crate) const CLAUDE_ORIGIN: &str = "https://claude.ai";
 /// hours slack's `list_every_hours` defaults to, and for the same
 /// reason. The org set is near-static, so re-listing it on every
 /// download is pure waste.
-pub const ORGS_TTL: chrono::Duration = chrono::Duration::hours(6);
+pub const ORGS_TTL: SignedDuration = SignedDuration::from_hours(6);
 pub(crate) const ORGS_SWEEP_KEY: &str = "orgs";
 
 /// How long a project's knowledge-doc listing stays good: editing a doc
 /// has not been seen to move its project's `updated_at`.
-pub const PROJECT_DOCS_TTL: chrono::Duration = chrono::Duration::hours(24);
+pub const PROJECT_DOCS_TTL: SignedDuration = SignedDuration::from_hours(24);
 
 /// Requests in a row that came to nothing before a loop gives up on
 /// this run. A rate limit ends the run on its own; this ends it on an
@@ -436,8 +436,8 @@ impl Ctx<'_> {
                     info!(
                         event = "claude_orgs_skipped",
                         reason = "ttl",
-                        age_s = age.num_seconds().max(0),
-                        ttl_s = ORGS_TTL.num_seconds(),
+                        age_s = age.as_secs().max(0),
+                        ttl_s = ORGS_TTL.as_secs(),
                         count = orgs.len(),
                         "the org listing is fresh enough; not re-listing"
                     );
@@ -837,7 +837,7 @@ impl Ctx<'_> {
     async fn listed(
         &self,
         orgs: &[Value],
-        since: Option<&DateTime<Utc>>,
+        since: Option<&Timestamp>,
         s: &mut FetchSummary,
     ) -> Result<bool> {
         let mut listings_by_org: Vec<(String, String, Vec<Value>)> = Vec::new();
@@ -1038,7 +1038,7 @@ impl Ctx<'_> {
     async fn cowork(
         &self,
         orgs: &[Value],
-        since: Option<&DateTime<Utc>>,
+        since: Option<&Timestamp>,
         s: &mut FetchSummary,
     ) -> Result<bool> {
         let chats = self.chat_sessions.lock().unwrap().clone();
@@ -1630,14 +1630,14 @@ fn pick_user_fields(acct: &Value) -> Value {
     Value::Object(obj)
 }
 
-fn parse_iso_or_utc_date(s: &str) -> Result<DateTime<Utc>> {
+fn parse_iso_or_utc_date(s: &str) -> Result<Timestamp> {
     let t = datalib_time::parse_strict(s)
         .or_else(|_| datalib_time::parse_yyyy_mm_dd_assumed_utc(s))
         .with_context(|| format!("expected RFC 3339 or YYYY-MM-DD, got {s:?}"))?;
-    Ok(t.inner().with_timezone(&Utc))
+    Ok(t.timestamp())
 }
 
-fn updated_at_in_scope(updated_at: Option<&str>, since: Option<&DateTime<Utc>>) -> bool {
+fn updated_at_in_scope(updated_at: Option<&str>, since: Option<&Timestamp>) -> bool {
     let Some(since) = since else {
         return true;
     };
@@ -1645,7 +1645,7 @@ fn updated_at_in_scope(updated_at: Option<&str>, since: Option<&DateTime<Utc>>) 
         return true;
     };
     match datalib_time::parse_strict(s) {
-        Ok(t) => t.inner().with_timezone(&Utc) >= *since,
+        Ok(t) => t.timestamp() >= *since,
         Err(_) => true,
     }
 }
@@ -1725,9 +1725,15 @@ mod tests {
     #[test]
     fn since_parses_date_and_rfc3339() {
         let d = parse_iso_or_utc_date("2026-01-15").unwrap();
-        assert_eq!(d.to_rfc3339(), "2026-01-15T00:00:00+00:00");
+        assert_eq!(
+            IsoOffsetTimestamp::utc(d).to_rfc3339(),
+            "2026-01-15T00:00:00+00:00"
+        );
         let t = parse_iso_or_utc_date("2026-01-15T12:30:00Z").unwrap();
-        assert_eq!(t.to_rfc3339(), "2026-01-15T12:30:00+00:00");
+        assert_eq!(
+            IsoOffsetTimestamp::utc(t).to_rfc3339(),
+            "2026-01-15T12:30:00+00:00"
+        );
         assert!(parse_iso_or_utc_date("not-a-date").is_err());
     }
 

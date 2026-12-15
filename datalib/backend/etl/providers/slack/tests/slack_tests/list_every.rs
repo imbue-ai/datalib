@@ -54,7 +54,7 @@ async fn second_sync_asks_for_users(list_every_hours: i64) -> bool {
     serve(&api, &playback);
     fetch_into(&playback, &t.out, |o| FetchOptions {
         list_every_hours,
-        now: o.now + chrono::Duration::hours(1),
+        now: o.now + jiff::SignedDuration::from_hours(1),
         ..o
     })
     .await
