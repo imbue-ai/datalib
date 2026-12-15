@@ -222,14 +222,12 @@ _E2E_ENV = {
     "DATALIB_TEST_E2E_PIPELINE_BIN_RLOC": "$(rlocationpath //datalib/backend/dag:datalib_pipeline_bin)",
 }
 
-_E2E_DEPS = ["@bazel_tools//tools/bash/runfiles"]
-
 sh_binary(
     name = "e2e",
     srcs = ["run_e2e.sh"],
     data = _E2E_DATA,
     env = _E2E_ENV,
-    deps = _E2E_DEPS,
+    use_bash_launcher = True,
 )
 
 # The suite is three tests, one per part of `playwright.config.ts`'s
@@ -293,7 +291,7 @@ sh_test(
         "requires-network",
     ],
     timeout = "long",
-    deps = _E2E_DEPS,
+    use_bash_launcher = True,
 )
 
 # The specs that rewrite their config (`CONFIG_MUTATING`), each against
@@ -311,7 +309,7 @@ sh_test(
         "requires-network",
     ],
     timeout = "long",
-    deps = _E2E_DEPS,
+    use_bash_launcher = True,
 )
 
 # What renders or scrolls, again in the desktop app's engine.
@@ -328,7 +326,7 @@ sh_test(
         "requires-network",
     ],
     timeout = "long",
-    deps = _E2E_DEPS,
+    use_bash_launcher = True,
 )
 
 test_suite(
@@ -389,7 +387,7 @@ sh_binary(
     srcs = ["run_e2e_auth.sh"],
     data = _E2E_AUTH_DATA,
     env = _E2E_AUTH_ENV,
-    deps = _E2E_DEPS,
+    use_bash_launcher = True,
 )
 
 sh_test(
@@ -397,7 +395,7 @@ sh_test(
     srcs = ["run_e2e_auth.sh"],
     data = _E2E_AUTH_DATA,
     env = _E2E_AUTH_ENV,
-    deps = _E2E_DEPS,
+    use_bash_launcher = True,
     # `requires-network` and HOME for the same reason as :e2e_test:
     # Playwright's Chromium is not a Bazel input. PATH for `openssl` and
     # `curl`, which the fakes run.
@@ -626,7 +624,7 @@ sh_binary(
     srcs = ["run_render_preview.sh"],
     data = _RENDER_PREVIEW_DATA,
     env = _RENDER_PREVIEW_ENV,
-    deps = ["@bazel_tools//tools/bash/runfiles"],
+    use_bash_launcher = True,
 )
 
 sh_test(
@@ -635,5 +633,5 @@ sh_test(
     srcs = ["run_render_preview.sh"],
     data = _RENDER_PREVIEW_DATA,
     env = _RENDER_PREVIEW_ENV,
-    deps = ["@bazel_tools//tools/bash/runfiles"],
+    use_bash_launcher = True,
 )

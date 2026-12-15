@@ -57,7 +57,7 @@ what each column holds:
 | `document_sizes` | the bytes of text each document's sections hold |
 | `contact_records` | the person or group a card is, as its source describes them ([`contacts.md`](contacts.md)) |
 | `source_photos`, `row_images` | a photo as its source describes it; the images a node carries |
-| `problems`, `problem_nodes` | what render could not do getting there (§4), and each of those as a node |
+| `problems`, `problem_nodes` | what render could not do getting there (§4); each of those, and of what the download could not do, as a node |
 | `entity_items` | which node a raw record a download's problem names belongs to |
 | `render_inputs`, `render_cursor`, `kept_documents` | how the next run decides what to do (§5) |
 

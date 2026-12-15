@@ -1,5 +1,4 @@
-//! What the keys for where a row lives find in the TNG library, as
-//! `docs/dev/plans/containers_as_nodes.md` has them: `channel:` keeps
+//! What the keys for where a row lives find in the TNG library: `channel:` keeps
 //! every row under a channel of that name, `subject:` every row under a
 //! document of that name, and `under:` a node and every row
 //! under it. Each case names rows it must find and rows it must not, by

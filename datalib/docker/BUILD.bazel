@@ -38,7 +38,7 @@ sh_test(
         "no-sandbox",  # talks to the host's docker daemon
         "requires-network",
     ],
-    deps = ["@bazel_tools//tools/bash/runfiles"],
+    use_bash_launcher = True,
 )
 
 # `manual` keeps :doc_test out of `//...`, so nothing else ever builds

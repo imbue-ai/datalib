@@ -10,13 +10,13 @@ use datalib_etl_contact_common::{
     account_directory, emit_directory, Account, AccountIds, ContactRenderProfile,
     PEOPLE_RENDER_UNIT,
 };
-use datalib_etl_google_drive::ingest::schema_raw::FILES;
+use datalib_etl_google_drive::ingest::schema_raw::{DATA_TABLES, DRIVES, FILES, FOLDERS};
 use datalib_etl_google_drive::ingest::{db_path_for, RawDb};
 use datalib_etl_google_drive_config::GoogleDriveRenderConfig;
 use datalib_etl_render::inputs::{Inputs, RenderUnit};
 use datalib_etl_render::pages::RenderUnitPages;
 use datalib_etl_render::processor::{
-    plan_source_render, Containers, ReadScope, RenderCtx, RenderProcessor, SourceRender,
+    plan_source_render, Containers, NodeName, ReadScope, RenderCtx, RenderProcessor, SourceRender,
 };
 use datalib_schema::providers::Provider;
 
@@ -44,14 +44,16 @@ impl SourceRender for GoogleDriveRender {
         RENDER_VERSION
     }
 
-    /// A fetch problem names a file by its id; it belongs on that file's
-    /// document.
-    fn item_of_entity(&self, source_id: &str, table: &str, id: &str) -> Option<String> {
-        (table == "files").then(|| ids::file(source_id, id).uuid)
-    }
-
-    fn upstream_of_entity(&self, table: &str, id: &str) -> Option<(&'static str, String)> {
-        (table == "files").then(|| (ids::KIND_FILE, id.to_string()))
+    fn nodes_of_record(&self, source_id: &str, table: &str, id: &str) -> Vec<NodeName> {
+        // Each table but `folders` and `drives` keys its rows by the
+        // file's id, alone or before a `#`.
+        let file = id.split('#').next().unwrap_or(id);
+        match table {
+            FOLDERS => vec![ids::folder(source_id, id).into()],
+            DRIVES => vec![ids::drive(source_id, id).into()],
+            t if DATA_TABLES.contains(&t) => vec![ids::file(source_id, file).into()],
+            _ => Vec::new(),
+        }
     }
 
     async fn run(&self, raw_path: &Path, ctx: &RenderCtx<'_>) -> Result<String> {

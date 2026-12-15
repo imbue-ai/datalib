@@ -396,13 +396,17 @@ async fn under_a_place_keeps_what_the_tree_puts_there_whatever_else_is_asked() {
         }
     }
     // A group's own rows, its Source and Steps, carry its id but sit in
-    // *Manage*, not under its data.
-    let config_rows: Vec<String> =
-        test_sql!("SELECT uuid FROM datalib_nodes WHERE provider = 'datalib'")
-            .query_scalar()
-            .fetch_all(&pool)
-            .await
-            .expect("list the config's rows");
+    // *Manage*, not under its data, and so does what went wrong with a
+    // step's run, which is under the step.
+    let config_rows: Vec<String> = test_sql!(
+        "SELECT uuid FROM datalib_nodes WHERE provider = 'datalib' \
+            OR parent_uuid IN (SELECT uuid FROM datalib_nodes \
+                                WHERE provider = 'datalib' AND kind = 'Step')"
+    )
+    .query_scalar()
+    .fetch_all(&pool)
+    .await
+    .expect("list the config's rows");
     assert!(
         !config_rows.is_empty(),
         "the library is indexed with its config"
@@ -433,7 +437,7 @@ async fn under_a_place_keeps_what_the_tree_puts_there_whatever_else_is_asked() {
 /// The Library's count beside every node of the TNG library, a source's
 /// data included, is how many rows are below it: what a walk down the tree
 /// reaches, less the node itself, and for a source's data every row of the
-/// source but the config's own. The counts are read off `node_counts`, which the index's writer
+/// source but the config's own and the problems under its steps. The counts are read off `node_counts`, which the index's writer
 /// keeps; the walk reads only the rows and filings.
 #[tokio::test(flavor = "multi_thread")]
 async fn each_nodes_count_is_the_rows_below_it() {
@@ -474,7 +478,9 @@ async fn each_nodes_count_is_the_rows_below_it() {
     }
     for source in &sources {
         let rows: i64 = test_sql!(
-            "SELECT count(*) FROM datalib_nodes WHERE source_id = ? AND provider <> 'datalib'"
+            "SELECT count(*) FROM datalib_nodes WHERE source_id = ? AND provider <> 'datalib' \
+                AND (parent_uuid IS NULL OR parent_uuid NOT IN (SELECT uuid FROM datalib_nodes \
+                      WHERE provider = 'datalib' AND kind = 'Step'))"
         )
         .query_scalar()
         .bind(source)

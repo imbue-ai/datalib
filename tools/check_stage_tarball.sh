@@ -12,17 +12,7 @@
 # the bash the script runs under; the macOS variant sets /bin/bash, the
 # 3.2 the mac runner has.
 
-# --- begin runfiles.bash initialization v3 ---
-# Copy-pasted from the Bazel Bash runfiles library v3.
-set -uo pipefail; set +e
-f=bazel_tools/tools/bash/runfiles/runfiles.bash
-# shellcheck disable=SC1090
-source "${RUNFILES_DIR:-/dev/null}/$f" 2>/dev/null || \
-  source "$(grep -sm1 "^$f " "${RUNFILES_MANIFEST_FILE:-/dev/null}" | cut -f2- -d' ')" 2>/dev/null || \
-  source "$0.runfiles/$f" 2>/dev/null || \
-  source "$(grep -sm1 "^$f " "$0.runfiles_manifest" | cut -f2- -d' ')" 2>/dev/null || \
-  { echo>&2 "ERROR: cannot find $f"; exit 1; }; f=; set -e
-# --- end runfiles.bash initialization v3 ---
+set -euo pipefail
 
 script="$(rlocation _main/scripts/release/stage_tarball.sh)"
 [[ -f "$script" ]] || { echo "ERROR: stage_tarball.sh not in runfiles at $script" >&2; exit 1; }
@@ -118,6 +108,8 @@ check() { # triple, expected runtime triple
         || { echo "ERROR: a doc links to a GitHub page" >&2; grep -rn 'github.com/imbue-ai/datalib/\(blob\|tree\)/' "$dir/docs" >&2; exit 1; }
     grep -q '^# Reading the raw stores' "$dir/docs/user/raw_stores.md" \
         || { echo "ERROR: docs/user/raw_stores.md missing or not the guide" >&2; exit 1; }
+    grep -q '^`type = "slack"`' "$dir/docs/user/sources/slack.md" \
+        || { echo "ERROR: docs/user/sources/slack.md missing or not Slack's page" >&2; exit 1; }
     grep -q '^# Building an app on Datalib' "$dir/docs/user/building_on_datalib.md" \
         || { echo "ERROR: docs/user/building_on_datalib.md missing or not the guide" >&2; exit 1; }
     grep -q '^# Writing a step command' "$dir/docs/dev/step_protocol.md" \
