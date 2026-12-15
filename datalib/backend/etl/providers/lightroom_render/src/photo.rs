@@ -19,7 +19,7 @@ pub use datalib_etl_photo_common::Built;
 
 /// Bump when what this crate writes for a document changes, so that the
 /// documents already stored are rendered again.
-pub const RENDER_VERSION: u32 = 18;
+pub const RENDER_VERSION: u32 = 19;
 
 pub const ENTITY_KIND: &str = "image";
 
@@ -198,7 +198,12 @@ pub fn capture_time(capture: &str, xmp: &XmpFields, zone: Option<&NamedZone>) ->
         (&xmp.create_date, OffsetFrom::CreateDate),
     ]
     .into_iter()
-    .find_map(|(stamp, from)| stamp.as_deref().and_then(offset_of).map(|o| (o, from)));
+    .find_map(|(stamp, from)| {
+        stamp
+            .as_deref()
+            .and_then(|s| offset_of(s, from))
+            .map(|o| (o, from))
+    });
     let (offset, from) = match (recorded, zone) {
         (Some(found), _) => found,
         (None, Some(zone)) => (zone_offset(zone, &wall), OffsetFrom::ConfiguredZone),
@@ -214,10 +219,13 @@ fn civil(s: &str) -> Option<NaiveDateTime> {
         .ok()
 }
 
-/// The `+hh:mm` a stamp ends in; `Z` is `+00:00`.
-fn offset_of(stamp: &str) -> Option<String> {
+/// The `+hh:mm` a stamp ends in. A `Z` is `+00:00` only on `xmp:CreateDate`,
+/// where Lightroom puts a video's QuickTime date, UTC by that format; on
+/// any other stamp it says the clock is unknown (TRANSLATE.md §"The time a
+/// photo was taken").
+fn offset_of(stamp: &str, from: OffsetFrom) -> Option<String> {
     if stamp.ends_with('Z') {
-        return Some("+00:00".to_string());
+        return (from == OffsetFrom::CreateDate).then(|| "+00:00".to_string());
     }
     let tail = stamp.get(stamp.len().checked_sub(6)?..)?;
     let b = tail.as_bytes();
@@ -275,6 +283,67 @@ mod tests {
                 from: OffsetFrom::DateCreated
             })
         );
+    }
+
+    /// A date typed in with no time, as on a scan, can reach the XMP as
+    /// `photoshop:DateCreated` ending in `Z`: no clock, not UTC. It was read
+    /// as `+00:00`, over the configured zone; a video's QuickTime
+    /// `xmp:CreateDate`, whose `Z` is UTC, still is.
+    #[test]
+    fn a_z_is_utc_only_on_a_videos_create_date() {
+        let pacific = NamedZone::get("America/Los_Angeles").unwrap();
+        let scan = XmpFields {
+            date_time_original: Some("2364-03-02T00:00:00".into()),
+            date_created: Some("2364-03-02T00:00:00Z".into()),
+            ..XmpFields::default()
+        };
+        assert_eq!(
+            capture_time("2364-03-02T00:00:00", &scan, Some(&pacific)),
+            Some(Capture {
+                at: "2364-03-02T00:00:00-08:00".into(),
+                from: OffsetFrom::ConfiguredZone
+            })
+        );
+        assert_eq!(
+            capture_time("2364-03-02T00:00:00", &scan, None),
+            Some(Capture {
+                at: "2364-03-02T00:00:00+00:00".into(),
+                from: OffsetFrom::AssumedUtc
+            })
+        );
+        let original_z = xmp(Some("2364-03-02T00:00:00Z"), None);
+        assert_eq!(
+            capture_time("2364-03-02T00:00:00", &original_z, Some(&pacific)).map(|c| c.from),
+            Some(OffsetFrom::ConfiguredZone)
+        );
+        let then_create = XmpFields {
+            create_date: Some("2364-03-02T00:00:00+01:00".into()),
+            ..scan.clone()
+        };
+        assert_eq!(
+            capture_time("2364-03-02T00:00:00", &then_create, Some(&pacific)),
+            Some(Capture {
+                at: "2364-03-02T00:00:00+01:00".into(),
+                from: OffsetFrom::CreateDate
+            })
+        );
+        let video = xmp(None, Some("2364-03-02T15:59:12Z"));
+        let edited_video = xmp(
+            Some("2364-03-02T16:59:12.000"),
+            Some("2364-03-02T15:59:12Z"),
+        );
+        for (wall, video) in [
+            ("2364-03-02T15:59:12", &video),
+            ("2364-03-02T16:59:12.000", &edited_video),
+        ] {
+            assert_eq!(
+                capture_time(wall, video, Some(&pacific)),
+                Some(Capture {
+                    at: format!("{wall}+00:00"),
+                    from: OffsetFrom::CreateDate
+                })
+            );
+        }
     }
 
     /// An offset Lightroom wrote into `captureTime` came from a modify date
