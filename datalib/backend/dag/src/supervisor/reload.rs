@@ -11,8 +11,9 @@ use crate::step::StepRun;
 use crate::Graph;
 use datalib_step_graph::config_check;
 
-/// Called when a run starts and whenever the config is announced as
-/// changed; the loop compares what it gets with the graph it has.
+/// Called when the loop starts, whenever the config is announced as
+/// changed, and whenever the loop finds a request or a job it has not
+/// seen; the loop compares what it gets with the graph it has.
 pub trait GraphSource: Send + Sync {
     fn load(&self) -> Result<Graph>;
 }
