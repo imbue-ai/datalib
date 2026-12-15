@@ -4,7 +4,7 @@
 //! an author and a time says so the same way wherever it came from — a
 //! Slack message, a Signal SMS, a PR review comment. This is that line.
 
-use crate::blocks::{self, inline, place, span, Block, Inline};
+use crate::blocks::{self, inline, span, Block, Inline};
 use datalib_handle::Handle;
 use datalib_time::IsoOffsetTimestamp;
 
@@ -30,13 +30,6 @@ pub fn chip_link(shown: &str, handle: &Handle) -> String {
 /// the text is the name to show until it resolves, the title the hover.
 pub fn entity_link(text: &str, uri: &str, title: &str) -> String {
     link_with_title(text, uri, title)
-}
-
-/// A place: a link to its `geo:` URI (RFC 5870), named where the source
-/// names it and by its coordinates otherwise, with the coordinates as its
-/// title (`docs/user/rendered_documents.md` § "A place").
-pub fn place_link(name: Option<&str>, lat: f64, lon: f64) -> String {
-    inline(&[place(name, lat, lon)])
 }
 
 fn link_with_title(text: &str, href: &str, title: &str) -> String {
@@ -80,8 +73,7 @@ pub struct MessageHeader<'a> {
     /// offset unknown (`Z`), for a viewer to show on its reader's clock.
     pub offset_secs: Option<i32>,
     /// When, as text, for a source that keeps its stamps as RFC 3339 text
-    /// rather than Unix time: drawn by [`message_stamp_text_html`], and in
-    /// place of `date_ms`.
+    /// rather than Unix time: drawn in place of `date_ms`.
     pub stamp: Option<&'a str>,
     /// Words the source says about the message beside who wrote it, as it
     /// wrote them: a review's `APPROVED`, `reply`. Each a `msg-tag` after
@@ -214,20 +206,21 @@ pub fn stamp_text(s: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::blocks::place;
 
     /// A place is named where the source names it and by its coordinates
     /// otherwise; a name cannot break out of its link.
     #[test]
     fn a_place_is_a_geo_link() {
         assert_eq!(
-            place_link(Some("Longbourn House"), 51.82, -0.09),
+            inline(&[place(Some("Longbourn House"), 51.82, -0.09)]),
             "[Longbourn House](geo:51.82,-0.09 \"51.82, -0.09\")"
         );
         assert_eq!(
-            place_link(Some("  "), 51.4618, -0.1384),
+            inline(&[place(Some("  "), 51.4618, -0.1384)]),
             "[51.4618, -0.1384](geo:51.4618,-0.1384 \"51.4618, -0.1384\")"
         );
-        assert!(place_link(Some("a](https://e.test)"), 0.0, 0.0).starts_with("[a\\]"));
+        assert!(inline(&[place(Some("a](https://e.test)"), 0.0, 0.0)]).starts_with("[a\\]"));
     }
 
     /// A header with no clock wrote `+00:00`, which a viewer read as the

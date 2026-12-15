@@ -297,7 +297,9 @@ pub fn labelled(label: &str, mut blocks: Vec<Block>) -> Vec<Block> {
     blocks
 }
 
-/// A place, named by its coordinates where nothing else names it.
+/// A place: a link to its `geo:` URI (RFC 5870), named by its coordinates
+/// where nothing else names it, with the coordinates as its title
+/// (`docs/user/rendered_documents.md` § "A place").
 pub fn place(name: Option<&str>, lat: f64, lon: f64) -> Inline {
     let title = format!("{lat}, {lon}");
     let name = name.map(str::trim).filter(|n| !n.is_empty());
