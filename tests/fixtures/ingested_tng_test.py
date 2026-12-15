@@ -1050,6 +1050,9 @@ class IngestedTngPipelineTest(unittest.TestCase):
         under the diff group's name, so its rows carry the source's
         provider and backpointer and regenerate under the diff group's
         id, like any other source's.
+
+        A problem's uuid is minted from the row it is under, not from a
+        record, so it has no backpointer to check.
         """
         rows = self._query(
             self._index_db,
@@ -1058,6 +1061,7 @@ class IngestedTngPipelineTest(unittest.TestCase):
             "       IFNULL(g.created_at_utc, ''), m.source_id "
             "FROM datalib_nodes g JOIN datalib_nodes m ON m.uuid = g.document_uuid AND m.is_document = 1 "
             f"WHERE g.provider IN ({_sql_in(EXPECTED_PROVIDERS)}) "
+            "AND g.kind <> 'Problem' "
             "ORDER BY g.uuid;",
         )
         failures = []

@@ -517,7 +517,7 @@ Pick the surface that fits the question:
   picks the one row per rendered document — the thread, the
   conversation, the PR, the page — and leaves out the messages inside
   them, which is usually the row count you meant. Every column:
-  [grid rows](dev/datalib_nodes.md); the links between documents:
+  [`datalib_nodes`](dev/datalib_nodes.md); the links between documents:
   [edges](dev/edges.md).
 
   Two ways to run SQL, against the grid index or any other store:

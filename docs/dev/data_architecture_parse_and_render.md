@@ -116,12 +116,12 @@ database per source, at
   - `sections` — what each piece of the document says, in order, kept
     apart from how it is drawn. An item a renderer hands over as facts
     (chat-common's, `etl/render/src/item.rs`) keeps its body alone and,
-    in columns of its own, what its box shows that its grid row does not
+    in columns of its own, what its box shows that its node does not
     hold: who it was addressed to, its labels, its own link, its replies
     count, the
     `heading` its header shows where no one wrote it ("Description", a
     file's name), and its reactions in the order they are drawn, each
-    as the uuid of its own grid row and its emoji (the row keeps the
+    as the uuid of its own node and its emoji (the row keeps the
     emoji only as a plain-text `preview`). Who wrote the item and when,
     and who reacted and how many, are read from those rows (`datalib_nodes`
     above, in the same store); whatever reads the piece draws the box
@@ -181,6 +181,16 @@ database per source, at
     ([`contacts.md`](contacts.md)), answers "who is this handle" from it
     (`unified_grid_and_search_index`'s `POST /people`).
   - `problems` — what render could not do getting there (§4).
+  - `problem_nodes` — the same problems as nodes: each has a row in
+    `datalib_nodes`, under the item it names, else its document, else
+    the source's data, and here what only a problem has
+    ([`datalib_nodes.md`](datalib_nodes.md) §"What only one kind of row
+    has"). The store files them itself, in the write that stores a
+    document or a problem, for what that write was about
+    (`IndexedMarkdownStore::file_problems`), so a renderer only hands
+    over `RenderedDocument::problems`.
+  - `kept_documents` — the documents a run could not render again and
+    kept as they were.
   - `render_inputs` and `render_cursor` — what each render unit was rendered
     from, and how far into the raw store the last run got (§5).
 
@@ -233,12 +243,12 @@ somewhere downstream:
 - **A row cannot be unreadable.** A sidecar file could be malformed, and
   the two responses to that (skip it silently; abort the whole load)
   were both bad. There is no file to fail to parse.
-- **A document lands whole or not at all.** Its `node_renders` row, grid
-  rows, edges and problems are written inside one SQL transaction, so a commit
+- **A document lands whole or not at all.** Its `node_renders` row,
+  nodes, edges and problems are written inside one SQL transaction, so a commit
   landing between two documents — a checkpoint, or the end of the run —
   never publishes a fraction of one. The render step writes what it is
   emitted, documents and nodes alike, a page at a time, up to 500 of
-  them or 20,000 grid rows (`emitted_page::EmittedPage`), each table's
+  them or 20,000 nodes (`emitted_page::EmittedPage`), each table's
   rows for the whole page in a few statements
   (`IndexedMarkdownStore::put_nodes`), and writes the page before each
   checkpoint, so a commit never lands inside a page either. The store
@@ -396,7 +406,7 @@ one string, a tag one message leaves open would run
 on through every message after it: an unclosed `<details>` would
 fold the rest of the conversation away,
 and a copied `<div id="m-…" data-section-uuid="…" class="msg">` could
-pose as a later message, so that a click on that message's grid row
+pose as a later message, so that a click on that message in a search
 landed on the copy. Markdown has no "close everything here" marker.
 
 So **the UI renders and sanitizes each message as a fragment of its
@@ -732,7 +742,7 @@ cheaper than one family with an exception in it.
 
 ## 4. Data-quality rules
 
-R1's sink is built for every stage — fetch, parse, render and grid row
+R1's sink is built for every stage — fetch, parse, render and node
 — and on screen. R2's middle category is followed where the sink is
 wired. R3–R7 are adopted in principle and not built. The sink is the
 `problems` table (`datalib_problems`), one row per problem per record:
@@ -745,7 +755,7 @@ and shown on the document. How it is wired at each stage:
 | fetch, one record | `record_object_attempt`'s failure arm (`record_object_error`), in the raw store, `Reason::FetchFailed` | the next attempt on that record, success or failure |
 | fetch, a configured entry upstream does not have | `RunProblems::config`, in the raw store, keyed `config:<setting>:<value>` | the next run that looked every entry up, whose set replaces the last one's whole |
 | fetch, a listing or phase the run could not do | `RunProblems::listing` / `phase`, in the raw store, keyed `listing:<name>` / `phase:<name>` | the next run that reached every listing and phase; one that was stopped or cut short clears none (`data_architecture_ingestion.md` §"Error handling") |
-| grid row | `DatalibNodeBuilder::build_or_record` | the document, when re-rendered |
+| node | `DatalibNodeBuilder::build_or_record` | the document, when re-rendered |
 | parse, in a document | `NormalizedChatItem::problems` (`own_stamp_ms` for a stamp) | the document |
 | parse, no document yet | `RenderCtx::report_unparsed` with a `ReadScope` | the tables the parse read whole |
 | render, whole document | `RenderCtx::report_document_failed` | the document, when it next renders |
@@ -771,7 +781,7 @@ second, derived from it unless the writer says otherwise:
 | a field fails its declared coercion | null **that field**, keep the record |
 | a value whose type the contract does not cover | null that field — never pass it through untyped |
 
-`DatalibNodeBuilder::build_or_record` is this sink for the grid-row stage:
+`DatalibNodeBuilder::build_or_record` is this sink for the node stage:
 a `created_at` that will not parse is nulled and the row kept, a row with
 no identity is dropped, and each lands as a `problems` row with a
 deterministic id, swept when its document is next rendered.
@@ -1390,15 +1400,15 @@ instant, or `stamp_text_html` for a stamp a record keeps as text: an
 RFC 3339 instant, a `YYYY-MM-DD` day, or else the text as written. A
 stamp keeps the offset the source gave it: a message header takes it
 beside the instant (`MessageHeader::offset_secs`, which chat-common fills
-from `NormalizedChatItem::date_offset_secs`), and the message's grid row
+from `NormalizedChatItem::date_offset_secs`), and the message's node
 keeps the same offset in `created_at`. A message whose source names no
 clock (epoch milliseconds, a service's own `Z`, a Slack `ts`: a profile's
 `tz` is where its author is now, not where they were) is written in `Z`
 (`IsoOffsetTimestamp::to_rfc9557_secs`), in the header, in every other
 `<time>` on the page and in `created_at`, and the viewer reads it on its
 reader's clock. A real UTC clock (an email dated `+0000`) stays
-`+00:00`. A grid
-row's text is not markdown and keeps plain words
+`+00:00`. A
+node's text is not markdown and keeps plain words
 (`datalib_time::short_ts`). Not `<time>`s yet: a contact's details
 ("Friends since"), and a Garmin device's last sync, which Garmin writes
 without an offset. What a viewer may rely on is

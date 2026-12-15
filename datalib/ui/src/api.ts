@@ -132,6 +132,11 @@ export type SearchRow = {
   // The row's picture, as a `datalib:photo/<id>` name (`uri.ts`). Null on
   // a row with none of its own.
   image: string | null;
+  // On a problem's own row (`kind:Problem`): `error` or `warning`, what
+  // went wrong in one word, and the step that found it. Null elsewhere.
+  severity: string | null;
+  code: string | null;
+  step_id: string | null;
   // Rank score. Present when the row came from a ranked free-text
   // search; omitted for a query of structured terms alone.
   score?: number;

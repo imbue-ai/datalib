@@ -165,6 +165,18 @@ old ones: `kind:"Address book"` finds what is now `Address Book`. A
 uuid is the one exception: 32 hex digits, with or without the four
 dashes, match the same uuid however it is written and however its
 source stored it, dashed or not, in capitals or not.
+
+A problem, something Datalib could not fully fetch or show, is a row
+under what it is about, and three keys are its alone: `severity:`
+(`error`, when the thing is not in your library, or `warning`, when part
+of it is not or it was changed), `code:` (what went wrong in one word,
+`render_failed`) and `step:` (the step that found it,
+`slack/render_markdown`). `kind:Problem under:<uuid>` lists what went
+wrong with a thing and with everything under it, and `-kind:Problem`
+leaves problems out of a search. These are the problems found while
+making your data readable; what a download could not fetch is in the
+Manage screen's list of problems, and not among these rows yet.
+
 `under:` and `at:` also take a uuid at the end of a slug or a link,
 such as the one a chip copies. A link to a Notion page carries Notion's
 id for the page, not Datalib's, so it goes after `id:` instead.

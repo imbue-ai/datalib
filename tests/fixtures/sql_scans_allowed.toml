@@ -383,9 +383,29 @@ files = ["*/render_markdown/indexed_markdown.doltlite_db"]
 why = "Reads every row by design: the statement has no WHERE."
 
 [[scan]]
-statement = "/* sql:etl.render.store.list_renderer_versions */ SELECT DISTINCT renderer_version FROM node_renders WHERE renderer_version IS NOT NULL AND uuid NOT IN ( SELECT scope_key FROM problems INDEXED BY problems_by_scope WHERE scope_kind = ? AND stage = ? AND reason IN (SELECT value FROM json_each(?)))"
+statement = "/* sql:etl.render.store.list_renderer_versions */ SELECT DISTINCT renderer_version FROM node_renders WHERE renderer_version IS NOT NULL AND uuid NOT IN (SELECT document_uuid FROM kept_documents)"
 files = ["*/render_markdown/indexed_markdown.doltlite_db"]
-why = "Twice per render pass: which versions every document and every node in no document carries, so it reads every row of node_renders, which holds no text. The problems it leaves out are read once, as a set."
+why = "Twice per render pass: which versions every document and every node in no document carries, so it reads every row of node_renders, which holds no text. The documents a run kept are read once, as a set."
+
+[[scan]]
+statement = "/* sql:etl.render.store.find_any_problem_node */ SELECT 1 FROM problem_nodes LIMIT 1"
+files = ["*/render_markdown/indexed_markdown.doltlite_db"]
+why = "Once per open of a store by its owner, and it reads one row: whether the store's problems have been filed as nodes."
+
+[[scan]]
+statement = "/* sql:etl.render.store.list_scopes_of_problems */ SELECT DISTINCT scope_key FROM problems WHERE stage <> ? AND severity <> ?"
+files = ["*/render_markdown/indexed_markdown.doltlite_db"]
+why = "Once per open of a store by its owner, and only while it has no problem filed as a node: what an earlier build's problems are of. With none to file the table holds only what is not filed, the findings that lost nothing."
+
+[[scan]]
+statement = "/* sql:etl.render.store.list_problem_nodes */ SELECT uuid FROM problem_nodes"
+files = ["*/render_markdown/indexed_markdown.doltlite_db"]
+why = "Once at the sweep after a full walk, which reads every node the store holds: the problems are the store's own and no walk produces them, so the sweep passes them over."
+
+[[scan]]
+statement = "/* sql:etl.render.store.read_problem_nodes */ SELECT * FROM problem_nodes ORDER BY uuid"
+files = ["*/render_markdown/indexed_markdown.doltlite_db"]
+why = "The index reads a source's problems whole only in a pass that reads its store whole (a first index, or a rebuild); a later pass reads the ones that changed, by uuid."
 
 [[scan]]
 statement = "/* sql:etl.render.first_page_of_keys */ SELECT DISTINCT thread_id FROM emails INDEXED BY emails_by_thread WHERE thread_id IS NOT NULL ORDER BY thread_id LIMIT ?1"

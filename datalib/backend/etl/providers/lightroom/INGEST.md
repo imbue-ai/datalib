@@ -18,8 +18,8 @@ there.
 
 The result is an incremental, versioned backup that costs one pass over
 the catalog per run and stores only what actually changed, with every
-prior state still queryable. Its `render_markdown` step makes a grid
-row per photo and video, and a document summarizing it that search
+prior state still queryable. Its `render_markdown` step makes a node
+per photo and video, and a document summarizing it that search
 reads; see [Rendering](#rendering).
 
 [`CASE_STUDY.md`](CASE_STUDY.md) tells the story of this provider with
@@ -908,7 +908,7 @@ range; a Lightroom catalog (tens of MB) is nowhere near that.
 
 ## Rendering
 
-`lightroom_render` makes one grid row per image, and one document whose
+`lightroom_render` makes one node per image, a document whose
 one section lists its title, caption, file, time taken, keywords,
 people, albums, place and rating; the keyword index and the embeddings
 read that section, and the `photos` applet draws the picture. How a photo's time gets its

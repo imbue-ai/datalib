@@ -209,7 +209,7 @@ SELECT h.commit_date, a.ZTITLE FROM dolt_history_Z_33ASSETS h
 
 ## Rendering
 
-`apple_photos_render` makes one grid row per photo or video, and one
+`apple_photos_render` makes one node per photo or video, a
 document whose one section lists its title, caption, file, time taken,
 keywords, people, albums, place and rating; the keyword index and the
 embeddings read that section, and the `photos` applet draws the

@@ -6,6 +6,8 @@
 use anyhow::{Context, Result};
 use datalib_step_protocol::env::{DATALIB_DAG_INPUTS, DATALIB_DAG_PARAMS, DATALIB_DAG_STEP};
 
+use datalib_schema::providers::Provider;
+
 use crate::function::Function;
 
 /// The group `type` that means "render what changed in another group's
@@ -124,6 +126,18 @@ impl StepEnv {
                 self.step, self.function, self.function
             )
         })
+    }
+
+    /// The tag the source's rows carry: its type, spelled the same way.
+    /// A source type that renders nothing has none, and any row its store
+    /// holds is Datalib's own.
+    pub fn provider(&self) -> Result<Provider> {
+        let source_type = if self.is_diff_group() {
+            self.diff_source_type()?
+        } else {
+            self.source_type()?
+        };
+        Ok(Provider::parse(source_type).unwrap_or(Provider::Datalib))
     }
 
     /// The raw store a render reads: the first input, which is the

@@ -1,6 +1,6 @@
 # markdown — render
 
-Each row of `markdown_files` becomes one document with one grid row
+Each row of `markdown_files` becomes one node, a document
 (`markdown.Note`, `is_document`). Nothing is read from disk: the text is
 in the raw store ([`../markdown/INGEST.md`](../markdown/INGEST.md)).
 
@@ -20,7 +20,7 @@ in the raw store ([`../markdown/INGEST.md`](../markdown/INGEST.md)).
   found by the folders it is filed in, as a PDF is
   (`datalib/backend/search_index/src/text.rs`, `PAGE_FACTS`). It also
   carries `modified_at`, the file's mtime. The link to the note's
-  file, built from the scan's root, is on its grid row only: in the
+  file, built from the scan's root, is on its node only: in the
   page's text it would change every page when the folder moved, and
   every page's embedding with it. It is `file:///…` for a root the
   config names by its absolute path, and `datalib:file/<path>` for one
@@ -164,7 +164,7 @@ or only a query (`?…`), a bare `#`, and anything in a fenced code block
 or a code span are left as written. A code span is read within
 its line.
 
-The grid row's text is the title and the whole note, which is what the
+The node's text is the title and the whole note, which is what the
 keyword search reads. Its date is `modified_at`; there is no
 `created_at`, since a file's mtime is not when the note was written.
 

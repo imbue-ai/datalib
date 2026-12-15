@@ -100,6 +100,10 @@ pub struct DataNodeRow {
     pub upstream_entity_kind: Option<String>,
     pub upstream_id: Option<String>,
     pub upstream_account: Option<String>,
+    /// When it came into being and last changed, as on `datalib_nodes`.
+    /// Null on a container, which has no time of its own.
+    pub created_at: Option<String>,
+    pub modified_at: Option<String>,
 }
 
 /// Where a node sits: its parent and the nearest place above it. The top
@@ -148,6 +152,8 @@ impl DataNodeRow {
             upstream_entity_kind: None,
             upstream_id: None,
             upstream_account: None,
+            created_at: None,
+            modified_at: None,
         }
     }
 
@@ -199,6 +205,8 @@ impl DataNodeRow {
             upstream_entity_kind: row.upstream_entity_kind.clone(),
             upstream_id: row.upstream_id.clone(),
             upstream_account: row.upstream_account.clone(),
+            created_at: row.created_at.clone(),
+            modified_at: row.modified_at.clone(),
         }
     }
 }
