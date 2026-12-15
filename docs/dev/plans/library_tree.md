@@ -149,7 +149,7 @@ Read in the code:
   Chips ask again at most every 5 s during a sync, and Manage rows and
   chips asked at one moment share one read of the problems (#2120). So
   a page costs one rebuild per 5 s however many chips it draws;
-  [`sources_from_memory.md`](sources_from_memory.md) is the plan that
+  `sources_from_memory.md` (deleted; in git history) is the plan that
   makes the rebuild itself cheap. Until then a chip's status can trail
   the Sources row by up to 5 s.
 - **A data node already has a name**: `datalib:node/<uuid>` names a
@@ -211,7 +211,7 @@ What it takes:
   (people, dates, places) are unchanged.
 - It adds no request: the status is in the answer each chip already
   asks for. A chip's mark can trail the Sources row by up to 5 s during
-  a sync until [`sources_from_memory.md`](sources_from_memory.md) makes
+  a sync until `sources_from_memory.md` (deleted; in git history) makes
   the answer cheap enough to drop #2120's throttle.
 
 The Library tree's source nodes are already chips, so they get the
@@ -590,7 +590,7 @@ Each step is one PR and is useful alone.
    is already the search's other spelling of `label:` (Gmail's
    `in:sent`), so a folder's scope
    joins that key rather than taking it over; how is
-   [`annotations.md`](annotations.md) § "Searching". A
+   `annotations.md` (deleted; in git history) § "Searching". A
    source's own filings (an
    email thread under each of its labels) are links of the same kind
    and resolve the same way. Folders filled from a saved search stay
@@ -600,9 +600,9 @@ Each step is one PR and is useful alone.
    only if the walk is too slow (2026-12-03).** Several searches ask
    for every row under a node, at any depth:
    - `in:<folder>`, here;
-   - a label's filings, in [`annotations.md`](annotations.md) step 5;
+   - a label's filings, in `annotations.md` (deleted; in git history) step 5;
    - the name keys (`channel:bridge`) and `datalib_node_id:`, in
-     [`containers_as_nodes.md`](containers_as_nodes.md) step 4.
+     `containers_as_nodes.md` (deleted; in git history) step 4.
 
    `at:` does not answer them: it reads only the rows directly under a
    node (`place_uuid`, `unified_grid_and_search_index/src/at_node.rs`).
@@ -765,7 +765,7 @@ Each step is one PR and is useful alone.
    reads the bare uuid or `source:<id>` a layout saved by 0.56–0.58
    holds; a contacts label is still keyed by its text, for now, since
    labels are to move to an Annotations applet, with ids of their own
-   ([`annotations.md`](annotations.md)); the order a
+   (`annotations.md` (deleted; in git history)); the order a
    `datalib:node/` uuid is looked up in, and its cost, is written at
    `library.rs::kept`.
 

@@ -13,9 +13,9 @@ download's problems reach the tree through render (§"Who writes a
 problem"), not by the download minting node uuids; steps and groups
 become nodes with uuids, so a problem about a run sits under its step;
 existing mutes are dropped. It replaces
-[`problems_as_step_events.md`](problems_as_step_events.md)'s rule that a
+`problems_as_step_events.md` (deleted; in git history)'s rule that a
 problem is read where its step keeps it,
-[`problems_in_a_file_of_their_own.md`](problems_in_a_file_of_their_own.md),
+`problems_in_a_file_of_their_own.md` (deleted; in git history),
 and the options of issues #2247 and #2440. File references are at
 `6853af47c`.*
 

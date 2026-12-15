@@ -49,9 +49,9 @@ instead from `bazel run //:precommit` and as a plain step in
      it gives datalib's own step program nothing another program could
      not ask for with the same config keys.
  24. The server's code outside its tests names `datalib-step` only in
-     the files `_SERVER_STEP_PROGRAM_FILES` lists, each for an open item
-     of `docs/dev/plans/decoupling_followups.md`; a listed file that no
-     longer names it must leave the list.
+     the files `_SERVER_STEP_PROGRAM_FILES` lists, each for one of the
+     four things AGENTS.md §"Three programs, one repo" lets it know; a
+     listed file that no longer names it must leave the list.
  25. Every SQL statement's name (`sql!`, `sql_id!`) is written in one
      place.
  26. `Kind::interned` is called only in a file named `kinds.rs`.
