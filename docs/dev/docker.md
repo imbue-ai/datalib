@@ -241,13 +241,15 @@ The image sets `DATALIB_BIND=0.0.0.0:8731`, so `datalib-http` listens on
 the container's own interface, and `-p` decides what the host exposes.
 The walkthrough's `-p 127.0.0.1:<port>:8731` keeps it to the host's
 loopback, where the browser sends `Host: 127.0.0.1:<port>`, which the
-server answers. It answers no other name: a request sent to
-`http://192.168.1.5:8731/` or `http://datalib.lan:8731/` gets a `421`
-naming that host (`datalib_http::allowed_hosts`). To reach the image from
-another machine, or through a proxy that passes its own `Host` on,
-publish the port on that interface and name the host:
-`-e DATALIB_ALLOWED_HOSTS="datalib.lan 192.168.1.5"`. Every request
-still needs the token.
+server answers. By any other name it answers only a request that carries
+the token: without it, `http://192.168.1.5:8731/` or
+`http://datalib.lan:8731/` gets a `421` naming that host
+(`datalib_http::allowed_hosts`). So to reach the image from another
+machine, or through a proxy that passes its own `Host` on, publish the
+port on that interface and open `/?token=<token>` there once.
+`-e DATALIB_ALLOWED_HOSTS="datalib.lan 192.168.1.5"` makes it answer
+those names without the token too, with the page that says one is needed
+and the agent guides.
 
 ### Latchkey's encryption key is provisioned inside the bind mount
 
