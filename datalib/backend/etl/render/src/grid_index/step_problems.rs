@@ -129,7 +129,7 @@ fn first_per_id(group: &str, rows: Vec<ProblemRow>) -> Vec<ProblemRow> {
 
 /// Bring the copy in line with every step's stores under `data_root`: a
 /// group whose stores look as they did at its last copy is not read; any
-/// other is read, each download problem linked to the grid row its record
+/// other is read, each download problem linked to the node its record
 /// belongs to (`datalib_step_problems::link`), and its rows made to be
 /// what it holds, in one transaction that raises the generation when a
 /// row changed. A group with a store that could not be read keeps the

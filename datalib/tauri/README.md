@@ -120,16 +120,16 @@ library's `system/lock` and `system/runner-lock`). A library outside
 the libraries folder is never deleted from this screen. Once `Default`
 is deleted, "New library" offers that name again.
 
-Libraries used to go in `~/Documents/Datalib`. While the recent list
-names a library there, each such library's row carries a "Legacy
-location" tag and a banner under the list offers to move them all to
-the libraries folder (`move_from_documents`: each such library is renamed
-into the libraries folder under its own name, a library that is
+An earlier build put new libraries in `~/Documents/Datalib`. While the
+recent list names a library there, each such library's row carries a
+"Legacy location" tag and a banner under the list offers to move them
+all to the libraries folder (`move_from_documents`: each such library is
+renamed into the libraries folder under its own name, a library that is
 `~/Documents/Datalib` itself becomes `Default`, and one whose name is
 taken stays). Only the recent list says which libraries are there; the
-app never lists `~/Documents/Datalib`, so a person with nothing there
-is not asked by macOS for permission to read it. This is
-temporary: a TODO in `src/launcher.rs` says when to remove it.
+app never lists `~/Documents/Datalib`, so a person with nothing there is
+not asked by macOS for permission to read it. This is temporary: a TODO
+in `src/launcher.rs` says when to remove it.
 
 "New library" takes a name or a folder: a
 name is a library in the libraries folder, the first one called
@@ -446,5 +446,4 @@ The plan it follows, with what was measured and what is not yet:
   names and sends the main window to its `/name/…` address. A link for a
   library that is not open asks first, in a native dialog, since any
   page can hand macOS one; `datalib/backend/uri/README.md` § "Opening a
-  link from another app" has the cases. `src/deep_link.rs` is kept free
-  of `tauri` too, for `//datalib/tauri:deep_link_test`.
+  link from another app" has the cases.

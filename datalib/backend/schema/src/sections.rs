@@ -1,8 +1,8 @@
 // What each piece of a rendered document says, in order, kept apart from
 // how it is drawn, so the viewer, an export and the search index can each
-// draw it their own way (docs/dev/plans/documents_to_blocks.md
-// §"Store the body, format on read"). An item's piece keeps what its box
-// shows that its grid row does not hold; who wrote it, when, and who
+// draw it their own way (docs/dev/plans/documents_to_blocks.md,
+// "Store the body, format on read"). An item's piece keeps what its box
+// shows that its node does not hold; who wrote it, when, and who
 // reacted are read from the rows when it is drawn. No layout is kept: what
 // is drawn between items (a chat's heading, its folds) is worked out from
 // these facts whenever the document is read. Held by the render store
@@ -45,7 +45,7 @@ pub struct SectionRow {
     pub form: Option<String>,
     /// What the item's header shows where an author would be, for an
     /// item no one wrote: "Description", a file's name. Null for an item
-    /// whose header names its grid row's `author`, and draws its time and
+    /// whose header names its node's `author`, and draws its time and
     /// handle from that row too.
     #[col(sql = "TEXT")]
     pub heading: Option<String>,
@@ -53,7 +53,7 @@ pub struct SectionRow {
     #[col(sql = "TEXT")]
     pub link: Option<String>,
     /// The reactions on the item, in the order they are drawn: a JSON list
-    /// of [`ReactionRef`], each naming the reaction's grid row, which says
+    /// of [`ReactionRef`], each naming the reaction's node, which says
     /// who reacted and how many. Null for none.
     #[col(sql = "TEXT")]
     pub reactions: Option<String>,
@@ -78,7 +78,7 @@ pub struct SectionRow {
     /// The account has not read the message.
     #[col(sql = "INTEGER")]
     pub unread: bool,
-    /// The item's grid row's `author` names who wrote it: a person, or the
+    /// The item's node's `author` names who wrote it: a person, or the
     /// account. False where it stands in for an author the source does not
     /// name ("Unknown", one of several deleted accounts), whom no two
     /// messages are known to share.
@@ -94,7 +94,7 @@ pub struct SectionRow {
     pub labels: Option<String>,
     /// The class of the box the piece is drawn in, where it is in one:
     /// a `<div>` naming the item, around what the piece says
-    /// (`Section::boxed`). Null for a piece in no box.
+    /// (`Section::in_box`). Null for a piece in no box.
     #[col(sql = "TEXT")]
     pub class: Option<String>,
 }
@@ -139,7 +139,7 @@ impl ItemForm {
 /// One reaction on an item, as its item draws it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Reaction {
-    /// The reaction's own uuid: its grid row, and its anchor in the item.
+    /// The reaction's own uuid: its node, and its anchor in the item.
     pub uuid: String,
     pub emoji: String,
     /// Who reacted, as the source shows them; `None` for nobody named.
@@ -157,7 +157,7 @@ pub struct Reaction {
     pub image: Option<String>,
 }
 
-/// A reaction as `sections.reactions` keeps it: its grid row, and what
+/// A reaction as `sections.reactions` keeps it: its node, and what
 /// that row cannot say. The row keeps its emoji only as a plain-text
 /// preview, which may not spell it as drawn.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -278,7 +278,7 @@ mod tests {
         assert_eq!(ItemForm::parse("page"), None);
     }
 
-    /// A reaction is kept as its grid row's uuid, its emoji, and what is
+    /// A reaction is kept as its node's uuid, its emoji, and what is
     /// shown in place of a reactor no one is named; the rest is its row's.
     #[test]
     fn a_reaction_is_kept_as_its_row_and_none_is_null() {

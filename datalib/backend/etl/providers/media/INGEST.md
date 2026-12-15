@@ -28,20 +28,9 @@ They are separate **sources** because they answer different questions:
 | Keyed on | path | content hash | content hash |
 | Second identity | — | `content_blake3` | `payload_blake3` + scheme |
 | Per-item cost | one `stat`, sometimes one `read` | a parse and a conversion | a sniff, a container walk, a second hash |
-| Render side | none | markdown + `datalib_nodes` | **none** |
 
-## No render side
-
-`media` fills its raw store and stops, the way `file_inventory` does.
-"Download-only" is structural — `ingest_only!` in
-`datalib_step/src/dispatch.rs` plans no render step — not a flag.
-
-There is no text to render. A small metadata card per item would let
-search answer "photos from the Yosemite trip", but it is not built, for
-two reasons: the search index's cost at 10⁵–10⁶ items is unmeasured, and a grid of text rows is the wrong surface for this data,
-which wants thumbnails, a map, a time scrubber and an album view.
-
-Nothing here reaches `datalib_nodes`. Query the store directly; see
+`media`, like `file_inventory`, makes no nodes (`ingest_only!` in
+`datalib_step/src/dispatch.rs`). Query the store directly; see
 §"Inspecting a scan".
 
 ## The payload hash
@@ -71,9 +60,7 @@ and the DNG's preview IFD is re-rendered. In every case `blake3(bytes)`
 | HEIC/HEIF | `bmff.items.v1` | item extents, except the `Exif` and `mime` items |
 
 Everything else — GIF, WebP, AIFF, Ogg, Matroska, and anything we
-could not parse — is recorded with a NULL payload hash. Adding a recipe
-later is a pure addition: the work list is already a query
-(`SELECT … WHERE payload_blake3 IS NULL`).
+could not parse — is recorded with a NULL payload hash.
 
 ### It is a hint, never a key
 
@@ -125,14 +112,10 @@ Three rules follow, all load-bearing:
   The grouping is not a way to make a video edit invisible; what it buys
   is that the digest is a function of the tracks' contents and nothing
   else, so reordering `trak` boxes or inserting padding leaves it alone.
-  Per-track digests are computed and discarded — storing them (a
-  `media_streams` table keyed on `(item, track_id)`) is what would make
-  "which files share this audio track?" a real query, and it is not
-  built. Samples within a chunk are contiguous, so the plan is one range
-  per chunk rather than one per sample: a two-hour film is a few
-  thousand ranges.
-- **DNG previews are excluded via `NewSubfileType`.** This is the single
-  biggest win for a Lightroom-shaped library. If no IFD qualifies, every
+  Per-track digests are computed and discarded. Samples within a chunk
+  are contiguous, so the plan is one range per chunk rather than one per
+  sample: a two-hour film is a few thousand ranges.
+- **DNG previews are excluded via `NewSubfileType`.** If no IFD qualifies, every
   image-bearing IFD is used instead — hashing the strange thing beats
   returning NULL.
 - **JPEG's ICC profile is excluded**, which is the one genuinely
@@ -144,8 +127,7 @@ Three rules follow, all load-bearing:
   the *decoded* samples and would survive re-encoding, which
   `flac.frames.v1` does not — but putting a different algorithm over a
   different input into the same column would quietly invalidate
-  `GROUP BY payload_blake3`. Decoded-sample identity belongs in its own
-  column; that is a real follow-up.
+  `GROUP BY payload_blake3`.
 
 Single-group plans hash their bytes directly, so a WAV's
 `payload_blake3` is exactly `b3sum` of its extracted `data` chunk and
@@ -275,7 +257,7 @@ So the failure is made loud rather than silent: every skip is counted
 into the step's `dataless_skipped=` summary and logged at `info`, and the
 tree's share one warning giving the count and a path
 (`cloud_placeholders_are_one_warning_with_a_count`), so a corpus that comes
-back empty says why on the Manage row.
+back empty says why.
 `skip_dataless = false` turns it off. The precise test would be macOS's
 `SF_DATALESS` stat flag, which `std`'s `MetadataExt` does not expose;
 reaching it means a `libc` dependency, which has not seemed worth it.
@@ -324,10 +306,6 @@ because it carries a real offset where `mvhd` claims a UTC that many
 cameras do not actually write. (`mvhd` version 0 also stores the time as
 32-bit seconds since 1904, which runs out in 2040 — the fixture corpus
 is set in 2364 and so uses version 1.)
-
-A GPS-carrying photo could have its true offset recovered by
-differencing `DateTimeOriginal` against the UTC `GPSDateStamp` /
-`GPSTimeStamp`. That is a genuine follow-up, not a rejection.
 
 ## What a rescan skips, and what it does not
 
@@ -456,8 +434,6 @@ its item stays. The rows stay in earlier commits. Pinned by
 
 ## Known gaps
 
-- **No render side**, so no file appears in the grid; the Manage screen
-  counts its files. See above.
 - **No Matroska, Ogg, GIF or WebP payload recipe.** Recognized and
   recorded; `payload_blake3` is NULL.
 - **No video frame-accurate duration for AVI** beyond
@@ -470,10 +446,7 @@ its item stays. The rows stay in earlier commits. Pinned by
   XMP reader.
 - **Nothing in CI runs the step.** The e2e suite calls `ingest::fetch`
   directly, so `processor.rs` and the `RawStoreSession` commit around it
-  are covered only by hand-running `datalib-pipeline`; the `ingested_tng`
-  fixture pipeline runs only sources that render.
-  `download_only_sources_plan_a_download_and_no_render` in
-  `datalib_step/src/dispatch.rs` covers the config and planning half.
+  are covered only by hand-running `datalib-pipeline`.
 - **`skip_dataless` is exercised only where a sparse file has no
   blocks** (APFS does; a filesystem that allocates them leaves
   `a_dataless_file_keeps_its_row` checking nothing).
@@ -578,10 +551,3 @@ The corpus also carries:
 - an HLS manifest with the `.m3u8` extension;
 - a Latin-1 playlist;
 - a `readme.txt` that must never appear in any table.
-
-Those assertions have been checked in the failing direction, not only
-the passing one: breaking `mp3.frames.v1` to hash the whole file, and
-`tiff.strips.v1` to stop excluding reduced-resolution IFDs, fails
-exactly `retagging_an_mp3_leaves_the_payload_hash_alone` and
-`re_rendering_a_dng_preview_leaves_the_sensor_data_identity_intact` and
-nothing else.

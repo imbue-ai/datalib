@@ -37,26 +37,8 @@ use datalib_etl_agent_sessions_render::{
 use datalib_etl_claude_code::ids;
 use datalib_sql::{sql, Sql};
 
-/// v2: every id carries its row's `created_at` in its leading bits
-///     (`datalib_id`'s v8 layout).
-/// v4: the account's own messages are "Me", as every chat source writes
-///     them.
-/// v5: an answer's author is its model's chip (`ai_model:` handle).
-/// v6: what the harness writes in the person's place (notices,
-///     reminders) is a Harness Message, and a subagent's brief an Agent
-///     Prompt, not "Me".
-/// v7: a tool's result is the harness's, not authored by the tool's name.
-/// v8: an HTML tag in a prompt, a reply or a harness message shows as typed.
-/// v9: a prompt, a reply or a harness message is markdown as written
-///     again, HTML included.
-/// v10: a session sits in its project, and a subagent's transcript in its
-///     session.
-/// v11: the project is emitted once, not copied into every session.
-/// v12: an image in a prompt or a tool's result is drawn from the blob
-///     store.
-/// v13: an image is linked by its key, held or not.
-/// v14: so is an image on another host a message loads.
-/// v17: each chat's render unit is its raw key, not its document uuid.
+/// Bump when what this crate writes for a document changes, so that the
+/// documents already stored are rendered again.
 pub const RENDER_VERSION: u32 = 17;
 
 /// Who the harness's own rows are by: what it writes in the person's place,

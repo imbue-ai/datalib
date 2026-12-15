@@ -1,5 +1,5 @@
 //! `datalib-etl-photo-common` — the one place a `NormalizedPhoto` becomes
-//! a document: its grid row, search terms and text, and the places of a
+//! a document: its node, search terms and text, and the places of a
 //! photo library it sits in, for every source of photos (Lightroom, Apple
 //! Photos). A source's render crate reads its raw store into a
 //! [`PhotoDoc`] and its containers into [`Places`]; what they become is

@@ -1218,8 +1218,8 @@ def requests_table(results: list[dict[str, Any]]) -> list[str]:
 
 
 def load(path: str) -> dict[str, Any]:
-    """A results file, its merged answer as `on`: older files call it `fused`
-    or `default`, and before it existed qmd's hybrid stood in its place."""
+    """A results file, its merged answer as `on`: older files call it `fused`,
+    `default` or `hybrid`."""
     record = json.loads(Path(path).read_text())
     for r in record["results"]:
         modes = r["modes"]

@@ -60,7 +60,7 @@ pub struct PageProfile {
     pub render_version: u32,
 }
 
-/// One device, as its section and grid row show it.
+/// One device, as its section and node show it.
 pub struct Device {
     /// What its series are keyed by. Its id and `upstream_id` are made
     /// from this.
@@ -68,7 +68,7 @@ pub struct Device {
     pub name: String,
     /// The line under the device's heading.
     pub facts: Vec<Inline>,
-    /// The first line(s) of its grid row's text; one line per series
+    /// The first line(s) of its node's text; one line per series
     /// follows.
     pub grid_text: String,
     pub last_ts_ms: Option<i64>,
@@ -524,7 +524,7 @@ fn capitalize(word: &str) -> String {
     }
 }
 
-// ------------------------------------------------------------- grid rows
+// ------------------------------------------------------------- nodes
 
 /// One row for the page plus one per device. The device rows are what
 /// make a sensor findable in the grid at all — searching a device's

@@ -446,7 +446,7 @@ pub struct DocumentResponse {
     pub source_label: Option<String>,
     pub source_url: Option<String>,
     /// The configured source this document came from, as the grid's
-    /// Source column shows it. `None` when no grid row points at it.
+    /// Source column shows it. `None` when no node points at it.
     pub source_ref: Option<Identity>,
     /// The picture the document is, where it is one (`datalib:photo/…`):
     /// such a document has no page, so it has no markdown and the UI draws
@@ -1492,7 +1492,7 @@ async fn documents_of_hits(
     for (document, hit) in hits {
         if !present.contains(&document) {
             if parsed.terms.is_empty() {
-                tracing::error!(document = %document, score = hit.score, "a hit resolved to no grid rows");
+                tracing::error!(document = %document, score = hit.score, "a hit resolved to no nodes");
             }
             continue;
         }
@@ -1583,7 +1583,7 @@ async fn index_state(
     Json(req): Json<IndexStateRequest>,
 ) -> Json<IndexStateResponse> {
     let mut errors: Vec<String> = Vec::new();
-    // Dedupe first: many grid rows share one markdown, and the caller
+    // Dedupe first: many nodes share one markdown, and the caller
     // is not required to have collapsed them.
     let mut uuids: Vec<String> = req.document_uuids;
     uuids.sort();

@@ -20,10 +20,14 @@ URLs exist.
   garmin_activity_files    edge to an activity's original FIT file in the CAS
   garmin_wellness_files    one row per day asked: its wellness FIT bundle in the CAS, or none (opt-in)
   garmin_items             personal records, gear, badges, workouts, goals
+  garmin_kept_values       values worked out once and kept (below)
   coverage                 the start dates the activity listing has covered
 <data_root>/<group>/ingest/blobs.sqlite
   cas_objects              the FIT files and bundles, keyed by blake3
 ```
+
+What becomes of them is in
+[`../garmin_render/TRANSLATE.md`](../garmin_render/TRANSLATE.md).
 
 ## Where the data comes from, and what auth it needs
 
@@ -77,8 +81,8 @@ bundles 20, and a stop writes what was answered before it.
 | an activity's file | each stored activity whose file row has no bytes, when `activity_files` is on | its `listing_hash` | `garmin_activity_files` holds the row at it | files never answered for, and answers with no bytes whose activity has changed since |
 
 A request that fails writes nothing but an attempt and the error in
-the sidecar (for the Manage screen; nothing reads them back to decide
-what to fetch), so the record is simply still owed. Because the owed
+the sidecar (nothing reads them back to decide what to fetch), so the
+record is simply still owed. Because the owed
 set is computed, a change of config needs nothing stored about it: an
 earlier `since` leaves days with no row and start dates with no span,
 and turning `activity_files` on leaves every stored activity without
@@ -170,8 +174,7 @@ run, since every phase would share it. The run still exits 0 after a
 failed phase, on purpose: the step driver commits the store and reports
 its problem counts only when the run returns `Ok`, so failing the run
 would hide the rows that say what failed. Every way a run falls short
-is a row in the raw store's `problems` table, which the Manage screen
-counts and the problems grid lists, read from this store:
+is a row in the raw store's `problems` table:
 
 | what | key | when it clears |
 | --- | --- | --- |
@@ -186,23 +189,17 @@ again clears its row without anyone doing anything; a run that was
 stopped or ended on an auth failure adds what it found and clears
 none; a row that persists keeps its `first_seen_at_utc`.
 
-Each file edge carries its own record's hash. An earlier build keyed
-every file of a batch under one ref, so each edge of a batch got the
-last file's hash and a failure was stamped on all of them. Once per
-table, on the first run with that table's walk turned on, an edge whose
-hash another record's edge shares loses the hash and holds nothing, so
-the walks above fetch it again; `garmin_kept_values` records that it
-ran (`shared_hash_repair:<table>`). Once only, because two
-activities may share a file for real, and fetching those every run
-would get the same bytes back.
+**One repair of old stores.** A store from an early build can have one
+file's hash on many records' edges. Once per table, on the first run
+with that table's walk turned on, an edge that shares its hash with
+another loses it, and the walks above fetch that file again;
+`garmin_kept_values` records that it ran (`shared_hash_repair:<table>`).
+Once only, because two activities may share a file for real.
 
-**`garmin_kept_values` is not `sync_scope_state`.** Both values above
-are worked out once and kept for good. `sync_scope_state` holds
-cursors, and every one of its rows is deleted when a table of the
-store is created or recreated (`etl/README.md` §"The migration
-ladder"), so an upgrade that added a table would move the default
-window to a year before that later run and repair the file edges
-again. Garmin keeps no cursor in `sync_scope_state`.
+**`garmin_kept_values` is not `sync_scope_state`**, whose rows are all
+deleted when a table of the store is created or recreated
+(`etl/README.md` §"The migration ladder"): an upgrade that added a table
+would move the default window and repair the file edges again.
 
 Inside the per-day walk, a metric that fails ten days in a row is
 abandoned for the run rather than paid for once per day of history: a
@@ -255,9 +252,6 @@ churns has not been measured on an account with a watch.
   endpoints, and no per-activity splits, weather or zone breakdowns
   beyond what the detail record carries. Each is one more entry in
   `DAILY_METRICS` or `ITEM_KINDS` when somebody wants it.
-- The FIT files and the minute-by-minute series are mirrored but not
-  rendered; what is, is in
-  [`../garmin_render/TRANSLATE.md`](../garmin_render/TRANSLATE.md).
 - `garmin.cn` accounts are not reachable. Every request goes to
   `connectapi.garmin.com` (`api::DOMAIN`), and the latchkey plugin
   refuses a token that names another domain.
@@ -284,17 +278,11 @@ churns has not been measured on an account with a watch.
   from a start date only, so an earlier `since` re-lists everything
   from the new start, not only the stretch that was added. It costs
   listing pages, not details or files.
-- **A store from an earlier build** opens on the migration ladder
-  (`schema_raw::LADDER`). One that kept the held version in a column of
-  the row (`fetched_on`, `listing_hash`) has it carried into the
-  sidecar as it was: a detail or file at its listing version is not
-  fetched again; a day fetched on the day it settled is not either,
-  and one fetched later is fetched once more, since the rung cannot
-  know `refresh_days`. A FIT the earlier build found unreadable is
-  fetched once more too: that build stamped no fetch on it, and held
-  now means a fetch landed. One from before those columns holds
-  nothing, and the next run fetches every day of the window and every
-  detail again, once.
+- **An upgraded store may fetch once more.** The migration ladder
+  (`schema_raw::LADDER`) carries a held version over where the old row
+  had one. A day fetched after the day it settled and a FIT that could
+  not be read are fetched once more; a store from before held versions
+  fetches every day of the window and every detail again.
 - **Verified against one live account, but a thin one.**
   Every endpoint answered with the shape the reference code predicts,
   and the weigh-in columns were checked against real manual entries

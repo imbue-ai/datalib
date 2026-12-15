@@ -468,7 +468,7 @@ pub fn lay_out(
     draw(&outline.whole(), heading, &kept, &rows)
 }
 
-/// `page` drawn from the pieces in `sections`, by place, and the grid rows
+/// `page` drawn from the pieces in `sections`, by place, and the nodes
 /// they read in `rows` (each item's own and its reactions'); a chat's
 /// heading as `heading` says. A piece that says nothing and is no item's
 /// (the mark a page's fold closes on) is left out. Fails on a piece kept

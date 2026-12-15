@@ -56,7 +56,7 @@ and `src/ingest/mod.rs`:
   only the messages that changed. A snapshot read whole deletes the
   marks of the messages it no longer holds. Left in their frames, since
   they are not what the account has read: a chat's `markedUnread` (a
-  flag set on the chat by hand, which nothing renders), a call's `read`,
+  flag set on the chat by hand), a call's `read`,
   and an outgoing message's send statuses (the recipients' receipts).
 - **A row's sidecar is stamped the first time a snapshot holds it**
   (`bulk_upsert_first_seen_in_tx`), so a day's commit holds what that
@@ -67,8 +67,8 @@ and `src/ingest/mod.rs`:
   now; when HEAD already holds it, nothing more is read.
 - **The newest snapshot held, gone from the folder, leaves HEAD
   alone.** Reading an older one on top would delete what only the
-  newer one held, and that would read as data loss. It is a problem on
-  the Manage row until a newer snapshot arrives.
+  newer one held, and that would read as data loss. It is a `problems`
+  row until a newer snapshot arrives.
 - **A snapshot that will not open is skipped, and only it.** One half
   synced (a file missing) or corrupt is a problem keyed by its name,
   and is tried again next run; the rest are read. When every snapshot
@@ -83,13 +83,12 @@ and `src/ingest/mod.rs`:
 - **A frame that would not decode** means its snapshot was not read
   whole: it deletes nothing, and the `phase:frames` problem describes
   the last snapshot read, which is what HEAD holds.
-- **What no page shows** (stickers, chat updates, reactions, quotes, link
-  previews, the rest of a long message) is only counted: one
-  `skipped:not_shown:<hash>` warning, by kind, for the last snapshot read. It is
-  one row because a real backup holds thousands. A chat item's frame is
-  stored whole, but only a plain message's attachments are decrypted, so
-  the rest of a long message and the image of a sticker, a quote or a link
-  preview are not in the store. Sticker packs, call links, notification
+- **A chat item's frame is stored whole, but only a plain message's
+  attachments are decrypted**, so the rest of a long message and the
+  image of a sticker, a quote or a link preview are not in the store.
+  How many items of each kind that Datalib does not show yet (those,
+  chat updates, reactions) the last snapshot held is one
+  `skipped:not_shown:<hash>` warning. Sticker packs, call links, notification
   profiles and chat folders are not stored at all.
 - **A stop is honoured between snapshots**; one begun is read whole.
 
@@ -98,7 +97,6 @@ snapshot already stored is not decrypted again. A snapshot that holds
 an attachment without its bytes keeps the bytes an earlier one stored,
 and nothing is reported missing. This happens after a phone switch,
 since the new phone has not downloaded what the old one had, and on an
-old snapshot whose file the shared tree no longer holds. Render finds
-the bytes through the attachment's edge row, never through the
-message's payload. An attachment no snapshot held bytes for is a
-problem on its edge.
+old snapshot whose file the shared tree no longer holds. The bytes are
+named by the attachment's edge row, never by the message's payload. An
+attachment no snapshot held bytes for is a problem on its edge.

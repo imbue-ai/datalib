@@ -260,7 +260,7 @@ pub fn span(class: &str, text: Vec<Inline>) -> Inline {
     }
 }
 
-/// Text a grid row's click lands on: the row of `uuid` (a reaction).
+/// Text a node's click lands on: the node of `uuid` (a reaction).
 pub fn anchor(uuid: &str, text: Vec<Inline>) -> Inline {
     Inline::Element {
         tag: "span".to_string(),

@@ -17,7 +17,7 @@
 //! line stays with its title.
 //!
 //! The budget is in the model's own tokens, counted by its tokenizer: 900,
-//! qmd's, with 135 of overlap. The model reads 2,048, so a chunk and the
+//! with 135 of overlap. The model reads 2,048, so a chunk and the
 //! title, facts line or envelope in front of it fit however dense its text
 //! is. A budget in bytes let a chunk of links, codes or encoded data run
 //! past the model's window, which then read only its first part.

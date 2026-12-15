@@ -218,13 +218,8 @@ build:buildbuddy-release --experimental_remote_downloader=grpcs://imbue-release.
 # everything else instead of from a third-party server per machine, per
 # CI container.
 #
-# The qmd models were why this was added: as `http_file` repositories
-# they were ~2.26 GB fetched into every empty CI container, and
-# HuggingFace answered one of those cold fetches with `429 Too Many
-# Requests` on 2026-09-03 and failed the build. They are a build action
-# now (`//third-party/embedding_models`), so they ride the action cache
-# instead, and only a run that executes a consumer moves them. The
-# downloader stays for everything else.
+# The embedding models are a build action instead
+# (`//third-party/embedding_models`), so they ride the action cache.
 #
 # `_local_fallback=true` because the default is `false`, which turns a
 # BuildBuddy outage into a failed fetch rather than a slow one. With it,
