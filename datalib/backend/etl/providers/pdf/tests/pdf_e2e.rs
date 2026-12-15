@@ -272,7 +272,7 @@ async fn a_mixed_document_renders_its_readable_pages() -> Result<()> {
         })
         .expect("the mixed document must render");
 
-    // Page 1 converted and carries a grid row.
+    // Page 1 converted and carries a node.
     let page_rows: Vec<_> = survey
         .rows
         .iter()

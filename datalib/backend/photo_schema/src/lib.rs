@@ -11,7 +11,7 @@ use strum::{EnumString, IntoStaticStr, VariantArray};
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct NormalizedPhoto {
-    /// The photo's grid row, which is its own document.
+    /// The photo's node, which is its own document.
     pub uuid: String,
     pub source_id: String,
     pub kind: MediaKind,

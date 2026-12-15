@@ -408,7 +408,7 @@ impl RecordStampPrecision {
 /// than a stand-in.
 ///
 /// `precision` is per-provider and not a free choice: the value is stored
-/// on every grid row, so changing it rewrites that provider's whole tree.
+/// on every node, so changing it rewrites that provider's whole tree.
 pub fn record_stamp_from_unix_millis(
     ms: Option<i64>,
     precision: RecordStampPrecision,
@@ -419,7 +419,7 @@ pub fn record_stamp_from_unix_millis(
 /// [`record_stamp_from_unix_millis`] on the clock the source wrote the
 /// stamp in, `offset_secs` east of UTC, so the offset reaches the row.
 /// `None` is a source that names no clock at all (a Unix stamp): the
-/// instant in UTC with the local offset unknown, `Z` ([`UNKNOWN_OFFSET`]).
+/// instant in UTC with the local offset unknown, `Z`.
 pub fn record_stamp_from_unix_millis_at(
     ms: Option<i64>,
     offset_secs: Option<i32>,
@@ -427,12 +427,6 @@ pub fn record_stamp_from_unix_millis_at(
 ) -> Option<String> {
     record_stamp_on_clock(ms, offset_secs, precision, IsoOffsetTimestamp::to_rfc9557)
 }
-
-/// An instant whose UTC is known and whose local offset is not, as RFC
-/// 9557 §2 spells it: `Z`, where `+00:00` says the clock really was UTC.
-/// (RFC 3339 wrote this `-00:00`, which ISO 8601 refuses; RFC 9557 asks
-/// for `Z` instead.) A viewer shows such an instant on its reader's clock.
-pub const UNKNOWN_OFFSET: &str = "Z";
 
 fn record_stamp_on_clock(
     ms: Option<i64>,

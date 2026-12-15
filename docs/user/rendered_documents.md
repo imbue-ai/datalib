@@ -1,8 +1,7 @@
 # Showing a rendered document in your app
 
-Every source's render step writes its records as markdown documents (an
-email thread, a Slack thread, a calendar's week) into its render store.
-The markdown names people, times and places in fixed shapes, so that
+A document is what a source's records read as: an email thread, a Slack
+thread, a calendar event, a page. Its markdown names people, times and places in fixed shapes, so that
 any markdown viewer shows something sensible and an app that knows the
 shapes can do more: draw a person as who they are, show every time in
 the zone its reader wants, and put a place on a map. This page is that contract, for an app
@@ -17,7 +16,7 @@ The `unified_grid_and_search_index` applet serves the documents, and
 - `GET /applet/unified_grid_and_search_index/search?q=…` finds them. Each row
   names its document by `document_uuid`.
 - `GET /applet/unified_grid_and_search_index/doc/{document_uuid}` answers one,
-  as JSON. (`/chat/{document_uuid}`, its first name, answers the same.) `body` is the markdown, without its front matter; beside it
+  as JSON. `body` is the markdown, without its front matter; beside it
   are what the index knows of the document (`name`, `created_at`,
   `source_url`, `problems`, its links to other documents). Add
   `?pieces=true` for the same markdown as `pieces` in place of `body`,
@@ -61,7 +60,7 @@ whose `id` and `data-section-uuid` name it:
 <div id="m-0190c5e3-…" data-section-uuid="0190c5e3-…" class="msg …">
 ```
 
-That uuid is the message's own row in the search index, so a search
+That uuid names the message's own node, so a search
 result can scroll to it, and `#m-<uuid>` links to it.
 
 A message starts with a header line: the author, as a person link, then
@@ -221,8 +220,8 @@ the latitude and longitude in degrees:
 
 A message that shares a place says so before the link, as `Location:`
 or, for a live location, `Live location:` with where its sharing ended.
-The message's row in the search index carries the place too, so the
-search's `place:`, `near:` and `bbox:` find it ([searching](searching.md)).
+The search's `place:`, `near:` and `bbox:` find it
+([searching](searching.md)).
 A Markdown note's own `geo:` links are written as its author wrote them,
 in the same form.
 
@@ -260,14 +259,14 @@ the ones of those addresses that hold bytes now. `…/part/<hash>` after
 an email's key is one part of the email kept whole: the part whose
 decoded bytes hash to `<hash>`.
 
-`/data/<group>/<function>/blob/<hash>` is a file the source's download
-kept, by the hash of its bytes, as the sources not yet on keys link
-theirs; `…/part/<hash>` after it is one part of an email kept whole. All three are paths on `datalib-http`'s origin, behind the same
-API token as the applets (`Authorization: Bearer …`). The answer never
-changes, so cache it for good. The server sends a type outside its
-short list of safe ones as `application/octet-stream`, sends every file
-but a PDF under a policy that runs no script, and answers an unknown
-address with 404. A hash address's answer never changes; a key's can,
+`/data/<group>/<function>/blob/<hash>` is a file the source's download kept,
+by the hash of its bytes, as the sources not yet on keys link theirs;
+`…/part/<hash>` after it is one part of an email kept whole. All three are
+paths on `datalib-http`'s origin, behind the same API token as the applets
+(`Authorization: Bearer …`). The server sends a type outside its short list
+of safe ones as `application/octet-stream`, sends every file but a PDF under
+a policy that runs no script, and answers an unknown address with 404. A
+hash address's answer never changes, so cache it for good; a key's can,
 once, when its file arrives.
 
 A file the source knows of, has no key for and does not hold is not a

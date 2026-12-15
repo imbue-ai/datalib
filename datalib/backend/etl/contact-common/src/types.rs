@@ -10,7 +10,7 @@ use datalib_schema::problems::Problem;
 #[derive(Debug, Clone)]
 pub struct ContactDoc {
     pub contact: NormalizedContact,
-    /// The document's id: its `document_uuid` and grid row `uuid`,
+    /// The document's id: its `document_uuid` and node `uuid`,
     /// minted by the provider through `datalib_id` from `contact.key`.
     pub doc_uuid: String,
     /// The address book, or LinkedIn's single "Connections" list, the

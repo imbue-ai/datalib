@@ -102,9 +102,7 @@ In this tree:
    shims repo's `curl-impersonate/accepted-vulnerabilities.txt` does not
    accept turns it red, and a red daily run opens an issue here.
 
-Nothing here is compiled. The repo's old `curl-impersonate-v*` tags
-are ignored by `tools/workspace_status.sh` when it derives Datalib's
-own version.
+Nothing here is compiled.
 
 ## Bumping the pin
 
@@ -126,20 +124,11 @@ profile, a router change:
 5. Read the router's source at the new tag against §"The three pieces"
    and correct that section, which says what the pinned release does.
 
-**The pinned v0.8.1 builds upstream curl-impersonate v2.3.3**, which
-bundles curl 8.23.0, brotli 1.2.1 and c-ares 1.34.9. The release before
-it, v0.8.0, built v2.2.2, whose curl 8.21.0 and brotli 1.2.0 have
-published CVEs (CVE-2026-92392 and CVE-2026-111497 among them). Two
-things changed with the move:
-
-- **Names are resolved by c-ares**, not the system resolver, from
-  upstream v2.3.0 on. A host only the system resolver can find (mDNS, a
-  VPN's per-domain resolver on macOS) may not resolve for an
-  impersonated request. The sources that impersonate today (Claude,
-  ChatGPT, Slack, GitHub, GitLab) are public hosts, but a self-hosted
-  GitLab behind a VPN is not.
-- The tarball carries `LICENSE-c-ares`, which the `licenses` glob in
-  `MODULE.bazel` picks up with the other notices.
+**The impersonator resolves names with c-ares**, not the system resolver
+(upstream v2.3.0 and later). A host only the system resolver can find
+(mDNS, a VPN's per-domain resolver on macOS) may not resolve for an
+impersonated request. Most sources that impersonate are public hosts, but
+a self-hosted GitLab behind a VPN is not.
 
 The names are the contract. If a release ever renames a binary, the
 sibling lookups in `datalib/backend/etl/web/src/latchkey.rs` and the copy

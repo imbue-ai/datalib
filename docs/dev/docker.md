@@ -111,21 +111,16 @@ archive at `/` (`cuda/rootfs-cuda-libs.tar` holds
 `opt/datalib/…`), every entry dated 1970 as `stage_cuda.sh` dates its
 own. Added to a directory instead (`ADD … /opt/datalib/`), BuildKit
 makes the destination and its parents itself and stamps them with the
-build's clock, so each build gets new digests for the same bytes:
-measured with BuildKit v0.34.2, two builds from a cold cache a few
-minutes apart gave different layers, over the same Ubuntu and over
-different ones, and the rooted archives gave the same two layers both
-times (583 MB and 105 MB compressed). The comparison is of what a
-registry holds after a push, which is what a pull compares; a `--load`
-into the local Docker store says nothing about it.
-`.github/workflows/cuda.yml` builds the variant up to its demo
+build's clock, so each build gets new digests for the same bytes. The
+comparison is of what a registry holds after a push, which is what a
+pull compares; a `--load` into the local Docker store says nothing about
+it. `.github/workflows/cuda.yml` builds the variant up to its demo
 (`--target app`) twice from a cold cache, the second time over Ubuntu
 24.04, pushes both to a registry on the runner, and fails if the two
 CUDA layers' digests differ (`scripts/release/cuda_layer_digests.py`).
-It runs on every change that could move them.
-A machine with no GPU runs the variant on the
-CPU, as the plain image does: `docker-publish-cuda` checks the
-walkthrough against it on a runner that has none.
+It runs on every change that could move them. A machine with no GPU runs
+the variant on the CPU, as the plain image does: `docker-publish-cuda`
+checks the walkthrough against it on a runner that has none.
 
 Published by the `cuda`, `docker-image-cuda` and `docker-publish-cuda`
 jobs, apart from the plain image's, so the plain image neither waits for
@@ -162,19 +157,18 @@ would hash the models again.
 
 The demo is the TNG library, the one `bazelisk run //datalib:dev_tng`
 opens ([`tests/fixtures/README.md`](../../tests/fixtures/README.md)
-§"Start here"): every TNG source, eleven of them reading the files
-under `inputs/` and thirteen keeping what their raw stores hold
-(`common.download = false`). `:ingested_tng` builds its archive,
-`library.tar`, and its config; in a release that is the `tng-library`
-job, whose artifact the image jobs take.
-[`stage_demo.sh`](../../datalib/docker/stage_demo.sh) copies the
-archive into the build context, finishes the config with where the
-inputs land and the applets in
+§"Start here"): every TNG source, some reading the files under `inputs/`
+and the rest keeping what their raw stores hold (`common.download =
+false`). `:ingested_tng` builds its archive, `library.tar`, and its
+config; in a release that is the `tng-library` job, whose artifact the
+image jobs take. [`stage_demo.sh`](../../datalib/docker/stage_demo.sh)
+copies the archive into the build context, finishes the config with
+where the inputs land and the applets in
 [`demo/applets.toml`](../../datalib/docker/demo/applets.toml), and
 unpacks Picard's curated stores beside them, which
 `//tests/fixtures/curated:tng` makes through the applets' routes. It
-does not unpack the library's archive: it runs in the
-job that pushes the image, and the archive is another job's artifact
+does not unpack the library's archive: it runs in the job that pushes
+the image, and the archive is another job's artifact
 (`release_steps.md`). A `RUN` step in the Dockerfile unpacks it with
 [`demo/unpack.sh`](../../datalib/docker/demo/unpack.sh) and syncs. That
 run is also the one end-to-end smoke test of the shipped pipeline: a
@@ -241,13 +235,15 @@ The image sets `DATALIB_BIND=0.0.0.0:8731`, so `datalib-http` listens on
 the container's own interface, and `-p` decides what the host exposes.
 The walkthrough's `-p 127.0.0.1:<port>:8731` keeps it to the host's
 loopback, where the browser sends `Host: 127.0.0.1:<port>`, which the
-server answers. It answers no other name: a request sent to
-`http://192.168.1.5:8731/` or `http://datalib.lan:8731/` gets a `421`
-naming that host (`datalib_http::allowed_hosts`). To reach the image from
-another machine, or through a proxy that passes its own `Host` on,
-publish the port on that interface and name the host:
-`-e DATALIB_ALLOWED_HOSTS="datalib.lan 192.168.1.5"`. Every request
-still needs the token.
+server answers. By any other name it answers only a request that carries
+the token: without it, `http://192.168.1.5:8731/` or
+`http://datalib.lan:8731/` gets a `421` naming that host
+(`datalib_http::allowed_hosts`). So to reach the image from another
+machine, or through a proxy that passes its own `Host` on, publish the
+port on that interface and open `/?token=<token>` there once.
+`-e DATALIB_ALLOWED_HOSTS="datalib.lan 192.168.1.5"` makes it answer
+those names without the token too, with the page that says one is needed
+and the agent guides.
 
 ### Latchkey's encryption key is provisioned inside the bind mount
 

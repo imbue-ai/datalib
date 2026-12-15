@@ -16,7 +16,7 @@ use std::process::Command;
 use std::sync::OnceLock;
 
 use datalib_sql::test_sql;
-use datalib_store_diff::content::{content_drift, keys_moved, StoreAt};
+use datalib_store_diff::content::{content_drift, keys_moved, left_out_upstream, StoreAt};
 use datalib_store_diff::volatile::{
     is_github_repo_object, redact_row, strip_volatile, REDACTED, REPO_VOLATILE_KEYS,
 };
@@ -109,7 +109,7 @@ fn scrub_commit(s: &str) -> String {
 /// what names the snapshot directory, and the step whose tree the store
 /// sits in; `"*"` is every step of that stanza. A store not listed is
 /// dumped in full. Lightroom names only its `ingest`, because its render
-/// store is not a mirror of anything: it is the grid row per photo that
+/// store is not a mirror of anything: it is the node per photo that
 /// this golden is here to show.
 const ROW_COUNT_ONLY_STEPS: &[(&str, &str)] = &[
     ("apple_photos", "*"),
@@ -767,15 +767,27 @@ fn problems_moved_to_head(before: &StoreAt) -> Option<String> {
 }
 
 /// What moved in `before`'s content tables between it and the store's
-/// head now (`datalib_store_diff::content`).
+/// head now (`datalib_store_diff::content`), less the rows upstream is
+/// known to leave out of some answers, which are printed.
 fn content_drift_to_head(before: &StoreAt) -> Vec<String> {
     let after = block_on(StoreAt::head(&before.name, &before.path))
         .unwrap_or_else(|e| panic!("{}: {e:#}", before.name));
-    block_on(content_drift(before, &after))
-        .unwrap_or_else(|e| panic!("{}: {e:#}", before.name))
-        .iter()
-        .map(ToString::to_string)
-        .collect()
+    let name = &before.name;
+    block_on(async {
+        let drifts = content_drift(before, &after).await;
+        let mut found = Vec::new();
+        for drift in drifts.unwrap_or_else(|e| panic!("{name}: {e:#}")) {
+            let left_out = left_out_upstream(&drift, before, &after).await;
+            match left_out.unwrap_or_else(|e| panic!("{name}: {e:#}")) {
+                Some(rows) => eprintln!(
+                    "[test] {name}: upstream left out of one download: {}",
+                    rows.join(", ")
+                ),
+                None => found.push(drift.to_string()),
+            }
+        }
+        found
+    })
 }
 
 /// One invocation of `datalib-pipeline`, with its stderr captured.

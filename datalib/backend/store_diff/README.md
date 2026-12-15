@@ -5,7 +5,7 @@ One answer, for every test that asks:
 | test | compares |
 |---|---|
 | `//datalib/backend/dag:manual_e2e_live_sync_golden` (the live bake) | each raw store before a reset and after the re-download; its `problems` across an unchanged second sync |
-| `//datalib/backend/dag:sample_upgrade_test` | a sample library a release published, synced by this build, with the same library this build makes from nothing (`docs/dev/plans/sample_library.md`) |
+| `//datalib/backend/dag:sample_upgrade_test` | a sample library a release published, synced by this build, with the same library this build makes from nothing ([`sample_library.md`](../../../docs/user/sample_library.md)) |
 
 ## A doltlite store: `content`
 
@@ -19,6 +19,11 @@ from). Every column is compared, `payload` through `json()`, except:
   as a list of named exceptions whose goal is to be empty;
 - `volatile::COMMIT_COLUMNS`, a doltlite commit hash of another store,
   which differs between any two runs whatever the content.
+
+`left_out_upstream` passes over one more thing, and only for the bake,
+which compares two downloads: a row Google left out of one answer, a
+Drive file's first revision (`UPSTREAM_LEAVES_OUT`). Such a row may be
+there or missing; one that changed is still a finding.
 
 It finds a table one side has and the other does not, and for each
 table the rows added, removed and modified, the columns that moved and

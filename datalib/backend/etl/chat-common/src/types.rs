@@ -293,7 +293,7 @@ pub struct NormalizedChatItem {
     /// What the provider could not do with this item while normalizing
     /// it — a stamp upstream sent that would not parse, a field left
     /// empty for want of a shape. Each becomes a `problems` row on the
-    /// document, keyed to this item, when the grid rows are built. See
+    /// document, keyed to this item, when the nodes are built. See
     /// [`crate::own_stamp_ms`] for the common case.
     pub problems: Vec<Problem>,
 }

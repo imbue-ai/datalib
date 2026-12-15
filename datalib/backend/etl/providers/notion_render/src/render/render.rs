@@ -37,50 +37,8 @@ use super::tree;
 use datalib_etl_notion::ingest::db::TreeRow;
 use datalib_etl_notion::ingest::schema_raw::{remote_urls, TreeKind};
 
-/// v4: ids are minted through `datalib_id` instead of passing Notion's
-///     through, every row carries its backpointer, and a page's or
-///     comment's id carries its `created_time` in its leading bits
-///     (`datalib_id`'s v8 layout). Every uuid moved; `notion_page_uuid`
-///     now holds the page's datalib id.
-/// v8: an attachment links to its address in the blob store rather than
-///     a copy beside the page.
-/// v9: a comment's time is a `<time>` stamp.
-/// v10: a comment's author is a chip, by their address where Notion gave
-///      one, and a row carries its author's handle.
-/// v11: a page opens with the path of pages and databases it sits under.
-/// v12: a page body is Notion's enhanced markdown turned into CommonMark,
-///      under the shared title line, with its ids in the front matter.
-/// v13: a source has a table of contents, the path above a page links it
-///      rather than Notion, and a trashed page says so.
-/// v14: a comment's time keeps Notion's `Z`: its clock is unknown.
-/// v15: a page's text is a block keyed by its row, its front matter
-///      layout around it.
-/// v16: a comment opens with the one message header every renderer
-///      writes.
-/// v17: a page is a place as well as read together, so the pages under
-///      pages are a tree a person browses, as Notion's sidebar is.
-/// v18: no table of contents: a database or a page this source does not
-///      mirror is a node of its own, which the path above a page links,
-///      and a page or a thread carries its own node alone.
-/// v19: a page's node and its row are of one kind, `Notion Page`, and a
-///      discussion's `Notion Comment Thread`.
-/// v20: an upload the blob store does not hold is a `span.file-missing`,
-///      not its unsigned slot.
-/// v21: a date mention Notion wrote in `Z` keeps it.
-/// v22: an upload is linked by its key, held or not.
-/// v23: a link to another page is its `datalib:doc/…` name, and one to a
-///      node its `datalib:node/…` name, not a `/chat/` or `/name/` path.
-/// v24: a remote image or video the body loads is linked by its key.
-/// v26: the account is one card under the source's `People`.
-/// v28: a page this source does not mirror, above one it does, is a
-///      document that says its content is not here.
-/// v29: a link to another page is its `datalib:node/…` name, as a link
-///      to a database is.
-/// v30: a page and a comment are written by doc-common: a comment keeps
-///      its bold, italic, code and links, a nested list sits four spaces
-///      in, and a numbered list's items are each `1.`.
-/// v31: a heading is a row under the heading above it, and its part of
-///      the page a block of its own, boxed under that row.
+/// Bump when what this crate writes for a document changes, so that the
+/// documents already stored are rendered again.
 pub const RENDER_VERSION: u32 = 31;
 pub fn notion_url(page_id: &str) -> String {
     format!("https://www.notion.so/{}", page_id.replace('-', ""))

@@ -22,39 +22,8 @@ use super::ids;
 use super::parse::{HeldPhotos, ParsedContact, ParsedContacts};
 use datalib_schema::providers::Provider;
 
-/// Bump when the rendered layout changes enough that every existing
-/// contact doc needs re-rendering. Bumped to 2 when contacts adopted the
-/// shared contact-common layout (uuid-named files, generic frontmatter,
-/// richer grid-row search text); to 3 when `account` stopped carrying
-/// the source name; to 4 when ids moved onto `datalib_id` under
-/// the configured source and every row gained its backpointer — every uuid
-/// moved; to 5 when labels came from `X-ABLabel` and every `TYPE`,
-/// `CREATED` became `created_at`, and groups listed their members; to 7
-/// when a card listed the groups it is in, and to 8 when its `CATEGORIES`
-/// joined them; to 10 when a `+1` number without ten digits after the 1
-/// stopped having a handle; to 12 when a card's photo reached the index
-/// as the URL the app serves it at.
-/// 13: a photo no browser draws has no URL.
-/// 14: a card is its own conversation, filed under its address book as
-/// the channel alone, with its first address and number in columns and
-/// a group's members drawn as chips.
-/// 16: a card's photo is linked where the blob store holds it, and one
-/// the store lacks is a `blob_missing` problem.
-/// 17: a group's card is a place in its address book, and a card is filed
-/// under each group naming it and each of its categories.
-/// 18: a category is keyed by its address book's id, which a rename of
-/// the book keeps, not by the book's label.
-/// 19: a card whose only name is a `tel:` number is titled by the number.
-/// 20: a person with no handle is headed by a chip naming their page, and
-/// a number with no country code is a term by its digits.
-/// 21: each address book and category is emitted once, empty books too,
-/// and a card carries none of them, nor its groups' own cards.
-/// 22: a Google contact's photo is linked by its key.
-/// 23: a card's photo is the one `contact_photos` names, which its card
-/// declares it read.
-/// 25: a card is keyed by its `UID` alone, not its address book's label,
-/// so renaming or moving the book keeps every card's id; a `UID` two
-/// books hold is one card, filed under both.
+/// Bump when what this crate writes for a document changes, so that the
+/// documents already stored are rendered again.
 pub const RENDER_VERSION: u32 = 25;
 
 /// Every card by `(address book, UID)`, for a group to name its members:

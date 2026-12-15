@@ -1,6 +1,6 @@
-//! Datalib ETL framework crate. Per-provider download +
-//! render code lives in sibling crates named `datalib-etl-<provider>`
-//! (e.g. [`datalib_etl_slack`]). The framework provides:
+//! What every source's ingest shares: raw stores and the doltlite pools
+//! that open them, the blob store, bulk writes, progress and problems
+//! (README.md). Each source's own code is in `providers/`.
 
 // `#[derive(RawStoreHandle)]` names `::datalib_etl::…` so provider crates
 // can use it. This makes that path resolve inside this crate too, which is

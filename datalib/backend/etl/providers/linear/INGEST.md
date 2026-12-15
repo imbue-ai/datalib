@@ -1,9 +1,8 @@
 # Linear: how the download works
 
 The `linear` source copies one Linear workspace through Linear's
-GraphQL API (`https://api.linear.app/graphql`). It is download-only:
-nothing is rendered (its `render_markdown` step writes only the storage
-report that counts its issues), and the raw store is the copy. Each kind of
+GraphQL API (`https://api.linear.app/graphql`). It is download-only
+(`ingest_only!` in `datalib_step/src/dispatch.rs`). Each kind of
 Linear object gets its own table of `(id, payload)` rows, keyed by
 Linear's id. The payload is the object as the API returned it.
 
@@ -81,11 +80,8 @@ Two kinds of table, two ways of keeping up:
 
 - **The small lists are read whole every run.** Projects and cycles
   carry progress series that Linear recalculates from their issues,
-  weekly or whenever one of those issues changes. When that happens,
-  the project's own `updatedAt` does not move. On a real workspace,
-  projects untouched for 57 days still gained a point of
-  `issueCountHistory` every week. So `updatedAt` cannot tell us when
-  these changed, and re-reading them is the only way to see it. Re-reading
+  weekly or whenever one of those issues changes, and the project's own
+  `updatedAt` does not move. Re-reading
   them costs about 20 requests. The sidecar is stamped only the first
   time a row is seen (`Stamp::FirstSeen`), so re-reading an unchanged
   row commits nothing.
@@ -106,13 +102,8 @@ Two kinds of table, two ways of keeping up:
   beyond the 50 entries that come with it is fetched only for an issue
   that changed.
 
-Measured on a workspace of 10,551 issues (including archived ones),
-12,247 comments and 56,161 history entries:
-
-| run | requests | time | rows written |
-|---|---|---|---|
-| first | 425 | 5 min 50 s | 27,119, plus the history |
-| second, nothing changed | 25 | 13 s | 0; no record table changed |
+On a workspace of about 10,000 issues a first run took 425 requests and
+six minutes, and a second with nothing changed 25 requests.
 
 Linear's budget is 2,500 requests and 3,000,000 complexity points an
 hour per user. No single query may cost more than 10,000 points. The
@@ -177,18 +168,8 @@ committed only when a checkpoint is due and at the end; why, and what a
 transaction costs, is in
 [`etl/README.md`](../../README.md#what-a-write-costs-the-transaction-is-the-unit-and-the-key-decides-the-size).
 It matters here because Linear's ids are random, so each page lands all
-over each table. Measured on a first run over a real workspace (about
-92 MB of records):
-
-| writes | checkpoints | store | after `dolt_gc()` |
-|---|---|---|---|
-| a transaction per page, a seal every 15 s to 40 s | 20 | 1.22 GB | 494 MB |
-| one transaction per seal, the interval doubling | 5 | 239 MB | 236 MB |
-
-Committing more often than the seals bought nothing: what no seal
-reached is discarded on the next open anyway. What is left is the
-checkpoints' own history; folded into one commit, the same store is
-122 MB.
+over each table: a transaction per page made a first run's store about
+five times larger (1.22 GB against 239 MB).
 
 ### Why the walk pages by stamp, not by cursor
 
@@ -237,10 +218,9 @@ Id lists Linear returns in no promised order (`labelIds`, and any
 - **Relations** come with their issue (up to 50). Linear does not
   always move an issue's `updatedAt` when a relation is added, so a new
   relation can wait until the issue next changes.
-- **History written after its issue's `updatedAt`.** On a real
-  workspace, 2 of 50 issues had a history entry stamped up to a minute
-  after the issue itself. History is fetched again only when the
-  issue's `updatedAt` moves, so such a late entry can be missed until
-  the issue next changes.
+- **History written after its issue's `updatedAt`.** Some history
+  entries are stamped up to a minute after the issue itself. History is
+  fetched again only when the issue's `updatedAt` moves, so such a late
+  entry can be missed until the issue next changes.
 - **Uploaded files** (`uploads.linear.app` links in markdown) are not
   copied. They need the credential to download.

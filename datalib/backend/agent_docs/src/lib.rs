@@ -215,7 +215,7 @@ pub const DOCS: &[Doc] = &[
         text: include_str!("../../../../docs/dev/doltlite.md"),
     },
     Doc {
-        topic: "grid-rows",
+        topic: "nodes",
         path: "docs/dev/datalib_nodes.md",
         kind: Kind::Reference,
         about: "every column of the grid index's `datalib_nodes` table",

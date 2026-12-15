@@ -443,7 +443,7 @@ The config lives at `config.toml` in your data root. Each source is a
 **group** with an `ingest` step (bring the data in) and a
 `render_markdown` step (turn it into readable markdown), plus a shared
 index step that fans in over everything rendered. Every step names the
-program it runs in `command`; datalib's own steps run
+program it runs in `command`; Datalib's own steps run
 `datalib-step run <function> <type>`, the type being the group's. A
 one-source config looks like this:
 
@@ -640,8 +640,9 @@ faster.
   first.
 - A `render_markdown` step per source: each conversation or document
   rendered into readable markdown, attachments included.
-- The `unified_grid_and_search_index` step: one row per message or document written into
-  the SQL store at `<data_root>/unified_grid_and_search_index/unified_grid_and_search_index/db.sqlite`,
+- The `unified_grid_and_search_index` step: one node per message or
+  document, written into the SQL store at
+  `<data_root>/unified_grid_and_search_index/unified_grid_and_search_index/db.sqlite`,
   then each source's words into the keyword search beside them.
 - An `embed` step per source: the embeddings of that source's part of
   search, which let a search match on meaning. Before the first
@@ -736,23 +737,29 @@ need it stable across restarts.
 The token is needed behind a reverse proxy too. Nothing a proxy adds to
 a request stands in for it.
 
-The server answers only to a request sent to `localhost`, a name under
-`.localhost`, `127.0.0.1`, `[::1]` or one of the names Imbue Studio
-serves it under (a name under `.personal-imbue.com`, and
-`studio.imbue.com`), on any port; anything else gets a
-`421` naming the host it was sent to. That stops a web page that points
-a DNS name of its own at your machine from reading what the server
-answers. To reach it by another name, through a reverse proxy that
-passes its own `Host` on or from another machine, list the names in
-`DATALIB_ALLOWED_HOSTS`, separated by spaces or commas, with no port:
-for example `datalib.lan *.proxy.example 192.168.1.5`. `*.` allows every
-name under the one after it.
+A request that carries the token is answered whatever name it was sent
+to, so you can reach the app through a reverse proxy, or from another
+machine, by opening `/?token=<token>` there once. A request without the
+token is answered only when it was sent to `localhost`, a name under
+`.localhost`, `127.0.0.1` or `[::1]`, on any port; by any other name it
+gets a `421` naming the host it was sent to. That stops a web page that
+points a DNS name of its own at your machine from reading what the server
+answers without the token. The one exception is the DACTAL page's own
+files, which are the same on every install. To have the agent guides, or
+the page that says a token is needed, answered by another name too, list
+the name in `DATALIB_ALLOWED_HOSTS`, separated by spaces or commas, with
+no port: for example `datalib.lan *.proxy.example 192.168.1.5`. `*.`
+allows every name under the one after it.
 
 The app page refuses to be framed, so no other page can lay it under its
 own buttons. To show it inside another page (Imbue Studio does), set
 `DATALIB_FRAME_ANCESTORS` to the origins allowed to frame it, as a CSP
 `frame-ancestors` list: for example
-`http://localhost:* https://*.localhost:* https://studio.imbue.com`.
+`http://localhost:* https://studio.example.com`. Behind a proxy that
+adds a `frame-ancestors` of its own to every response, `https:` is
+enough: the browser enforces both, so the proxy's list decides.
+[Building an app on Datalib](building_on_datalib.md#showing-datalib-inside-your-app)
+says how to sign the frame in.
 
 ## 6. Re-syncing
 

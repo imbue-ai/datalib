@@ -322,7 +322,7 @@ pub async fn read(path: &Path) -> Result<Vec<ProblemRow>> {
 
 /// What one store holds that a reader of problems wants: its `problems`,
 /// and, in a render store, its `entity_items` (render's map from a raw
-/// record a download's problem names to the grid row it belongs to). Its
+/// record a download's problem names to the node it belongs to). Its
 /// `_datalib_meta` says which it holds; a file that records no kind
 /// holding problems gives none.
 #[derive(Debug, Clone, Default)]
@@ -490,7 +490,7 @@ pub struct OfStep {
     pub step_id: String,
     pub rows: Vec<ProblemRow>,
     /// `(entity_key, item_uuid)`: render's map from a raw record a
-    /// download's problem names to the grid row it belongs to.
+    /// download's problem names to the node it belongs to.
     pub items: Vec<(String, String)>,
     pub unread: Vec<String>,
     /// Stores in another shape than this build reads, whose problems are
@@ -527,7 +527,7 @@ pub async fn of_step(data_root: &Path, step_id: &str) -> OfStep {
 
 /// Every step's problems under `data_root`: [`of_step`] for each
 /// `<group>/<function>` folder, in order, each download's problem linked
-/// to the grid row its record belongs to ([`link`]). A folder with no
+/// to the node its record belongs to ([`link`]). A folder with no
 /// store holding either table gives none.
 pub async fn of_steps(data_root: &Path) -> Vec<OfStep> {
     let steps = step_ids(data_root);

@@ -1,4 +1,4 @@
-//! One note as its document and its grid row.
+//! One note as its document and its node.
 
 use std::collections::BTreeSet;
 use std::path::Path;

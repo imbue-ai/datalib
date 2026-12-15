@@ -13,8 +13,9 @@ What a link gets you:
 - **Search** follows it: `with:contact:<id>` finds everything from or
   about the person under every handle linked there
   ([Searching your mirror](searching.md)).
-- **Nothing re-renders.** Links sit over the view: no document changes,
-  and nothing is indexed again, so a link costs nothing to make or undo.
+- **It costs nothing to make or undo.** A link is read when a chip is
+  drawn or a search runs: no document changes, and nothing is indexed
+  again.
 
 The app also holds every handle a person took off a contact. Nothing can
 rebuild what it holds from the sources, so its history keeps every
@@ -37,18 +38,14 @@ curl -H "Authorization: Bearer $TOKEN" "<origin>/applet/datalib_contacts/"
 ```
 
 An answer of 502 naming `no applet "datalib_contacts"` means this
-library's config has no entry for it. A library the app made has one,
-and so does a config `datalib-step examples <type> --append` gave its
-grid and search index. One made by `datalib-pipeline init`, which
-writes a config with no entries, does not, and an older one may not.
-Turning it on is the person's
+library's config has no entry for it. Turning it on is the person's
 call, in **Add data source** → Contacts app, or with the entry
 [the applets page](applets.md#what-ships) gives, which the app starts
 with no restart.
 
-`GET /applet/datalib_contacts/` lists every route, what each does and its `kind`; so does
-`datalib-applet datalib_contacts --help`, with no server. `kind` is the
-part to read before you write:
+`GET /applet/datalib_contacts/` lists every route, what each does and
+its `kind`; so does `datalib-applet datalib_contacts --help`, with no
+server. `kind` is the part to read before you write:
 
 | `kind` | means | for an agent |
 |---|---|---|
@@ -89,34 +86,31 @@ than building them.
 
 ## 1. See what is known
 
-The grid index holds every handle any source mentioned, and what that
-source called the person. This lists them with the most written first,
-counting what `from:` finds:
+The grid index holds every name each handle was shown under, in any
+source. This lists them with the most written first, counting what
+`from:` finds:
 
 ```sh
 datalib-doltlite -readonly <data_root>/unified_grid_and_search_index/unified_grid_and_search_index/db.sqlite "
-  SELECT h.handle,
-         group_concat(DISTINCT r.name) AS names,
-         group_concat(DISTINCT r.source_id) AS sources,
+  SELECT n.handle,
+         group_concat(DISTINCT n.name) AS names,
          (SELECT count(*) FROM datalib_nodes g INDEXED BY nodes_by_author
-           WHERE g.author_handle = h.handle) AS items
-    FROM contact_record_handles h
-    JOIN contact_records r USING (record_id)
-   WHERE h.handle NOT LIKE 'me:%' AND h.handle NOT LIKE 'ai_model:%'
-   GROUP BY h.handle
+           WHERE g.author_handle = n.handle) AS items
+    FROM names n
+   WHERE n.handle NOT LIKE 'me:%' AND n.handle NOT LIKE 'ai_model:%'
+   GROUP BY n.handle
    ORDER BY items DESC
    LIMIT 200;"
 ```
 
 `me:self` is the person themself and `ai_model:` a model's answers, so
-neither is a contact to make. A sender's whole record is `contact_json`
-on `contact_records`, and the search shows what they wrote:
+neither is a contact to make. Search shows what one wrote:
 
 ```sh
 datalib-applet search <data_root> 'with:email:riker@enterprise.org' --limit 20
 ```
 
-The same answer for a few handles at once, through the app, is `POST
+What each source says of a few handles at once is `POST
 /applet/unified_grid_and_search_index/people` with `{"handles": […]}`.
 Who wrote something and is on no contact yet, the most first, is `GET
 /applet/unified_grid_and_search_index/people/unfiled`: what the contacts
@@ -181,9 +175,9 @@ The answer says what landed and what did not:
 
 **Read `skipped`: the call still answers 200.** Each entry has a `what`
 and a `why`: a handle someone else holds, a pair the person turned down,
-something that is not a handle. A
-person's word stands, so don't send it again under another name. You
-may send a batch again over your own rows nobody has reviewed yet.
+something that is not a handle. A person's word stands, so don't send it
+again under another name. You may send a batch again over your own rows
+nobody has reviewed yet.
 
 ## 4. Hand it to the person
 
@@ -197,16 +191,17 @@ the person's page shows those about them too. `suggestions` answers what
 they see.
 
 *Yes* makes it theirs. *No* takes your links into `not_linked`, and a
-contact of yours left holding nothing goes with them. If they add a handle you suggested for someone else to another
-contact, your suggestion loses it the same way. All of it comes back to
-you in `review/items` and `not_linked`.
+contact of yours left holding nothing goes with them. If they add a
+handle you suggested for someone to another contact, your suggestion
+loses it the same way. All of it comes back to you in `review/items` and
+`not_linked`.
 
 ## Saying who the person is
 
 `from:me` knows the account each source marks as its owner's. If it
 misses some of their handles, propose those handles as a contact and tell
-them to choose *This is me* from the ⋯ menu on its page. `POST /me` is that choice, and is
-theirs. `from:me` then reaches every handle on that contact, as
+them to choose *This is me* from the ⋯ menu on its page (`POST /me`, which is
+theirs to make). `from:me` then reaches every handle on that contact, as
 [Searching your mirror](searching.md#me) says.
 
 ## What it does not do yet

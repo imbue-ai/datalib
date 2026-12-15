@@ -1,7 +1,7 @@
 //! The render step for the apple_photos source: one document per photo
 //! or video, with no file on disk. The `photos` applet draws it from the
 //! `source_photos` row the document carries
-//! (`apple_photos/INGEST.md` § "Rendering").
+//! (`TRANSLATE.md`).
 
 use std::path::Path;
 

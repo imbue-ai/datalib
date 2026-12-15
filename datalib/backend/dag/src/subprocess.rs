@@ -264,12 +264,11 @@ pub(crate) async fn run_subprocess(
     // — a download runs `latchkey curl` under node — and a `kill(pid)` the step
     // does not forward leaves that grandchild running after the runner
     // is gone. The cost is that a terminal's Ctrl-C does not reach
-    // steps directly, which changes nothing: `interrupt_children` is
-    // how the runner forwards it.
+    // steps directly: the loop stops each one instead.
     //
     // `ProcessGroup::leader()` makes the step its group's leader, so the
     // group's id *is* the step's pid — which is what lets
-    // `signal_children` reach a whole step from a pid alone. Its child
+    // `kill_child_groups` reach a whole step from a pid alone. Its child
     // wrapper also reaps the rest of the group after the step exits,
     // which a bare `setpgid` does not.
     let mut child = CommandWrap::from(cmd)
@@ -695,13 +694,6 @@ impl Drop for RegisteredChild {
     }
 }
 
-/// SIGINT every running step and what it spawned, so each exits
-/// `stopped`.
-pub fn interrupt_children() {
-    #[cfg(unix)]
-    signal_children(Signal::INT);
-}
-
 /// SIGKILL every running step and what it spawned. For the exits
 /// `std::process::exit` takes, where no `kill_on_drop` runs: a step that
 /// ignored its SIGINT must not outlive the runner, holding its store
@@ -713,11 +705,11 @@ pub fn interrupt_children() {
 /// the only one.
 pub fn kill_children() {
     #[cfg(unix)]
-    signal_children(Signal::KILL);
+    kill_child_groups();
 }
 
 #[cfg(unix)]
-fn signal_children(signal: Signal) {
+fn kill_child_groups() {
     let pids: Vec<u32> = CHILD_PIDS
         .lock()
         .unwrap()
@@ -725,7 +717,7 @@ fn signal_children(signal: Signal) {
         .map(|s| s.iter().copied().collect())
         .unwrap_or_default();
     for pid in pids {
-        signal_group(pid, signal);
+        signal_group(pid, Signal::KILL);
     }
 }
 
@@ -1184,11 +1176,11 @@ mod tests {
 
     /// A signal aimed at a step reaches what the step spawned, because
     /// the runner gives each step a process group of its own and
-    /// `signal_children` signals the group. Without it a `latchkey curl`
+    /// `kill_child_groups` signals the group. Without it a `latchkey curl`
     /// outlived the app that started it: the step never forwarded the
     /// signal, and nothing else ever signals a step.
     ///
-    /// The kill below is `signal_children`'s call. If a step were left in
+    /// The kill below is `kill_child_groups`'s call. If a step were left in
     /// the runner's own group there would be no group whose id is the
     /// step's pid, the kill would be ESRCH, and the grandchild would
     /// still be running when the deadline passed.

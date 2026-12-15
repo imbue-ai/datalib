@@ -63,9 +63,8 @@ network = "any"
 `name`, an optional `type`, an optional `description`. A source is a
 group with a `type`; the unified grid and search index is a group without one.
 None of the four is handed to a step or fingerprinted, so editing
-`name` or `description` re-runs nothing. The runner never reads `type`:
-the Manage screen and the wizard do, and `datalib-step` is told it on
-its command line.
+`name` or `description` re-runs nothing. The runner never reads `type`;
+`datalib-step` is told it on its command line.
 
 **A step** is an `id` and a `command`. The id is the tree the step
 writes, the key its state is kept under, and what another step's
@@ -128,37 +127,29 @@ filed under. Its `network` works as a step's (§"What a step may reach:
 
 **A diff group** is a group of `type = "diff"`: it mirrors nothing
 itself and renders what changed in another source's raw store between
-two commits, as documents with the changes marked and `datalib_nodes` with
-a `diff_status`. Its render step runs
-`datalib-step run render_markdown diff --source-type <type>`, where
-`<type>` is the type of the source it compares, and reads that
-source's `<source>/ingest` as its first input. The two commits are
-under `params.diff` (`from` and `to`, both required, and
-`max_documents`, the most documents a side may render before the step
-fails, default 1000); the rest of `params` is the source type's render
-config. It may also carry an `embed`, like a source. The fan-ins read
-it like any render step. How the step computes it is
-[parse and render § "Rendering the delta itself"](data_architecture_parse_and_render.md#rendering-the-delta-itself);
+two commits. Its render step runs `datalib-step run render_markdown diff
+--source-type <type>`, where `<type>` is the type of the source it
+compares, and reads that source's `<source>/ingest` as its first input.
+The two commits are under `params.diff` (`from` and `to`, both required,
+and `max_documents`, the most documents a side may render before the
+step fails, default 1000); the rest of `params` is the source type's
+render config. It may also carry an `embed`, like a source. How the step
+computes it is [parse and render § "Rendering the delta
+itself"](data_architecture_parse_and_render.md#rendering-the-delta-itself);
 `configs/dag_example.toml` has one.
 
 A diff is asked for, never standing. The pair is fixed in the step's
 params, so a later run, after the source syncs again, renders the same
 comparison; what it shows changes only when someone changes the pair.
 There is no default pair, and no diff whose `from` follows the source as
-it syncs, since a diff that appears unasked is noise in the sources
-list. And a diff group's type is `diff`, not its source's: a group with
-a source's `type` is a source, and every rule written for sources (the
-wizard, the Manage row's "Download", the connection section) would then
-need an exception for a group that mirrors nothing.
+it syncs. And a diff group's type is `diff`, not its source's: a group
+with a source's `type` is a source, and every rule written for sources
+would then need an exception for a group that mirrors nothing.
 
 A diff group's tree is worth nothing kept: both commits stay in the
 source's store, so comparing them again rebuilds it. Removing a diff
-group on the Manage screen therefore offers, checked by default, to
-delete the tree too (`POST /api/purge` with the group ids, once they
-are out of the config): the loop stops the group's steps, deletes
-`<root>/<group>/` and deletes the group's steps' rows from
-`system/supervisor.sqlite`
-([`dag/README.md`](../../datalib/backend/dag/README.md#resets-and-purges)).
+group therefore offers to delete the tree too (a purge:
+[`dag/README.md`](../../datalib/backend/dag/README.md#resets-and-purges)).
 Without that, a group re-added under the same id and definition would
 read as up to date and write nothing.
 
@@ -167,7 +158,6 @@ each pinned by its manifest's hash. A step or applet runs one of a
 package's programs by its path under the data root, in its `command`;
 `packages.md` is the rest.
 
-`configs/dag_example.toml` is the commented, complete version;
 `docs/user/config_examples/` has the shapes people start from.
 
 ## Naming rules
@@ -211,43 +201,21 @@ package's programs by its path under the data root, in its `command`;
 - An `embed` step takes one parameter, `embed_on_modal_from_n_chunks`,
   a whole number. Absent, the source's chunks are embedded on this
   machine and never leave it. Present, a run that owes at least that
-  many chunks (prompts the inference cache has no vector for) sends all
-  of them to the person's own Modal account to be embedded on rented
-  GPUs, and a run that owes fewer embeds them here; `0` sends every run.
-  `datalib-pipeline check` refuses anything else. What leaves and what guards it:
-  `docs/dev/security_posture.md` § "What leaves the machine for Modal";
-  how the step does it: [`embed_on_modal.md`](embed_on_modal.md). What every
-  such step shares is in `[env]`: `DATALIB_STEP_MODAL_MAX_SANDBOXES`,
-  how many Modal Sandboxes one step runs at once (100 when omitted). A step spreads what it owes over that many, at least
-  256 chunks each.
+  many chunks sends all of them to the person's own Modal account, and a
+  run that owes fewer embeds them here; `0` sends every run.
+  [`embed_on_modal.md`](embed_on_modal.md) is the rest.
 - A source whose documents have pictures may have an `embed_images`
   step, reading `unified_grid_and_search_index`, so a search by meaning
-  finds a document by what its pictures show. It takes no parameters
-  and runs on this machine only, at about 10 s a picture on four CPU
-  cores (`datalib_step/lib/src/embed_images.rs`). What it reads:
-  1. **A `lightroom` source:** one preview of each photo, the smallest
-     Lightroom drew at least 1,024 px long, turned as Lightroom shows it;
-     where it drew none that long, the photo's original file, cropped
-     and turned as Lightroom shows it, on a mac only
-     (`etl/providers/lightroom/INGEST.md` §"A photo with no large
-     preview").
-     **An `apple_photos` source:** the largest JPEG Photos drew of each
-     photo in the library its render's `library_path` names, the photo
-     as Photos shows it (about 1,000 px long) where Photos drew one,
-     else its small picture of the original (about 500 px).
-  2. **A `markdown` source, an `email` source, or a chat source whose
-     messages carry files** (`beeper`, `chatgpt`, `claude`,
-     `claude_code`, `codex`, `discord`, `facebook`, `google_takeout`,
-     `signal`, `slack`, `sms_backup_restore`, `whatsapp`): each image a
-     note, an email or a message carries, from the source's blob store,
-     turned as its EXIF says. An email's image, attached or in its body,
-     is read out of the stored message it is a part of. One no longer
-     than 128 pixels on its long side (an icon, a custom emoji, a
-     tracking pixel) is left out.
-  JPEG, PNG, GIF, BMP and WebP are read everywhere, HEIC and AVIF on a
-  mac only (`datalib/backend/embedder/README.md` §"Images"). A photo
-  with no picture, an image the blob store does not hold, and one the
-  model cannot read are each a problem on its document.
+  finds a node by what its pictures show. It takes no parameters and
+  runs on this machine only, at about 10 s a picture on four CPU cores
+  (`datalib_step/lib/src/embed_images.rs`). A `lightroom` or
+  `apple_photos` source gives it one picture a photo; a `markdown`,
+  `email` or chat source, each image a note or a message carries that is
+  longer than 128 pixels on its long side, which leaves out icons and
+  tracking pixels. Which picture of a photo it reads, and how pictures
+  are filed, is in `datalib/backend/search_index/README.md`
+  §"Meaning"; which formats the model reads, in
+  `datalib/backend/embedder/README.md` §"Images".
 - The search is the exception to "a step writes its own tree": each
   source's `embed` writes its chunks and their vectors, and each
   `embed_images` its pictures' vectors, to the one inference cache,
@@ -475,10 +443,8 @@ write reach an origin.
 
 `datalib-pipeline reset` is *not* gated on it: it empties the step's store
 whatever the method, and the next sync reads its files or its origin in
-full — the only "from scratch" button a user has. The one download it
-refuses is one that no longer downloads (§"A source that no longer
-downloads"). `datalib-step`'s
-ingest driver only logs the reach.
+full. The one download it refuses is one that no longer downloads
+(§"A source that no longer downloads").
 
 ## What the loader checks
 
@@ -516,10 +482,6 @@ Warnings:
 - an applet filed under an undeclared group;
 - a verb a `[[programs]]` entry lists that the runner does not know,
   which is ignored.
-
-The Manage screen's System row
-counts the config's warnings and names them on hover; a double-click
-opens the config.
 
 `datalib-step` drops a few keys from its params before parsing them,
 since they no longer do anything, and the step still runs: an ingest's
@@ -564,16 +526,14 @@ the ones it holds (`["q"]` takes one slot, `{ q = "exclusive" }` all of
 them), and one that names none holds `network` (no inputs declared) or
 `cpu` (inputs declared), the two budgets every config has. A Datalib
 config declares two more for `datalib-step`'s steps (§"The kinds of
-entry"): the one-slot `embedder`, held by every `embed` and `embed_images`, so one
-embedding model is loaded at a time, and `index`, held by the index
-steps.
-`reads = "files"`, the default, says a step reads its inputs off disk,
-so no writer of them runs beside it; `reads = "pinned"` says it reads
-only the commit `DATALIB_READS` names, so a writer may go on beside it.
-`start = "after_inputs_settle"` says a step waits until nothing
-upstream of it is running or due, rather than starting on each seal of
-a download that streams (`"on_each_seal"`, the default); no step of
-`datalib-step`'s says it. None of these is in the fingerprint. The
+entry"): the one-slot `embedder`, so one embedding model is loaded at a
+time, and `index`. `reads = "files"`, the default, says a step reads its
+inputs off disk, so no writer of them runs beside it; `reads = "pinned"`
+says it reads only the commit `DATALIB_READS` names, so a writer may go
+on beside it. `start = "after_inputs_settle"` says a step waits until
+nothing upstream of it is running or due, rather than starting on each
+seal of a download that streams (`"on_each_seal"`, the default); no step
+of `datalib-step`'s says it. None of these is in the fingerprint. The
 rules are the dag README's "What keeps steps apart";
 `configs/dag_example.toml` shows the syntax.
 
@@ -636,12 +596,9 @@ other value is refused, and the step or applet does not start.
 error line in the step's log, naming the program, its pid and what it
 tried, and an error row in `sandbox.sqlite` in the step's folder: stage
 `run`, reason `network_refused`, scope `process:<program>`, the call as
-its `field`. That file is read with the step's own problems, so the row
-shows in the problems grid and in the Manage count (counted with the
-source's render, `CountedBy::of`; a step with no count of its own, such
-as the index or the embedding map, has it in the grid and the log
-only). The runner never clears it: a person mutes a row once they have
-seen it. What each platform can say:
+its `field`. That file is read with the step's own problems. The runner
+never clears it: a person mutes a row once they have seen it. What each
+platform can say:
 
 - **Linux** reports every refused call, as `socket(AF_INET,
   SOCK_STREAM)`. The filter stops the call and hands it to a thread of
@@ -672,11 +629,10 @@ An input is a step id, or a pattern that names every step of one
 function: `*/render_markdown` is `<group>/render_markdown` for every
 group that has one, those added later included. The loader expands a
 pattern to the ids it names, in the file's order, and never to the step
-itself; everything past the loader, the step's own `--inputs` included,
-sees ids only. A pattern names the steps that can run: a source whose
-step the loader drops (its ingest has a bad key, say) drops out of the
-pattern, where an input naming it by id blocks the step that names it.
-`datalib-pipeline check` prints what each pattern stood for.
+itself ([the runner's
+README](../../datalib/backend/dag/README.md#the-graph-is-declared-not-derived)
+says what a dropped step does to one). `datalib-pipeline check` prints
+what each pattern stood for.
 
 The index steps read by pattern: `unified_grid_and_search_index` reads
 `*/render_markdown`, `embedding_map` reads `*/embed`, and
@@ -688,33 +644,10 @@ config may still name. Nothing scans the root: a source removed from
 the config stops being indexed on the next run even while its render
 store is still on disk.
 
-After the grid, `unified_grid_and_search_index` puts each source it
-reads in the keyword search (SQLite's FTS5, no embedding model), except
-those its `params.not_searched` lists, and drops from the search index
-every source it no longer searches. A source's pass is skipped when
-neither its render store's commit nor the index text's version has
-moved since its last finished pass. It then sweeps the vectors no chunk
-names from the inference cache, and reports each searched source's
-documents and how many are not embedded yet.
-
-A source's `embed` (input:
-`unified_grid_and_search_index/unified_grid_and_search_index`) cuts its
-documents into chunks with the model's tokenizer, files them in the
-inference cache and fills their vectors. It reads the model only once
-it has a document to cut or a chunk to embed, and never downloads it:
-its `--prepare` names the model, and the runner downloads it before the
-step runs (§"What a step may reach: `network`"). Each `embed` reports the chunks of its own source it left
-without vectors, as the metric `search_chunks_not_embedded{source=…}`:
-the chunks the cache had no vector for when it began, less those it
-embedded (`datalib_step/lib/src/index_steps.rs`). Nothing of a source's reads a step that reads
-every source, and that is what lets each source's `embed` finish on its
-own: the runner does not count a step as finished while anything
-upstream of it is still running, so a step downstream of a fan-in would finish only
-when the slowest source did. Search by meaning is off for a source with
-no `embed`, or with its `embed` turned off; removing `unified_grid_and_search_index` takes
-every `embed` with it. A `qmd_index`, `keyword_index` or
-`qmd_aggregator` step is an older shape of this work: `datalib-step`
-refuses it, and `datalib-http` rewrites it (§"The retired shapes").
+A source's `embed` and `embed_images` read
+`unified_grid_and_search_index`, so removing that step takes them with
+it. What they and the index step do with their stores is in
+`datalib/backend/search_index/README.md`.
 
 So every source reaches the grid and the keyword search unless the
 config says otherwise:
@@ -728,46 +661,19 @@ config says otherwise:
 - **Out of the grid too**: list the other sources' renders one by one
   in place of the pattern.
 
-Removing `unified_grid_and_search_index` takes every `embed` with it.
-
 The wizard keeps the fan-ins in step: it wires a new source in (adding
 nothing where a pattern already names its step), unwires one it
-deletes, and offers two tickboxes under Rendering in Advanced options:
-"Keyword-index the markdown" (in or out of `not_searched`) and "Embed
-it for search by meaning" (adds or removes its `embed`; needs the
-first). A source whose pictures `embed_images` reads (`PICTURE_TYPES`
-in `ui/src/config/sourceSteps.ts`) has a third, on for a new one,
-"Embed its pictures for search by meaning", which adds or removes its
-`embed_images` and also needs the first; taking a source out of search
-takes its `embed_images` with it. Removing any step takes every step that reads it (a fan-in
-loses the input instead). A fan-in that names its inputs one by one has
-to be edited by hand, and the Manage screen flags a render step nothing
-reads.
+deletes, and writes or removes `not_searched` entries, `embed` and
+`embed_images` from its tickboxes. Removing any step takes every step
+that reads it (a fan-in loses the input instead). A fan-in that names
+its inputs one by one has to be edited by hand.
 
 ## What the Manage screen and the wizard make of it
 
-One row per group, its steps and applets under a chevron. Of a group
-row:
-
-- its status is its worst child's: running if any child is, else
-  waiting, failed, not loaded, interrupted, queued, stopped, blocked,
-  can't run, never run, in that order, else the last step's. A child
-  turned off is passed over (the group reads off only when every child
-  is). So is one that has never run unless a step after it has run: an
-  Import that never ran under a render that did reads never run, while
-  an `embed` step the sync has not reached yet does not unsay the sync
-  before it (`manage/group.rs::group_status`);
-- last synced and last success are the ingest step's instants, else
-  the newest child's;
-- bytes are the group directory's own measured series, never a sum
-  across children;
-- a sync of the group starts at its steps with no inputs (for a diff
-  group, at what its step reads).
-
-A child step is labelled by the
-rest of its id after the group (its function, for a step of
-`datalib-step`), with the whole id muted beside it. The grid's Source
-column joins `source_id` to a group's `name`.
+One row per group, its steps and applets under it. A group's status is
+its worst child's (`manage/group.rs::group_status` has the order and
+what is passed over), and a sync of the group starts at its steps with
+no inputs (for a diff group, at what its step reads).
 
 The wizard edits a source as one thing: the group plus its `ingest` and
 `render_markdown` steps from one form, one name box for the group.
@@ -777,10 +683,7 @@ steps where the first of them stood; a source missing one of its two
 steps gets it back on save. A source with no text to search (Linear,
 media, Lightroom, Apple Photos; `rendersDocuments: false`) always gets
 its render step, and its form offers no Rendering section and writes
-no search step. Linear's and media's render step writes no documents:
-it counts the source's items for the Manage screen and carries the
-download's problems into the index. Lightroom's and Apple Photos' puts
-a row per photo in the grid for the photos applet.
+no search step.
 
 The screen lists groups, and the steps under each, in file order. So
 the app keeps the file in the order data flows: a new source goes after
@@ -812,193 +715,114 @@ does not read back as what was asked for is refused.
 
 ## The retired shapes
 
-`datalib-migrate-config` (`datalib/backend/migrate_config/`) is the
-one place an earlier config shape is understood: `datalib-step
-download …` command lines become groups and steps, retired type words become the current ones, and `sync` /
-`common.input_path` / `common.raw_path` become method tables with
-their own `path` (`convert.rs`). The rewrite is value-level, so comments do not
-survive. The loader and `datalib-step` recognize the old shapes only
-well enough to name the tool. Twenty rewrites are made without asking,
-all text edits that keep comments, and each refuses a result that would
-drop an entry the original ran, other than one it exists to take out. They are listed, in this
-order, in `datalib_migrate_config::UNATTENDED`, which `datalib-http` runs
-(`http/src/config_upgrade.rs`) at boot, on any change to the file, and
-on a save through `PUT /api/config` before it answers. Its rewrites and
-its saves take turns, since a rewrite that read one save and wrote after
-the next would put the first back:
+`datalib-migrate-config` (`datalib/backend/migrate_config/`) is the one
+place an earlier config shape is understood: `datalib-step download …`
+command lines become groups and steps, retired type words become the
+current ones, and `sync` / `common.input_path` / `common.raw_path`
+become method tables with their own `path` (`convert.rs`). The rewrite
+is value-level, so comments do not survive. The loader and
+`datalib-step` recognize the old shapes only well enough to name the
+tool.
 
-1. Ids in lower case (`upgrade_lowercase_ids`, `lowercase_ids.rs`):
-   every group, step and applet id, every function, a diff group's
-   `source`, a step's `group` and `inputs` and an applet's `group` with
-   a capital in it become lower case. At boot the server then moves
-   each folder the config names to that spelling, one path segment at a
-   time (`move_case_folders`), and carries whether each step under it
-   was turned off; the steps themselves run again as new ones, so the
-   grid and the search index take the source under its new id. If both
-   spellings of a folder exist it leaves both and logs an error naming
-   them.
-2. The qmd steps' (`upgrade_qmd_steps`, `qmd_steps.rs`), which also
-   leaves the file in data-flow order.
-3. The index's name (`upgrade_index_name`, `index_name.rs`): the
-   untyped group under one of its earlier names, `unified_index` or
-   `unified_document_index`, every step filed under it or writing under
-   it, every `inputs` entry naming one, the applet's `group`, `id` and
-   `datalib-applet` subcommand, and the name and banner comment the
-   scaffold gave it become `unified_grid_and_search_index`. At boot the
-   server then moves the old `<root>/<name>/` to
-   `<root>/unified_grid_and_search_index/` with one rename, so the grid
-   store and the search index's vectors are kept, and carries the loop's
-   per-step rows in `system/supervisor.sqlite` (a step turned off, its
-   last success, its tree's version) to the new ids. If both trees exist
-   it leaves both and logs an error naming them. `datalib-applet` still
-   runs under either old name, and the gateway still answers
+The rewrites below are made without asking. Each is a text edit that
+keeps comments, and refuses a result that would drop an entry the
+original ran, other than one it exists to take out. They are in
+`datalib_migrate_config::UNATTENDED`, in this order, and `datalib-http`
+runs them (`http/src/config_upgrade.rs`) at boot, on any change to the
+file, and on a save through `PUT /api/config` before it answers. Where
+both the old and the new name of a folder exist at boot, the server
+leaves both and logs an error naming them. `datalib-step` refuses every
+old key and function. Each module's header has the detail:
+
+1. **Ids in lower case** (`lowercase_ids.rs`): every group, step and
+   applet id and every function, and every place that names one. At boot
+   the server moves each folder to that spelling, one path segment at a
+   time (`move_case_folders`), and carries whether each step under it was
+   turned off; the steps run again as new ones.
+2. **The qmd steps** (`qmd_steps.rs`): a `qmd_index` step becomes the
+   keyword, embed and aggregator steps rewrites 9 and 10 read, and the
+   file is left in data-flow order.
+3. **The index's name** (`index_name.rs`): the untyped group
+   `unified_index` or `unified_document_index`, its steps, every input
+   naming one, and its applet become `unified_grid_and_search_index`. At
+   boot the server moves `<root>/<old name>/` with one rename and carries
+   the steps' rows in `system/supervisor.sqlite` (turned off, last
+   success, version) to the new ids. `datalib-applet` still runs under
+   either old name, and the gateway still answers
    `/applet/unified_index/…` and `/applet/unified_document_index/…`, for
-   a config, a card script or an agent written before the rename.
-4. The time-series steps (`upgrade_time_series_steps`,
-   `time_series_steps.rs`): a config with no `unified_time_series_index`
-   group and a source whose type has time series gets each such source's
-   `render_time_series` step, the index group with its
-   `time_series_index`, and the `unified_time_series_index` applet that
-   serves it, appended at the end of the file. Once the group
-   is there the time-series steps are the person's, and a step they took
-   out is not put back.
-5. The time-series embeds (`upgrade_time_series_embeds`,
-   `time_series_embeds.rs`): a source whose type has time series loses
-   its `embed` step, with the comments above it, and every `inputs`
-   that named the step stops naming it. Its markdown is daily summaries
-   of numbers, which the keyword index already finds, so the wizard
-   never offers the step (`embedAllowed` in
-   `ui/src/config/sourceSteps.ts`).
-6. The step commands (`upgrade_step_commands`, `step_commands.rs`):
-   a step that writes no `command` was read as `datalib-step`, the
-   shape from before every step named its program. The rewrite writes
-   `command = "datalib-step"` on the line after its `function`, for
-   rewrite 15 to complete.
-7. Todoist's window (`upgrade_todoist_since`, `todoist_since.rs`): a
-   Todoist ingest's `api.completed_since` becomes `api.since`, its value
-   as it was. `datalib-step` refuses the old key.
-8. The conversation settings (`upgrade_conversation_settings`,
-   `conversation_settings.rs`): a ChatGPT ingest's `api.max_pages`,
-   `api.limit` and `api.sleep_between` become `api.max_listing_pages`,
-   `api.max_conversations_per_run` and `api.seconds_between_requests`,
-   and a Claude ingest's `api.refresh_most_recent_n_chat_count` becomes
-   `api.refetch_newest_conversations`, each value as it was. The two
-   sources' API settings now share their names. `datalib-step` refuses the
-   old keys.
-9. The keyword fold (`upgrade_keyword_fold`, `keyword_fold.rs`): each
-   built-in `keyword_index` step goes, with its comments; every input
-   that named one (an `embed`, the embedding map) reads `unified_grid_and_search_index`
-   instead; and each source `unified_grid_and_search_index` reads that had no
-   `keyword_index` is listed in its `params.not_searched`, so nothing
-   out of search comes into it. A config with no `unified_grid_and_search_index` gets one
-   reading every render. `datalib-step` refuses the old step.
-10. The aggregator (`upgrade_aggregator_drop`, `aggregator_drop.rs`):
-   each built-in `qmd_aggregator` step goes, with its comments, and an
-   input that named one (the embedding map's) reads `*/embed`.
-   `unified_grid_and_search_index` sweeps the vectors and reports what search holds.
-   `datalib-step` refuses the old step.
-11. The index step's name (`upgrade_index_step_name`,
-   `index_step_name.rs`): a built-in step whose function is `grid_index`
-   takes its group's name, `unified_grid_and_search_index`, so its id is
-   `unified_grid_and_search_index/unified_grid_and_search_index`, and
-   every `inputs` entry naming it (each source's `embed`) names the new
-   id. At boot the server then moves
-   `<root>/unified_grid_and_search_index/grid_index/` to the new id's
-   tree with one rename (`move_index_step_dir`), so the grid index's
-   file, with its cursors and the search tables, is kept, and carries the
-   step's rows in `system/supervisor.sqlite` (turned off, its last
-   success, its tree's version) to the new id. The step and every
-   `embed` still run once at the next sync, since a step's id and inputs
-   are in its fingerprint; the step reads from the cursors the moved file
-   kept, and an embed finds its vectors in the inference cache.
-   If both trees exist it leaves both and logs an error naming them.
-   `datalib-step` refuses the old function.
-12. The input patterns (`upgrade_input_patterns`, `input_patterns.rs`):
-   an index step whose `inputs` name every step of a function it reads
-   (`FAN_INS`) gets the pattern in their place, `*/render_markdown` for
-   every render, so it reads the same steps and, from then on, every
-   source added. A list that leaves a step out is left as written, since
-   whoever wrote it may have meant it. The loader still reads the lists.
-13. The unread inputs (`upgrade_unread_inputs`, `unread_inputs.rs`):
-   the index step stops naming `render_time_series` and
-   `render_occurrences` steps, by pattern or by id. A config was given
-   them so the step could copy their problem rows; problems are now read
-   in each step's own store, the step passes over those inputs, and all
-   they did was run it again after every such render. An index step that
-   runs a program other than `datalib-step` is left as written. It runs
-   after the rename above, so it finds the step by its new function.
-14. The search locks (`upgrade_lock_names`, `lock_names.rs`): a step's
-   `locks` that named `qmd_embed` name `embedder`, in a list or a
-   table, and `qmd_keyword` is dropped from them; a step left holding
-   nothing loses the key and holds its default lock. A `[[locks]]`
-   entry for `qmd_embed` resizes `embedder` instead, and one for
-   `qmd_keyword` goes, with its comments. The loader refuses a step
-   holding a lock nothing declares, which both once were by default.
-
-15. What the runner used to infer for `datalib-step`
-    (`upgrade_explicit_steps`, `explicit_steps.rs`), the shape from
-    before the runner stopped knowing that program. It runs after every
-    rewrite above, so it reads the shape they leave. A file is in that shape
-    when a step writes `group` or `function`; a step's `command` is
-    `datalib-step` (or a path ending in `/datalib-step`) without `run`
-    as its next word, or is missing; the file has a top-level
-    `checkpoint_cadence`, `render_pages`, `[modal]`, `embed_contexts` or
-    `embed_search_index`; or a `[[groups]]` entry has `source`. Each
-    step's `group` and `function` become `id = "<group>/<function>"`. A
-    step of `datalib-step` gets `command = "datalib-step run
-    <function>"`, then ` <type>` when its group has a type, then
-    ` --source-type <t>` under a diff group, `<t>` being the type of the
-    group its `source` named; the program word is kept as written. Where
-    a step writes no `reads` or `locks`, it gets the ones the runner used
-    to give it (§"The kinds of entry"); a custom step with inputs gets
-    `reads = "pinned"`, and `locks = ["index"]` when its group has no
-    type. The file gets a `[[programs]]` entry for each spelling of
-    `datalib-step` its steps use, a `[[locks]]` entry for each of
-    `embedder` and `index` some step holds and the file does not
-    declare, and an `[env]` table holding
-    `DATALIB_STEP_CHECKPOINT_CADENCE`, `DATALIB_STEP_RENDER_PAGES` and
-    `DATALIB_STEP_MODAL_MAX_SANDBOXES` in place of `checkpoint_cadence`,
-    `render_pages` and `[modal]`; `embed_contexts` and
-    `embed_search_index`, which no step reads any more, go, with the
-    comments above them; a group loses its `source`. Every step's
-    fingerprint changes with its `command`, so every step runs once at
-    the next sync; a `datalib-step` step does only what is new.
-16. A backup secret's variable (`upgrade_backup_secrets`,
-    `backup_secrets.rs`): a `datalib-step run ingest whatsapp` or
-    `… signal` step whose `backup` params name no variable gets
+   a config, a card script or an agent that names them.
+4. **The time-series steps** (`time_series_steps.rs`): a config with a
+   source whose type has time series and no `unified_time_series_index`
+   group gets each source's `render_time_series` step, the group with
+   its `time_series_index`, and its applet. Once the group is there, a
+   step a person took out is not put back.
+5. **The time-series embeds** (`time_series_embeds.rs`): such a source
+   loses its `embed` step, and every input naming it. Its text is
+   summaries of numbers, which keyword search already finds.
+6. **The step commands** (`step_commands.rs`): a step with no `command`
+   gets `command = "datalib-step"`, for rewrite 15 to complete.
+7. **Todoist's window** (`todoist_since.rs`): `api.completed_since`
+   becomes `api.since`.
+8. **The conversation settings** (`conversation_settings.rs`): ChatGPT's
+   `api.max_pages`, `api.limit` and `api.sleep_between` become
+   `api.max_listing_pages`, `api.max_conversations_per_run` and
+   `api.seconds_between_requests`, and Claude's
+   `api.refresh_most_recent_n_chat_count` becomes
+   `api.refetch_newest_conversations`.
+9. **The keyword fold** (`keyword_fold.rs`): each `keyword_index` step
+   goes, and every input that named one reads the index step instead.
+   Each source that had none is listed in the index step's
+   `params.not_searched`, so nothing out of search comes into it. A
+   config with no index step gets one.
+10. **The aggregator** (`aggregator_drop.rs`): each `qmd_aggregator`
+    step goes, and an input that named one reads `*/embed`.
+11. **The index step's name** (`index_step_name.rs`): a step whose
+    function is `grid_index` becomes `unified_grid_and_search_index`, in
+    its id and in every input. At boot the server moves its tree with one
+    rename and carries its rows in `system/supervisor.sqlite`
+    (`move_index_step_dir`). The step and every `embed` run once at the
+    next sync, since ids and inputs are in a fingerprint; the moved file
+    keeps its cursors, so little is done again.
+12. **The input patterns** (`input_patterns.rs`): an index step whose
+    `inputs` name every step of the function it reads gets the pattern
+    in their place. A list that leaves a step out is left as written,
+    since whoever wrote it may have meant it.
+13. **The unread inputs** (`unread_inputs.rs`): the index step stops
+    naming `render_time_series` and `render_occurrences` steps, which it
+    does not read.
+14. **The search locks** (`lock_names.rs`): `qmd_embed` becomes
+    `embedder` in every `locks` and `[[locks]]`, and `qmd_keyword` goes
+    from both.
+15. **What the runner used to infer for `datalib-step`**
+    (`explicit_steps.rs`, whose header says what marks a file as in that
+    shape). Each step's `group` and `function` become
+    `id = "<group>/<function>"`; a `datalib-step` step gets its whole
+    command, and the `reads` and `locks` of §"The kinds of entry" where
+    it writes none; a custom step with inputs gets `reads = "pinned"`,
+    and `locks = ["index"]` when its group has no type. The file gets its
+    `[[programs]]` and `[[locks]]` entries, and an `[env]` table in place
+    of `checkpoint_cadence`, `render_pages` and `[modal]`.
+    `embed_contexts`, `embed_search_index` and a group's `source` go.
+    Every step runs once at the next sync.
+16. **A backup secret's variable** (`backup_secrets.rs`): a `whatsapp`
+    or `signal` ingest whose `backup` params name no variable gets
     `key_env_var = "WHATSAPP_BACKUP_DECRYPTION_KEY"` or
-    `aep_env_var = "SIGNAL_BACKUP_PASSPHRASE"`, the names `datalib-step`
-    falls back to. The runner hands a step only the variables its params
-    name, so without the line the step could not decrypt. A step whose
-    `backup` table is inline is refused, naming the step, for a person
-    to add the line.
-17. The `check` verb (`upgrade_check_verb`, `check_verb.rs`): a
-    `[[programs]]` entry for `datalib-step` whose `verbs` leave out
-    `check` gets it, so a save and `datalib-pipeline check` run each of
-    its steps' commands with `--check` appended to check its params. An entry with no `verbs` is left alone;
-    one whose `verbs` spans lines is refused, naming it.
-18. The Annotations app (`upgrade_annotations_applet`,
-    `annotations_applet.rs`): a config with the contacts app
-    (`datalib_contacts`) and no Annotations app gets an `[[applets]]`
-    entry for `datalib_annotations` at its end, in the contacts app's
-    group. Labels on contacts and senders are the Annotations app's, so
-    a library that labels its contacts needs it. A config without the
-    contacts app is left alone.
-19. Each step's network (`upgrade_step_network`, `step_network.rs`):
-    every step that does not write `network` gets `network = "any"`,
-    which is what it reaches without the line (§"What a step may
-    reach: `network`"), so every step in the file says. A step that
-    writes `"none"` keeps it. A step whose `command` spans lines is
-    refused, naming it; it reaches the same either way.
-20. Each applet's network (`upgrade_applet_network`,
-    `applet_network.rs`): the same, for every applet that does not
-    write `network`.
-21. The config's entries (`upgrade_config_entries`,
-    `config_entries.rs`): a step running `datalib-step run
-    unified_grid_and_search_index` that does not write `config_entries`
-    gets `config_entries = true` after its `command`, so the index gives
-    each group and step a row ([`step_protocol.md`](step_protocol.md)
-    § "What your command receives").
+    `aep_env_var = "SIGNAL_BACKUP_PASSPHRASE"`, since the runner hands a
+    step only the variables its params name. An inline `backup` table is
+    refused, for a person to add the line.
+17. **The `check` verb** (`check_verb.rs`): a `[[programs]]` entry for
+    `datalib-step` whose `verbs` leave out `check` gets it. `verbs` that
+    span lines are refused.
+18. **The Annotations app** (`annotations_applet.rs`): a config with the
+    `datalib_contacts` applet and no `datalib_annotations` gets one, in
+    the same group. Labels on contacts and senders are kept there.
+19. **Each step's network** (`step_network.rs`): a step that does not
+    write `network` gets `network = "any"`, which is what it reaches
+    without the line. A `command` that spans lines is refused.
+20. **Each applet's network** (`applet_network.rs`): the same for an
+    applet.
+21. **The config's entries** (`config_entries.rs`): the index step gets
+    `config_entries = true`.
 
 `datalib-migrate-config` is Datalib's own migration tool, and it may
 know `datalib-step`: most of its rewrites are about `datalib-step`'s

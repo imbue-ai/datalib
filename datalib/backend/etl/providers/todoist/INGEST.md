@@ -3,9 +3,8 @@
 The `todoist` source copies one Todoist account through Todoist's API
 v1 (`https://api.todoist.com/api/v1/`). Each kind of Todoist object
 gets its own table of `(id, payload)` rows, keyed by Todoist's id; the
-payload is the object as the API sent it. The render half,
-`todoist_render`, turns each project into one document
-(`../todoist_render/TRANSLATE.md`).
+payload is the object as the API sent it. What becomes of them is in
+[`../todoist_render/TRANSLATE.md`](../todoist_render/TRANSLATE.md).
 
 **Most of this comes from Todoist's published reference** (read
 2026-10-26), cited below, not from a live account. The tests replay
@@ -108,13 +107,11 @@ before storing.
 
 ## What a second run costs
 
-On the tapes: a first run is 6 requests (the full sync, the incremental
-one after it, and four pages over three windows of completed tasks). A
-run with nothing new is one request, the sync, which writes nothing. A
+A run with nothing new is one request, the sync, which writes nothing. A
 run a week later is two: the sync, and the one window of completed
-tasks since the last run. These are counts on made-up data; a real
-account's first run grows with how many quarters it has existed and how
-many tasks it completed in each, at most 200 a page.
+tasks since the last run. A first run grows with how many quarters the
+account has existed and how many tasks it completed in each, at most 200
+a page.
 
 Todoist's limits (reference, "Request limits"): 1000 incremental and
 100 full syncs per user per 15 minutes, and a 15-second processing
@@ -126,7 +123,7 @@ its error body.
 
 Nothing is deleted from the store. `/sync` sends a deleted project,
 section, task, comment or label with `is_deleted: true`; that record is
-stored as sent, and render leaves it out.
+stored as sent.
 
 ## What it deliberately does not do
 
@@ -139,8 +136,7 @@ stored as sent, and render leaves it out.
   Todoist sent it, URL included; the file is not downloaded.
 - **Archived projects.** A full sync sends "active resource data"; an
   archived project's own row may not come (`GET /projects/archived` is
-  not read). Its completed tasks still come, and render gives them a
-  document of their own titled by the project id.
+  not read). Its completed tasks still come.
 - **Filters, reminders, view options, workspaces, activity log.** Not
   asked for.
 - **Recurring tasks.** Completing a recurring task moves its due date
@@ -205,8 +201,3 @@ datalib-doltlite -readonly "$S" \
   "SELECT COUNT(*), MIN(json_extract(payload, '$.completed_at')) FROM completed_items"
 ```
 
-Or turn the whole store into a plain SQLite file:
-
-```sh
-datalib-doltlite -readonly "$S" .dump | sqlite3 todoist.sqlite
-```

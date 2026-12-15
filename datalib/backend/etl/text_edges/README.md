@@ -50,7 +50,7 @@ per-message fragments, in
 - **`elements`**: how many more of each element the page has than the
   same path draws for the text `Engage.`.
 - **`finds`**: the phrase's words, in order and side by side, in the
-  document's words (`blocks::words`), which the grid's text and the
+  document's words (`blocks::words`), which a node's preview and the
   search index are cut from.
 - **Always**: the next message shows whole, outside any code, as the
   only element answering to its id; and no script, frame, form or `on…`

@@ -11,7 +11,7 @@ import type { CardRender } from "../types";
 
 // A "version" is one published edition/translation, keyed by its
 // edition id (e.g. "perseus-grc2", "1st1K-eng1"). The id is parsed out
-// of the grid row `kind` ("Chapter (perseus-grc2)"); the short toggle
+// of the node `kind` ("Chapter (perseus-grc2)"); the short toggle
 // label is its suffix after the last "-" ("grc2", "eng1"); the readable
 // title (tooltip) comes from the chapter document's name, which the
 // renderer formats as "<b>.<c> <edition-title>", so we strip the leading

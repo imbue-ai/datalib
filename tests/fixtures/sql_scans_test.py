@@ -136,7 +136,7 @@ def unnamed_index_problems(
             errors.append(
                 f"a statement searches by {', '.join(map(str, missing))} without naming "
                 "it. Add `INDEXED BY <index>` after the table, so it fails loudly if "
-                'the index goes (datalib/backend/etl/README.md §"Name the index"):\n'
+                'the index goes (datalib/backend/etl/README.md §"Indexes: the planner has no statistics, so test the plan"):\n'
                 f"{statement}"
             )
     for e, u in zip(entries, used, strict=True):

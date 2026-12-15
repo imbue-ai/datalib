@@ -111,11 +111,11 @@ Three ways in, from least to most hands-on:
 
 Just looking? Every release publishes a
 [**sample library**](docs/user/sample_library.md),
-[`star_trek_tng_demo_library.zip`](https://github.com/imbue-ai/datalib/releases/latest/download/star_trek_tng_demo_library.zip): made-up data from the world of *Star
-Trek: The Next Generation* across 27 sources, already synced. Unzip it
-and open the folder in the app to try search, the documents, contacts
-and annotations without handing Datalib anything of yours; syncing it
-reaches nothing outside the folder.
+[`star_trek_tng_demo_library.zip`](https://github.com/imbue-ai/datalib/releases/latest/download/star_trek_tng_demo_library.zip):
+made-up data from the world of *Star Trek: The Next Generation*, already
+synced. Unzip it and open the folder in the app to try search, the
+documents, contacts and annotations without handing Datalib anything of
+yours; syncing it reaches nothing outside the folder.
 
 The sample library also shows that a library is nothing but its files.
 A release's build machine syncs it and zips the folder; you unzip it on

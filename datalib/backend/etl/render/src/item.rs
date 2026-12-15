@@ -1,7 +1,7 @@
 //! An item's piece of a document as facts, and the one drawing of them.
 //!
 //! A renderer hands an item over as an [`Item`]; the render store keeps in
-//! `sections` the facts its grid row does not hold, and whatever reads the
+//! `sections` the facts its node does not hold, and whatever reads the
 //! document draws the piece from those and the rows ([`Item::of_row`])
 //! with [`Item::draw`], the function render drew it with. So nothing drawn
 //! around a body is stored, and what is read is what was rendered.
@@ -28,7 +28,7 @@ pub struct Item {
     pub addressed: Vec<Addressee>,
     /// Where it is filed upstream.
     pub labels: Vec<String>,
-    /// Who wrote it, as shown, and as its grid row's `author` says; `None`
+    /// Who wrote it, as shown, and as its node's `author` says; `None`
     /// for nobody.
     pub author: Option<String>,
     /// Who wrote it, as a handle (`Handle::as_str`).
@@ -154,7 +154,7 @@ impl Item {
     }
 
     /// The item as the render store keeps it, at `seq` of `document_uuid`:
-    /// what its grid row does not hold.
+    /// what its node does not hold.
     pub fn row(&self, document_uuid: &str, seq: i64, uuid: Option<String>) -> SectionRow {
         let count = |n: u64| i64::try_from(n).unwrap_or(i64::MAX);
         let (text_form, text) = crate::blocks::stored(&self.body);
@@ -176,7 +176,7 @@ impl Item {
         }
     }
 
-    /// The item a row keeps, with who wrote it and when from its grid row
+    /// The item a row keeps, with who wrote it and when from its node
     /// in `rows`, and each reaction from its own. `None` for a row that
     /// keeps a piece whole, or one in a form this build does not know,
     /// or whose body it cannot read. A reaction whose row is not in `rows`
@@ -235,7 +235,7 @@ impl Item {
     }
 }
 
-/// What an item's grid row, or a reaction's, says that its piece draws.
+/// What an item's node, or a reaction's, says that its piece draws.
 #[derive(Debug, Clone, Default, PartialEq, Eq, sqlx::FromRow)]
 pub struct RowFacts {
     pub uuid: String,
@@ -307,7 +307,7 @@ fn reactions_list(reactions: &[Reaction]) -> Option<String> {
 
 /// One pill per emoji, saying how many reacted with it, in the order the
 /// reactions are drawn. Each reactor is in the pill, anchored by the
-/// reaction's own uuid so its grid row's click lands on it; the viewer
+/// reaction's own uuid so its node's click lands on it; the viewer
 /// shows them on hover.
 fn reaction_pills(reactions: &[Reaction]) -> Option<String> {
     let mut emojis: Vec<(&str, Vec<&Reaction>)> = Vec::new();
@@ -374,7 +374,7 @@ fn replies_line(replies: Replies) -> Option<String> {
 }
 
 impl Item {
-    /// The grid rows this item's piece reads when it is drawn back, as
+    /// The nodes this item's piece reads when it is drawn back, as
     /// render writes them: its own as `uuid`, and each reaction's.
     pub(crate) fn rows(&self, uuid: &str) -> HashMap<String, RowFacts> {
         let own = RowFacts {

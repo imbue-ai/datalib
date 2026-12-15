@@ -1,6 +1,6 @@
 //! Slack render: convert parsed thread render units into the shared
-//! `chat-common` normalized model and delegate the markdown / grid-row /
-//! grid-row plumbing to [`datalib_etl_chat_common::render::render_all`].
+//! `chat-common` normalized model and delegate the markdown / node /
+//! node plumbing to [`datalib_etl_chat_common::render::render_all`].
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -35,66 +35,8 @@ use datalib_schema::data_nodes::{DataNodeRow, Lineage};
 use datalib_schema::problems::{Problem, Reason, Severity};
 use datalib_schema::providers::Provider;
 
-/// Bump when the on-disk render layout changes in a way that must
-/// invalidate stale docs. v3: render via chat-common.
-/// v4: ids are minted through `datalib_id` (#216). Slack's scoping was
-///     already right, but the recipes changed their join character, so
-///     every uuid moved — `chat_uuid` among them, which names the
-///     output directory. A v3 tree cannot be updated in place; the
-///     render step discards it wholesale. See
-///     `DataProcessor::render_version`.
-/// v5: a `ts` we cannot parse is a null `created_at` instead of a
-///     real-looking `1970-01-01T00:00:00` — see
-///     `docs/dev/data_architecture_parse_and_render.md` §6. Any document
-///     holding such a row renders differently, so stale docs must go.
-/// v6: `account` is the login's email rather than the `T…` workspace
-///     id; the workspace moves to `org_name` / `org_uuid`.
-/// v7: every id carries its row's `created_at` in its leading bits
-///     (`datalib_id`'s v8 layout) and the configured source in its
-///     recipe. The raw store keys messages and threads by
-///     `{team}#{channel}#{ts}`, so an existing root resets and downloads
-///     again.
-/// v9: the author span carries the author's handle as `data-handle`.
-/// v10: each thread carries its authors' Slack profiles (title, email).
-/// v11: a `<@U…>` mention in a body is a chip link to the user.
-/// v12: a mention in code is `@Name`, not a link's markdown, and a `!`
-///     typed before a mention or link no longer makes it an image.
-/// v13: a permalink is on the workspace's own host (`auth.test`'s `url`),
-///     so it opens in that workspace, not the browser's current one.
-/// v14: emoji shortcodes are Slack's own names, skin tones included, and
-///     code keeps its shortcodes as typed.
-/// v15: the account's own profile is marked as the account, so search
-///     reads its handles as `me`.
-/// v16: a thread's root says how many replies Slack counts, and how many
-///     of them are not mirrored yet.
-/// v17: the read marks are read from `read_marks`. The output is the
-///     same, but the first render across the rung that made the table
-///     cannot tell which marks moved in that range (`read_marks::moved`),
-///     so every thread renders once.
-/// v18: a document says when its messages hold cards, link previews or
-///     forwards that are not shown.
-/// v19: a message's time is on its author's profile clock (`tz`).
-/// v20: a ``` block with code on its fence lines is closed, so it no
-///     longer turns the messages after it into code.
-/// v21: a thread sits in its channel, in its workspace.
-/// v22: a message's time names no clock (`Z`): a profile's zone is where
-///     its author is now, not where they were when they wrote it.
-/// v23: a message's blocks and attachments are drawn — a forward, a link
-///     preview, a bot's card — and only what is still not drawn is noted.
-/// v24: a bot's thread is titled by what its blocks show, and an image
-///     block whose address is not a web one keeps its label.
-/// v25: a bot's message is named by the name it posted under or its
-///     bot's, not "unknown".
-/// v26: each workspace and channel is emitted once, owning itself.
-/// v27: a DM or group DM sits under its workspace's `DMs`.
-/// v28: a reaction counted without names has no `author`; its count is
-///     its `item_count`.
-/// v30: each chat's render unit is its raw key, not its document uuid.
-/// v31: a workspace's own emoji whose image is held is drawn as that
-///     image, in a message's text and on its reaction.
-/// v33: a person Slack lists from another organization is filed in the
-///     login workspace's `People`, not one under a workspace never written;
-///     only the login's workspace has its name, another by its team id.
+/// Bump when what this crate writes for a document changes, so that the
+/// documents already stored are rendered again.
 pub const RENDER_VERSION: u32 = 33;
 
 pub const SOURCE_LABEL: &str = "Slack";
@@ -801,7 +743,7 @@ fn image_mime_for(filetype: &str) -> Option<String> {
 
 /// Expand a message's `reactions[]` into one [`NormalizedReaction`] per
 /// reacting user (resolved to a display label), so each is its own
-/// searchable grid row. A count-only reaction (no `users` list) yields a
+/// searchable node. A count-only reaction (no `users` list) yields a
 /// single row labelled with the count.
 fn build_reactions(
     source_id: &str,
