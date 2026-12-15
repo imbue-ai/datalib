@@ -37,8 +37,9 @@ use super::{calendly, google, ics, ids};
 /// 17 when a calendar's node became what `calendar:` finds; 18 when an
 /// event was keyed by its own id alone, not its calendar's, so renaming
 /// or moving the calendar keeps it and two calendars holding it make
-/// one event, filed under both.
-pub const RENDER_VERSION: u32 = 18;
+/// one event, filed under both; 19 when each calendar whose copy of an
+/// event differs became a problem of its own.
+pub const RENDER_VERSION: u32 = 19;
 
 /// A calendar as its events need it.
 #[derive(Debug, Clone)]
@@ -214,6 +215,7 @@ fn one_per_event(events: Vec<NormalizedEvent>) -> Vec<NormalizedEvent> {
                         copy.calendar_label
                     ),
                 )
+                .about(copy.calendar_uuid.clone())
                 .severity(Severity::Info),
             );
         }
@@ -347,7 +349,7 @@ mod tests {
     /// stores them.
     fn tng() -> Parsed {
         let mut parsed = Parsed::default();
-        for name in ["Bridge", "Engineering"] {
+        for name in ["Bridge", "Engineering", "TenForward"] {
             let path =
                 format!(
                 "{}/datalib/backend/etl/providers/calendar/tests/fixtures/calendar_tng/{name}.ics",
@@ -405,7 +407,7 @@ mod tests {
     /// lecture invitation stands alone.
     #[test]
     fn the_tng_calendars_render_one_document_per_event_and_changed_occurrence() {
-        let events = normalize_all(&tng(), "tng_calendar");
+        let events = one_per_event(normalize_all(&tng(), "tng_calendar"));
         let titles: Vec<(&str, &str)> = events
             .iter()
             .map(|e| {
@@ -436,6 +438,16 @@ mod tests {
         );
         let uuids: HashSet<&str> = events.iter().map(|e| e.event_uuid.as_str()).collect();
         assert_eq!(uuids.len(), events.len(), "every document has its own id");
+
+        // The reception is on three calendars, and each later copy that
+        // differs is a problem of its own.
+        let calendar = |name| ids::calendar("tng_calendar", name).uuid;
+        let about: Vec<Option<String>> =
+            events[2].problems.iter().map(|p| p.thing.clone()).collect();
+        assert_eq!(
+            about,
+            [Some(calendar("Engineering")), Some(calendar("TenForward"))]
+        );
     }
 
     /// A key asked for that no event mints is gone, unless a row would

@@ -2348,8 +2348,9 @@ impl IndexedMarkdownStore {
         self.insert_problems(conn, problems, &seen).await
     }
 
-    /// Insert problem rows, each stamped against the row `seen` holds
-    /// under its uuid (`ProblemRow::stamped`).
+    /// Insert problem rows, those sharing an id as one (`one_per_id`),
+    /// each stamped against the row `seen` holds under its uuid
+    /// (`ProblemRow::stamped`).
     async fn insert_problems<'p>(
         &self,
         conn: &mut sqlx::pool::PoolConnection<sqlx::Sqlite>,
@@ -2357,16 +2358,14 @@ impl IndexedMarkdownStore {
         seen: &HashMap<String, ProblemRow>,
     ) -> Result<()> {
         let now = datalib_time::split_stamp(&self.now);
-        let stamped: Vec<ProblemRow> = problems
-            .into_iter()
-            .map(|p| {
-                p.clone().stamped(
-                    seen.get(&p.problem_uuid),
-                    &now.utc,
-                    now.tz_offset.as_deref(),
-                )
-            })
-            .collect();
+        let stamped: Vec<ProblemRow> =
+            datalib_schema::problems::one_per_id(problems.into_iter().cloned())
+                .into_iter()
+                .map(|p| {
+                    let earlier = seen.get(&p.problem_uuid);
+                    p.stamped(earlier, &now.utc, now.tz_offset.as_deref())
+                })
+                .collect();
         // Same generated columns the rows use; see `PortableTable`'s
         // `BulkUpsertable` impl.
         let (head, columns) = datalib_etl::bulk::insert_head::<ProblemRow>();
@@ -4508,6 +4507,39 @@ mod tests {
             s.own_problem_counts().unwrap().is_empty(),
             "reprocessed clean ⇒ no problem rows left"
         );
+    }
+
+    /// One record with the same thing wrong in two places: a deck that
+    /// lacks two images. The two rows share an id, which once failed the
+    /// write, and so the source's whole render.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_record_wrong_in_two_places_is_one_problem() {
+        let td = tempfile::tempdir().unwrap();
+        let s = store(td.path());
+        let twice = || {
+            let at = |path: &str| ProblemRow {
+                path: Some(path.to_string()),
+                sample: path.to_string(),
+                ..problem("row-a", "md-1")
+            };
+            vec![at("/slides/0"), at("/slides/1")]
+        };
+        let held = || -> Vec<String> {
+            blocking(async {
+                test_sql!("SELECT sample FROM problems")
+                    .query_scalar()
+                    .fetch_all(&s.pool)
+                    .await
+            })
+            .unwrap()
+        };
+        let folded = vec!["2 times: /slides/0; /slides/1".to_string()];
+        s.put_document(&doc_with("md-1", "fp-1", twice())).unwrap();
+        assert_eq!(held(), folded);
+        s.put_problems(&twice()).unwrap();
+        assert_eq!(held(), folded);
+        s.put_document_problems("md-1", &twice()).unwrap();
+        assert_eq!(held(), folded);
     }
 
     /// A document the run could not produce at all — a PDF whose

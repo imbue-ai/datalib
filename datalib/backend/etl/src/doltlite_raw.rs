@@ -2638,6 +2638,7 @@ pub async fn adopt_sourceless_problems(pool: &SqlitePool, source: &str) -> Resul
             rule: old.rule.clone(),
             sample: old.sample.clone(),
             severity: Some(old.severity),
+            thing: None,
         };
         let fresh = ProblemRow::new(
             source,

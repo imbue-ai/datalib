@@ -41,7 +41,7 @@ HTML the source made itself (`Raw`, pandoc's `RawInline`).
 ## Headings as rows
 
 `outline` reads a document's headings, and `HeadingNodes` makes each
-one a node of the Library tree under the heading it sits in: the
+one (a deck's slides too, as `Slide` rows) a node of the Library tree under the heading it sits in: the
 nearest heading above it with a lower level, else the document. Each
 heading's part is its blocks up to the next heading of any level, and
 the source boxes that part under the heading's row, so search files its

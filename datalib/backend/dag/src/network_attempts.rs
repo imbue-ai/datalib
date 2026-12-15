@@ -38,6 +38,7 @@ pub(crate) fn row_of(step_id: &str, attempt: &Attempt) -> ProblemRow {
             rule: None,
             sample: datalib_problems::sample_of(&format!("{} (pid {})", attempt.what, attempt.pid)),
             severity: Some(Severity::Error),
+            thing: None,
         },
         None,
     )

@@ -168,6 +168,8 @@ Moved to Main Engineering so Commander La Forge can show the new shield modulati
 --- chunk 0
 title: Reception for the Klingon delegation | text: Source: Calendar
 In: Bridge (Calendar)
+In: Engineering (Calendar)
+In: Ten Forward (Calendar)
 Kind: Event
 
 Reception for the Klingon delegation
@@ -186,6 +188,14 @@ Reception for the Klingon delegation
 | Worf <worf@enterprise.test> | Accepted |
 | Jean-Luc Picard <picard@enterprise.test> | Maybe |
 | Guinan <guinan@enterprise.test> (optional) | Declined |
+
+
+--- chunk 1
+title: Reception for the Klingon delegation | text: Source: Calendar
+In: Bridge (Calendar)
+In: Engineering (Calendar)
+In: Ten Forward (Calendar)
+Kind: Event
 
 ## Description
 

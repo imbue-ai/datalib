@@ -444,6 +444,10 @@ pub fn problem_node_id(parent_uuid: &str, step_id: &str, code: &str) -> String {
 /// than a different one, so anything that can vary between two runs of
 /// the same code stays out. `"problem"` as the leading component keeps
 /// it out of every entity id's space.
+///
+/// `thing` is the upstream id of the one thing in the record this is
+/// about, where a record can hold several like it: an image in a deck. It
+/// joins the recipe only when given, so every other problem keeps its id.
 #[allow(clippy::too_many_arguments)]
 pub fn problem_id(
     source_id: &str,
@@ -454,13 +458,18 @@ pub fn problem_id(
     field: Option<&str>,
     reason: &str,
     rule: Option<&str>,
+    thing: Option<&str>,
 ) -> String {
-    let recipe = format!(
+    let mut recipe = format!(
         "problem\u{1f}{source_id}\u{1f}{stage}\u{1f}{scope_kind}\u{1f}{scope_key}\u{1f}{}\u{1f}{}\u{1f}{reason}\u{1f}{}",
         item_uuid.unwrap_or(""),
         field.unwrap_or(""),
         rule.unwrap_or(""),
     );
+    if let Some(thing) = thing {
+        recipe.push('\u{1f}');
+        recipe.push_str(thing);
+    }
     Uuid::new_v5(&DATALIB_ID_NS, recipe.as_bytes())
         .as_hyphenated()
         .to_string()
@@ -493,6 +502,7 @@ mod tests {
             Some("created_at"),
             "coercion_failed",
             None,
+            None,
         );
         let again = problem_id(
             "slack",
@@ -502,6 +512,7 @@ mod tests {
             Some("u-1"),
             Some("created_at"),
             "coercion_failed",
+            None,
             None,
         );
         let other_field = problem_id(
@@ -513,9 +524,28 @@ mod tests {
             Some("modified_at"),
             "coercion_failed",
             None,
+            None,
         );
         assert_eq!(a, again);
         assert_ne!(a, other_field);
+        // A stored problem about no one thing keeps the id it was stored
+        // under.
+        assert_eq!(a, "d16b60b1-3a1e-54aa-84c2-91d5bed8bdea");
+        let image = |id| {
+            problem_id(
+                "drive",
+                "render",
+                "markdown",
+                "deck",
+                Some("slide"),
+                Some("image"),
+                "blob_missing",
+                None,
+                id,
+            )
+        };
+        assert_ne!(image(Some("i1")), image(Some("i2")));
+        assert_ne!(image(Some("i1")), image(None));
         assert_ne!(
             a,
             entity_id_str(IdNamespace::Slack, SRC, None, "problem", "md-1", None)

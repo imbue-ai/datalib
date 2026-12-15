@@ -1,10 +1,13 @@
-"""The fixture's search index: `:ingested_tng`'s rendered tree and grid
+"""The fixture's search index: `:ingested_tng`'s stores and grid
 index, with the `unified_grid_and_search_index` step run over them by the real
 `datalib-step`, as a sync runs it: the grid is already loaded, so the
 step's keyword pass over every source is what it writes. It is handed the
 library's groups and steps from `config_body.toml`, as the runner hands
 them to a step whose entry says `config_entries = true`, so the grid holds
-the rows a sync of the library would make of them.
+the rows a sync of the library would make of them. It gets every step's
+stores, not the rendered ones alone: the step copies each step's problems
+into the index from where that step keeps them, and a download's are in
+its raw store.
 
 Writes the grid index with the search index's tables in it; then, as
 each source's `embed` cuts them (`search_prompts`), every document's
@@ -16,8 +19,8 @@ changes: this one's inputs carry wall-clock stamps and change on every
 run (tar_rendered.py).
 
 Usage: build_search_index.py <datalib-step> <search_prompts> <model.gguf>
-       <rendered.tar> <backend_index.sqlite> <config_body.toml> <out grid>
-       <out prompts> <out chunks>
+       <rendered.tar> <time_series.tar> <library.tar> <backend_index.sqlite> <config_body.toml>
+       <out grid> <out prompts> <out chunks>
 """
 
 import os
@@ -41,6 +44,8 @@ def main() -> int:
         prompts_bin,
         model,
         rendered_tar,
+        time_series_tar,
+        library_tar,
         grid,
         config_body,
         out_grid,
@@ -50,10 +55,11 @@ def main() -> int:
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp) / "root"
         root.mkdir()
-        subprocess.run(
-            ["tar", "-xf", rendered_tar, "-C", str(root), "--strip-components=1"],
-            check=True,
-        )
+        for stores in (rendered_tar, time_series_tar, library_tar):
+            subprocess.run(
+                ["tar", "-xf", stores, "-C", str(root), "--strip-components=1"],
+                check=True,
+            )
         db = (
             root
             / "unified_grid_and_search_index"
