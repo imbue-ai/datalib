@@ -76,11 +76,12 @@ impl RawDb {
     pub async fn held_images(&self, file_ids: &[&str]) -> Result<HeldImages> {
         let rows: Vec<(String, String, String, String)> = sql!(
             "google_drive.list_held_images",
-            "SELECT c.file_id, c.native_revision_id, p.name, p.blake3 \
+            "SELECT c.file_id, b.volatile_payload ->> '$.revision_id', p.name, p.blake3 \
              FROM captures c INDEXED BY captures_by_file \
+             JOIN captures_bookkeeping b ON b.id = c.id \
              JOIN capture_parts p INDEXED BY capture_parts_by_owner_id ON p.owner_id = c.id \
              WHERE c.file_id IN (SELECT value FROM json_each(?)) \
-               AND c.native_revision_id IS NOT NULL \
+               AND b.volatile_payload ->> '$.revision_id' IS NOT NULL \
                AND p.name LIKE 'image:%' AND p.blake3 IS NOT NULL"
         )
         .query_as()

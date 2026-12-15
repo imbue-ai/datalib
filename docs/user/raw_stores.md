@@ -4745,10 +4745,12 @@ says which files Drive still has.
 opened it) and every `photoLink` (of `owners`, `permissions`,
 `lastModifyingUser`, `sharingUser`); a revision's
 `lastModifyingUser.photoLink`; a comment's `author.photoLink` and its
-replies'; and on `captures_bookkeeping`, the image links taken out of
-the native JSON, `{"image_links": {"<JSON pointer>": "<url>"}}`, which
-Google signs afresh on every read and which expire in about 30
-minutes. `files_bookkeeping.held_version` is the Drive `version` the
+replies'; and on `captures_bookkeeping`, what was taken out of the
+native JSON, `{"image_links": {"<JSON pointer>": "<url>"},
+"revision_id": "<token>"}`: the image links, which Google signs afresh
+on every read and which expire in about 30 minutes, and the JSON's own
+`revisionId` (Docs and decks; Sheets have none), which Google can give
+two ways for a file nobody edited. `files_bookkeeping.held_version` is the Drive `version` the
 stored copy is of.
 
 ### Is the copy complete?
@@ -4845,7 +4847,6 @@ One row per version of a file a sync stored. Rows are only ever added: a file's 
 | `file_id` | the Drive file id |
 | `version` | Drive's `version` for the file when it was listed, as text; compare as `CAST(version AS INTEGER)` |
 | `modified_time` | the listing's `modifiedTime` |
-| `native_revision_id` | the `revisionId` the native JSON itself names (Docs and decks; NULL for Sheets) |
 | `head_revision_id` | the newest revision Drive listed for the file at that capture; NULL when it listed none |
 
 ### `capture_parts`
@@ -4861,7 +4862,7 @@ upgrade makes over every key may point it at either.
 |---|---|
 | `id` | `<capture id>#<part>` |
 | `owner_id` | the `captures.id` it belongs to |
-| `name` | `native:<file id>` (Google's own JSON for the file, gzipped, its image links taken out), `export:<file id>.<ext>` (`odt`, `ods`, `odp`, `docx`, `xlsx`, `pptx`, `pdf`), or `image:<file id><JSON pointer>` (an image, by its file and where its link was in the native JSON) |
+| `name` | `native:<file id>` (Google's own JSON for the file, gzipped, its image links and `revisionId` taken out; a version stored by an older build keeps its `revisionId`), `export:<file id>.<ext>` (`odt`, `ods`, `odp`, `docx`, `xlsx`, `pptx`, `pdf`), or `image:<file id><JSON pointer>` (an image, by its file and where its link was in the native JSON) |
 | `blake3` | the bytes' hash in `blobs.sqlite`; NULL for an export Google declined (over 10 MB, or download turned off) or an image over 1 GiB |
 
 ### `revisions`

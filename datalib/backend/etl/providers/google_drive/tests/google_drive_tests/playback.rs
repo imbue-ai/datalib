@@ -148,17 +148,15 @@ async fn a_first_sync_captures_every_file_in_its_native_form() {
 
     // The Doc's capture: its native JSON byte for byte, its image by
     // where the JSON points at it, its export.
-    let (version, head, native_rev): (String, Option<String>, Option<String>) = test_sql!(
-        "SELECT version, head_revision_id, native_revision_id FROM captures WHERE file_id = ?"
-    )
-    .query_as()
-    .bind(DOC)
-    .fetch_one(db.pool())
-    .await
-    .unwrap();
+    let (version, head): (String, Option<String>) =
+        test_sql!("SELECT version, head_revision_id FROM captures WHERE file_id = ?")
+            .query_as()
+            .bind(DOC)
+            .fetch_one(db.pool())
+            .await
+            .unwrap();
     assert_eq!(version, "12");
     assert_eq!(head.as_deref(), Some("29"));
-    assert_eq!(native_rev.as_deref(), Some("ALm37BW-rev12"));
     let parts = parts_of(&db, &format!("{DOC}#12")).await;
     let names: Vec<&str> = parts.iter().map(|(p, _)| p.as_str()).collect();
     assert_eq!(
@@ -180,9 +178,10 @@ async fn a_first_sync_captures_every_file_in_its_native_form() {
         .unwrap()
         .remove("contentUri")
         .unwrap();
+    let revision_id = sent.as_object_mut().unwrap().remove("revisionId").unwrap();
     assert_eq!(
         native, sent,
-        "the native JSON is kept as Google sent it, less its image link"
+        "the native JSON is kept as Google sent it, less its image link and its revision id"
     );
     let volatile: String =
         test_sql!("SELECT json(volatile_payload) FROM captures_bookkeeping WHERE id = ?")
@@ -200,6 +199,7 @@ async fn a_first_sync_captures_every_file_in_its_native_form() {
         .unwrap()],
         link
     );
+    assert_eq!(volatile["revision_id"], revision_id);
     assert_eq!(
         blob(&db, parts[1].1.as_deref().unwrap()).await,
         tape::ENTERPRISE_PNG
@@ -752,7 +752,9 @@ async fn a_doc_the_account_may_only_view_is_read_without_suggestions() {
     );
     let native: serde_json::Value =
         serde_json::from_slice(&gunzip(&blob(&db, parts[1].1.as_deref().unwrap()).await)).unwrap();
-    assert_eq!(native, tape::view_only_native());
+    let mut sent = tape::view_only_native();
+    sent.as_object_mut().unwrap().remove("revisionId").unwrap();
+    assert_eq!(native, sent);
     assert_eq!(native["suggestionsViewMode"], "PREVIEW_WITHOUT_SUGGESTIONS");
     db.close().await;
 }
@@ -875,13 +877,16 @@ async fn a_new_version_is_captured_beside_the_old_one() {
     );
 
     let db = open(&store).await;
-    let captures: Vec<(String, Option<String>)> =
-        test_sql!("SELECT version, native_revision_id FROM captures WHERE file_id = ? ORDER BY id")
-            .query_as()
-            .bind(DOC)
-            .fetch_all(db.pool())
-            .await
-            .unwrap();
+    let captures: Vec<(String, Option<String>)> = test_sql!(
+        "SELECT c.version, b.volatile_payload ->> '$.revision_id' \
+             FROM captures c JOIN captures_bookkeeping b ON b.id = c.id \
+             WHERE c.file_id = ? ORDER BY c.id"
+    )
+    .query_as()
+    .bind(DOC)
+    .fetch_all(db.pool())
+    .await
+    .unwrap();
     assert_eq!(
         captures,
         vec![

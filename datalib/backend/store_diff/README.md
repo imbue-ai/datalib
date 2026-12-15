@@ -20,6 +20,11 @@ from). Every column is compared, `payload` through `json()`, except:
 - `volatile::COMMIT_COLUMNS`, a doltlite commit hash of another store,
   which differs between any two runs whatever the content.
 
+`left_out_upstream` passes over one more thing, and only for the bake,
+which compares two downloads: a row Google left out of one answer, a
+Drive file's first revision (`UPSTREAM_LEAVES_OUT`). Such a row may be
+there or missing; one that changed is still a finding.
+
 It finds a table one side has and the other does not, and for each
 table the rows added, removed and modified, the columns that moved and
 one example (`Drift`). `table_drift` does the same for one table and

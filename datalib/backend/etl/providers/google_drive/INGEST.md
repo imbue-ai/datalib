@@ -84,12 +84,19 @@ loops run at the same time.
    - the revision list, paged, unless the account may only comment
      (`capabilities.canReadRevisions = false`), when Drive lists none.
      It is listed twice, and every revision either listing named is
-     kept: Drive's first listing after a quiet spell can leave out the
-     oldest revision. A file whose two listings disagreed is logged and
-     counted in `revision_listings_disagreed`;
+     kept: Drive leaves a file's first revision out of some listings,
+     the first after a quiet spell above all, and of one Sheet 9 of 12
+     made in a row. So both can miss it, and a later capture then adds
+     it; the live bake passes over that one row
+     (`datalib_store_diff::content::UPSTREAM_LEAVES_OUT`). A file whose
+     two listings disagreed is logged and counted in
+     `revision_listings_disagreed`;
    - the comments, paged, with `includeDeleted=true`;
-   - the native JSON, gzipped, as Google sent it less its image links,
-     which go in the capture's sidecar (`volatile_payload`). A Doc comes
+   - the native JSON, gzipped, as Google sent it less its image links
+     and its `revisionId`, which go in the capture's sidecar
+     (`volatile_payload`). Docs and Slides name a `revisionId`, and one
+     unedited Doc's alternated between two values, hours or minutes
+     apart, with the rest of the JSON the same to the byte. A Doc comes
      with its suggestions inline, unless the account may only view it
      (`capabilities.canComment = false`): the Docs API refuses a
      viewer's suggestions with a 403, so that Doc is asked for in
@@ -102,7 +109,8 @@ loops run at the same time.
      JSON naming the same `revisionId`, is not fetched again: the new capture's
      part names the held blob, and the run counts it in `images_held`.
      Google signs each link afresh on every read, so only the revision
-     can say the image is unchanged. Drive moves a file's `version`
+     can say the image is unchanged; when Google names the same revision
+     another way, the images are fetched again. Drive moves a file's `version`
      with nothing in it edited: in one sync of a real account, 5 of the
      6 files owed were shared with it and came back byte-identical,
      and fetching the 152 images of the three decks among them took
@@ -190,7 +198,7 @@ Drive's:
 | `files` | file id | the listing entry, as of the newest capture. `permissionIds`, `permissions`, `owners`, `parents` and `spaces` are sorted (`shape::order_file_entry`); `thumbnailLink`, `isAppAuthorized` and every `photoLink` go to the sidecar's `volatile_payload` |
 | `revisions` | `{file}#{revision}` | each revision Drive listed: number, time, author, its `exportLinks` |
 | `comments` | `{file}#{comment}` | each thread with its replies inline, deleted ones marked `deleted` |
-| `captures` | `{file}#{version}` | one row per version captured: the listing's `modifiedTime`, the native JSON's own `revisionId` (Docs and Slides), and the newest Drive revision listed |
+| `captures` | `{file}#{version}` | one row per version captured: the listing's `modifiedTime` and the newest Drive revision listed. The native JSON's own `revisionId` (Docs and Slides) and its image links are in the sidecar's `volatile_payload`; rung 4 of the ladder moved the `revisionId` there from a column |
 | `capture_parts` | `{capture}#{part}` | a CAS edge per part: `native:<file id>`, `export:<file id>.<ext>`, `image:<file id><JSON pointer>`. A part is also its key in the blob store (`…/ref/capture_parts/<part>`), so each names its file. Two captures of one file share each key: a sync points it at the newer capture's bytes, the pass over every key an upgrade makes at either. Rung 1 of the ladder added the file id to an image's part, rung 3 to the native JSON's and an export's: without it every file's `native.json.gz` was one key |
 | `revision_exports` | `{file}#{revision}#export:{file}:{revision}.<ext>` | a CAS edge per old revision's export, NULL `blake3` for one Drive no longer has. The part, `export:<file id>:<revision>.<ext>`, is its key in the blob store (rung 3; it was `export.<ext>`) |
 | `folders` | folder id | `{id, name, parents, driveId}` as listed, `parents` sorted; My Drive's root among them |
