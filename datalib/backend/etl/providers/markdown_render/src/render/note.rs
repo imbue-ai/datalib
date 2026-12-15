@@ -8,6 +8,7 @@ use datalib_etl_markdown::ingest::schema_raw::MarkdownFileRow;
 use datalib_etl_render::front_matter::Front;
 use datalib_etl_render::grid_index::RenderedDocument;
 use datalib_etl_render::html::{close_open_blocks, md_code_block};
+use datalib_etl_render::kinds::HEADING;
 use datalib_etl_render::section::{msg_class, Section, PAGE_PART};
 use datalib_etl_render::title::Title;
 use datalib_id::{IdNamespace, Identity};
@@ -134,7 +135,7 @@ fn cut_body(
                 Some((i, level, headings::title(text)?.to_string()))
             }),
     );
-    let nodes = HeadingNodes::new(outline, source_id, in_note, |h| {
+    let nodes = HeadingNodes::new(HEADING, outline, source_id, in_note, |h| {
         let heading = match ids.at(h.at).and_then(|x| x.id.as_deref()) {
             Some(id) => HeadingKey::Id(id),
             None => HeadingKey::Text {

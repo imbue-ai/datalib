@@ -82,7 +82,13 @@
       "photos": [
         {
           "uri": "your_facebook_activity/messages/inbox/williamriker_1000000001/photos/300000000000001.png",
-          "creation_timestamp": 12600000119
+          "creation_timestamp": 12600000119,
+          "backup_uri": "https://holodeck.example/300000000000001.png"
+        },
+        {
+          "uri": "your_facebook_activity/messages/inbox/williamriker_1000000001/photos/300000000000002.png",
+          "creation_timestamp": 12600000119,
+          "backup_uri": "https://holodeck.example/300000000000002.png"
         }
       ],
       "is_geoblocked_for_viewer": false,

@@ -68,10 +68,10 @@ fn ingests_the_export_and_renders_every_feed() -> Result<()> {
         // `no-data.txt` and the HTML are not files to us.
         assert_eq!(summary.files, 23, "json files ingested");
         assert_eq!(summary.parse_errors, 0);
-        // Six PNGs (four posted, a Messenger photo and a sticker), each
+        // Seven PNGs (four posted, two Messenger photos and a sticker), each
         // stored once however many records point at it; the video the
         // export left out is counted, not fatal.
-        assert_eq!(summary.media_stored, 6, "distinct media files stored");
+        assert_eq!(summary.media_stored, 7, "distinct media files stored");
         assert_eq!(summary.media_missing, 1, "the missing video");
 
         assert_eq!(rows(&db, POSTS_TABLE).await.len(), 4, "timeline posts");
@@ -264,7 +264,7 @@ fn ingests_the_export_and_renders_every_feed() -> Result<()> {
         assert!(md.contains("Tea, Earl Grey, hot? ☕"), "{md}");
         assert!(md.contains("🔗 [The Picard Maneuver"), "the share: {md}");
         assert!(md.contains("Unsent"), "the unsent message: {md}");
-        assert_eq!(md.matches("](/data/").count(), 2, "the photo and the sticker: {md}");
+        assert_eq!(md.matches("](/data/").count(), 3, "the photos and the sticker: {md}");
         assert!(md.find("Engage.") < md.find("Now."), "the older first: {md}");
         assert!(riker.rows.iter().any(|r| r.kind == "Facebook Reaction"));
         assert!(
@@ -369,6 +369,8 @@ fn ingests_the_export_and_renders_every_feed() -> Result<()> {
                 "info sender_name - = a sender the conversation's participants do not \
                  list (left the conversation?)",
                 "info title - = a group post whose group the membership file does not name",
+                "warning backup_uri /message/photos/0/backup_uri = string(44 chars)",
+                "warning backup_uri /message/photos/1/backup_uri = string(44 chars)",
                 "warning call_duration /message/call_duration = int",
             ]
         );
@@ -819,7 +821,7 @@ async fn a_file_named_again_after_a_flush_takes_the_key_its_bytes_went_in_under(
 
     let s = e.sync().await;
     assert_eq!(
-        s.media_stored, 6,
+        s.media_stored, 7,
         "read once, not again after the flush: {s:?}"
     );
     let edges: Vec<(String, Option<String>)> =
@@ -1072,7 +1074,7 @@ async fn a_store_from_before_the_messenger_tables_is_migrated_on_open() {
             .unwrap();
     assert_eq!(photo_edges, [Some(KEPT_BLAKE3.to_string())]);
     assert_eq!(
-        summary.media_stored, 5,
+        summary.media_stored, 6,
         "every PNG but the one already held"
     );
     db.close().await;

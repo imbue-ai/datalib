@@ -264,8 +264,11 @@ Data  [area]
       - Senior staff briefing  (Recurring Event)
     Engineering  [Calendar]
       - Dilithium shipment arrives  (Event)
+      - Reception for the Klingon delegation  (Event)
       - Data's activation day  (Recurring Event)
       - Warp core maintenance  (Recurring Event)
+    Ten Forward  [Calendar]
+      - Reception for the Klingon delegation  (Event)
   google-drive  [data]
     Enterprise-D Engineering  [Shared Drive]
       Engineering  [Folder]

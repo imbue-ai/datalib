@@ -58,7 +58,7 @@ impl Tally {
     }
 }
 
-fn louder(a: Severity, b: Severity) -> Severity {
+pub(crate) fn louder(a: Severity, b: Severity) -> Severity {
     let rank = |s| match s {
         Severity::Error => 2,
         Severity::Warning => 1,

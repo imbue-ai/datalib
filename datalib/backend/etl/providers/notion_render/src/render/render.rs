@@ -18,6 +18,7 @@ use datalib_etl_doc_common::{markdown, Block, Inline, Marks, Table};
 use datalib_etl_render::front_matter::Front;
 use datalib_etl_render::grid_index::RenderedDocument;
 use datalib_etl_render::inputs::{Lookup, RenderUnit, RenderUnits};
+use datalib_etl_render::kinds::HEADING;
 use datalib_etl_render::message::MessageHeader;
 use datalib_etl_render::section::{msg_class, Section, PAGE_PART};
 use datalib_etl_render::title::Title;
@@ -556,7 +557,7 @@ pub fn render_notion(
         } else {
             blocks.extend(body);
         }
-        let headings = HeadingNodes::new(outline(&blocks), stanza, inside, |h| {
+        let headings = HeadingNodes::new(HEADING, outline(&blocks), stanza, inside, |h| {
             datalib_etl_notion::ingest::ids::heading(stanza, h.natural_key(page_uuid))
         });
         let drawn = |part: &[Block]| {

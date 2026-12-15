@@ -5,7 +5,9 @@
 //! literal. Where the rows are, and what reads them: `etl/README.md`
 //! §"Problems stay in the step that found them".
 
+mod one_per_id;
 mod recorded;
+pub use one_per_id::one_per_id;
 pub use recorded::{log_recorded, note_recorded};
 
 use anyhow::{Context, Result};
@@ -177,6 +179,11 @@ pub struct Problem {
     pub sample: String,
     /// `None` takes [`Severity::default_for`] the outcome.
     pub severity: Option<Severity>,
+    /// The one thing in the record this is about, by upstream's id for
+    /// it, where a record can hold several like it: an image in a deck.
+    /// It goes in the problem's id, so each is a problem of its own, and
+    /// in no column: `path` and `sample` are what show it.
+    pub thing: Option<String>,
 }
 
 impl Problem {
@@ -190,6 +197,7 @@ impl Problem {
             rule: None,
             sample: sample_of(sample),
             severity: None,
+            thing: None,
         }
     }
 
@@ -201,6 +209,7 @@ impl Problem {
             rule: None,
             sample: sample_of(sample),
             severity: None,
+            thing: None,
         }
     }
 
@@ -216,6 +225,7 @@ impl Problem {
             rule: None,
             sample: explanation.to_string(),
             severity: None,
+            thing: None,
         }
     }
 
@@ -229,6 +239,7 @@ impl Problem {
             rule: Some(rule.into()),
             sample: sample_of(sample),
             severity: None,
+            thing: None,
         }
     }
 
@@ -251,6 +262,11 @@ impl Problem {
         self
     }
 
+    pub fn about(mut self, thing: impl Into<String>) -> Self {
+        self.thing = Some(thing.into());
+        self
+    }
+
     pub fn severity(mut self, severity: Severity) -> Self {
         self.severity = Some(severity);
         self
@@ -270,7 +286,7 @@ impl Problem {
 )]
 pub struct ProblemRow {
     /// Minted by `datalib_id::problem_id` from the columns that name
-    /// the problem — never from the sample or the stamps — so a re-run
+    /// the problem and [`Problem::thing`] — never from the sample or the stamps — so a re-run
     /// of the same code over the same record mints the same id.
     #[col(sql = "TEXT", search = "problem", alias = "problem_uuid")]
     pub problem_uuid: String,
@@ -380,19 +396,21 @@ impl ProblemRow {
             upstream_id: None,
             upstream_account: None,
         }
-        .minted()
+        .minted(problem.thing.as_deref())
     }
 
-    /// This row about `scope_key` instead, its id minted again.
+    /// This row about `scope_key` instead, its id minted again. For a
+    /// download's row, which is never about one thing of several in its
+    /// record ([`Problem::thing`]).
     pub fn rekeyed(self, scope_key: &str) -> Self {
         Self {
             scope_key: scope_key.to_string(),
             ..self
         }
-        .minted()
+        .minted(None)
     }
 
-    fn minted(self) -> Self {
+    fn minted(self, thing: Option<&str>) -> Self {
         let problem_uuid = datalib_id::problem_id(
             &self.source_id,
             self.stage.as_str(),
@@ -402,6 +420,7 @@ impl ProblemRow {
             self.field.as_deref(),
             self.reason.as_str(),
             self.rule.as_deref(),
+            thing,
         );
         Self {
             problem_uuid,
