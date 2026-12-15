@@ -19,6 +19,7 @@ mod markdown_command;
 mod needs_file;
 mod no_op_ingest;
 mod offline;
+mod photo_render_units;
 mod probe;
 mod reset;
 mod run_record;

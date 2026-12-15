@@ -261,6 +261,7 @@ const BY_FILE_FORMAT: MirrorIndex = MirrorIndex {
     name: "adobe_images_by_file_format",
     table: "Adobe_images",
     columns: &["fileFormat"],
+    unique: false,
 };
 
 /// An index a provider names is made on its table, and made again by

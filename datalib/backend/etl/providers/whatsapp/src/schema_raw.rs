@@ -104,11 +104,13 @@ pub const MSGSTORE_INDEXES: &[MirrorIndex] = &[
         name: "message_by_chat_row_id",
         table: "message",
         columns: &["chat_row_id"],
+        unique: false,
     },
     MirrorIndex {
         name: "message_add_on_by_parent",
         table: "message_add_on",
         columns: &["parent_message_row_id"],
+        unique: false,
     },
 ];
 

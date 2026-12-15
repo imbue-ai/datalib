@@ -14,7 +14,7 @@ pub use datalib_etl_photo_common::Built;
 
 /// Bump when what this crate writes for a document changes, so that the
 /// documents already stored are rendered again.
-pub const RENDER_VERSION: u32 = 3;
+pub const RENDER_VERSION: u32 = 4;
 
 pub const ENTITY_KIND: &str = "asset";
 
@@ -23,6 +23,7 @@ pub const SOURCE: PhotoSource = PhotoSource {
     label: "Apple Photos",
     entity_kind: ENTITY_KIND,
     render_version: RENDER_VERSION,
+    no_time_zone: " in the library",
 };
 
 pub struct Context<'a> {

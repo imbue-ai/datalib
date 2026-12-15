@@ -16,8 +16,6 @@ expression: source.render()
   title: Enterprise
 00000000-0000-81eb-853e-6ac5813f22d4  Lightroom Collection
   title: Away missions
-00000000-0000-8262-b5f5-a3743c721688  Problem
-  title: created_at of a record of Adobe_images was trimmed by the rule capture_time_assumed_utc: 1 photo records no time zone and the source names none (`capture_time_zone`), so their times are read as UTC; `time_zone:unknown` lists them (captureTime)
 00000000-0000-82a9-89c9-f145e82cd067  Lightroom Person
   title: Guinan
 00000000-0000-83b3-b907-af676ae2e331  Lightroom Published Collection
@@ -117,6 +115,7 @@ expression: source.render()
   collection: Away missions › Risa
   collection: Risa
   time_zone: unknown
+00000000-0000-8930-87c9-3616e655eda6  Problem
 00000000-0000-8f23-9f39-6deb052b4b84  Photo
   title: data_at_ops.dng
   label: Android

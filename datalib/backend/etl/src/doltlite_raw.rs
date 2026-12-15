@@ -3979,6 +3979,90 @@ pub async fn changed_keys(
         .collect()
 }
 
+/// The text `table`'s primary key renders as, for a row of it under
+/// `alias`: the spelling [`changed_keys`] names a row by, so a render
+/// can declare the rows it read (`Input`) as the diff will name them.
+/// The key is the mirror's choice for a mirrored table, which can differ
+/// between stores, so it is asked of the table rather than assumed.
+pub async fn key_text_sql(pool: &SqlitePool, table: &str, alias: &str) -> Result<String> {
+    let pk = primary_key_columns(pool, table).await?;
+    if pk.is_empty() {
+        anyhow::bail!("{table} has no primary key, so no row of it can be declared");
+    }
+    let alias = quote_ident(alias);
+    Ok(pk
+        .iter()
+        .map(|c| format!("CAST({alias}.{} AS TEXT)", quote_ident(c)))
+        .collect::<Vec<_>>()
+        .join(" || '|' || "))
+}
+
+/// Every row of `table` by its integer `column`, as the text its key
+/// renders as ([`key_text_sql`]): how a render declares a row of a small
+/// table it read whole and finds rows of by another id (a keyword by the
+/// `id_local` a photo names it by). A row with no `column` is left out.
+pub async fn keys_by(pool: &SqlitePool, table: &str, column: &str) -> Result<HashMap<i64, String>> {
+    let key = key_text_sql(pool, table, "t").await?;
+    let column = quote_ident(column);
+    // Audited: the key is built from the table's own column names, quoted,
+    // and so are `table` and `column`.
+    let rows: Vec<(Option<i64>, String)> = Sql::dynamic(
+        sql_id!("etl.doltlite_raw.list_keys_by_column"),
+        format!(
+            "SELECT CAST(t.{column} AS INTEGER), {key} FROM {} t",
+            quote_ident(table)
+        ),
+    )
+    .query_as()
+    .fetch_all(pool)
+    .await
+    .with_context(|| format!("the keys of {table} by {column}"))?;
+    Ok(rows
+        .into_iter()
+        .filter_map(|(id, key)| Some((id?, key)))
+        .collect())
+}
+
+/// The `column` of every row of `table` that is not `unchanged` between
+/// `from_ref` and `to_ref`, from whichever side of the diff carries it,
+/// so a row that left names what it pointed at too; a row whose
+/// `column` is null on both sides names nothing. What a render maps a
+/// changed row to its render unit by, through the column naming the row
+/// it belongs to (a message's chat, a photo's facts' photo).
+pub async fn changed_column<T>(
+    pool: &SqlitePool,
+    table: &str,
+    column: &str,
+    from_ref: &str,
+    to_ref: &str,
+) -> Result<Vec<T>>
+where
+    T: for<'r> sqlx::Decode<'r, sqlx::Sqlite> + sqlx::Type<sqlx::Sqlite> + Send + Unpin,
+{
+    let value = format!(
+        "coalesce({}, {})",
+        quote_ident(&format!("to_{column}")),
+        quote_ident(&format!("from_{column}"))
+    );
+    // Audited: every name is quoted, since a mirrored table's come from
+    // the source file; both refs are bound.
+    Sql::dynamic(
+        sql_id!("etl.doltlite_raw.list_changed_column_values"),
+        format!(
+            "SELECT {value} FROM {} \
+              WHERE from_ref = ?1 AND to_ref = ?2 AND diff_type != 'unchanged' \
+                AND {value} IS NOT NULL",
+            quote_ident(&format!("dolt_diff_{table}"))
+        ),
+    )
+    .query_scalar::<T>()
+    .bind(from_ref)
+    .bind(to_ref)
+    .fetch_all(pool)
+    .await
+    .with_context(|| format!("dolt_diff_{table}.{column} from {from_ref} to {to_ref}"))
+}
+
 /// Whether `table` held a row at `from` and holds none at `to`: every
 /// row it had left. Two one-row reads whatever the table's size, where
 /// [`changed_keys`] would read every row that left.
