@@ -230,6 +230,9 @@ async fn run_unboxed(
     datalib_etl_render::grid_index::close_index(pool).await?;
 
     let searched = params.searched(&sources);
+    if !stop.requested() && crate::search_index::empty_if_all_owed(data_root, &searched).await? {
+        tracing::info!("another version drew every document; emptied the keyword index");
+    }
     for source in &searched {
         if stop.requested() {
             break;

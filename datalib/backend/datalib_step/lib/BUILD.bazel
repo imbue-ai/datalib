@@ -80,6 +80,7 @@ rust_test(
         "//datalib/backend/image_decode:datalib_image_decode",
         "//datalib/backend/lightroom_previews:datalib_lightroom_previews",
         "//datalib/backend/sqlite_open:datalib_sqlite_open",
+        "//datalib/backend/sql_work:datalib_sql_work",
         "@datalib_crates//:runfiles",
         "@datalib_crates//:tempfile",
     ],
