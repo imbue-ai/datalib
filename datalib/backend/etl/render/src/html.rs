@@ -121,6 +121,43 @@ pub fn escape_md_block(s: &str) -> String {
         .join("\n")
 }
 
+/// Text as a person typed it ([`escape_md_block`]), its bare addresses
+/// links.
+pub fn typed_md(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut i = 0;
+    while i < s.len() {
+        let rest = &s[i..];
+        let Some(pos) = rest.find("http://").or_else(|| rest.find("https://")) else {
+            out.push_str(&escape_md_block(rest));
+            break;
+        };
+        out.push_str(&escape_md_block(&rest[..pos]));
+        let after = &rest[pos..];
+        let end = after
+            .find(|c: char| c.is_whitespace() || matches!(c, '<' | '>' | '"' | '\''))
+            .unwrap_or(after.len());
+        let mut url = &after[..end];
+        while let Some(last) = url.chars().last() {
+            if matches!(last, '.' | ',' | ')' | ']' | '!' | '?' | ';' | ':') {
+                url = &url[..url.len() - last.len_utf8()];
+            } else {
+                break;
+            }
+        }
+        if url.is_empty() {
+            out.push_str(&escape_md_block(&after[..end]));
+        } else {
+            out.push('<');
+            out.push_str(url);
+            out.push('>');
+            out.push_str(&escape_md_block(&after[url.len()..end]));
+        }
+        i += pos + end;
+    }
+    out
+}
+
 /// Text written in another markup — Slack's mrkdwn — with markdown's
 /// own syntax escaped, so only that markup's constructs survive: links
 /// and images (`[`, `]`), table cells (`|`), backslash escapes, and

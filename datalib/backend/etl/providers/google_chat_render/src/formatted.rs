@@ -1,13 +1,12 @@
 //! A message's `formattedText`, Google's text with its formatting, in
-//! the markup chat-common turns into markdown
+//! the markup chat-common reads
 //! (`datalib_etl_chat_common::mrkdwn`): Slack's, which Google's is but
 //! for its backslash escapes and the three things [`as_mrkdwn`] rewrites.
 
 use std::sync::LazyLock;
 
-use datalib_etl_chat_common::mrkdwn::{
-    encode, is_link, replace_constructs, to_commonmark, Dialect,
-};
+use datalib_etl_chat_common::mrkdwn::{self, encode, is_link, replace_constructs, Dialect};
+use datalib_etl_render::blocks::Block;
 use regex::{Captures, Regex};
 
 static MD_LINK: LazyLock<Regex> = LazyLock::new(|| {
@@ -29,19 +28,17 @@ pub fn mentioned_user(inner: &str) -> Option<&str> {
 /// character, one each, through the translation.
 const HELD_BASE: u32 = 0xE100;
 
-/// `formatted` as markdown. Google escapes a character it shows as typed
-/// the way CommonMark does, `\*` outside code; Slack's markup has no
-/// escapes, so each is held aside through the translation and written
-/// back as markdown's own.
-pub fn to_markdown(formatted: &str, plain: &str, dialect: &dyn Dialect) -> String {
-    let translated = to_commonmark(&as_mrkdwn(&hold_escapes(formatted), plain), dialect);
-    translated
-        .chars()
-        .flat_map(|c| match held(c) {
-            Some(typed) => vec!['\\', typed],
-            None => vec![c],
-        })
-        .collect()
+/// What `formatted` says. Google escapes a character it shows as typed
+/// the way CommonMark does, `\*` outside code; the markup has no
+/// escapes, so each is held aside while it is read, and [`typed`] puts it
+/// back.
+pub fn read(formatted: &str, plain: &str, dialect: &dyn Dialect) -> Vec<Block> {
+    mrkdwn::read(&as_mrkdwn(&hold_escapes(formatted), plain), dialect)
+}
+
+/// `text` with each escaped character [`read`] held aside as it was typed.
+pub fn typed(text: &str) -> String {
+    text.chars().map(|c| held(c).unwrap_or(c)).collect()
 }
 
 fn held(c: char) -> Option<char> {
@@ -93,7 +90,7 @@ pub fn as_mrkdwn(formatted: &str, plain: &str) -> String {
     let linked = MD_LINK.replace_all(formatted, |caps: &Captures<'_>| {
         match plain.contains(&caps[0]) {
             true => caps[0].to_string(),
-            false => format!("<{}|{}>", &caps[2], &caps[1]),
+            false => format!("<{}|{}>", typed(&caps[2]), &caps[1]),
         }
     });
     let bulleted = bullets(&linked);

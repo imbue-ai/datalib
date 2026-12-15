@@ -145,7 +145,7 @@ fn datalib_node(
         .touched_at(photo.captured_at.clone().or(photo.edited_at_utc.clone()))
         .author(photo.creator.clone())
         .name(Some(subject(photo)))
-        .body(photo.caption.clone().unwrap_or_default())
+        .words(photo.caption.clone().unwrap_or_default())
         .document_uuid(Some(photo.uuid.clone()))
         .upstream_id(Some(doc.upstream_id.clone()))
         .upstream_entity_kind(Some(source.entity_kind.to_string()))

@@ -569,7 +569,7 @@ fn members(doc: &ContactDoc) -> Option<Block> {
         .collect();
     let says = vec![
         Block::Heading(2, vec![blocks::text("Members")]),
-        Block::List(list),
+        blocks::bullets(list),
     ];
     Some(element("div", &[("class", "contact-members")], says))
 }

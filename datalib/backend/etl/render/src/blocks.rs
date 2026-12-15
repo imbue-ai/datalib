@@ -10,8 +10,8 @@ use datalib_handle::{Handle, HandleKind};
 use serde::{Deserialize, Serialize};
 
 use crate::html::{
-    close_open_blocks, escape_attr, escape_md_block, escape_md_inline, escape_name_inline,
-    escape_name_text, escape_text, md_code_block, md_code_span, md_link_dest, md_quote,
+    close_open_blocks, emoji_image, escape_attr, escape_md_inline, escape_name_inline,
+    escape_name_text, escape_text, md_code_block, md_code_span, md_link_dest, md_quote, typed_md,
 };
 use crate::message::{chip_link, entity_link, stamp_text, stamp_text_html};
 use crate::words::{Out, Words};
@@ -20,7 +20,8 @@ use crate::words::{Out, Words};
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Block {
-    /// Text as a person typed it, its line breaks kept.
+    /// Text as a person typed it, its line breaks kept and its bare
+    /// addresses linked.
     Plain(String),
     /// Markdown someone else wrote, as written: an assistant's reply, a
     /// note.
@@ -28,10 +29,21 @@ pub enum Block {
     /// A heading, its level from 1 to 6.
     Heading(u8, Vec<Inline>),
     Para(Vec<Inline>),
-    /// A bulleted list, one item a line.
-    List(Vec<Vec<Inline>>),
-    /// A table, its first row the header.
+    /// Each item is the blocks inside it; a list nested in an item is one
+    /// of them. `start` is the first item's number, where they have one.
+    List {
+        start: Option<u64>,
+        items: Vec<Vec<Block>>,
+    },
+    /// A table, its first row the header: an empty one where it has none.
     Table(Vec<Vec<Vec<Inline>>>),
+    Rule,
+    /// A drawing with what a diff changed marked on it, and what it
+    /// draws ([`crate::diff`]).
+    Marked {
+        md: String,
+        draws: Vec<Block>,
+    },
     Code {
         lang: String,
         text: String,
@@ -50,9 +62,6 @@ pub enum Block {
         attrs: Attrs,
         text: Vec<Inline>,
     },
-    /// Markdown a renderer drew before it handed its pieces over as
-    /// blocks.
-    Drawn(String),
 }
 
 /// A run of text inside a block.
@@ -88,6 +97,12 @@ pub enum Inline {
         alt: String,
         src: String,
     },
+    /// An emoji that is a picture the source keeps: `name` is how it is
+    /// typed (`:party-parrot:`).
+    Emoji {
+        name: String,
+        src: String,
+    },
     Element {
         tag: String,
         attrs: Attrs,
@@ -107,12 +122,80 @@ pub fn attrs(pairs: &[(&str, &str)]) -> Attrs {
         .collect()
 }
 
+/// Text as a person typed it; nothing where it is blank.
+pub fn typed(s: &str) -> Vec<Block> {
+    said(s, Block::Plain)
+}
+
+/// Markdown someone else wrote; nothing where it is blank.
+pub fn markdown(s: &str) -> Vec<Block> {
+    said(s, Block::Markdown)
+}
+
+fn said(s: &str, as_block: fn(String) -> Block) -> Vec<Block> {
+    match s.trim().is_empty() {
+        true => Vec::new(),
+        false => vec![as_block(s.to_string())],
+    }
+}
+
+/// Text as written, in a code block; nothing where it is blank.
+pub fn code(lang: &str, s: &str) -> Vec<Block> {
+    let as_code = |text: String| Block::Code {
+        lang: lang.to_string(),
+        text,
+    };
+    match s.trim().is_empty() {
+        true => Vec::new(),
+        false => vec![as_code(s.trim_end().to_string())],
+    }
+}
+
+/// One line of text.
+pub fn para(s: impl Into<String>) -> Block {
+    Block::Para(vec![text(s)])
+}
+
+/// A bulleted list, one item a line.
+pub fn bullets(items: Vec<Vec<Inline>>) -> Block {
+    Block::List {
+        start: None,
+        items: items.into_iter().map(|i| vec![Block::Para(i)]).collect(),
+    }
+}
+
+/// Blocks folded under a summary a click opens.
+pub fn fold(summary: Vec<Inline>, blocks: Vec<Block>) -> Block {
+    let summary = line("summary", &[], summary);
+    let inside = std::iter::once(summary).chain(blocks).collect();
+    element(FOLD, &[], inside)
+}
+
+const FOLD: &str = "details";
+
 pub fn text(s: impl Into<String>) -> Inline {
     Inline::Text(s.into())
 }
 
 pub fn name(s: impl Into<String>) -> Inline {
     Inline::Name(s.into())
+}
+
+pub fn strong(s: impl Into<String>) -> Inline {
+    Inline::Strong(vec![text(s)])
+}
+
+pub fn em(s: impl Into<String>) -> Inline {
+    Inline::Em(vec![text(s)])
+}
+
+/// Runs inside an HTML element with no attributes (`<s>`, `<sup>`).
+pub fn tagged(tag: &str, text: Vec<Inline>) -> Inline {
+    Inline::Element {
+        tag: tag.to_string(),
+        attrs: Attrs::new(),
+        text,
+    }
 }
 
 pub fn chip(shown: &str, handle: &Handle) -> Inline {
@@ -127,6 +210,11 @@ pub fn link(href: &str, text: Vec<Inline>) -> Inline {
         href: href.to_string(),
         text,
     }
+}
+
+/// An address, linked and shown as it is.
+pub fn url(href: &str) -> Inline {
+    link(href, vec![text(href)])
 }
 
 /// The ↗ that opens the record where it came from.
@@ -162,14 +250,30 @@ pub fn anchor(uuid: &str, text: Vec<Inline>) -> Inline {
 
 /// Text with its line breaks kept.
 pub fn lines(value: &str) -> Vec<Inline> {
+    joined(value.lines().map(|l| vec![text(l)]), Inline::Break)
+}
+
+/// `parts` one after another, `between` each two.
+pub fn joined(parts: impl IntoIterator<Item = Vec<Inline>>, between: Inline) -> Vec<Inline> {
     let mut out = Vec::new();
-    for (i, l) in value.lines().enumerate() {
-        if i > 0 {
-            out.push(Inline::Break);
+    for (n, part) in parts.into_iter().enumerate() {
+        if n > 0 {
+            out.push(between.clone());
         }
-        out.push(text(l));
+        out.extend(part);
     }
     out
+}
+
+/// A label before what `blocks` say: on the line they open with, where
+/// they open with one.
+pub fn labelled(label: &str, mut blocks: Vec<Block>) -> Vec<Block> {
+    let label = strong(label);
+    match blocks.first_mut() {
+        Some(Block::Para(line)) => drop(line.splice(0..0, [label, text(" ")])),
+        _ => blocks.insert(0, Block::Para(vec![label])),
+    }
+    blocks
 }
 
 /// A place, named by its coordinates where nothing else names it.
@@ -218,9 +322,7 @@ pub fn draw(blocks: &[Block]) -> String {
         let drawn = draw_block(b);
         if !drawn.is_empty() {
             out.push_str(&drawn);
-            if !matches!(b, Block::Drawn(_)) {
-                out.push_str("\n\n");
-            }
+            out.push_str("\n\n");
         }
     }
     out
@@ -228,23 +330,25 @@ pub fn draw(blocks: &[Block]) -> String {
 
 fn draw_block(block: &Block) -> String {
     match block {
-        Block::Plain(s) => escape_md_block(without_blank_edges(s)),
+        Block::Plain(s) => typed_md(without_blank_edges(s)),
         Block::Markdown(s) => close_open_blocks(without_blank_edges(s)),
         Block::Heading(level, text) => {
             format!("{} {}", "#".repeat(usize::from(*level)), inline(text))
         }
         Block::Para(text) => inline(text),
-        Block::List(items) => items
-            .iter()
-            .map(|i| format!("- {}", inline(i)))
-            .collect::<Vec<_>>()
-            .join("\n"),
+        Block::List { start, items } => {
+            let items = (0..)
+                .zip(items)
+                .map(|(n, i)| draw_item(&marker(*start, n), i));
+            items.collect::<Vec<_>>().join("\n")
+        }
         Block::Table(rows) => {
+            let width = rows.iter().map(Vec::len).max().unwrap_or(0);
             let row = |cells: &[Vec<Inline>]| {
-                let cells = cells.iter().map(|c| format!(" {}", inline(c)));
+                let cell = |n: usize| cells.get(n).map(|c| inline(c)).unwrap_or_default();
+                let cells = (0..width).map(|n| format!(" {}", cell(n)));
                 format!("|{} |", cells.collect::<Vec<_>>().join(" |")).replace("  |", " |")
             };
-            let width = rows.first().map_or(0, Vec::len);
             let rule = format!("|{}", " --- |".repeat(width));
             let mut lines: Vec<String> = rows.iter().map(|r| row(r)).collect();
             if !lines.is_empty() {
@@ -263,8 +367,42 @@ fn draw_block(block: &Block) -> String {
         Block::Line { tag, attrs, text } => {
             format!("{}{}</{tag}>", open(tag, attrs), html_inline(text))
         }
-        Block::Drawn(md) => md.clone(),
+        Block::Rule => "---".to_string(),
+        Block::Marked { md, .. } => md.trim_end().to_string(),
     }
+}
+
+/// What the `n`th item of a list opens with.
+fn marker(start: Option<u64>, n: u64) -> String {
+    start.map_or("- ".to_string(), |s| format!("{}. ", s + n))
+}
+
+/// A list's item after its marker, the lines after its first hung under
+/// it; a list nested right under its first line four spaces in, tight
+/// to it.
+fn draw_item(marker: &str, item: &[Block]) -> String {
+    let hang = " ".repeat(marker.len());
+    let under = " ".repeat(marker.len().max(4));
+    let mut out = marker.to_string();
+    for (n, b) in item.iter().enumerate() {
+        let nested = n == 1 && matches!(b, Block::List { .. });
+        let (gap, indent) = match (n, nested) {
+            (0, _) => ("", hang.as_str()),
+            (_, true) => ("\n", under.as_str()),
+            (_, false) => ("\n\n", hang.as_str()),
+        };
+        out.push_str(gap);
+        for (at, line) in draw_block(b).split('\n').enumerate() {
+            if at > 0 {
+                out.push('\n');
+            }
+            if !line.is_empty() && (at > 0 || n > 0) {
+                out.push_str(indent);
+            }
+            out.push_str(line);
+        }
+    }
+    out
 }
 
 /// `s` without the blank lines before and after it, keeping the indent
@@ -280,7 +418,16 @@ fn without_blank_edges(s: &str) -> &str {
 
 /// Inline runs on one markdown line.
 pub fn inline(runs: &[Inline]) -> String {
-    runs.iter().map(draw_inline).collect()
+    let mut out = String::new();
+    for run in runs {
+        let drawn = draw_inline(run);
+        // A `!` straight before a link would make it an image.
+        if drawn.starts_with('[') && out.ends_with('!') {
+            out.insert(out.len() - 1, '\\');
+        }
+        out.push_str(&drawn);
+    }
+    out
 }
 
 fn draw_inline(run: &Inline) -> String {
@@ -300,6 +447,7 @@ fn draw_inline(run: &Inline) -> String {
         Inline::Image { alt, src } => {
             format!("![{}]({})", escape_md_inline(alt), md_link_dest(src))
         }
+        Inline::Emoji { name, src } => emoji_image(src, name),
         Inline::Element { tag, attrs, text } => {
             format!("{}{}</{tag}>", open(tag, attrs), inline(text))
         }
@@ -332,6 +480,7 @@ fn html_inline(runs: &[Inline]) -> String {
                     escape_attr(src)
                 )
             }
+            Inline::Emoji { name, src } => emoji_image(src, name),
             Inline::Element { tag, attrs, text } => {
                 format!("{}{}</{tag}>", open(tag, attrs), html_inline(text))
             }
@@ -346,6 +495,18 @@ pub fn words(blocks: &[Block]) -> Words {
     let mut out = Out::default();
     put_blocks(blocks, &mut out);
     out.finish()
+}
+
+/// The words of `blocks` for their row's preview: not what is folded
+/// away, an assistant's thinking, unless they say nothing else.
+pub fn row_words(blocks: &[Block]) -> String {
+    let folded = |b: &&Block| matches!(b, Block::Element { tag, .. } if tag == FOLD);
+    let shown: Vec<Block> = blocks.iter().filter(|b| !folded(b)).cloned().collect();
+    let said = words(&shown).text;
+    match said.is_empty() {
+        true => words(blocks).text,
+        false => said,
+    }
 }
 
 fn put_blocks(blocks: &[Block], out: &mut Out) {
@@ -366,13 +527,18 @@ fn put_block(block: &Block, out: &mut Out) {
             put_inline(text, out);
         }
         Block::Para(text) => put_inline(text, out),
-        Block::List(items) => {
-            for i in items {
+        Block::List { start, items } => {
+            for (n, item) in (0..).zip(items) {
                 out.line();
-                out.text("- ");
-                put_inline(i, out);
+                out.text(&marker(*start, n));
+                for b in item {
+                    put_block(b, out);
+                    out.line();
+                }
             }
         }
+        Block::Rule => {}
+        Block::Marked { draws, .. } => put_blocks(draws, out),
         Block::Table(rows) => {
             for row in rows {
                 out.line();
@@ -386,7 +552,6 @@ fn put_block(block: &Block, out: &mut Out) {
         }
         Block::Quote(blocks) | Block::Element { blocks, .. } => put_blocks(blocks, out),
         Block::Line { text, .. } => put_inline(text, out),
-        Block::Drawn(md) => out.text(&datalib_search_index::text::flatten(md)),
     }
 }
 
@@ -396,6 +561,7 @@ fn put_inline(runs: &[Inline], out: &mut Out) {
             Inline::Text(s)
             | Inline::Name(s)
             | Inline::Code(s)
+            | Inline::Emoji { name: s, .. }
             | Inline::Entity { text: s, .. } => out.text(s),
             Inline::Time(s) => out.text(&stamp_text(s)),
             Inline::Strong(r) | Inline::Em(r) | Inline::Element { text: r, .. } => {
@@ -434,7 +600,6 @@ pub fn stored(blocks: &[Block]) -> (&'static str, String) {
         [] => ("plain", String::new()),
         [Block::Plain(s)] => ("plain", s.clone()),
         [Block::Markdown(s)] => ("markdown", s.clone()),
-        [Block::Drawn(s)] => ("drawn", s.clone()),
         _ => (
             "blocks",
             serde_json::to_string(blocks).expect("blocks serialize"),
@@ -450,7 +615,6 @@ pub fn read(form: &str, text: &str) -> anyhow::Result<Vec<Block>> {
         "plain" if text.is_empty() => Ok(Vec::new()),
         "plain" => one(Block::Plain(text.to_string())),
         "markdown" => one(Block::Markdown(text.to_string())),
-        "drawn" => one(Block::Drawn(text.to_string())),
         "blocks" => Ok(serde_json::from_str(text)?),
         other => anyhow::bail!("a piece kept in form {other:?}, which this build does not know"),
     }

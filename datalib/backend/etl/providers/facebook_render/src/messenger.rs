@@ -4,13 +4,13 @@
 
 use std::collections::BTreeMap;
 
-use datalib_etl_chat_common::render::{RenderProfile, TextFormat};
+use datalib_etl_chat_common::render::RenderProfile;
 use datalib_etl_chat_common::types::{
     AuthorKind, ItemKind, NamedPerson, NormalizedChat, NormalizedChatItem, NormalizedDoc,
     NormalizedReaction, UpstreamRef,
 };
 use datalib_etl_facebook::ingest::schema_raw::{MESSENGER_MESSAGES_TABLE, MESSENGER_THREADS_TABLE};
-use datalib_etl_render::html::{escape_md_block, escape_md_inline, md_link_dest};
+use datalib_etl_render::blocks::{self, text, typed, Block};
 use datalib_etl_render::inputs::Inputs;
 use datalib_handle::Handle;
 use datalib_schema::data_nodes::DataNodeRow;
@@ -33,7 +33,6 @@ pub fn messenger_profile() -> RenderProfile {
             crate::kinds::FACEBOOK_CONVERSATION,
             crate::kinds::FACEBOOK_MESSAGE,
             ids::KIND_CONVERSATION,
-            TextFormat::Markdown,
         )
     }
 }
@@ -388,19 +387,16 @@ fn message(
     let author = people.who(m.get("sender_name").and_then(Value::as_str).unwrap_or(""));
 
     let content = str_field(m, "content");
-    let mut parts: Vec<String> = content.map(escape_md_block).into_iter().collect();
+    let mut body = content.map(typed).unwrap_or_default();
     if let Some(share) = m.get("share") {
         problems.extend(unread_keys(share, SHARE_KEYS, "/message/share"));
-        let text = str_field(share, "share_text");
-        let link = str_field(share, "link");
-        match (text, link) {
-            (Some(t), Some(l)) => {
-                parts.push(format!("🔗 [{}]({})", escape_md_inline(t), md_link_dest(l)))
-            }
+        let shared = |link| Block::Para(vec![text("🔗 "), link]);
+        match (str_field(share, "share_text"), str_field(share, "link")) {
+            (Some(t), Some(l)) => body.push(shared(blocks::link(l, vec![text(t)]))),
             (None, Some(l)) if !content.is_some_and(|c| c.contains(l)) => {
-                parts.push(format!("🔗 <{}>", md_link_dest(l)))
+                body.push(shared(blocks::url(l)))
             }
-            (Some(t), None) => parts.push(escape_md_block(t)),
+            (Some(t), None) => body.extend(typed(t)),
             _ => {}
         }
     }
@@ -427,11 +423,10 @@ fn message(
     }
 
     let unsent = m.get("is_unsent").and_then(Value::as_bool) == Some(true);
-    if unsent && !(parts.is_empty() && attachments.is_empty()) {
-        parts.push("*Unsent*".to_string());
+    if unsent && !(body.is_empty() && attachments.is_empty()) {
+        body.push(Block::Para(vec![blocks::em("Unsent")]));
     }
-    let text = (!parts.is_empty()).then(|| parts.join("\n\n"));
-    let empty = text.is_none() && attachments.is_empty();
+    let empty = body.is_empty() && attachments.is_empty();
     if empty && !unsent {
         problems.push(noted(
             "message",
@@ -439,7 +434,7 @@ fn message(
         ));
     }
     let id = ids::message(&owner.source_id, row_id, date_ms);
-    let mut item = chat_item(id, author, date_ms, text, attachments);
+    let mut item = chat_item(id, author, date_ms, body, attachments);
     // A message the export carries nothing of still happened: say so
     // rather than draw a bare header.
     if empty {

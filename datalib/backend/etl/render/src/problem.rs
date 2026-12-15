@@ -88,7 +88,7 @@ impl ProblemNode {
             .kind(PROBLEM)
             .source_label(source_label)
             .name(self.message.clone())
-            .body(self.message.clone())
+            .words(self.message.clone())
             .parent_uuid(self.parent_uuid.clone())
             .document_uuid(document_uuid.map(String::from))
             .created_at(self.first_seen.clone())

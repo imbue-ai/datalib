@@ -11,7 +11,6 @@ use datalib_etl::blob_cas::{self, BlobCas};
 use datalib_etl::doltlite_raw;
 use datalib_etl::pin::Pin;
 use datalib_etl::progress::Progress;
-use datalib_etl_chat_common::TextFormat;
 use datalib_etl_chat_common::{
     render::{ChatRenderer, RenderProfile, RenderUnit, RenderUnits},
     render_batched, ChatBlobs, NormalizedChat,
@@ -69,7 +68,6 @@ fn profile() -> RenderProfile {
         reaction_kind: crate::kinds::WHATSAPP_REACTION,
         chat_entity_kind: super::ids::KIND_CHAT,
         render_version: RENDER_VERSION,
-        text_format: TextFormat::Plain,
         layout: datalib_etl_chat_common::Layout::Chat,
         remote_media: None,
     }

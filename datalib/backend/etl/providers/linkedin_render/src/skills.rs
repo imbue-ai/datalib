@@ -4,9 +4,9 @@
 
 use anyhow::{Context, Result};
 use datalib_etl::progress::Progress;
+use datalib_etl_render::blocks::{self, Block};
 use datalib_etl_render::front_matter::Front;
 use datalib_etl_render::grid_index::RenderedDocument;
-use datalib_etl_render::html::escape_name_inline;
 use datalib_etl_render::inputs::{changed_rows, Input, Inputs, RenderUnit};
 use datalib_etl_render::section::{msg_class, Section};
 use datalib_etl_render::title::Title;
@@ -118,17 +118,14 @@ pub fn build(source_id: &str, rows: &[(String, Value)]) -> Option<SkillsDoc> {
         .named(Some(TITLE.to_string()))
         .upstream(doc_id.entity_kind, doc_id.natural_key.clone(), None);
     let in_doc = Lineage::top().below(&node);
-    let mut sections = vec![Section::unkeyed(head(&doc_id))];
+    let mut sections = vec![Section::says(None, head(&doc_id))];
     let mut rows_out: Vec<DatalibNode> = Vec::new();
-    // The body is the escaped name, as on the page: the preview reads the
-    // escapes back, so a name in markup shows as typed.
-    let escaped: Vec<String> = skills.iter().map(|(_, n)| escape_name_inline(n)).collect();
-    for (index, ((row_id, _), name)) in skills.iter().zip(&escaped).enumerate() {
+    for (index, (row_id, name)) in skills.iter().enumerate() {
         let id = ids::skill(source_id, row_id);
-        sections.push(Section::boxed(
+        sections.push(Section::in_box(
             &id.uuid,
             msg_class(Provider::Linkedin, &["linkedin-skill"]),
-            &format!("{name}\n\n"),
+            vec![Block::Para(vec![blocks::name(*name)])],
         ));
         let row = DatalibNode::builder()
             .uuid(id.uuid.clone())
@@ -137,7 +134,7 @@ pub fn build(source_id: &str, rows: &[(String, Value)]) -> Option<SkillsDoc> {
             .source_label(SOURCE_LABEL)
             .item_count(Some(1))
             .message_index(Some(index as i64))
-            .body(name.clone())
+            .words(*name)
             .upstream_id(Some(id.natural_key.clone()))
             .upstream_entity_kind(Some(id.entity_kind.to_string()))
             .document_uuid(Some(doc_id.uuid.clone()))
@@ -145,13 +142,14 @@ pub fn build(source_id: &str, rows: &[(String, Value)]) -> Option<SkillsDoc> {
             .build_or_record(source_id, row_id, RENDER_VERSION, &mut problems);
         rows_out.extend(row);
     }
+    let names: Vec<&str> = skills.iter().map(|(_, name)| *name).collect();
     let doc_row = DatalibNode::builder()
         .node(&node)
         .provider(Provider::Linkedin)
         .source_label(SOURCE_LABEL)
         .is_document(true)
         .item_count(Some(skills.len() as i64))
-        .body(escaped.join("\n"))
+        .words(names.join("\n"))
         .document_uuid(Some(doc_id.uuid.clone()))
         .build_or_record(source_id, TABLE, RENDER_VERSION, &mut problems);
     rows_out.splice(0..0, doc_row);
@@ -187,18 +185,14 @@ fn front(doc_id: &datalib_id::Identity) -> Front {
         .plain("document_uuid", &doc_id.uuid)
 }
 
-fn head(doc_id: &datalib_id::Identity) -> String {
-    let mut s = String::new();
-    s.push_str(
-        &Title {
-            text: TITLE,
-            suffix: None,
-            document_uuid: Some(&doc_id.uuid),
-            source_url: None,
-        }
-        .render(),
-    );
-    s
+fn head(doc_id: &datalib_id::Identity) -> Vec<Block> {
+    let title = Title {
+        text: TITLE,
+        suffix: None,
+        document_uuid: Some(&doc_id.uuid),
+        source_url: None,
+    };
+    vec![title.block()]
 }
 
 #[cfg(test)]

@@ -27,7 +27,7 @@ pub struct Section {
     pub says: Vec<Block>,
     /// What the render store keeps of it (`sections`).
     pub kept: Kept,
-    /// The class of the box `md` is drawn in ([`Section::boxed`]); `None`
+    /// The class of the box `md` is drawn in ([`Section::in_box`]); `None`
     /// for a section in no box.
     pub class: Option<String>,
     /// The fold it opens or closes ([`Section::fold_open`]); `None` for a
@@ -92,10 +92,6 @@ impl Section {
         }
     }
 
-    pub fn keyed(uuid: &str, md: String) -> Self {
-        Self::says(Some(uuid), vec![Block::Drawn(md)])
-    }
-
     /// An item's section in its box: the `<div>` naming the item, with
     /// `class`, drawn around what it says when it is read.
     pub fn in_box(uuid: &str, class: String, says: Vec<Block>) -> Self {
@@ -105,10 +101,6 @@ impl Section {
         }
     }
 
-    pub fn boxed(uuid: &str, class: String, inside: &str) -> Self {
-        Self::in_box(uuid, class, vec![Block::Drawn(inside.to_string())])
-    }
-
     /// An item in its box, kept as its facts and drawn from them as
     /// whatever reads it back draws it ([`Item::draw`]).
     pub fn item(uuid: &str, class: String, item: Item) -> Self {
@@ -116,10 +108,6 @@ impl Section {
             kept: Kept::Item(Box::new(item)),
             ..Self::in_box(uuid, class, Vec::new())
         }
-    }
-
-    pub fn unkeyed(md: String) -> Self {
-        Self::says(None, vec![Block::Drawn(md)])
     }
 
     /// Opens a fold around the sections after it, up to the
@@ -182,8 +170,8 @@ impl Section {
 
     /// The section saying `more` after what it says: inside its box, or
     /// after a fold's summary as the fold's first piece.
-    pub fn then(mut self, more: &str) -> Self {
-        self.says.push(Block::Drawn(more.to_string()));
+    pub fn then(mut self, more: Vec<Block>) -> Self {
+        self.says.extend(more);
         self
     }
 }
@@ -265,59 +253,6 @@ pub fn text_hash_blake3(heading: Option<&str>, sections: &[Section]) -> String {
     hasher.finalize().to_hex().to_string()
 }
 
-/// A document written top to bottom as text, with the pieces that wrap a
-/// row's `data-section-uuid` handed over keyed and the text between them
-/// unkeyed: the [`Section`]s a page made this way is.
-#[derive(Debug, Default)]
-pub struct Pieces {
-    done: Vec<Section>,
-    open: String,
-}
-
-impl Pieces {
-    pub fn new() -> Self {
-        Self::default()
-    }
-
-    pub fn push_str(&mut self, s: &str) {
-        self.open.push_str(s);
-    }
-
-    pub fn push(&mut self, c: char) {
-        self.open.push(c);
-    }
-
-    pub fn keyed(&mut self, uuid: &str, md: String) {
-        self.flush();
-        self.done.push(Section::keyed(uuid, md));
-    }
-
-    /// A keyed piece in its box ([`Section::boxed`]).
-    pub fn boxed(&mut self, uuid: &str, class: String, inside: &str) {
-        self.flush();
-        self.done.push(Section::boxed(uuid, class, inside));
-    }
-
-    pub fn into_sections(mut self) -> Vec<Section> {
-        self.flush();
-        self.done
-    }
-
-    fn flush(&mut self) {
-        if !self.open.is_empty() {
-            self.done
-                .push(Section::unkeyed(std::mem::take(&mut self.open)));
-        }
-    }
-}
-
-impl std::fmt::Write for Pieces {
-    fn write_str(&mut self, s: &str) -> std::fmt::Result {
-        self.open.push_str(s);
-        Ok(())
-    }
-}
-
 /// HTML attribute fragment that anchors a navigable section.
 /// Identical shape across providers: `id="m-{uuid}"` for in-page
 /// `#anchor` links and `data-section-uuid="{uuid}"` for the frontend's
@@ -342,7 +277,7 @@ pub fn msg_class(provider: Provider, more: &[&str]) -> String {
     class
 }
 
-/// The opening tag of an item's box ([`Section::boxed`]).
+/// The opening tag of an item's box ([`Section::in_box`]).
 pub fn box_open(uuid: &str, class: &str) -> String {
     format!(
         r#"<div {attrs} class="{class}">"#,
@@ -360,7 +295,10 @@ pub fn draw_box(uuid: &str, class: &str, inside: &str) -> String {
 
 /// How a fold opens ([`Section::fold_open`]).
 pub fn draw_fold_open(class: &str, summary: &str) -> String {
-    format!("<details class=\"{class}\">\n<summary>{summary}</summary>\n\n")
+    format!(
+        "<details class=\"{class}\">\n<summary>{}</summary>\n\n",
+        crate::html::escape_text(summary)
+    )
 }
 
 /// How a fold closes, the blank line after it included.

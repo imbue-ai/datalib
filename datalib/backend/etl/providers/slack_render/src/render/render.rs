@@ -15,12 +15,13 @@ use datalib_etl_chat_common::types::{
     NormalizedDoc, NormalizedReaction, Replies, UpstreamRef,
 };
 use datalib_etl_chat_common::unread::{is_unread, Marks};
-use datalib_etl_chat_common::{render_paged, Page, PageEnd, PagedChats, TextFormat};
+use datalib_etl_chat_common::{render_paged, Page, PageEnd, PagedChats};
+use datalib_etl_render::blocks;
 use datalib_etl_render::grid_index::RenderedDocument;
 use datalib_handle::Handle;
 
 use super::emoji::CustomEmoji;
-use super::mrkdwn::{mentioned_users, resolve_mentions, to_commonmark, Labels};
+use super::mrkdwn::{mentioned_users, Labels};
 use super::parse::{Shared, SlackStore, SlackThreadRenderUnit};
 use super::{cards, emoji};
 use super::{ids, slack_link, ts_to_ms, Channel, Message};
@@ -108,7 +109,6 @@ fn profile() -> RenderProfile {
         reaction_kind: crate::kinds::SLACK_REACTION,
         chat_entity_kind: ids::KIND_THREAD,
         render_version: RENDER_VERSION,
-        text_format: TextFormat::Markdown,
         layout: datalib_etl_chat_common::Layout::Chat,
         remote_media: None,
     }
@@ -280,16 +280,9 @@ fn build_chat(
     };
     let channels = render_unit.inputs.lookup("channels", &shared.channels);
     let bots = render_unit.inputs.lookup("bots", &shared.bots);
-    let root: &Message = render_unit
-        .messages
-        .iter()
-        .find(|m| m.is_top_level)
-        .unwrap_or_else(|| {
-            render_unit
-                .messages
-                .first()
-                .expect("non-empty thread render unit")
-        });
+    let root_at = render_unit.messages.iter().position(|m| m.is_top_level);
+    let root_at = root_at.unwrap_or(0);
+    let root: &Message = &render_unit.messages[root_at];
     let (cname, is_dm) = channel_name(channels, labels.users, self_user_id, &root.channel_id);
     let named_after = channels
         .get(&root.channel_id)
@@ -345,10 +338,9 @@ fn build_chat(
         .collect();
     note_what_is_not_shown(&not_shown, &mut items);
 
-    // A thread is named for its first line. A bot's `text` is only its
-    // notification's summary of the blocks the page shows instead.
-    let headline = cards::draw(&root.raw_json, labels).headline;
-    let name = thread_title(headline.as_deref().unwrap_or(&root.text), labels);
+    // A thread is named for its first line.
+    let name = first_line_name(&blocks::words(&items[root_at].text).text)
+        .unwrap_or_else(|| "(empty thread)".to_string());
 
     NormalizedChat {
         named_after,
@@ -637,8 +629,7 @@ fn build_item(
     unread: bool,
 ) -> (NormalizedChatItem, Vec<String>) {
     let (author_display, author_kind) = author_of(m, labels.users, bots);
-    let drawn = cards::draw(&m.raw_json, labels);
-    let body = drawn.body(to_commonmark(m.text.trim_end(), labels));
+    let (text, not_shown) = cards::says(&m.raw_json, &m.text, labels);
     let attachments = build_attachments(&m.raw_json);
     let reactions = build_reactions(source_id, &m.raw_json, m, labels.users, labels.emoji);
     let kind = if attachments.is_empty() {
@@ -665,7 +656,7 @@ fn build_item(
         // A `ts` names no clock, and a profile's `tz` is where its
         // author is now, not where they were when they wrote this.
         date_offset_secs: None,
-        text: (!body.trim().is_empty()).then_some(body),
+        text,
         kind,
         attachments,
         reactions,
@@ -692,7 +683,7 @@ fn build_item(
         mentions: mentioned_users(&m.text, &m.team_id),
         problems,
     };
-    (item, drawn.not_shown)
+    (item, not_shown)
 }
 
 /// Who wrote `m`: a user by their profile; else a bot by the name it
@@ -740,12 +731,6 @@ fn replies_of(m: &Message, held: u64, problems: &mut Vec<Problem>) -> Option<Rep
         return None;
     };
     Some(Replies { upstream, held })
-}
-
-fn thread_title(root_text: &str, labels: Labels<'_>) -> String {
-    // A ``` ends the line it is on, as the body draws it.
-    let resolved = resolve_mentions(root_text, labels).replace("```", "\n");
-    first_line_name(&resolved).unwrap_or_else(|| "(empty thread)".to_string())
 }
 
 // File / reaction extraction from raw_json → normalized model.

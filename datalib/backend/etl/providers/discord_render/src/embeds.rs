@@ -1,12 +1,15 @@
 //! What a message shows besides its text and its files: link previews
 //! and bots' cards (embeds), a forwarded message, stickers, a poll, a
-//! bot's laid-out text. Drawn as markdown, with no remote picture.
+//! bot's laid-out text, with no remote picture.
 
 use serde_json::Value;
 
-use datalib_etl_render::html::{escape_md_inline, md_link_dest, md_quote, safe_url};
+use datalib_etl_render::blocks::{
+    self, bullets, joined, link, strong, text as plain, Block, Inline,
+};
+use datalib_etl_render::html::safe_url;
 
-use crate::markdown::{to_commonmark, Labels};
+use crate::markdown::{read, Labels};
 
 /// A link preview's description longer than this is left out: the page it
 /// describes is a click away.
@@ -26,37 +29,40 @@ fn list<'a>(v: &'a Value, key: &str) -> impl Iterator<Item = &'a Value> {
     v.get(key).and_then(Value::as_array).into_iter().flatten()
 }
 
-/// Each part as a block of markdown, in order.
-pub fn draw(message: &Value, labels: Labels<'_>) -> Vec<String> {
-    let mut out: Vec<String> = Vec::new();
+fn para(words: impl Into<String>) -> Block {
+    Block::Para(vec![plain(words)])
+}
+
+/// Each part, in order.
+pub fn draw(message: &Value, labels: Labels<'_>) -> Vec<Block> {
+    let mut out: Vec<Block> = Vec::new();
     for snapshot in list(message, "message_snapshots") {
         if let Some(forwarded) = snapshot.get("message") {
             out.push(forward(forwarded, labels));
         }
     }
-    let said: Vec<String> = list(message, "components")
-        .flat_map(|c| laid_out_text(c, labels))
-        .collect();
-    if !said.is_empty() {
-        out.push(said.join("\n\n"));
-    }
+    out.extend(list(message, "components").flat_map(|c| laid_out_text(c, labels)));
     let content = text(message, "content").unwrap_or("");
-    out.extend(list(message, "embeds").filter_map(|e| embed(e, content, labels)));
+    out.extend(list(message, "embeds").flat_map(|e| embed(e, content, labels)));
     for sticker in list(message, "sticker_items") {
         let name = text(sticker, "name").unwrap_or("sticker");
-        out.push(format!("Sticker: {}", escape_md_inline(name)));
+        out.push(para(format!("Sticker: {name}")));
     }
     if let Some(poll) = message.get("poll").filter(|p| p.is_object()) {
-        out.push(poll_of(poll));
+        out.extend(poll_of(poll));
     }
     out
 }
 
+fn read_field(v: &Value, key: &str, labels: Labels<'_>) -> Vec<Block> {
+    text(v, key).map(|t| read(t, labels)).unwrap_or_default()
+}
+
 /// The text of a bot's laid-out message, wherever it sits in the layout.
-fn laid_out_text(component: &Value, labels: Labels<'_>) -> Vec<String> {
+fn laid_out_text(component: &Value, labels: Labels<'_>) -> Vec<Block> {
     let mut out = Vec::new();
     if component.get("type").and_then(Value::as_i64) == Some(TEXT_DISPLAY) {
-        out.extend(text(component, "content").map(|t| to_commonmark(t, labels)));
+        out.extend(read_field(component, "content", labels));
     }
     for key in ["components", "accessory"] {
         match component.get(key) {
@@ -70,11 +76,11 @@ fn laid_out_text(component: &Value, labels: Labels<'_>) -> Vec<String> {
     out
 }
 
-fn forward(message: &Value, labels: Labels<'_>) -> String {
-    let mut parts = vec!["Forwarded:".to_string()];
-    parts.extend(text(message, "content").map(|t| to_commonmark(t, labels)));
+fn forward(message: &Value, labels: Labels<'_>) -> Block {
+    let mut parts = vec![para("Forwarded:")];
+    parts.extend(read_field(message, "content", labels));
     parts.extend(draw(message, labels));
-    md_quote(&parts.join("\n\n"))
+    Block::Quote(parts)
 }
 
 fn field<'a>(e: &'a Value, name: &str) -> Option<&'a str> {
@@ -82,114 +88,106 @@ fn field<'a>(e: &'a Value, name: &str) -> Option<&'a str> {
     text(named, "value")
 }
 
-fn poll_result(e: &Value) -> String {
-    let question = escape_md_inline(field(e, "poll_question_text").unwrap_or(""));
+fn poll_result(e: &Value) -> Vec<Block> {
+    let question = field(e, "poll_question_text").unwrap_or("");
     let total = field(e, "total_votes").unwrap_or("0");
     let won = match field(e, "victor_answer_text") {
         Some(answer) => {
             let votes = field(e, "victor_answer_votes").unwrap_or("0");
-            format!("{} ({votes} of {total})", escape_md_inline(answer))
+            format!("{answer} ({votes} of {total})")
         }
         None => format!("no answer won ({total} votes)"),
     };
-    format!("Poll closed: {question}\n- {won}")
+    vec![
+        para(format!("Poll closed: {question}")),
+        bullets(vec![vec![plain(won)]]),
+    ]
 }
 
-fn stopped_message(e: &Value, labels: Labels<'_>) -> String {
-    let why: Vec<String> = ["rule_name", "keyword_matched_content"]
+fn stopped_message(e: &Value, labels: Labels<'_>) -> Block {
+    let why: Vec<&str> = ["rule_name", "keyword_matched_content"]
         .iter()
         .filter_map(|name| field(e, name))
-        .map(escape_md_inline)
         .collect();
     let mut parts = vec![match why.is_empty() {
-        true => "AutoMod stopped this message".to_string(),
-        false => format!("AutoMod stopped this message ({})", why.join(": ")),
+        true => para("AutoMod stopped this message"),
+        false => para(format!("AutoMod stopped this message ({})", why.join(": "))),
     }];
-    parts.extend(text(e, "description").map(|d| to_commonmark(d, labels)));
-    md_quote(&parts.join("\n\n"))
+    parts.extend(read_field(e, "description", labels));
+    Block::Quote(parts)
 }
 
-/// One embed, set off as a quote. `None` for one that says no more than
+/// One embed, set off as a quote. Nothing for one that says no more than
 /// the link in the message's text does.
-fn embed(e: &Value, content: &str, labels: Labels<'_>) -> Option<String> {
+fn embed(e: &Value, content: &str, labels: Labels<'_>) -> Vec<Block> {
     match text(e, "type") {
-        Some("poll_result") => return Some(poll_result(e)),
-        Some("auto_moderation_message") => return Some(stopped_message(e, labels)),
+        Some("poll_result") => return poll_result(e),
+        Some("auto_moderation_message") => return vec![stopped_message(e, labels)],
         _ => {}
     }
     let url = text(e, "url").and_then(safe_url);
     let rich = text(e, "type") == Some("rich");
-    let mut head: Vec<String> = Vec::new();
-    head.extend(
-        e.get("provider")
-            .and_then(|p| text(p, "name"))
-            .map(escape_md_inline),
-    );
-    head.extend(
-        e.get("author")
-            .and_then(|a| text(a, "name"))
-            .map(escape_md_inline),
-    );
-    if let Some(title) = text(e, "title") {
-        let title = escape_md_inline(title);
-        head.push(match url {
-            Some(url) => format!("**[{title}]({})**", md_link_dest(url)),
-            None => format!("**{title}**"),
-        });
-    } else if let Some(url) = url.filter(|u| !content.contains(u)) {
-        head.push(format!("<{}>", url.replace('<', "%3C").replace('>', "%3E")));
+    let named = |key, name| e.get(key).and_then(|v| text(v, name));
+    let site = named("provider", "name");
+    let mut head: Vec<Inline> = site
+        .into_iter()
+        .chain(named("author", "name"))
+        .map(plain)
+        .collect();
+    head.extend(match (text(e, "title"), url) {
+        (Some(title), Some(url)) => Some(Inline::Strong(vec![link(url, vec![plain(title)])])),
+        (Some(title), None) => Some(strong(title)),
+        (None, url) => url.filter(|u| !content.contains(u)).map(blocks::url),
+    });
+    let mut parts: Vec<Block> = Vec::new();
+    if text(e, "description").is_some_and(|d| rich || d.chars().count() <= PREVIEW_TEXT_MAX) {
+        parts.extend(read_field(e, "description", labels));
     }
-    let mut parts: Vec<String> = Vec::new();
-    let description =
-        text(e, "description").filter(|d| rich || d.chars().count() <= PREVIEW_TEXT_MAX);
-    parts.extend(description.map(|d| to_commonmark(d, labels)));
-    let fields: Vec<String> = list(e, "fields")
+    let fields: Vec<Vec<Block>> = list(e, "fields")
         .map(|f| {
-            let name = escape_md_inline(text(f, "name").unwrap_or(""));
-            let value = text(f, "value").map(|v| to_commonmark(v, labels));
-            let value = value.unwrap_or_default().replace('\n', "\n  ");
-            format!("- **{name}** {value}").trim_end().to_string()
+            blocks::labelled(
+                text(f, "name").unwrap_or(""),
+                read_field(f, "value", labels),
+            )
         })
         .collect();
     if !fields.is_empty() {
-        parts.push(fields.join("\n"));
+        parts.push(Block::List {
+            start: None,
+            items: fields,
+        });
     }
-    parts.extend(
-        e.get("footer")
-            .and_then(|f| text(f, "text"))
-            .map(escape_md_inline),
-    );
+    parts.extend(named("footer", "text").map(para));
     // The site's name alone is no more than its link.
-    let site = usize::from(e.get("provider").is_some_and(|p| text(p, "name").is_some()));
-    if parts.is_empty() && head.len() <= site {
-        return None;
+    if parts.is_empty() && head.len() <= usize::from(site.is_some()) {
+        return Vec::new();
     }
     if !head.is_empty() {
-        parts.insert(0, head.join(" · "));
+        let head = joined(head.into_iter().map(|run| vec![run]), plain(" · "));
+        parts.insert(0, Block::Para(head));
     }
-    Some(md_quote(&parts.join("\n\n")))
+    vec![Block::Quote(parts)]
 }
 
-fn poll_of(poll: &Value) -> String {
+fn poll_of(poll: &Value) -> Vec<Block> {
     let question = poll.get("question").and_then(|q| text(q, "text"));
-    let mut out = format!("Poll: {}", escape_md_inline(question.unwrap_or("")));
     let counts: Vec<(i64, i64)> = poll
         .get("results")
         .into_iter()
         .flat_map(|r| list(r, "answer_counts"))
         .filter_map(|c| Some((c.get("id")?.as_i64()?, c.get("count")?.as_i64()?)))
         .collect();
-    for answer in list(poll, "answers") {
+    let answers = list(poll, "answers").map(|answer| {
         let id = answer.get("answer_id").and_then(Value::as_i64);
         let said = answer.get("poll_media").and_then(|m| text(m, "text"));
         let count = counts.iter().find(|(a, _)| Some(*a) == id).map(|(_, n)| *n);
         let count = count.map(|n| format!(" ({n})")).unwrap_or_default();
-        out.push_str(&format!(
-            "\n- {}{count}",
-            escape_md_inline(said.unwrap_or(""))
-        ));
-    }
-    out
+        vec![plain(format!("{}{count}", said.unwrap_or("")))]
+    });
+    vec![
+        para(format!("Poll: {}", question.unwrap_or(""))),
+        bullets(answers.collect()),
+    ]
 }
 
 #[cfg(test)]

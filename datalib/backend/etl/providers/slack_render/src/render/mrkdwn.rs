@@ -1,4 +1,4 @@
-//! Slack mrkdwn → CommonMark: the markup chat-common reads
+//! Slack's mrkdwn: the markup chat-common reads
 //! (`datalib_etl_chat_common::mrkdwn`), with Slack's own names in it —
 //! `<@U…>`, `<#C…>`, `<!subteam^…>`, `<!here>` — and its emoji.
 
@@ -6,14 +6,13 @@ use datalib_html_entities::decode;
 use std::collections::BTreeMap;
 use std::sync::LazyLock;
 
-use datalib_etl_chat_common::mrkdwn::{self, encode, Dialect, Named};
-use datalib_etl_render::html::{escape_md_inline, escape_name_inline};
+use datalib_etl_chat_common::mrkdwn::{self, Dialect};
+use datalib_etl_render::blocks::{self, Block, Inline};
 use datalib_etl_render::inputs::Lookup;
-use datalib_etl_render::message::chip_link;
 use datalib_handle::Handle;
 use regex::{Captures, Regex};
 
-use super::emoji::{emojize, emojize_with, CustomEmoji};
+use super::emoji::{self, emojize, CustomEmoji};
 
 // What is between a construct's brackets.
 static USER_REF: LazyLock<Regex> =
@@ -44,62 +43,46 @@ pub struct Labels<'a> {
 }
 
 impl Dialect for Labels<'_> {
-    fn named(&self, inner: &str) -> Option<Named> {
-        let labels = *self;
+    fn named(&self, inner: &str) -> Option<Inline> {
         if let Some(caps) = USER_REF.captures(inner) {
-            return Some(Named {
-                markdown: user_mention(&caps, labels),
-                text: format!("@{}", user_label(&caps, labels, str::to_string)),
+            let shown = format!("@{}", self.label(&caps, self.users));
+            return Some(match Handle::slack(self.team_id, &caps[1]) {
+                Some(handle) => blocks::chip(&shown, &handle),
+                None => blocks::name(shown),
             });
         }
         if let Some(caps) = CHANNEL_REF.captures(inner) {
-            return Some(Named {
-                markdown: format!("#{}", channel_label(&caps, labels, md_name)),
-                text: format!("#{}", channel_label(&caps, labels, str::to_string)),
-            });
+            let label = self.label(&caps, self.channels);
+            return Some(blocks::name(format!("#{label}")));
         }
         if let Some(caps) = SUBTEAM_REF.captures(inner) {
             let name = decode(caps.get(1).map_or("group", |m| m.as_str()));
-            return Some(Named {
-                markdown: format!("@{}", md_name(&name)),
-                text: format!("@{name}"),
-            });
+            return Some(blocks::name(format!("@{}", emojize(&name))));
         }
-        SPECIAL_REF.captures(inner).map(|caps| Named {
-            markdown: format!("@{}", &caps[1]),
-            text: format!("@{}", &caps[1]),
+        let caps = SPECIAL_REF.captures(inner)?;
+        Some(blocks::text(format!("@{}", &caps[1])))
+    }
+
+    fn text(&self, text: &str) -> Vec<Inline> {
+        emoji::shown(text, self.emoji)
+    }
+}
+
+impl Labels<'_> {
+    /// What a `<@U…>` or a `<#C…>` shows: the label inside it, which is
+    /// message text, entities and all; else the id's name, else the id.
+    fn label(&self, caps: &Captures<'_>, names: Lookup<'_, BTreeMap<String, String>>) -> String {
+        let label = caps.get(2).map(|m| m.as_str()).filter(|l| !l.is_empty());
+        emojize(&match label {
+            Some(label) => decode(label).into_owned(),
+            None => names.get(&caps[1]).unwrap_or(&caps[1].to_string()).clone(),
         })
     }
-
-    fn emojize(&self, text: &str) -> String {
-        emojize_with(text, self.emoji, str::to_string)
-    }
 }
 
-/// Render Slack mrkdwn `text` into CommonMark. A `<#C…|name>` carries
-/// its own label; a bare `<#C…>` or `<#C…|>` is looked up in
-/// `labels.channels`.
-pub fn to_commonmark(text: &str, labels: Labels<'_>) -> String {
-    mrkdwn::to_commonmark(text, &labels)
-}
-
-/// Mentions and emoji only, as plain text — what a thread title needs,
-/// without the rest of the CommonMark conversion.
-pub fn resolve_mentions(text: &str, labels: Labels<'_>) -> String {
-    decode(&emojize(&mentions_as_text(text, labels))).into_owned()
-}
-
-/// Each user and channel mention as the name it shows, still
-/// entity-encoded as Slack's text is.
-fn mentions_as_text(text: &str, labels: Labels<'_>) -> String {
-    mrkdwn::replace_constructs(text, |inner| {
-        if let Some(caps) = USER_REF.captures(inner) {
-            return Some(format!("@{}", user_label(&caps, labels, encode)));
-        }
-        CHANNEL_REF
-            .captures(inner)
-            .map(|caps| format!("#{}", channel_label(&caps, labels, encode)))
-    })
+/// What Slack mrkdwn `text` says.
+pub fn read(text: &str, labels: Labels<'_>) -> Vec<Block> {
+    mrkdwn::read(text, &labels)
 }
 
 /// The people a message's text mentions (`<@U…>`), each once, in the
@@ -117,49 +100,6 @@ pub fn mentioned_users(text: &str, team_id: &str) -> Vec<Handle> {
         }
     }
     out
-}
-
-/// Who a `<@U…>` names, through `name`: a label inside the mention is
-/// message text, entities and all, and is decoded before `name` sees it;
-/// a name from the users table is plain already.
-fn user_label(caps: &Captures<'_>, labels: Labels<'_>, name: fn(&str) -> String) -> String {
-    let uid = &caps[1];
-    match caps.get(2) {
-        Some(label) => name(&decode(label.as_str())),
-        None => labels
-            .users
-            .get(uid)
-            .map_or_else(|| uid.to_string(), |n| name(n)),
-    }
-}
-
-/// A `<@U…>` in a body: a chip link naming the user (`chip_link`), so
-/// the viewer draws who they are; `@Name` as plain text where the id
-/// makes no handle. The name is what the message showed, as
-/// [`user_label`] reads it.
-fn user_mention(caps: &Captures<'_>, labels: Labels<'_>) -> String {
-    let shown = format!("@{}", emojize(&user_label(caps, labels, str::to_string)));
-    match Handle::slack(labels.team_id, &caps[1]) {
-        Some(handle) => chip_link(&shown, &handle),
-        None => escape_name_inline(&shown),
-    }
-}
-
-fn channel_label(caps: &Captures<'_>, labels: Labels<'_>, name: fn(&str) -> String) -> String {
-    let cid = &caps[1];
-    match caps.get(2).map(|m| m.as_str()).filter(|l| !l.is_empty()) {
-        Some(label) => name(&decode(label)),
-        None => labels
-            .channels
-            .get(cid)
-            .map_or_else(|| cid.to_string(), |n| name(n)),
-    }
-}
-
-/// A person's or a channel's name on a markdown line, emoji shortcodes
-/// and all.
-fn md_name(name: &str) -> String {
-    escape_md_inline(&emojize(name))
 }
 
 #[cfg(test)]

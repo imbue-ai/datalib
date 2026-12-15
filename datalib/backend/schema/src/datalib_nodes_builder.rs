@@ -246,11 +246,6 @@ impl DatalibNodeBuilder {
     // hash.
     req_setter!(words);
 
-    pub fn body(self, markdown: impl Into<String>) -> Self {
-        let words = crate::plain_text::plain_text(&markdown.into(), usize::MAX);
-        self.words(words)
-    }
-
     /// Set the required `provider` column. Typed, unlike its
     /// neighbours: the tag is a closed set, and it is on disk in the
     /// column, the frontmatter and the rendered-tree path.
@@ -494,7 +489,7 @@ mod builder_tests {
             .provider(Provider::Linkedin)
             .kind(crate::kinds::Kind::new("Contact"))
             .source_label("LinkedIn")
-            .body("Jean-Luc Picard")
+            .words("Jean-Luc Picard")
     }
 
     /// Newest-first sorts on `touched_at`, so a row with no stamp of its
@@ -561,8 +556,8 @@ mod builder_tests {
     #[test]
     fn a_change_past_the_preview_changes_the_hash() {
         let head = "a".repeat(PREVIEW_CHARS);
-        let a = ok_builder().body(format!("{head} one")).build().unwrap();
-        let b = ok_builder().body(format!("{head} two")).build().unwrap();
+        let a = ok_builder().words(format!("{head} one")).build().unwrap();
+        let b = ok_builder().words(format!("{head} two")).build().unwrap();
         assert_eq!(a.preview, b.preview);
         assert_ne!(a.body_hash_blake3, b.body_hash_blake3);
     }

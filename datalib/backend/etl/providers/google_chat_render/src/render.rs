@@ -8,29 +8,28 @@ use anyhow::{Context, Result};
 use datalib_contact_schema::{ContactHandle, ContactKind, NormalizedContact};
 use datalib_etl::blob_cas::BlobBundle;
 use datalib_etl::progress::Progress;
-use datalib_etl_chat_common::mrkdwn::{Dialect, Named};
+use datalib_etl_chat_common::mrkdwn::Dialect;
 use datalib_etl_chat_common::render::{ChatRenderer, RenderProfile};
 use datalib_etl_chat_common::types::{
     AuthorKind, ItemKind, NamedPerson, NormalizedAttachment, NormalizedChat, NormalizedChatItem,
     NormalizedDoc, NormalizedReaction, UpstreamRef,
 };
-use datalib_etl_chat_common::{render_paged, FileKey, Page, PageEnd, PagedChats, TextFormat};
+use datalib_etl_chat_common::{render_paged, FileKey, Page, PageEnd, PagedChats};
 use datalib_etl_contact_common::{people_node, ContactDoc, ContactRenderProfile};
 use datalib_etl_google_chat::ingest::schema_raw::{
     GoogleChatAttachmentRow, ACCOUNT, MEMBERS, SPACES, USERS,
 };
+use datalib_etl_render::blocks::{self, Block, Inline};
 use datalib_etl_render::grid_index::RenderedDocument;
-use datalib_etl_render::html::{escape_md_block, escape_md_inline, escape_name_inline};
 use datalib_etl_render::indexed_markdown::WHOLE_TABLE;
 use datalib_etl_render::inputs::Inputs;
-use datalib_etl_render::message::chip_link;
 use datalib_etl_render::pages::{PageSize, RenderUnitPages};
 use datalib_handle::Handle;
 use datalib_schema::data_nodes::DataNodeRow;
 use datalib_schema::providers::Provider;
 use serde_json::Value;
 
-use crate::formatted::{mentioned_user, to_markdown};
+use crate::formatted::{self, mentioned_user};
 use crate::ids;
 use crate::store::{text, Conversation, Member, Message, Shared, Space, Store};
 
@@ -54,7 +53,6 @@ pub fn profile() -> RenderProfile {
         reaction_kind: datalib_etl_chat_common::kinds::GOOGLE_CHAT_REACTION,
         chat_entity_kind: ids::KIND_SPACE,
         render_version: RENDER_VERSION,
-        text_format: TextFormat::Markdown,
         layout: datalib_etl_chat_common::Layout::Chat,
         remote_media: None,
     }
@@ -310,16 +308,13 @@ impl Building<'_> {
             .filter(|_| is_reply(m))
             .and_then(|t| self.starters.get(t))
             .copied();
-        let mut parts: Vec<String> = Vec::new();
+        let mut said: Vec<Block> = Vec::new();
         if let Some(first) = starter {
             let (who, _, _) = self.author(&first.raw);
-            parts.push(format!(
-                "↪ *In the thread {} started*",
-                escape_md_inline(&who)
-            ));
+            let thread = blocks::em(format!("In the thread {who} started"));
+            said.push(Block::Para(vec![blocks::text("↪ "), thread]));
         }
-        parts.extend(self.body(raw));
-        let body = parts.join("\n\n");
+        said.extend(self.body(raw));
         let attachments: Vec<NormalizedAttachment> = raw
             .get("attachment")
             .and_then(Value::as_array)
@@ -343,7 +338,7 @@ impl Building<'_> {
             date_ms,
             // Google writes every time in UTC, naming no clock.
             date_offset_secs: None,
-            text: (!body.is_empty()).then_some(body),
+            text: said,
             kind,
             attachments,
             reactions: self.reactions(name, date_ms, raw),
@@ -360,15 +355,14 @@ impl Building<'_> {
         }
     }
 
-    /// The message's text as markdown, from its `formattedText`, which
-    /// says how Google draws it; a message without one, from its plain
-    /// `text`.
-    fn body(&self, raw: &Value) -> Option<String> {
-        let Some(formatted) = text(raw, "/formattedText") else {
-            return text(raw, "/text").map(|t| escape_md_block(&t));
-        };
+    /// The message's text, from its `formattedText`, which says how Google
+    /// draws it; a message without one, from its plain `text`.
+    fn body(&self, raw: &Value) -> Vec<Block> {
         let plain = raw.get("text").and_then(Value::as_str).unwrap_or("");
-        Some(to_markdown(&formatted, plain, self)).filter(|b| !b.is_empty())
+        match text(raw, "/formattedText") {
+            Some(formatted) => formatted::read(&formatted, plain, self),
+            None => blocks::typed(plain),
+        }
     }
 
     /// The people the text mentions, where the space says who they are.
@@ -420,25 +414,21 @@ impl Building<'_> {
 /// account's id; Google draws a custom emoji's `:name:` as an image this
 /// source does not hold, so it stays text.
 impl Dialect for Building<'_> {
-    fn named(&self, inner: &str) -> Option<Named> {
+    fn named(&self, inner: &str) -> Option<Inline> {
         let user = mentioned_user(inner)?;
         let (name, handle) = match user {
             "users/all" => ("all".to_string(), None),
             _ => self.person(user),
         };
         let shown = format!("@{name}");
-        let markdown = match &handle {
-            Some(handle) => chip_link(&shown, handle),
-            None => escape_name_inline(&shown),
-        };
-        Some(Named {
-            markdown,
-            text: shown,
+        Some(match &handle {
+            Some(handle) => blocks::chip(&shown, handle),
+            None => blocks::name(shown),
         })
     }
 
-    fn emojize(&self, text: &str) -> String {
-        text.to_string()
+    fn text(&self, text: &str) -> Vec<Inline> {
+        vec![blocks::text(formatted::typed(text))]
     }
 }
 

@@ -2318,7 +2318,7 @@ mod tests {
             .source_label("Claude")
             .is_document(true)
             .created_at(Some(created_at.to_string()))
-            .body("")
+            .words("")
             .document_uuid(Some(uuid.to_string()))
             .item_count(Some(1))
     }

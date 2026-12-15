@@ -381,7 +381,7 @@ fn to_rendered(id: &str, doc: &Doc, version: u32) -> RenderedDocument {
                 .provider(Provider::Test)
                 .kind(datalib_schema::kinds::Kind::new("Synth"))
                 .source_label("Synth")
-                .body(text)
+                .words(text)
                 .document_uuid(Some(id.to_string()))
                 // The parent's own row, named by its uuid, is the document.
                 .is_document(uuid == id)

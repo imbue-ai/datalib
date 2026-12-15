@@ -11,8 +11,9 @@ use datalib_schema::datalib_nodes::DatalibNode;
 use datalib_schema::diff_status::{DiffStatus, CHANGED_COLUMNS_SEPARATOR};
 use similar::{capture_diff_slices, Algorithm, DiffOp};
 
+use crate::blocks::Block;
 use crate::html::{closes_fence, opens_fence};
-use crate::section::Section;
+use crate::section::{Kept, Section};
 
 /// One document's two sides subtracted.
 #[derive(Debug, Clone, Default)]
@@ -166,7 +167,7 @@ pub fn diff_sections(from: &[Section], to: &[Section]) -> Vec<Section> {
                             uuid,
                             after,
                             MODIFIED_OPEN,
-                            &inline_diff(&before.md(), &after.md()),
+                            inline_diff(&before.md(), &after.md()),
                         ),
                         _ => after.clone(),
                     });
@@ -223,19 +224,27 @@ impl Key {
     }
 }
 
-/// The section of `uuid` saying `said` inside the mark `open` starts, in
-/// the box `like` is drawn in, laid out as `like` is.
-fn mark_section(uuid: &str, like: &Section, open: &str, said: &str) -> Section {
+/// The section of `uuid` drawn as `drawn` inside the mark `open` starts,
+/// in the box `like` is drawn in, saying what `like` says and laid out as
+/// it is.
+fn mark_section(uuid: &str, like: &Section, open: &str, drawn: String) -> Section {
+    let marked = Block::Marked {
+        md: format!("{open}{drawn}{WRAP_CLOSE}"),
+        draws: match &like.kept {
+            Kept::Item(item) => item.body.clone(),
+            Kept::Whole => like.says.clone(),
+        },
+    };
     Section {
         class: like.class.clone(),
-        ..Section::keyed(uuid, format!("{open}{said}{WRAP_CLOSE}"))
+        ..Section::says(Some(uuid), vec![marked])
     }
     .in_chat(like.chat.clone())
 }
 
 fn added(s: &Section) -> Section {
     match &s.uuid {
-        Some(uuid) => mark_section(uuid, s, ADDED_OPEN, &s.md()),
+        Some(uuid) => mark_section(uuid, s, ADDED_OPEN, s.md()),
         None => s.clone(),
     }
 }
@@ -245,7 +254,7 @@ fn added(s: &Section) -> Section {
 fn removed(s: &Section) -> Option<Section> {
     s.uuid
         .as_ref()
-        .map(|uuid| mark_section(uuid, s, REMOVED_OPEN, &s.md()))
+        .map(|uuid| mark_section(uuid, s, REMOVED_OPEN, s.md()))
 }
 
 /// `to` with what differs from `from` marked: lines first, then the
@@ -514,7 +523,7 @@ mod tests {
             .provider(Provider::Test)
             .kind(datalib_schema::kinds::Kind::new("Message"))
             .source_label("Test")
-            .body(text)
+            .words(text)
             .author(Some(author.to_string()))
             .build()
             .unwrap()

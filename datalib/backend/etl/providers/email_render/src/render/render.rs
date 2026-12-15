@@ -19,21 +19,18 @@ use datalib_etl_chat_common::types::{
     Recipient, RecipientRole, UpstreamRef,
 };
 use datalib_etl_chat_common::unread::{is_unread, Marks};
-use datalib_etl_chat_common::TextFormat;
 use datalib_etl_email::ingest::db::{LoadedAttachment, LoadedEmail};
 use datalib_etl_email::ingest::labels;
 use datalib_etl_email::ingest::schema_raw::{EmlBlobRow, REMOTE_MEDIA};
 use datalib_etl_email::mailbox_labels::MailboxNode;
+use datalib_etl_render::blocks::{self, link, name, Block, Inline};
 use datalib_etl_render::grid_index::RenderedDocument;
-use datalib_etl_render::html::{
-    code_span_parts, escape_md_block, escape_md_inline, escape_text, md_code_block,
-    without_bidi_controls,
-};
+use datalib_etl_render::html::{code_span_parts, md_code_block, without_bidi_controls};
 use datalib_etl_render::inputs::{Inputs, Lookup};
 use datalib_etl_render::pages::{batches, PageSize};
+use datalib_etl_render::words::of_markdown;
 use datalib_handle::Handle;
 use datalib_schema::data_nodes::{DataNodeRow, Lineage};
-use datalib_schema::plain_text::plain_text;
 use datalib_schema::problems::{Outcome, Problem, ProblemRow, Reason, Scope, Severity, Stage};
 use datalib_schema::providers::Provider;
 use mail_parser::{AddressList, MessageParser, MessagePart, PartKind};
@@ -169,7 +166,6 @@ fn profile() -> RenderProfile {
         reaction_kind: crate::kinds::EMAIL_REACTION,
         chat_entity_kind: ids::KIND_THREAD,
         render_version: RENDER_VERSION,
-        text_format: TextFormat::Markdown,
         layout: datalib_etl_chat_common::Layout::Conversation,
         remote_media: None,
     }
@@ -586,14 +582,26 @@ fn build_chat(
             .filter_map(|a| Some((a.blob_id.clone(), render_bundle.href_for(&a.blob_id)?)))
             .collect();
 
-        // Body markdown (HTML → md, cid → the part's address), then fold
-        // the quoted reply history.
-        let body = email_body_markdown(&parsed_eml, atts, &linked, &inline_cid_to_href, blob_step)
-            .unwrap_or_default();
-        let (fresh, quoted) = split_quoted(&body);
+        // The body (HTML → markdown, cid → the part's address), its
+        // quoted reply history folded.
+        let body = email_body(&parsed_eml, atts, &linked, &inline_cid_to_href, blob_step);
+        loose_inline.retain(|ref_id| {
+            let href = render_bundle.href_for(ref_id);
+            !href.is_some_and(|href| body.iter().any(|part| part.written().contains(&href)))
+        });
+        let (mut fresh, quoted) = split_quoted(body);
         // Only the fresh part: a quoted reply repeats the mentions of the
         // message it quotes.
-        let (fresh, mentions) = super::mentions::mention_chips(&fresh);
+        let mut mentions: Vec<Handle> = Vec::new();
+        for part in &mut fresh {
+            if let Said::Markdown(md) = part {
+                for person in super::mentions::mention_chips(md) {
+                    if !mentions.contains(&person) {
+                        mentions.push(person);
+                    }
+                }
+            }
+        }
 
         // Its flags and the mailboxes it is filed under: drawn above the
         // body, and kept out of the row's Contents.
@@ -602,48 +610,49 @@ fn build_chat(
             .into_iter()
             .chain(mailboxes.iter().cloned())
             .collect();
-        let mut text = fresh.trim_end().to_string();
-        if let Some(q) = quoted {
-            text.push_str("\n\n");
-            text.push_str(&q);
-        }
+        let mut text: Vec<Block> = fresh.iter().flat_map(Said::blocks).collect();
+        text.extend(folded(&quoted));
         // Loose inline parts the body never referenced.
         for ref_id in &loose_inline {
-            let (Some(link), Some(fname)) = (
+            let (Some(href), Some(fname)) = (
                 render_bundle.href_for(ref_id),
                 render_bundle.filename_for(ref_id),
             ) else {
                 continue;
             };
-            if text.contains(&link) {
-                continue;
-            }
-            // Image syntax only for images. A non-image part emitted as
-            // `![](…)` renders as a broken image rather than something
-            // the reader can open.
+            // An image only where it is one: any other part would draw as
+            // a broken image rather than something the reader can open.
             let is_image = render_bundle
                 .get(ref_id)
                 .and_then(|b| b.content_type.as_deref())
                 .is_some_and(|ct| ct.starts_with("image/"));
-            if is_image {
-                text.push_str(&format!("\n\n![]({link})"));
-            } else {
-                text.push_str(&format!("\n\n[\\[file\\] {fname}]({link})"));
-            }
+            text.push(Block::Para(vec![match is_image {
+                true => Inline::Image {
+                    alt: String::new(),
+                    src: href,
+                },
+                false => link(&href, vec![name(format!("[file] {fname}"))]),
+            }]));
         }
         // Attachment list (excluding inline parts already in the body).
-        let trailing: Vec<&LoadedAttachment> =
-            atts.iter().filter(|a| !is_inline_attachment(a)).collect();
-        if !trailing.is_empty() {
-            text.push_str("\n\n### Attachments\n");
-            for a in trailing {
-                let name = without_bidi_controls(a.name.as_deref().unwrap_or(&a.part_id));
-                let label = escape_md_inline(&name);
+        let trailing: Vec<Vec<Inline>> = atts
+            .iter()
+            .filter(|a| !is_inline_attachment(a))
+            .map(|a| {
+                let label = name(a.name.as_deref().unwrap_or(&a.part_id));
                 match linked.get(&a.blob_id) {
-                    Some(href) => text.push_str(&format!("\n- [{label}]({href})")),
-                    None => text.push_str(&format!("\n- {label} _(blob not materialized)_")),
+                    Some(href) => vec![link(href, vec![label])],
+                    None => vec![
+                        label,
+                        blocks::text(" "),
+                        blocks::em("(blob not materialized)"),
+                    ],
                 }
-            }
+            })
+            .collect();
+        if !trailing.is_empty() {
+            text.push(Block::Heading(3, vec![blocks::text("Attachments")]));
+            text.push(blocks::bullets(trailing));
         }
 
         // No `Date` header, or one we cannot parse, is a null
@@ -692,7 +701,7 @@ fn build_chat(
                 .into_iter()
                 .flatten()
                 .find_map(datalib_time::written_offset_secs),
-            text: (!text.trim().is_empty()).then_some(text),
+            text,
             kind: ItemKind::Text,
             attachments: Vec::new(),
             reactions: Vec::new(),
@@ -1010,68 +1019,146 @@ fn mailboxes_for_email(
 
 // Quoted-text folding (the Gmail-style trimmed-quote view)
 
-/// Split a rendered email body into (fresh, quoted) where `quoted` is
-/// the reply history to collapse into a `<details>`. Conservative: only
-/// folds when a recognizable quote marker is found, and never when the
-/// fresh part would be empty (don't hide the whole message).
-fn split_quoted(body: &str) -> (String, Option<String>) {
-    let lines: Vec<&str> = body.lines().collect();
-    let mut cut: Option<usize> = None;
+/// One text part of a body: as its sender typed it, or the markdown its
+/// HTML became.
+enum Said {
+    Typed(String),
+    Markdown(String),
+}
 
-    for (i, raw) in lines.iter().enumerate() {
-        let l = raw.trim();
-        let is_attr = (l.starts_with("On ") && l.ends_with("wrote:"))
-            || (l.starts_with("Le ") && l.ends_with("a écrit :"))
-            || l.contains("-----Original Message-----")
-            || l.starts_with("> On ") && l.ends_with("wrote:");
-        if is_attr {
-            cut = Some(i);
+impl Said {
+    fn written(&self) -> &str {
+        match self {
+            Said::Typed(s) | Said::Markdown(s) => s,
+        }
+    }
+
+    /// Cut in two at the byte `at`.
+    fn split(self, at: usize) -> (Self, Self) {
+        let halves = |s: String| (s[..at].to_string(), s[at..].to_string());
+        match self {
+            Said::Typed(s) => {
+                let (before, after) = halves(s);
+                (Said::Typed(before), Said::Typed(after))
+            }
+            Said::Markdown(s) => {
+                let (before, after) = halves(s);
+                (Said::Markdown(before), Said::Markdown(after))
+            }
+        }
+    }
+
+    fn blocks(&self) -> Vec<Block> {
+        match self {
+            Said::Typed(text) => typed(text, 0),
+            Said::Markdown(md) => blocks::markdown(md),
+        }
+    }
+}
+
+/// A `text/plain` body, the lines a `>` marks as blocks of the quote they
+/// are. Marks deeper than anyone reads are left as typed.
+fn typed(text: &str, depth: usize) -> Vec<Block> {
+    const MAX_DEPTH: usize = 16;
+    let lines: Vec<&str> = text.lines().collect();
+    let marked = |line: &str| depth < MAX_DEPTH && line.starts_with('>');
+    let mut out = Vec::new();
+    for run in lines.chunk_by(|a, b| marked(a) == marked(b)) {
+        if !marked(run[0]) {
+            out.extend(blocks::typed(&run.join("\n")));
+            continue;
+        }
+        let inside = run.iter().map(|line| {
+            let inside = &line[1..];
+            inside.strip_prefix(' ').unwrap_or(inside)
+        });
+        let inside = typed(&inside.collect::<Vec<_>>().join("\n"), depth + 1);
+        out.extend((!inside.is_empty()).then_some(Block::Quote(inside)));
+    }
+    out
+}
+
+/// `body` cut where the reply history it quotes begins, to be folded.
+/// Conservative: only at a recognizable quote marker, and never where
+/// nothing would be left before it (don't hide the whole message).
+fn split_quoted(mut body: Vec<Said>) -> (Vec<Said>, Vec<Said>) {
+    let attributed = |part: &Said| line_start(part.written(), is_attribution);
+    let found = body
+        .iter()
+        .enumerate()
+        .find_map(|(n, part)| Some((n, attributed(part)?)))
+        .or_else(|| {
+            let last = body.len().checked_sub(1)?;
+            Some((last, trailing_quote(body[last].written())?))
+        });
+    let blank = |s: &str| s.trim().is_empty();
+    let Some((n, at)) = found.filter(|&(n, at)| {
+        !blank(&body[n].written()[..at]) || body[..n].iter().any(|p| !blank(p.written()))
+    }) else {
+        return (body, Vec::new());
+    };
+    let mut quoted = body.split_off(n);
+    let (before, after) = quoted.remove(0).split(at);
+    body.push(before);
+    quoted.insert(0, after);
+    (body, quoted)
+}
+
+fn is_attribution(line: &str) -> bool {
+    let l = line.trim();
+    (l.starts_with("On ") && l.ends_with("wrote:"))
+        || (l.starts_with("Le ") && l.ends_with("a écrit :"))
+        || l.contains("-----Original Message-----")
+        || l.starts_with("> On ") && l.ends_with("wrote:")
+}
+
+/// Where the first line `is` true of starts.
+fn line_start(text: &str, is: impl Fn(&str) -> bool) -> Option<usize> {
+    let mut at = 0;
+    for line in text.split_inclusive('\n') {
+        if is(line) {
+            return Some(at);
+        }
+        at += line.len();
+    }
+    None
+}
+
+/// Where the quoted lines `text` ends with start, when there is more than
+/// one of them.
+fn trailing_quote(text: &str) -> Option<usize> {
+    let is_quote = |line: &str| line.trim_start().starts_with('>');
+    let mut end = text.len();
+    let mut start = None;
+    let mut quoted_lines = 0;
+    for line in text.split_inclusive('\n').rev() {
+        end -= line.len();
+        if is_quote(line) {
+            start = Some(end);
+            quoted_lines += 1;
+        } else if !line.trim().is_empty() {
             break;
         }
     }
+    start.filter(|_| quoted_lines >= 2)
+}
 
-    // Fallback: a trailing contiguous run of blockquote lines (>= 2)
-    // with nothing but blanks/quotes to the end of the body.
-    if cut.is_none() {
-        let mut start: Option<usize> = None;
-        for (i, raw) in lines.iter().enumerate() {
-            let l = raw.trim_start();
-            if l.starts_with('>') {
-                if start.is_none() {
-                    start = Some(i);
-                }
-            } else if !l.is_empty() {
-                start = None; // run broken by real content
-            }
-        }
-        if let Some(s) = start {
-            // Require the run to be more than one line to be worth folding.
-            let quoted_lines = lines[s..].iter().filter(|l| !l.trim().is_empty()).count();
-            if quoted_lines >= 2 {
-                cut = Some(s);
-            }
-        }
-    }
-
-    let Some(cut) = cut else {
-        return (body.to_string(), None);
+/// The reply history a message quotes, folded under the line it opens
+/// with: who wrote what it quotes.
+fn folded(quoted: &[Said]) -> Option<Block> {
+    let first = quoted.first()?;
+    let line = first.written().lines().next().unwrap_or("").trim();
+    let line = line.trim_start_matches('>').trim();
+    let summary = match first {
+        Said::Typed(_) => line.to_string(),
+        Said::Markdown(_) => of_markdown(line).text,
     };
-    let fresh = lines[..cut].join("\n");
-    if fresh.trim().is_empty() {
-        // The whole body is quoted — show it rather than hide everything.
-        return (body.to_string(), None);
-    }
-    let quoted_body = lines[cut..].join("\n");
-    // The attribution line is markdown; `<summary>` is raw HTML, where
-    // markdown is not read, so it goes in as the text it shows.
-    let summary = plain_text(lines[cut].trim().trim_start_matches('>'), usize::MAX);
-    let summary = if summary.is_empty() || summary.len() > 120 {
-        "Quoted text".to_string()
-    } else {
-        escape_text(&summary)
+    let summary = match summary.len() {
+        1..=120 => summary,
+        _ => "Quoted text".to_string(),
     };
-    let details = format!("<details><summary>{summary}</summary>\n\n{quoted_body}\n\n</details>");
-    (fresh, Some(details))
+    let inside = quoted.iter().flat_map(Said::blocks).collect();
+    Some(blocks::fold(vec![blocks::text(summary)], inside))
 }
 
 // .eml parsing (mail-parser) — body, inline parts, addresses.
@@ -1219,13 +1306,13 @@ fn is_inline_attachment(a: &LoadedAttachment) -> bool {
 
 /// Render one email's body to markdown. Prefers the HTML body list when
 /// it holds a real `text/html` part; falls back to the plain-text list.
-fn email_body_markdown(
+fn email_body(
     parsed: &ParsedEml,
     attachments: &[LoadedAttachment],
     linked: &HashMap<String, String>,
     inline_cid_to_href: &HashMap<String, String>,
     blob_step: &str,
-) -> Option<String> {
+) -> Vec<Said> {
     let mut cid_to_blob = inline_cid_to_href.clone();
     for a in attachments {
         let (Some(cid), Some(href)) = (a.cid.as_deref(), linked.get(&a.blob_id)) else {
@@ -1239,37 +1326,35 @@ fn email_body_markdown(
         .iter()
         .any(|p| matches!(p, BodyPart::Html(_)));
     if has_html {
-        let md = body_list_markdown(&parsed.html_body, &cid_to_blob, blob_step);
-        if !md.trim().is_empty() {
-            return Some(md);
+        let said = body_list(&parsed.html_body, &cid_to_blob, blob_step);
+        if !said.is_empty() {
+            return said;
         }
     }
-    let md = body_list_markdown(&parsed.text_body, &cid_to_blob, blob_step);
-    (!md.trim().is_empty()).then_some(md)
+    body_list(&parsed.text_body, &cid_to_blob, blob_step)
 }
 
-/// Each part as markdown by its own kind: HTML through htmd after its
+/// Each part by its own kind: HTML as markdown through htmd, after its
 /// `cid:` srcs point at the parts' addresses and its remote images at
-/// their keys, plain text escaped; either without its preheader padding.
-fn body_list_markdown(
+/// their keys, plain text as typed; either without its preheader padding.
+fn body_list(
     parts: &[BodyPart],
     cid_to_blob: &HashMap<String, String>,
     blob_step: &str,
-) -> String {
+) -> Vec<Said> {
+    use super::padding::without_padding;
     parts
         .iter()
         .map(|part| match part {
-            BodyPart::Html(html) => html_markdown(&remote_media::rewrite(
-                Text::Html,
-                &rewrite_cid_srcs(html, cid_to_blob),
-                |url| Some(ref_address(blob_step, REMOTE_MEDIA, url)),
-            )),
-            BodyPart::Plain(text) => plain_body_markdown(text),
+            BodyPart::Html(html) => Said::Markdown(without_padding(&html_markdown(
+                &remote_media::rewrite(Text::Html, &rewrite_cid_srcs(html, cid_to_blob), |url| {
+                    Some(ref_address(blob_step, REMOTE_MEDIA, url))
+                }),
+            ))),
+            BodyPart::Plain(text) => Said::Typed(without_padding(&text.replace("\r\n", "\n"))),
         })
-        .map(|md| super::padding::without_padding(&md))
-        .filter(|md| !md.trim().is_empty())
-        .collect::<Vec<_>>()
-        .join("\n\n")
+        .filter(|part| !part.written().trim().is_empty())
+        .collect()
 }
 
 /// An HTML body as markdown, its text reading as the sender wrote it.
@@ -1416,21 +1501,6 @@ fn push_entity_ampersands_escaped(out: &mut String, text: &str) {
     out.push_str(rest);
 }
 
-/// A `text/plain` body as markdown that reads as the sender typed it:
-/// every line escaped as plain text, bare URLs made links, and the
-/// leading `>` marks of a quoted reply kept as markdown quotes — they
-/// mean one, and they are what [`split_quoted`] folds.
-fn plain_body_markdown(text: &str) -> String {
-    text.split('\n')
-        .map(|line| {
-            let rest = line.trim_start_matches(['>', ' ', '\t']);
-            let quote_marks = &line[..line.len() - rest.len()];
-            format!("{quote_marks}{}", autolink_bare_urls(rest))
-        })
-        .collect::<Vec<_>>()
-        .join("\n")
-}
-
 fn rewrite_cid_srcs(html: &str, cid_to_blob: &HashMap<String, String>) -> String {
     if cid_to_blob.is_empty() {
         return html.to_string();
@@ -1465,41 +1535,6 @@ fn rewrite_cid_srcs(html: &str, cid_to_blob: &HashMap<String, String>) -> String
             out.push_str(cid);
         }
         i = pos + 4 + end_rel;
-    }
-    out
-}
-
-fn autolink_bare_urls(s: &str) -> String {
-    let mut out = String::with_capacity(s.len());
-    let mut i = 0;
-    while i < s.len() {
-        let rest = &s[i..];
-        let Some(pos) = rest.find("http://").or_else(|| rest.find("https://")) else {
-            out.push_str(&escape_md_block(rest));
-            break;
-        };
-        out.push_str(&escape_md_block(&rest[..pos]));
-        let after = &rest[pos..];
-        let end = after
-            .find(|c: char| c.is_whitespace() || matches!(c, '<' | '>' | '"' | '\''))
-            .unwrap_or(after.len());
-        let mut url = &after[..end];
-        while let Some(last) = url.chars().last() {
-            if matches!(last, '.' | ',' | ')' | ']' | '!' | '?' | ';' | ':') {
-                url = &url[..url.len() - last.len_utf8()];
-            } else {
-                break;
-            }
-        }
-        if url.is_empty() {
-            out.push_str(&escape_md_block(&after[..end]));
-        } else {
-            out.push('<');
-            out.push_str(url);
-            out.push('>');
-            out.push_str(&escape_md_block(&after[url.len()..end]));
-        }
-        i += pos + end;
     }
     out
 }

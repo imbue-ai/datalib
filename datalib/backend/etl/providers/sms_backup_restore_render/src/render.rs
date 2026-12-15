@@ -1,6 +1,7 @@
 //! Render the SMS/MMS texts and calls into markdown via the shared chat
 //! renderer.
 
+use datalib_etl_render::blocks::typed;
 use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
 
@@ -8,7 +9,7 @@ use anyhow::Result;
 use datalib_etl::blob_cas::CasEdgeRow;
 use datalib_etl::progress::Progress;
 use datalib_etl::read_marks;
-use datalib_etl_chat_common::render::{RenderProfile, TextFormat};
+use datalib_etl_chat_common::render::RenderProfile;
 use datalib_etl_chat_common::types::{
     AuthorKind, ItemKind, NamedPerson, NormalizedAttachment, NormalizedChat, NormalizedChatItem,
     NormalizedDoc, Recipient, RecipientRole, UpstreamRef,
@@ -59,7 +60,6 @@ fn profile() -> RenderProfile {
         reaction_kind: crate::kinds::SMS_REACTION,
         chat_entity_kind: ids::KIND_CONVERSATION,
         render_version: RENDER_VERSION,
-        text_format: TextFormat::Plain,
         layout: datalib_etl_chat_common::Layout::Chat,
         remote_media: None,
     }
@@ -370,7 +370,7 @@ fn item(source_id: &str, v: &Value, marks: &BTreeMap<String, ReadMark>) -> Norma
                 author_display: display.to_string(),
                 date_ms,
                 date_offset_secs: None,
-                text: None,
+                text: Vec::new(),
                 kind: ItemKind::System,
                 attachments: Vec::new(),
                 reactions: Vec::new(),
@@ -415,8 +415,8 @@ fn item(source_id: &str, v: &Value, marks: &BTreeMap<String, ReadMark>) -> Norma
                 .get("body")
                 .and_then(Value::as_str)
                 .or_else(|| v.get("text").and_then(Value::as_str))
-                .filter(|s| !s.is_empty())
-                .map(str::to_string);
+                .map(typed)
+                .unwrap_or_default();
 
             let attachments: Vec<NormalizedAttachment> = attachment_refs(v)
                 .into_iter()

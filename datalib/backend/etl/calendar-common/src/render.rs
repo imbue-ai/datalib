@@ -4,7 +4,7 @@
 
 use anyhow::{Context, Result};
 use datalib_etl::progress::Progress;
-use datalib_etl_render::blocks::{self, chip, lines, link, name, text, Block, Inline};
+use datalib_etl_render::blocks::{self, bullets, chip, lines, link, name, text, Block, Inline};
 use datalib_etl_render::front_matter::Front;
 use datalib_etl_render::grid_index::RenderedDocument;
 use datalib_etl_render::inputs::{RenderUnit, RenderUnits};
@@ -349,7 +349,7 @@ fn render_markdown(event: &NormalizedEvent) -> Vec<Section> {
             ("Added dates:", days(rdates)),
         ] {
             if !list.is_empty() {
-                says.extend([Block::Para(vec![text(what)]), Block::List(list)]);
+                says.extend([Block::Para(vec![text(what)]), bullets(list)]);
             }
         }
     }
@@ -357,7 +357,7 @@ fn render_markdown(event: &NormalizedEvent) -> Vec<Section> {
     if !event.links.is_empty() {
         let links = event.links.iter();
         let links = links.map(|l| vec![link(&l.url, vec![name(&l.label)])]);
-        says.extend([heading(2, "Links"), Block::List(links.collect())]);
+        says.extend([heading(2, "Links"), bullets(links.collect())]);
     }
 
     vec![Section::says(Some(&event.event_uuid), says)]

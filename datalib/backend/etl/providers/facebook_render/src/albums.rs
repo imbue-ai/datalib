@@ -1,9 +1,10 @@
 //! Photo albums: one document per album, its description first and
 //! then every photo in the order it was added.
 
-use datalib_etl_chat_common::render::{RenderProfile, TextFormat};
+use datalib_etl_chat_common::render::RenderProfile;
 use datalib_etl_chat_common::types::{NormalizedChat, NormalizedChatItem, NormalizedDoc};
 use datalib_etl_facebook::ingest::schema_raw::ALBUMS_TABLE;
+use datalib_etl_render::blocks::typed;
 
 use crate::ids;
 use datalib_etl_render::inputs::Inputs;
@@ -19,7 +20,6 @@ pub fn albums_profile() -> RenderProfile {
         crate::kinds::FACEBOOK_ALBUM,
         crate::kinds::FACEBOOK_ALBUM_MESSAGE,
         ids::KIND_ALBUM,
-        TextFormat::Plain,
     )
 }
 
@@ -51,7 +51,7 @@ fn album(row_id: &str, v: &Value, owner: &Owner) -> NormalizedChat {
             item_id,
             owner.author(),
             date_ms,
-            Some(strip_mentions(description)),
+            typed(&strip_mentions(description)),
             Vec::new(),
         ));
     }
@@ -68,7 +68,9 @@ fn album(row_id: &str, v: &Value, owner: &Owner) -> NormalizedChat {
                 item_id,
                 owner.author(),
                 date_ms,
-                media_caption(photo, Some(name)),
+                media_caption(photo, Some(name))
+                    .map(|c| typed(&c))
+                    .unwrap_or_default(),
                 vec![att],
             )
         });

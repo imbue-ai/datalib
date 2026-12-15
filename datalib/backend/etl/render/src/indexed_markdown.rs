@@ -106,7 +106,7 @@ impl KeptSection {
         let mut says = crate::blocks::read(&self.text_form, &self.text)
             .with_context(|| format!("piece {} of document {}", self.seq, self.document_uuid))?;
         if let Some(summary) = self.summary {
-            says.insert(0, crate::blocks::Block::Drawn(summary));
+            says.insert(0, crate::blocks::Block::Plain(summary));
         }
         let words = crate::blocks::words(&says);
         Ok(datalib_search_index::text::Piece {
@@ -3084,7 +3084,7 @@ mod tests {
     ) -> DatalibNode {
         row.provider(Provider::Test)
             .source_label("Test")
-            .body("hello")
+            .words("hello")
             .document_uuid(Some(document_uuid.to_string()))
             .created_at(Some("2026-01-01T00:00:00+00:00".to_string()))
             .is_document(true)

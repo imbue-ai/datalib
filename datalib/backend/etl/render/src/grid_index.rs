@@ -4480,7 +4480,7 @@ mod source_cursor_tests {
         let row = row
             .provider(Provider::Test)
             .source_label("Test")
-            .body(text)
+            .words(text)
             .document_uuid(Some(uuid.to_string()))
             .created_at(Some("2026-01-01T00:00:00+00:00".to_string()))
             .is_document(true)

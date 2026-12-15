@@ -15,10 +15,9 @@ use datalib_etl_chat_common::types::{
     own_stamp_ms, AuthorKind, ItemKind, NamedPerson, NormalizedAttachment, NormalizedChat,
     NormalizedChatItem, NormalizedDoc, Recipient, UpstreamRef,
 };
-use datalib_etl_chat_common::TextFormat;
 use datalib_etl_chat_common::{render_batched, ChatBlobs};
+use datalib_etl_render::blocks::{self, strong, text, Block};
 use datalib_etl_render::grid_index::RenderedDocument;
-use datalib_etl_render::html::escape_md_block;
 use datalib_etl_render::inputs::{Inputs, RawRange};
 use datalib_handle::Handle;
 use datalib_schema::data_nodes::DataNodeRow;
@@ -74,7 +73,6 @@ fn profile() -> RenderProfile {
         reaction_kind: crate::kinds::GOOGLE_CHAT_REACTION,
         chat_entity_kind: ids::KIND_SPACE,
         render_version: RENDER_VERSION,
-        text_format: TextFormat::Markdown,
         layout: datalib_etl_chat_common::Layout::Chat,
         remote_media: None,
     }
@@ -90,7 +88,6 @@ fn voice_profile() -> RenderProfile {
         reaction_kind: crate::kinds::GOOGLE_VOICE_REACTION,
         chat_entity_kind: ids::KIND_VOICE_CONVERSATION,
         render_version: RENDER_VERSION,
-        text_format: TextFormat::Markdown,
         layout: datalib_etl_chat_common::Layout::Chat,
         remote_media: None,
     }
@@ -610,11 +607,7 @@ fn voice_item(source_id: &str, m: &Value) -> NormalizedChatItem {
                 .and_then(|s| s.get("tel").and_then(Value::as_str))
                 .filter(|_| !is_me)
                 .and_then(Handle::tel);
-            let body = m
-                .get("body")
-                .and_then(Value::as_str)
-                .filter(|s| !s.is_empty())
-                .map(escape_md_block);
+            let body = crate::feeds::words(m.get("body").and_then(Value::as_str));
             NormalizedChatItem {
                 place: None,
                 reply_to: None,
@@ -656,8 +649,12 @@ fn voice_item(source_id: &str, m: &Value) -> NormalizedChatItem {
                 "Recorded call"
             };
             let caption = match transcript {
-                Some(t) if !t.is_empty() => format!("**{label}:** {}", escape_md_block(t)),
-                _ => format!("**{label}**"),
+                Some(t) if !t.trim().is_empty() => {
+                    let mut said = vec![strong(format!("{label}:")), text(" ")];
+                    said.extend(blocks::lines(t));
+                    said
+                }
+                _ => vec![strong(label)],
             };
             NormalizedChatItem {
                 place: None,
@@ -668,7 +665,7 @@ fn voice_item(source_id: &str, m: &Value) -> NormalizedChatItem {
                 author_display,
                 date_ms,
                 date_offset_secs: None,
-                text: Some(caption),
+                text: vec![Block::Para(caption)],
                 // Attachment so the audio blob renders an inline player.
                 kind: ItemKind::Attachment,
                 attachments,
@@ -710,7 +707,7 @@ fn voice_item(source_id: &str, m: &Value) -> NormalizedChatItem {
                 author_display,
                 date_ms,
                 date_offset_secs: None,
-                text: None,
+                text: Vec::new(),
                 kind: ItemKind::System,
                 attachments: Vec::new(),
                 reactions: Vec::new(),

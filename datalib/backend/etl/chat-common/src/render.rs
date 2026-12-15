@@ -657,7 +657,7 @@ fn render_orphan_reactions(doc: &NormalizedDoc) -> Option<Vec<Block>> {
             Inline::Code(group.target_native_id.clone()),
             blocks::text(":"),
         ]));
-        out.push(Block::List(
+        out.push(blocks::bullets(
             group
                 .reactions
                 .iter()
@@ -1432,7 +1432,7 @@ fn message_body(item: &NormalizedChatItem) -> String {
 }
 
 fn said_text(item: &NormalizedChatItem) -> String {
-    let said = blocks::words(&item.text).text;
+    let said = blocks::row_words(&item.text);
     match item.kind {
         ItemKind::Attachment if said.is_empty() => attachment_search_text(item),
         ItemKind::System => item.system_note.clone().unwrap_or(said),

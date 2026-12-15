@@ -956,7 +956,7 @@ mod tests {
             .kind(datalib_schema::kinds::Kind::new("Test"))
             .source_label("Test")
             .name(Some("Ten Forward".to_string()))
-            .body("body")
+            .words("body")
             .document_uuid(Some(uuid.to_string()))
             .is_document(true)
             .item_count(Some(1))

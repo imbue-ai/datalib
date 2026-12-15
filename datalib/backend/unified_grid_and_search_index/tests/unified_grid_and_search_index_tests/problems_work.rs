@@ -60,7 +60,7 @@ fn message(uuid: &str, document: &str, source: &str) -> DatalibNode {
         .provider(Provider::Test)
         .kind(datalib_schema::kinds::Kind::new("Test"))
         .source_label("Test")
-        .body("hello")
+        .words("hello")
         .document_uuid(Some(document.to_string()))
         .build()
         .unwrap();

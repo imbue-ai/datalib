@@ -2,7 +2,7 @@
 //! events, and posts left on other people's pages — one chat-style
 //! thread per post.
 
-use datalib_etl_chat_common::render::{RenderProfile, TextFormat};
+use datalib_etl_chat_common::render::RenderProfile;
 use datalib_etl_chat_common::types::{NormalizedChat, NormalizedChatItem, NormalizedDoc};
 use datalib_etl_facebook::ingest::schema_raw::{
     GROUPS_JOINED_TABLE, GROUP_POSTS_TABLE, OTHER_POSTS_TABLE, POSTS_TABLE, POST_EDITS_TABLE,
@@ -10,11 +10,10 @@ use datalib_etl_facebook::ingest::schema_raw::{
 use datalib_etl_render::inputs::Input;
 
 use crate::edits::{histories, version_items, Target, Version};
-use datalib_etl_render::html::{escape_md_block, escape_md_inline, md_link_dest};
+use datalib_etl_render::blocks::{self, link, strong, text, typed, Block, Inline};
 
 use crate::ids;
 use datalib_etl_render::inputs::Inputs;
-use datalib_etl_render::message::stamp_html;
 use serde_json::Value;
 
 use crate::common::{
@@ -41,43 +40,35 @@ pub fn posts_profile() -> RenderProfile {
         crate::kinds::FACEBOOK_POST,
         crate::kinds::FACEBOOK_POST_MESSAGE,
         ids::KIND_POST,
-        TextFormat::Markdown,
     )
 }
 
-/// A post's body as it is built: what the person wrote, escaped for the
-/// page, and the markdown this file adds around it. The words as written
-/// are kept too, for the thread's title and to spot a repeated caption.
+/// A post's body as it is built: what the person wrote, and what this
+/// file says around it.
 #[derive(Default)]
-struct Body {
-    parts: Vec<(String, Option<String>)>,
-}
+struct Body(Vec<Block>);
 
 impl Body {
     fn typed(&mut self, text: String) {
-        self.parts.push((escape_md_block(&text), Some(text)));
+        self.0.push(Block::Plain(text));
     }
 
-    /// Markdown built here, with every plain string in it escaped.
-    fn markup(&mut self, md: String) {
-        self.parts.push((md, None));
+    fn line(&mut self, text: Vec<Inline>) {
+        self.0.push(Block::Para(text));
     }
 
     fn has_typed(&self, text: &str) -> bool {
-        self.parts.iter().any(|(_, t)| t.as_deref() == Some(text))
+        self.0
+            .iter()
+            .any(|b| matches!(b, Block::Plain(t) if t == text))
     }
 
     /// What the post opens with, when that is something the person wrote.
     fn opening_words(&self) -> Option<&str> {
-        self.parts.first().and_then(|(_, t)| t.as_deref())
-    }
-
-    fn markdown(&self) -> String {
-        self.parts
-            .iter()
-            .map(|(md, _)| md.as_str())
-            .collect::<Vec<_>>()
-            .join("\n\n")
+        match self.0.first() {
+            Some(Block::Plain(text)) => Some(text),
+            _ => None,
+        }
     }
 }
 
@@ -267,10 +258,9 @@ fn edited_post_not_in_export(
     for input in edit_inputs {
         inputs.read(&input.table, &input.id);
     }
-    let text = format!(
-        "{}\n\n*The last saved version of a post the export no longer has.*",
-        escape_md_block(&strip_mentions(&shown.text))
-    );
+    let mut body = typed(&strip_mentions(&shown.text));
+    let gone = "The last saved version of a post the export no longer has.";
+    body.push(Block::Para(vec![blocks::em(gone)]));
     let id = ids::version(
         &owner.source_id,
         ids::KIND_POST_VERSION,
@@ -285,7 +275,7 @@ fn edited_post_not_in_export(
     let item = NormalizedChatItem {
         kind_label: Some(crate::kinds::FACEBOOK_POST_VERSION),
         problems,
-        ..chat_item(id, owner.author(), shown.date_ms, Some(text), Vec::new())
+        ..chat_item(id, owner.author(), shown.date_ms, body, Vec::new())
     };
     let display = display_for(None, Some(&shown.text), "Edited Facebook post");
     let mut chat = one_item_chat(&shown.row_id, inputs, display, None, item, owner);
@@ -308,7 +298,7 @@ fn timeline_post(table: &str, row_id: &str, v: &Value, owner: &Owner) -> Normali
         body.typed(strip_mentions(post));
     }
     let mut attachments = Vec::new();
-    let mut places: Vec<String> = Vec::new();
+    let mut places: Vec<Place> = Vec::new();
     for entry in attachment_entries(v) {
         if let Some(media) = entry.get("media") {
             if let Some(att) = media_attachment(media, row_id, &inputs) {
@@ -325,12 +315,10 @@ fn timeline_post(table: &str, row_id: &str, v: &Value, owner: &Owner) -> Normali
         }
         if let Some(event) = entry.get("life_event") {
             let title = str_field(event, "title").unwrap_or("Life event");
-            let mut s = format!("**{}**", escape_md_inline(title));
+            body.line(vec![strong(title)]);
             if let Some(d) = life_event_description(event) {
-                s.push_str("\n\n");
-                s.push_str(&escape_md_block(&strip_mentions(d)));
+                body.typed(strip_mentions(d));
             }
-            body.markup(s);
             if let Some(place) = event.get("place") {
                 place_line(place, &mut places);
             }
@@ -339,9 +327,7 @@ fn timeline_post(table: &str, row_id: &str, v: &Value, owner: &Owner) -> Normali
             let name = str_field(ext, "name");
             let url = str_field(ext, "url");
             match (name, url) {
-                (Some(n), Some(u)) => {
-                    body.markup(format!("[{}]({})", escape_md_inline(n), md_link_dest(u)))
-                }
+                (Some(n), Some(u)) => body.line(vec![link(u, vec![text(n)])]),
                 (None, Some(u)) => body.typed(u.to_string()),
                 (Some(n), None) => body.typed(n.to_string()),
                 (None, None) => {}
@@ -352,32 +338,24 @@ fn timeline_post(table: &str, row_id: &str, v: &Value, owner: &Owner) -> Normali
         }
     }
     for place in places {
-        body.markup(place);
+        body.line(place.line());
     }
-    let tags: Vec<String> = v
+    let tags: Vec<&str> = v
         .get("tags")
         .and_then(Value::as_array)
         .into_iter()
         .flatten()
         .filter_map(|t| str_field(t, "name"))
-        .map(escape_md_inline)
         .collect();
     if !tags.is_empty() {
-        body.markup(format!("— with {}", tags.join(", ")));
+        body.line(vec![text(format!("— with {}", tags.join(", ")))]);
     }
 
     let title = str_field(v, "title").map(str::to_string);
-    let text = body.markdown();
     let date_ms = ts_ms(v, "timestamp");
     let display = display_for(title.as_deref(), body.opening_words(), "Facebook post");
     let item_id = ids::post_text(&owner.source_id, row_id, date_ms);
-    let mut item = chat_item(
-        item_id,
-        owner.author(),
-        date_ms,
-        (!text.is_empty()).then_some(text),
-        attachments,
-    );
+    let mut item = chat_item(item_id, owner.author(), date_ms, body.0, attachments);
     item.problems = timeline_post_unread(v);
     one_item_chat(row_id, inputs, display, None, item, owner)
 }
@@ -448,7 +426,7 @@ fn other_page_post(row_id: &str, v: &Value, owner: &Owner) -> NormalizedChat {
     }
     if let Some(feeling) = label_value(v, "Feeling/activity").and_then(|lv| str_field(lv, "value"))
     {
-        body.markup(format!("— {}", escape_md_inline(feeling)));
+        body.line(vec![text(format!("— {feeling}"))]);
     }
     let date_ms = ts_ms(v, "timestamp");
     if let Some(edited) = label_value(v, "Last modified")
@@ -457,43 +435,53 @@ fn other_page_post(row_id: &str, v: &Value, owner: &Owner) -> NormalizedChat {
         .filter(|s| *s > 0 && Some(*s * 1000) != date_ms)
         .and_then(|s| datalib_time::IsoOffsetTimestamp::from_unix_millis(s * 1000))
     {
-        body.markup(format!("*Edited {}*", stamp_html(&edited)));
+        let at = Inline::Time(edited.to_rfc9557_secs());
+        body.line(vec![Inline::Em(vec![text("Edited "), at])]);
     }
-    let text = body.markdown();
     let display = display_for(None, body.opening_words(), "Facebook post on another page");
     let item_id = ids::post_text(&owner.source_id, row_id, date_ms);
-    let mut item = chat_item(
-        item_id,
-        owner.author(),
-        date_ms,
-        (!text.is_empty()).then_some(text),
-        attachments,
-    );
+    let mut item = chat_item(item_id, owner.author(), date_ms, body.0, attachments);
     item.problems = unread_keys(v, &["fbid", "label_values", "media", "timestamp"], "");
     item.problems.extend(unread_labels(v, OTHER_PAGE_LABELS));
     one_item_chat(row_id, inputs, display, None, item, owner)
 }
 
-/// `📍 Name — address`, once per place: a check-in carries the same place
-/// twice, with and without its page URL, and the one with the URL wins.
-fn place_line(place: &Value, places: &mut Vec<String>) {
-    let Some(name) = str_field(place, "name") else {
+/// Where a post says it was.
+#[derive(Debug, PartialEq)]
+struct Place {
+    name: String,
+    url: Option<String>,
+    address: Option<String>,
+}
+
+impl Place {
+    /// `📍 Name — address`.
+    fn line(&self) -> Vec<Inline> {
+        let name = text(&self.name);
+        let name = match &self.url {
+            Some(url) => link(url, vec![name]),
+            None => name,
+        };
+        let mut line = vec![text("📍 "), name];
+        line.extend(self.address.iter().map(|a| text(format!(" — {a}"))));
+        line
+    }
+}
+
+/// Adds `place`, once: a check-in carries the same place twice, with and
+/// without its page URL and its address.
+fn place_line(place: &Value, places: &mut Vec<Place>) {
+    let own = |key| str_field(place, key).map(str::to_string);
+    let Some(name) = own("name") else {
         return;
     };
-    let name = escape_md_inline(name);
-    let mut line = match str_field(place, "url") {
-        Some(url) => format!("📍 [{name}]({})", md_link_dest(url)),
-        None => format!("📍 {name}"),
-    };
-    if let Some(addr) = str_field(place, "address") {
-        line.push_str(&format!(" — {}", escape_md_inline(addr)));
-    }
-    let same_place =
-        |l: &String| l.contains(&format!("📍 {name}")) || l.contains(&format!("📍 [{name}]"));
-    match places.iter().position(same_place) {
-        Some(i) if line.len() > places[i].len() => places[i] = line,
-        Some(_) => {}
-        None => places.push(line),
+    let (url, address) = (own("url"), own("address"));
+    match places.iter_mut().find(|p| p.name == name) {
+        Some(p) => {
+            p.url = p.url.take().or(url);
+            p.address = p.address.take().or(address);
+        }
+        None => places.push(Place { name, url, address }),
     }
 }
 

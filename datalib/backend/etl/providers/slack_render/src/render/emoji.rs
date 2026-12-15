@@ -8,7 +8,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::sync::LazyLock;
 
 use datalib_etl::blob_cas::CasEdgeRow;
-use datalib_etl_render::html::emoji_image;
+use datalib_etl_render::blocks::{self, Inline};
 use datalib_etl_render::inputs::Lookup;
 use datalib_etl_slack::ingest::schema_raw::{
     CustomEmojiImageRow, CUSTOM_EMOJI, CUSTOM_EMOJI_IMAGES,
@@ -132,8 +132,12 @@ impl CustomEmoji<'_> {
 enum Drawn {
     /// Text: a standard emoji, or the shortcode as written.
     Text(String),
-    /// A custom emoji's `<img>`, then any skin tone's swatch.
-    Image(String),
+    /// A custom emoji, then any skin tone's swatch.
+    Image {
+        name: String,
+        src: String,
+        tone: &'static str,
+    },
 }
 
 fn draw(name: &str, written: &str, custom: Option<CustomEmoji<'_>>) -> Drawn {
@@ -151,40 +155,36 @@ fn draw(name: &str, written: &str, custom: Option<CustomEmoji<'_>>) -> Drawn {
         None => (name, None),
     };
     match custom.image(base) {
-        Some(address) => Drawn::Image(format!(
-            "{}{}",
-            emoji_image(&address, &format!(":{base}:")),
-            tone.unwrap_or_default()
-        )),
+        Some(src) => Drawn::Image {
+            name: format!(":{base}:"),
+            src,
+            tone: tone.unwrap_or_default(),
+        },
         None => Drawn::Text(written.to_string()),
     }
 }
 
-/// [`emojize`], and with `custom` each of the workspace's emoji whose
-/// image is held as that image. `escape` is applied to the text around
-/// and in place of each emoji, never to an image.
-pub fn emojize_with(
-    text: &str,
-    custom: Option<CustomEmoji<'_>>,
-    escape: impl Fn(&str) -> String,
-) -> String {
-    let mut out = String::with_capacity(text.len());
+/// `text` with its emoji drawn: [`emojize`], and with `custom` each of
+/// the workspace's emoji whose image is held as that image.
+pub fn shown(text: &str, custom: Option<CustomEmoji<'_>>) -> Vec<Inline> {
+    let mut out = Vec::new();
     let mut pending = String::new();
+    let said = |t: String| (!t.is_empty()).then(|| blocks::text(t));
     let mut last = 0;
     for caps in SHORTCODE.captures_iter(text) {
         let whole = caps.get(0).expect("a match has a whole");
         pending.push_str(&text[last..whole.start()]);
         match draw(&caps[1], whole.as_str(), custom) {
             Drawn::Text(t) => pending.push_str(&t),
-            Drawn::Image(img) => {
-                out.push_str(&escape(&std::mem::take(&mut pending)));
-                out.push_str(&img);
+            Drawn::Image { name, src, tone } => {
+                out.extend(said(std::mem::replace(&mut pending, tone.to_string())));
+                out.push(Inline::Emoji { name, src });
             }
         }
         last = whole.end();
     }
     pending.push_str(&text[last..]);
-    out.push_str(&escape(&pending));
+    out.extend(said(pending));
     out
 }
 
@@ -194,11 +194,7 @@ pub fn reaction(name: &str, custom: Option<CustomEmoji<'_>>) -> (String, Option<
     let written = format!(":{name}:");
     match draw(name, &written, custom) {
         Drawn::Text(t) => (t, None),
-        Drawn::Image(_) => {
-            let base = name.split_once("::").map_or(name, |(base, _)| base);
-            let image = custom.and_then(|c| c.image(base));
-            (format!(":{base}:"), image)
-        }
+        Drawn::Image { name, src, .. } => (name, Some(src)),
     }
 }
 
