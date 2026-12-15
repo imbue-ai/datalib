@@ -136,7 +136,7 @@ impl KeptSection {
         if let Some(summary) = self.summary {
             says.insert(0, blocks::Block::Plain(summary));
         }
-        let words = blocks::words(&says);
+        let words = blocks::structured_words(&says);
         Ok(datalib_search_index::text::Piece {
             uuid: self.uuid,
             words: words.text,

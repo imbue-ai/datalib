@@ -223,6 +223,14 @@ pub fn serve(socket: PathBuf, params: &serde_json::Value) -> Result<()> {
         let models = models::ModelGate::new(&root, datalib_embedding_models::models_dir());
         models.warm();
         let state = Index::open(root, models.clone(), EMBED_DEADLINE).await?;
+        // Here and not in `Index::open`, which `search_once` and
+        // `tree_once` share: they must not take the store's writer lock
+        // from the app serving the same root. A failure costs the problems
+        // grid and the Manage counts, not search, and each read of the
+        // mutes tries the open again and reports it.
+        if let Err(e) = state.mutes.open_at_start().await {
+            tracing::error!(error = %format!("{e:#}"), "could not open the mutes store");
+        }
         tokio::spawn(warm::keep_warm(state.clone(), models, params));
         let listener = crate::listen(&socket)?;
         // Outermost, so every route is behind it, `/health` included.

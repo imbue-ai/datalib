@@ -3,8 +3,8 @@
 //! step 3b). An item is its envelope line (who, to whom, when), then its
 //! body. A page, a document whose first piece is kept whole, opens with a
 //! line of the facts its front matter holds, then its pieces. What a piece
-//! says comes as plain words (`datalib_etl_render::blocks::words`); nothing
-//! here reads markup. A change here re-embeds every chunk it touches, so
+//! says comes as its words, with the marks that say what a line or a run is
+//! (`datalib_etl_render::blocks::structured_words`); nothing here reads them. A change here re-embeds every chunk it touches, so
 //! nothing for show goes in, and [`INDEX_TEXT_VERSION`] moves with every
 //! change to what is drawn.
 
@@ -15,15 +15,15 @@ use crate::IndexSection;
 /// document was drawn with and draws it again when this moves;
 /// `text_tests::the_golden_draw_is_this_versions` fails when the drawing
 /// changes and this does not.
-pub const INDEX_TEXT_VERSION: u32 = 10;
+pub const INDEX_TEXT_VERSION: u32 = 11;
 
 /// One piece of a document as the render store keeps it, with the facts
 /// its item's row adds.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Piece {
     pub uuid: Option<String>,
-    /// What it says as plain words, which its reader made of the value the
-    /// store keeps (`datalib_etl_render::blocks::words`).
+    /// What it says, as its reader made it of the value the store keeps
+    /// (`datalib_etl_render::blocks::structured_words`).
     pub words: String,
     /// Where in `words` each heading of the top two levels starts.
     pub parts: Vec<usize>,

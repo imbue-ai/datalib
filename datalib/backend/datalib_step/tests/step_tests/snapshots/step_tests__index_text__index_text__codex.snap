@@ -14,7 +14,9 @@ title: Data — sub-agent of The deflector dish drifts 0.3 degrees every hour. F
 
 Tool call: shell
 
+```
 bash -lc grep drift /var/log/aft-sensors.log | sort -k3 -n | sed -n '$p'
+```
 
 
 --- chunk 2
@@ -22,7 +24,9 @@ title: Data — sub-agent of The deflector dish drifts 0.3 degrees every hour. F
 
 Tool result: shell
 
+```
 2364-04-11T03:00 drift 0.44 deg
+```
 
 
 --- chunk 3
@@ -46,12 +50,12 @@ title: The deflector dish drifts 0.3 degrees every hour. Find out why and fix it
 
 AGENTS.md instructions for /Users/picard/src/enterprise
 
-AGENTS.md instructions for /Users/picard/src/enterprise
+# AGENTS.md instructions for /Users/picard/src/enterprise
 
 <INSTRUCTIONS>
 # Agent Instructions
 
-Run diag before touching any deflector setting, and never lower a threshold below 0.2.
+Run `diag` before touching any deflector setting, and never lower a threshold below 0.2.
 </INSTRUCTIONS>
 
 <environment_context>
@@ -81,9 +85,9 @@ title: The deflector dish drifts 0.3 degrees every hour. Find out why and fix it
 
 Thinking
 
-Checking the emitter alignment first
+> **Checking the emitter alignment first**
 
-The drift is periodic, so the phase variance log is the place to start.
+> The drift is periodic, so the phase variance log is the place to start.
 
 
 --- chunk 5
@@ -91,6 +95,7 @@ title: The deflector dish drifts 0.3 degrees every hour. Find out why and fix it
 
 Tool call: shell
 
+```json
 {
   "command": [
     "bash",
@@ -99,6 +104,7 @@ Tool call: shell
   ],
   "workdir": "/Users/picard/src/enterprise"
 }
+```
 
 
 --- chunk 6
@@ -106,9 +112,11 @@ title: The deflector dish drifts 0.3 degrees every hour. Find out why and fix it
 
 Tool result: shell
 
+```
 phase variance: 0.31 deg
 emitter temp: 41C
 realign threshold: 0.5 deg
+```
 
 
 --- chunk 7
@@ -122,12 +130,14 @@ title: The deflector dish drifts 0.3 degrees every hour. Find out why and fix it
 
 Tool call: apply_patch
 
+```
 *** Begin Patch
 *** Update File: deflector/dish.conf
 @@
 -realign_threshold = 0.5
 +realign_threshold = 0.3
 *** End Patch
+```
 
 
 --- chunk 9
@@ -135,8 +145,10 @@ title: The deflector dish drifts 0.3 degrees every hour. Find out why and fix it
 
 Tool result: apply_patch
 
+```
 Success. Updated the following files:
 M deflector/dish.conf
+```
 
 
 --- chunk 10
@@ -144,6 +156,7 @@ title: The deflector dish drifts 0.3 degrees every hour. Find out why and fix it
 
 Tool call: shell
 
+```json
 {
   "command": [
     "bash",
@@ -152,6 +165,7 @@ Tool call: shell
   ],
   "workdir": "/Users/picard/src/enterprise"
 }
+```
 
 
 --- chunk 11
@@ -159,15 +173,17 @@ title: The deflector dish drifts 0.3 degrees every hour. Find out why and fix it
 
 Tool result: shell
 
+```
 phase variance: 0.02 deg
 emitter temp: 41C
 realign threshold: 0.3 deg
+```
 
 
 --- chunk 12
 title: The deflector dish drifts 0.3 degrees every hour. Find out why and fix it. | text: gpt-5.3-codex — Sat 11 Apr 2364 10:02
 
-Lowered the realignment threshold from 0.5 to 0.3 degrees in deflector/dish.conf; the dish now corrects at 0.31 and the variance is down to 0.02.
+Lowered the realignment threshold from 0.5 to 0.3 degrees in `deflector/dish.conf`; the dish now corrects at 0.31 and the variance is down to 0.02.
 
 
 --- chunk 13
@@ -181,7 +197,7 @@ title: The deflector dish drifts 0.3 degrees every hour. Find out why and fix it
 
 Thinking
 
-Spawning a sub-agent to scan the aft logs
+> **Spawning a sub-agent to scan the aft logs**
 
 
 --- chunk 15
@@ -208,6 +224,7 @@ title: Why does the replicator return cold Earl Grey? Screenshot attached. | tex
 
 Tool call: shell
 
+```json
 {
   "command": [
     "bash",
@@ -216,6 +233,7 @@ Tool call: shell
   ],
   "workdir": "/Users/picard/src/enterprise"
 }
+```
 
 
 --- chunk 2
@@ -223,7 +241,9 @@ title: Why does the replicator return cold Earl Grey? Screenshot attached. | tex
 
 Tool result: shell (error)
 
+```
 error: pattern buffer 7 offline
+```
 
 
 --- chunk 3
@@ -237,7 +257,7 @@ Earlier in this thread: the replicator's pattern buffer 7 was found offline.
 --- chunk 4
 title: Why does the replicator return cold Earl Grey? Screenshot attached. | text: gpt-5.2-codex — Sun 12 Apr 2364 14:31
 
-Pattern buffer 7 is offline, so the replicator falls back to the cold profile. Bring it back with replicator buffer 7 --online.
+Pattern buffer 7 is offline, so the replicator falls back to the cold profile. Bring it back with `replicator buffer 7 --online`.
 
 
 === codex 00000000-0000-8bef-8ff5-58a96f311ccd Audit the warp core containment logs and tell me what you find.
@@ -261,12 +281,12 @@ title: Audit the warp core containment logs and tell me what you find. | text: C
 
 AGENTS.md instructions for /Users/picard/src/enterprise
 
-AGENTS.md instructions for /Users/picard/src/enterprise
+# AGENTS.md instructions for /Users/picard/src/enterprise
 
 <INSTRUCTIONS>
 # Agent Instructions
 
-Run diag before touching any deflector setting, and never lower a threshold below 0.2.
+Run `diag` before touching any deflector setting, and never lower a threshold below 0.2.
 </INSTRUCTIONS>
 
 
@@ -275,7 +295,9 @@ title: Audit the warp core containment logs and tell me what you find. | text: g
 
 Tool call: exec
 
+```
 const r = await tools.exec_command({"cmd":"grep containment /var/log/warp-core.log | wc -l"});
+```
 
 
 --- chunk 4
@@ -283,11 +305,13 @@ title: Audit the warp core containment logs and tell me what you find. | text: C
 
 Tool result: exec
 
+```
 Script completed
 Wall time 0.3 seconds
 Output:
 
 142
+```
 
 
 --- chunk 5
@@ -301,7 +325,9 @@ title: Audit the warp core containment logs and tell me what you find. | text: g
 
 Tool call: exec
 
+```
 const r = await tools.exec_command({"cmd":"awk '$3 > 0.9' /var/log/warp-core.log"});
+```
 
 
 --- chunk 7
@@ -309,12 +335,14 @@ title: Audit the warp core containment logs and tell me what you find. | text: C
 
 Tool result: exec
 
+```
 Script completed
 Wall time 0.3 seconds
 Output:
 
 2364-04-13T02:14 containment 0.94
 2364-04-13T02:15 containment 0.97
+```
 
 
 --- chunk 8
@@ -322,9 +350,11 @@ title: Audit the warp core containment logs and tell me what you find. | text: g
 
 Tool call: view_image
 
+```json
 {
   "path": "/Users/picard/src/enterprise/containment_plot.gif"
 }
+```
 
 
 --- chunk 9
