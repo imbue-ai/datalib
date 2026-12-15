@@ -23,6 +23,9 @@ diff_changed_columns:
 id:
   checked: beeper 32, chatgpt-api 41, claude-api 84, claude-code 32, codex 43, discord 186, facebook 77, garmin 16, github 13, gitlab 11, google-calendar 4, google-chat 38, google-drive 31, google-takeout 85, granola 22, linkedin 18, notion 23, ship-air 3, signal 23, slack 52, slack-diff 15, sms-backup-restore 14, tng_calendar 12, tng_contacts 15, tng_contacts-diff 7, tng_email 20, tng_notes 19, tng_pdfs 14, tng_photos 15, whatsapp 48, yolink 5
   never: (none), unified_grid_and_search_index, unified_time_series_index
+id: its message_id
+  checked: tng_email 8
+  never: (none), beeper, chatgpt-api, claude-api, claude-code, codex, discord, facebook, garmin, github, gitlab, google-calendar, google-chat, google-drive, google-takeout, granola, linkedin, notion, ship-air, signal, slack, slack-diff, sms-backup-restore, tng_calendar, tng_contacts, tng_contacts-diff, tng_notes, tng_pdfs, tng_photos, unified_grid_and_search_index, unified_time_series_index, whatsapp, yolink
 item_count:
   checked: beeper 25, chatgpt-api 37, claude-api 50, claude-code 13, codex 17, discord 140, facebook 66, garmin 9, github 12, gitlab 10, google-calendar 3, google-chat 38, google-drive 15, google-takeout 72, granola 22, linkedin 17, notion 12, ship-air 1, signal 23, slack 36, slack-diff 9, sms-backup-restore 11, tng_calendar 9, tng_contacts 12, tng_contacts-diff 5, tng_email 14, tng_notes 6, tng_pdfs 4, tng_photos 7, whatsapp 32, yolink 1
   never: (none), unified_grid_and_search_index, unified_time_series_index

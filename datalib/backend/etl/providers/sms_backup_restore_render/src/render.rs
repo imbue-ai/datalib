@@ -380,6 +380,7 @@ fn item(source_id: &str, v: &Value, marks: &BTreeMap<String, ReadMark>) -> Norma
                 kind_label: None,
                 source_ref: source_ref.clone(),
                 is_aside: false,
+                message_id_header: None,
                 branch: Vec::new(),
                 unread: false,
                 replies: None,
@@ -461,6 +462,7 @@ fn item(source_id: &str, v: &Value, marks: &BTreeMap<String, ReadMark>) -> Norma
                 kind_label: None,
                 source_ref: source_ref.clone(),
                 is_aside: false,
+                message_id_header: None,
                 branch: Vec::new(),
                 // Only an explicit `read="0"` on a message someone else
                 // sent: a backup that says nothing leaves no mark.

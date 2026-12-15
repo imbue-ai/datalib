@@ -754,6 +754,7 @@ impl ChatBuild {
             kind_label: None,
             source_ref: Some(UpstreamRef::new(KIND_MESSAGE, guid)),
             is_aside: false,
+            message_id_header: None,
             branch: Vec::new(),
             unread,
             replies: None,

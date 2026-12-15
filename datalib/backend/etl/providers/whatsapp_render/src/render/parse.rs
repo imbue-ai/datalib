@@ -784,6 +784,7 @@ fn build_item(
         kind_label: None,
         source_ref: Some(UpstreamRef::new(id.entity_kind, id.natural_key)),
         is_aside: false,
+        message_id_header: None,
         branch: Vec::new(),
         unread,
         replies: None,

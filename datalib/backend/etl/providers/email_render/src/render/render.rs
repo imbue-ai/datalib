@@ -86,7 +86,8 @@ use mail_parser::{AddressList, MessageParser, MessagePart, PartKind};
 ///     key, not its hash.
 /// v28: each chat's render unit is its raw key, not its document uuid.
 /// v29: an email carries its image parts (`row_images`).
-pub const RENDER_VERSION: u32 = 29;
+/// v30: an email row keeps its `Message-ID` as a `message_id` term.
+pub const RENDER_VERSION: u32 = 30;
 
 /// Which webmail to build each email's `↗` outlink for. Mirrors
 /// `datalib_etl_email_config::EmailOutlink`; `outlink_format` in this
@@ -703,6 +704,11 @@ fn build_chat(
             kind_label: None,
             source_ref: Some(UpstreamRef::new(email_id.entity_kind, email_id.natural_key)),
             is_aside: false,
+            message_id_header: em
+                .message_id
+                .as_deref()
+                .and_then(message_id_key)
+                .map(String::from),
             branch: Vec::new(),
             unread,
             replies: None,

@@ -264,6 +264,11 @@ pub struct NormalizedChatItem {
     /// it. An aside still gets its own anchor and its own datalib_node, but
     /// is left out of its document row's text.
     pub is_aside: bool,
+    /// The id its sender stamped on it, where it has one: an email's
+    /// `Message-ID`, without its angle brackets. Kept as a `message_id`
+    /// term on its row, which `id:` matches beside the row's own
+    /// upstream id. `None` for every other source.
+    pub message_id_header: Option<String>,
     /// The branches this item sits in when the conversation was edited
     /// or regenerated, outermost first (`branches::reading_order`):
     /// empty on the branch the account last saw. The renderer folds each

@@ -1249,7 +1249,12 @@ fn put_people_and_terms(chat: &NormalizedChat, doc: &NormalizedDoc, rows: &mut [
                     .iter()
                     .map(|l| l.trim())
                     .filter(|l| !l.is_empty())
-                    .map(|l| SearchTerm::new(SearchTermKind::Label, l)),
+                    .map(|l| SearchTerm::new(SearchTermKind::Label, l))
+                    .chain(
+                        item.message_id_header
+                            .as_deref()
+                            .map(|id| SearchTerm::new(SearchTermKind::MessageId, id)),
+                    ),
             );
             row.set_people(message_people(item));
         }
@@ -1612,6 +1617,7 @@ mod tests {
                     kind_label: None,
                     source_ref: None,
                     is_aside: false,
+                    message_id_header: None,
                     branch: Vec::new(),
                     unread: false,
                     replies: None,
@@ -2315,6 +2321,7 @@ mod tests {
             kind_label: None,
             source_ref: None,
             is_aside: false,
+            message_id_header: None,
             branch: Vec::new(),
             unread: false,
             replies: None,
@@ -2693,6 +2700,7 @@ mod tests {
             kind_label: Some(Kind::new("Tool Call")),
             source_ref: None,
             is_aside: true,
+            message_id_header: None,
             branch: Vec::new(),
             unread: false,
             replies: None,

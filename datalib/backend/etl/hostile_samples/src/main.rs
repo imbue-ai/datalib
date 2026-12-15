@@ -239,6 +239,7 @@ fn chat_common() -> Result<Vec<Document>> {
         kind_label: None,
         source_ref: None,
         is_aside: false,
+        message_id_header: None,
         branch: Vec::new(),
         unread: false,
         replies: None,
