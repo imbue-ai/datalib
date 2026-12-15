@@ -91,7 +91,6 @@ fn capture(id: &str, mime: &str, parts: Vec<Part>, comments: Vec<(&str, Value)>)
                 file_id: id.to_string(),
                 version: "12".to_string(),
                 modified_time: None,
-                native_revision_id: None,
                 head_revision_id: None,
             },
             volatile: None,

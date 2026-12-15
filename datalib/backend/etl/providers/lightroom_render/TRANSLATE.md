@@ -74,9 +74,18 @@ with no preview.
 an offset, and the photo says the offset came from there (`offset_from:
 capture_time`). Otherwise it takes the clock time, with the offset from
 `exif:DateTimeOriginal`, else `photoshop:DateCreated`, else
-`xmp:CreateDate`, else the source's `capture_time_zone`, else UTC. The
-photo read as UTC carries a `capture_time_assumed_utc` warning naming
-`capture_time_zone`, which fixes them all. A mirror made with `skip_xmp` has no XMP, so no title and
+`xmp:CreateDate`, else the source's `capture_time_zone`, else UTC.
+**A `Z` counts as an offset only on `xmp:CreateDate`**, where it is a
+video's QuickTime date, UTC by that format ([Where the time comes from
+at import](../lightroom/INGEST.md#where-the-time-comes-from-at-import));
+it is the one place the test saw Lightroom write a `Z`. On
+`exif:DateTimeOriginal` or `photoshop:DateCreated` a `Z` is read as no
+offset, and the next stamp, `capture_time_zone` or UTC applies: a real
+catalog's scans whose date was typed in with no time carry
+`photoshop:DateCreated=…T00:00:00Z` beside an `exif:DateTimeOriginal`
+with no offset, and that `Z` says no clock was recorded, not that it
+was UTC. Each photo read as UTC carries a `capture_time_assumed_utc`
+warning naming `capture_time_zone`, which fixes them all. A mirror made with `skip_xmp` has no XMP, so no title and
 for most photos no offset, which is a warning too.
 
 That is right for an unedited photo whose camera recorded an offset, and
