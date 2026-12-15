@@ -295,7 +295,7 @@ async fn time_series_are_stored_then_left_alone_when_nothing_moved() {
 
     let read = time_series::read(&raw, SOURCE, None).unwrap();
     assert!(read.head.is_some());
-    let unreadable: Vec<&str> = read.unreadable.iter().map(|(id, _)| id.as_str()).collect();
+    let unreadable: Vec<&str> = read.unreadable.iter().map(|u| u.record.as_str()).collect();
     assert_eq!(unreadable, ["17010414002"]);
     let all = read.time_series;
     let run: Vec<&datalib_time_series_schema::TimeSeries> =

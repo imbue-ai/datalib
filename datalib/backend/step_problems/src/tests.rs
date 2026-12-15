@@ -222,7 +222,7 @@ async fn a_steps_problems_are_its_stores_rows_as_last_sealed() {
     let mut seen: Vec<(&str, &str)> = read
         .rows
         .iter()
-        .map(|r| (r.scope_key.as_str(), r.source_id.as_str()))
+        .map(|kept| (kept.row.scope_key.as_str(), kept.row.source_id.as_str()))
         .collect();
     seen.sort();
     assert_eq!(
@@ -359,7 +359,8 @@ async fn a_render_store_without_the_table_this_build_reads_is_in_another_shape()
     pool.close().await;
     let read = of_step(dir.path(), "slack/render_markdown").await;
     assert!(read.unread.is_empty() && read.other_shape.is_empty());
-    assert_eq!(keys(&read.rows), ["messages:1"]);
+    assert_eq!(read.rows[0].row.scope_key, "messages:1");
+    assert_eq!(read.rows.len(), 1);
 }
 
 /// The grid index an older build left, as an upgrade finds it before the

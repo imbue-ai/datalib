@@ -15,6 +15,16 @@ pub use series::TimeSeriesRow;
 pub use sources::TimeSeriesSourceRow;
 pub use unit::Unit;
 
+/// A record whose time series could not be read.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Unreadable {
+    /// The raw store's id of it.
+    pub record: String,
+    /// The node the render makes of it.
+    pub node_uuid: String,
+    pub why: String,
+}
+
 /// What a point's `t` counts.
 #[derive(
     Debug,
