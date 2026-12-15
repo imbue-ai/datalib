@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::ops::Range;
 
 use datalib_blob_store::ref_address;
-use datalib_etl_doc_common::outline::{outline_of, HeadingNodes};
+use datalib_etl_doc_common::outline::{outline_of, Heading, HeadingNodes};
 use datalib_etl_doc_common::{markdown, Block};
 use datalib_etl_google_drive::ingest::api::kind_of_mime;
 use datalib_etl_google_drive::ingest::schema_raw::{image_pointer, CAPTURE_PARTS};
@@ -14,6 +14,7 @@ use datalib_etl_google_drive_config::FileKind;
 use datalib_etl_render::front_matter::Front;
 use datalib_etl_render::grid_index::RenderedDocument;
 use datalib_etl_render::inputs::Inputs;
+use datalib_etl_render::kinds::HEADING;
 use datalib_etl_render::section::{msg_class, Section, PAGE_PART};
 use datalib_etl_render::title::{first_line_name, Title};
 use datalib_handle::Handle;
@@ -27,6 +28,7 @@ use serde_json::Value;
 
 use crate::comments::{self, Thread};
 use crate::ids;
+use crate::kinds::SLIDE;
 use crate::store::Capture;
 use crate::tree::{self, Places};
 use crate::unsupported;
@@ -63,7 +65,9 @@ use crate::{doc, sheet, slide};
 ///      the Doc a box under it, and a comment thread sits in the heading
 ///      whose part it was made on.
 /// v20: an image the download kept no bytes of says so.
-pub const RENDER_VERSION: u32 = 20;
+/// v21: a slide is a row in its deck, its part of the deck a box under
+///      it, and each image not downloaded is a problem of its own.
+pub const RENDER_VERSION: u32 = 21;
 
 pub const SOURCE_LABEL: &str = "Google Drive";
 
@@ -141,7 +145,8 @@ pub fn render_file(
     let tree = file.tree(places, inputs);
     let headings = match file.kind {
         Rendered::Doc => doc_headings(source_id, file_id, &body.blocks, &tree.inside),
-        Rendered::Sheet | Rendered::Deck => doc_headings(source_id, file_id, &[], &tree.inside),
+        Rendered::Deck => slides(source_id, file_id, &body.blocks, &tree.inside),
+        Rendered::Sheet => doc_headings(source_id, file_id, &[], &tree.inside),
     };
 
     let front = file.front();
@@ -190,17 +195,28 @@ pub fn render_file(
     }
     if let Some(first) = body.headings_unkeyed.first() {
         let n = body.headings_unkeyed.len();
+        let (what, id) = match file.kind {
+            Rendered::Deck => ("slide", "objectId"),
+            Rendered::Doc | Rendered::Sheet => ("heading", "headingId"),
+        };
         let p = Problem::explained(
             Reason::NoIdentity,
-            Some("headingId".to_string()),
-            &format!("{n} heading(s) have no headingId, so none of them is a row of its own"),
+            Some(id.to_string()),
+            &format!("{n} {what}(s) have no {id}, so none of them is a row of its own"),
         )
         .at(first.clone());
         problems.push(problem_row(Some(&file.id.uuid), Outcome::Nulled, p));
     }
-    for pointer in &body.images_missing {
-        let p = Problem::field("image", Reason::BlobMissing, pointer).at(pointer.clone());
-        problems.push(problem_row(Some(&file.id.uuid), Outcome::Nulled, p));
+    for image in &body.images_missing {
+        let mut p =
+            Problem::field("image", Reason::BlobMissing, &image.name).at(image.pointer.clone());
+        if let Some(id) = &image.id {
+            p = p.about(id.clone());
+        }
+        let slide = image.slide.as_deref();
+        let on = slide.map(|s| ids::slide(source_id, file_id, s).uuid);
+        let on = on.as_deref().unwrap_or(&file.id.uuid);
+        problems.push(problem_row(Some(on), Outcome::Nulled, p));
     }
 
     let doc = RenderedDocument {
@@ -252,11 +268,35 @@ fn doc_headings(
         } => Some((at, *level, b.text())),
         _ => None,
     });
-    HeadingNodes::new(outline_of(keyed), source_id, in_file, |h| {
+    HeadingNodes::new(HEADING, outline_of(keyed), source_id, in_file, |h| {
         let Block::Heading { id: Some(id), .. } = &blocks[h.at] else {
             unreachable!("the outline holds only headings with an id")
         };
         ids::heading(source_id, file_id, id)
+    })
+}
+
+/// A deck's slides as rows, each directly in the deck, whatever it is
+/// called: [`outline_of`] would leave out one titled "?". A slide with no
+/// `objectId` is no row: its text is the slide above's.
+fn slides(source_id: &str, file_id: &str, blocks: &[Block], in_file: &Lineage) -> HeadingNodes {
+    let outline = blocks.iter().enumerate().filter_map(|(at, b)| match b {
+        Block::Heading {
+            level,
+            id: Some(id),
+            ..
+        } => Some(Heading {
+            at,
+            level: *level,
+            name: b.text(),
+            key: id.clone(),
+            nth: 1,
+            parent: None,
+        }),
+        _ => None,
+    });
+    HeadingNodes::new(SLIDE, outline.collect(), source_id, in_file, |h| {
+        ids::slide(source_id, file_id, &h.key)
     })
 }
 
@@ -467,7 +507,7 @@ impl FileFacts {
         }
     }
 
-    /// A heading's row: its node, and the text of its part.
+    /// A heading's or a slide's row: its node, and the text of its part.
     fn heading_row(
         &self,
         node: &DataNodeRow,
@@ -622,7 +662,7 @@ mod tests {
     }
 
     fn no_headings() -> HeadingNodes {
-        HeadingNodes::new(Vec::new(), "src", &Lineage::top(), |_| {
+        HeadingNodes::new(HEADING, Vec::new(), "src", &Lineage::top(), |_| {
             unreachable!("no heading to mint")
         })
     }

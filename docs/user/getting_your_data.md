@@ -2688,10 +2688,9 @@ never saved is in the second.
 ## Google Drive
 
 `type = "google_drive"` — your Google Docs, Sheets and Slides through
-the Drive API and latchkey (`api`). Each Doc and Sheet renders as one
-document with its comment threads folded in after the text they were
-made on; Slides are kept but not rendered yet. Each sync keeps every
-file whose version moved,
+the Drive API and latchkey (`api`). Each Doc, Sheet and Slides deck
+renders as one document with its comment threads folded in after the
+text they were made on. Each sync keeps every file whose version moved,
 whole and in Google's own form, beside its comments, its revision list
 and the images it shows. It can also keep a copy LibreOffice opens
 (`exports`, below). Older versions stay, and a file you delete from
@@ -2765,10 +2764,11 @@ file with a long history then fetches every revision.
 
 ### Reading the copy
 
-- One rendered document per Google Doc, from its newest stored version: the text as markdown (headings, lists, tables, images linked to the stored bytes, suggestions as `<ins>`/`<del>`), with each comment thread folded in after the paragraph it was made on. One per Google Sheet: each tab a table of what its cells show, the first row as the header. Decks render nothing.
-- Each heading in a Doc is a row of its own, kind `Heading`, named by its text. Its row is under the nearest heading above it with a lower level (`HEADING_2` under `HEADING_1`; `TITLE` counts as level 1), or under the Doc when there is none, so `under:` on a heading finds it and the headings below it. A heading's row holds its text up to the next heading, whatever that heading's level, and a link to it opens the Doc there. A heading is known by the id Google Docs gives it, so renaming it keeps its row and the links to it. A comment thread made on text in a heading's part is under that heading. A heading has no date or place of its own. A Sheet's tabs and a deck's slides are not rows.
-- Grid rows: a Doc has kind `Google Doc`, a Sheet `Google Sheet`; each comment and each reply has kind `Google Doc Comment` or `Google Sheet Comment`. Each row's `source_url` opens the file in Google Docs or Sheets; a comment's opens that comment.
-- Each Doc and Sheet sits under its folders, named, from `My Drive` or its shared drive down. A Doc in several folders sits in the one with the lowest folder id and is filed under the others, and under each folder a shortcut to it is in. A Doc in no folder the account can see (most Docs shared with it) sits in the folder its shortcut is in.
+- One rendered document per Google Doc, from its newest stored version: the text as markdown (headings, lists, tables, images linked to the stored bytes, suggestions as `<ins>`/`<del>`), with each comment thread folded in after the paragraph it was made on. One per Google Sheet: each tab a table of what its cells show, the first row as the header. One per Google Slides deck: each slide a heading, what is on it from top to bottom, then its speaker notes.
+- Each heading in a Doc is a row of its own, kind `Heading`, named by its text. Its row is under the nearest heading above it with a lower level (`HEADING_2` under `HEADING_1`; `TITLE` counts as level 1), or under the Doc when there is none, so `under:` on a heading finds it and the headings below it. A heading's row holds its text up to the next heading, whatever that heading's level, and a link to it opens the Doc there. A heading is known by the id Google Docs gives it, so renaming it keeps its row and the links to it. A comment thread made on text in a heading's part is under that heading. A heading has no date or place of its own. A Sheet's tabs are not rows.
+- Each slide of a deck is a row of its own, kind `Slide`, directly under the deck. It is named by its title, or `Slide 3` by where it is when it has none. Its row holds the slide's text and speaker notes, a link to it opens the deck there, and a comment made on its text is under it. A slide is known by the id Google Slides gives it, so adding, moving or editing slides keeps its row and the links to it.
+- Grid rows: a Doc has kind `Google Doc`, a Sheet `Google Sheet`, a deck `Google Slides`; each comment and each reply has kind `Google Doc Comment`, `Google Sheet Comment` or `Google Slides Comment`. Each row's `source_url` opens the file in Google Docs, Sheets or Slides; a comment's opens that comment.
+- Each Doc, Sheet and deck sits under its folders, named, from `My Drive` or its shared drive down. A Doc in several folders sits in the one with the lowest folder id and is filed under the others, and under each folder a shortcut to it is in. A Doc in no folder the account can see (most Docs shared with it) sits in the folder its shortcut is in.
 - No time series and no occurrences.
 - The raw store is `<data_root>/<group id>/ingest/entities.doltlite_db`, beside `blobs.sqlite`. `files` holds each file's Drive listing entry; `captures` one row per stored version; `capture_parts` points at the bytes (the native JSON, gzipped, the images, the exports) in `blobs.sqlite`; `comments` and `revisions` hang off a file by `file_id`.
 - **Google's own content is not in `entities.doltlite_db`.** It is a gzipped JSON blob in `blobs.sqlite`, found through `capture_parts` with `name = 'native:<file id>'`. The newest version is the capture with the highest `CAST(version AS INTEGER)`.

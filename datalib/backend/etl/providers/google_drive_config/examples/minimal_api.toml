@@ -13,8 +13,8 @@ network = "any"
 
 [steps.params.api]
 
-# Each Doc as one document, its comment threads folded in; Sheets and
-# Slides are kept but not rendered yet.
+# Each Doc, Sheet and Slides deck as one document, its comment threads
+# folded in.
 [[steps]]
 id = "google_drive/render_markdown"
 command = "datalib-step run render_markdown google_drive"

@@ -40,6 +40,7 @@ pub fn row_of(found: datalib_step_protocol::Problem, source_id: &str) -> Problem
         rule: found.rule.clone(),
         sample: found.sample.clone(),
         severity: found.severity,
+        thing: None,
     };
     ProblemRow {
         upstream_entity_kind: found.upstream_entity_kind.clone(),
