@@ -329,7 +329,7 @@ checks: a step's hint and a provider's error
 (`datalib_etl_web::latchkey::sign_in_advice`) read `LATCHKEY_GATEWAY`
 and give the advice for whichever case applies.
 What is written down once for everyone says both: a source's help page
-and `getting_your_data.md` give the local commands and what to do
+and its page in `docs/user/sources/` give the local commands and what to do
 instead with that variable set, and a stanza's comment, which ends up in
 someone's config with no room for that, names no command at all.
 

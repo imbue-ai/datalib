@@ -149,7 +149,7 @@ to be decided on numbers.
    Manage shows it beside the source, and the library's total beside
    the machine's memory.
 3. **Which grid indexes earn their space.** The SQL census
-   ([`sql_census.md`](sql_census.md)) proposes recording the plan of
+   (issue #1942) proposes recording the plan of
    every statement the tests run; run over the eval too, it names the
    index each statement uses. An index no statement uses goes, unless a key a person types
    needs it, in which case the key's statement says so in a test.

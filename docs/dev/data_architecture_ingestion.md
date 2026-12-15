@@ -12,7 +12,7 @@ What we optimize for that other data pipelines (Airflow, Beam, Prefect) don't:
 
 - [`data_architecture_ingestion_practices.md`](data_architecture_ingestion_practices.md): testing, adding a provider, schema evolution, open questions.
 - [`etl/README.md`](/datalib/backend/etl/README.md): the shared code and its rules (keys, sidecars, the doltlite pool rules, schema changes). A source that reads local files also needs [`etl/files/README.md`](/datalib/backend/etl/files/README.md); one that reaches a web service, [`etl/web/README.md`](/datalib/backend/etl/web/README.md).
-- [`raw_stores.md`](/docs/user/raw_stores.md): what every source's tables and columns hold, for someone reading them.
+- [`raw_stores.md`](/docs/user/raw_stores.md) and each source's page in [`docs/user/sources/`](/docs/user/getting_your_data.md#sources): what every source's tables and columns hold, for someone reading them.
 - [`data_architecture_parse_and_render.md`](data_architecture_parse_and_render.md): the next layer, which reads the raw store.
 
 # The ingest step

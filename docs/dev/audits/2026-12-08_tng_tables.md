@@ -2,7 +2,7 @@
 
 A dated record, not reference. It reads every row of every table in the
 TNG library again, four days after the
-[2026-12-04 audit](2026-12-04_tng_tables.md), to answer the same
+2026-12-04 audit (deleted; in git history), to answer the same
 question: could someone who has never seen Datalib open these tables and
 understand the system with no diagram? It checks the keys and indexes,
 says which of the last audit's findings the PRs since then fixed, and

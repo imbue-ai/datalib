@@ -128,7 +128,7 @@ docker rm -f datalib-demo
 
 The first real source to try is one that needs no credentials: an
 export you already have. This walkthrough uses a Gmail `.mbox` from
-[Google Takeout](getting_your_data.md#google-takeout), at the `MBOX`
+[Google Takeout](sources/google_takeout.md#google-takeout), at the `MBOX`
 path you set above; any of the file-backed sources in
 [`all_sources.toml`](config_examples/all_sources.toml) works the same
 way.
@@ -288,7 +288,7 @@ is then readable only with `sudo`, which the `re-encrypt` below needs.
 
 Credentials you paste go in directly. For Claude.ai, copy the
 `sessionKey` cookie as described in
-[getting your data](getting_your_data.md#claude), then:
+[getting your data](sources/claude.md#claude), then:
 
 ```sh
 docker run --rm -v "$LATCHKEY_DIR:/root/.latchkey" "$IMG" \

@@ -24,8 +24,7 @@ Requests go out as `latchkey curl`
 ([`docs/dev/latchkey.md`](/docs/dev/latchkey.md)), which adds
 `Authorization: Bearer <token>` by the request's URL host. For Fastmail,
 the steps are in
-[`docs/user/getting_your_data.md`](/docs/user/getting_your_data.md)
-§"Fastmail", and which Fastmail credential reaches what is in
+[its page](/docs/user/sources/email.md#fastmail), and which Fastmail credential reaches what is in
 [`latchkey.md`](/docs/dev/latchkey.md#fastmail).
 
 For another JMAP server (Stalwart, etc.), register a latchkey service

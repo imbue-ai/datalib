@@ -1013,7 +1013,7 @@ describe("the ChatGPT descriptor", () => {
     expect(CHATGPT.canProbe).toBe(true);
     expect(CHATGPT.credentialService).toBe("chatgpt");
     // The registration has to be the one the hand-run recipe in
-    // docs/user/getting_your_data.md gives, or the two produce services
+    // docs/user/sources/chatgpt.md gives, or the two produce services
     // that behave differently under the same name.
     expect(CHATGPT.credentialRegister).toEqual({
       base_api_url: "https://chatgpt.com/",
