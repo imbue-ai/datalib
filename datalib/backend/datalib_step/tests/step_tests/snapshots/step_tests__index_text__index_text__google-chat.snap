@@ -169,6 +169,14 @@ google:
 
 id/110000000000000001704
 
+=== google-chat 00000000-0000-8421-8b3a-c47c3c5c0ad7 Ship's Computer
+--- chunk 0
+title: Ship's Computer | text: Ship's Computer — Sun 6 Apr 2369 09:00
+
+William Riker asked to be an editor on Holodeck 3 maintenance
+schedule
+
+
 === google-chat 00000000-0000-843c-9287-1bd388089c4f Deleted User
 --- chunk 0
 title: Deleted User | text: Deleted User — Sat 5 Apr 2369 08:00
@@ -243,3 +251,10 @@ troi@enterprise.starfleet
 google:
 
 id/110000000000000001703
+
+=== google-chat 00000000-0000-8ea6-b3d2-8c8b83da1bbe Ship's Computer
+--- chunk 0
+title: Ship's Computer | text: Source: Google Chat
+In: People
+
+# Ship's Computer

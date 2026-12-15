@@ -6,19 +6,23 @@ What it exists to cover:
 
   * **spaces**: a named space whose messages are threaded, a group chat
     with no name, a direct message, a direct message Data is invited to and
-    has not joined, and a direct message with a deleted
-    account: Tasha Yar's, which lists its messages from "Deleted User"
-    and refuses its members and its events, as Google does
+    has not joined, a direct message from an app, and a direct message
+    with a deleted account: Tasha Yar's, which lists its messages from
+    "Deleted User" and refuses its members and its events, as Google does
   * **messages**: a thread with replies, an edited message, a mention,
     bold text and Google's backslash escapes (`\\!`, `\\*`) in
-    `formattedText`, a file a person uploaded, a Drive file a message links, reactions
+    `formattedText`, all in the markdown Google writes unless asked for
+    Chat's own markup (`markupSyntax`), a link whose label it wrapped,
+    a file a person uploaded, a Drive file a message links, reactions
   * **people**: each member's name and address, which tie the source to
     the rest of the corpus by `email:` handle; Guinan, a guest in the
     group chat whose membership gives no address, known by her account's
-    id (`google:id/…`), and mentioned there
+    id (`google:id/…`), and mentioned there; the ship's computer, an
+    app, whose membership gives no name either, so that only its messages
+    name it
 
 Every space is read for the first time, so no event is asked for. Field
-names are the live API's (2026-12-09); the values are made up. Output is
+names are the live API's (2026-12-15); the values are made up. Output is
 checked in:
 
     uv run python tests/fixtures/make_google_chat_fixtures.py
@@ -53,6 +57,9 @@ YAR = "users/110000000000000001707"
 # gives no address.
 GUINAN = "users/110000000000000001708"
 GUESTS: dict[str, str] = {GUINAN: "Guinan"}
+# The ship's computer, a Chat app.
+COMPUTER = "users/110000000000000001709"
+APPS: dict[str, str] = {COMPUTER: "Ship's Computer"}
 
 STAFF = "spaces/AAAAStaff01"
 GROUP = "spaces/AAAAGroup01"
@@ -60,6 +67,7 @@ RIKER_DM = "spaces/AAAARikerDM"
 YAR_DM = "spaces/AAAAYarDM01"
 # Picard's direct message to Data, who is invited and has not joined.
 DATA_DM = "spaces/AAAADataDM01"
+COMPUTER_DM = "spaces/AAAACompDM01"
 
 REPORT = "AAAAStaff01/engineering-report"
 
@@ -71,7 +79,14 @@ def stamp(minutes: float) -> str:
     return t.strftime("%Y-%m-%dT%H:%M:%S.%fZ")
 
 
+def mention(user: str) -> str:
+    """A mention as Google writes it in markdown."""
+    return f'<chat-user data-user="{user}"></chat-user>'
+
+
 def sender(user: str) -> dict[str, Any]:
+    if user in APPS:
+        return {"name": user, "displayName": APPS[user], "type": "BOT"}
     name = PEOPLE[user][0] if user in PEOPLE else GUESTS.get(user, "Deleted User")
     return {"name": user, "displayName": name, "type": "HUMAN"}
 
@@ -81,6 +96,8 @@ def member(space: str, user: str, state: str = "JOINED") -> dict[str, Any]:
     if user in PEOPLE:
         name, email = PEOPLE[user]
         person |= {"displayName": name, "email": email, "domainId": "enterprise"}
+    elif user in APPS:
+        person["type"] = "BOT"
     else:
         person["displayName"] = GUESTS[user]
     return {
@@ -102,6 +119,7 @@ def message(
         "text": text,
         # Google's text with its formatting, ended with a line break.
         "formattedText": text + "\n",
+        "markupSyntax": "MARKUP_SYNTAX_MARKDOWN",
         "argumentText": text,
         "thread": {"name": f"{space}/threads/t{thread if thread is not None else n}"},
         "space": {"name": space},
@@ -128,7 +146,7 @@ def space(
     if shown is not None:
         s["displayName"] = shown
     if kind == "DIRECT_MESSAGE":
-        s["singleUserBotDm"] = False
+        s["singleUserBotDm"] = name == COMPUTER_DM
     return s
 
 
@@ -225,7 +243,7 @@ def staff() -> list[dict[str, Any]]:
         "@Data please prepare the stellar cartography briefing."
     )
     briefing["formattedText"] = (
-        f"<{DATA}> please prepare the *stellar cartography* briefing.\n"
+        f"{mention(DATA)} please prepare the **stellar cartography** briefing.\n"
     )
     aye = out[7]
     aye["text"] = aye["argumentText"] = "Aye, sir. I will have it by 1230 hours."
@@ -260,7 +278,9 @@ def world() -> dict[str, Any]:
     vintage["text"] = vintage["argumentText"] = (
         "Ten Forward at 1900? @Guinan has a new vintage."
     )
-    vintage["formattedText"] = f"Ten Forward at 1900? <{GUINAN}> has a new vintage.\n"
+    vintage["formattedText"] = (
+        f"Ten Forward at 1900? {mention(GUINAN)} has a new vintage.\n"
+    )
     riker_messages = [
         message(RIKER_DM, 1, RIKER, 60 * 48, "Captain, a word about the Pegasus?"),
         message(RIKER_DM, 2, PICARD, 60 * 48 + 4, "My ready room, Number One."),
@@ -282,6 +302,20 @@ def world() -> dict[str, Any]:
     data_messages = [
         message(DATA_DM, 1, PICARD, 60 * 96, "Mr. Data, are you receiving?"),
     ]
+    computer_messages = [
+        message(
+            COMPUTER_DM,
+            1,
+            COMPUTER,
+            60 * 97,
+            "William Riker asked to be an editor on Holodeck 3 maintenance schedule",
+        ),
+    ]
+    # Google wraps its markdown at 80 columns, inside a link's label too.
+    computer_messages[0]["formattedText"] = (
+        "William Riker asked to be an editor on [Holodeck 3 maintenance\n"
+        "schedule](https://docs.enterprise.starfleet/d/holodeck-3?role=writer&ts=4a)\n"
+    )
     return {
         "spaces": [
             space(STAFF, "Senior Staff", "SPACE", staff_messages),
@@ -289,6 +323,7 @@ def world() -> dict[str, Any]:
             space(RIKER_DM, None, "DIRECT_MESSAGE", riker_messages),
             space(YAR_DM, None, "DIRECT_MESSAGE", yar_messages),
             space(DATA_DM, None, "DIRECT_MESSAGE", data_messages),
+            space(COMPUTER_DM, None, "DIRECT_MESSAGE", computer_messages),
         ],
         "members": {
             STAFF: [
@@ -297,6 +332,7 @@ def world() -> dict[str, Any]:
             GROUP: [member(GROUP, u) for u in (PICARD, TROI, CRUSHER, GUINAN)],
             RIKER_DM: [member(RIKER_DM, u) for u in (PICARD, RIKER)],
             DATA_DM: [member(DATA_DM, PICARD), member(DATA_DM, DATA, "INVITED")],
+            COMPUTER_DM: [member(COMPUTER_DM, PICARD), member(COMPUTER_DM, COMPUTER)],
         },
         "messages": {
             STAFF: staff_messages,
@@ -304,6 +340,7 @@ def world() -> dict[str, Any]:
             RIKER_DM: riker_messages,
             YAR_DM: yar_messages,
             DATA_DM: data_messages,
+            COMPUTER_DM: computer_messages,
         },
         "refused": [YAR_DM],
         "files": {REPORT: "files/engineering_report.txt"},
