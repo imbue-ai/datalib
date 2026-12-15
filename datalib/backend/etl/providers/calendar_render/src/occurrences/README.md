@@ -69,8 +69,9 @@ names what comes out. The traps it handles, each with a test:
   `EXDATE;TZID=…` lines in `recurrence`, all take out the same date.
 - **Changed occurrences.** A moved or edited one replaces the date it
   came from and is listed where it went, in or out of the window; a
-  cancelled one takes its date away. An invitation to one occurrence of
-  a series the calendar does not hold is listed alone.
+  cancelled one takes its date away. An occurrence of a series the
+  calendar does not hold, an invitation to one date or one still
+  confirmed after its series was cancelled, is listed alone.
 - **Google's split series.** "This and following" ends the old series
   with an `UNTIL` and starts `<id>_R<start>`; its occurrences, and the
   rows that change them, are `<id>_<start>Z`, without the `_R…`.
