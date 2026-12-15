@@ -11,7 +11,6 @@ import { subscribeLive, changed } from "@/live";
 import { confirmAction } from "@/desktop";
 import { formatStamp } from "@/config/timeFormat";
 import { useApi } from "./cardApi";
-import { bodyOf } from "./renderDocument";
 import { isBrowserClick } from "./chatLink";
 import {
   COLOR_BY,
@@ -25,7 +24,6 @@ import {
   encodeState,
   fitView,
   legendFor,
-  previewText,
   slotOf,
   toData,
   toScreen,
@@ -456,8 +454,9 @@ function loadPreview(uuid: string) {
   if (preview.value !== null) return;
   previewTimer = setTimeout(async () => {
     try {
-      const chat = await api.fetchDocument(uuid);
-      previews.set(uuid, previewText(bodyOf(chat)));
+      // An id typed as a word finds its record; its row has its opening words.
+      const found = await api.fetchSearch(`is:document ${uuid}`, 5, undefined, { toast: false });
+      previews.set(uuid, found.rows.find((r) => r.uuid === uuid)?.snippet ?? "");
     } catch {
       previews.set(uuid, "");
     }

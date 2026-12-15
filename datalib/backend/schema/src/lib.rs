@@ -15,10 +15,6 @@ pub mod datalib_nodes {
     include!("datalib_nodes_builder.rs");
 }
 
-pub mod plain_text {
-    include!("plain_text.rs");
-}
-
 pub mod edges {
     include!("edges.rs");
 }

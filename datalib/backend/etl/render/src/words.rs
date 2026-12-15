@@ -152,6 +152,11 @@ impl Out {
                 breaks = breaks.saturating_add(1);
             }
             if line.trim().is_empty() {
+                // The space between two runs of one line.
+                let between = n == 0 && !line.is_empty() && self.owed == 0;
+                if between && !self.text.is_empty() {
+                    self.text.push(' ');
+                }
                 continue;
             }
             self.owe(breaks.min(2));

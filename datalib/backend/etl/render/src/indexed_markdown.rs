@@ -32,6 +32,7 @@ use datalib_schema::render_cursor::{RenderCursorRow, DDL as RENDER_CURSOR_DDL};
 use datalib_schema::render_inputs::{DDL as RENDER_INPUTS_DDL, INDEX_DDL as RENDER_INPUTS_INDEX};
 use datalib_schema::source_photos::DDL as SOURCE_PHOTOS_DDL;
 
+use crate::blocks;
 use crate::grid_index::{RenderedDocument, WriteLock};
 use crate::processor::Emitted;
 use datalib_etl::bulk::BulkUpsertable;
@@ -103,12 +104,12 @@ impl KeptSection {
                 handle: a.handle,
             })
             .collect();
-        let mut says = crate::blocks::read(&self.text_form, &self.text)
+        let mut says = blocks::read(&self.text_form, &self.text)
             .with_context(|| format!("piece {} of document {}", self.seq, self.document_uuid))?;
         if let Some(summary) = self.summary {
-            says.insert(0, crate::blocks::Block::Plain(summary));
+            says.insert(0, blocks::Block::Plain(summary));
         }
-        let words = crate::blocks::words(&says);
+        let words = blocks::words(&says);
         Ok(datalib_search_index::text::Piece {
             uuid: self.uuid,
             words: words.text,
@@ -1960,19 +1961,18 @@ impl IndexedMarkdownStore {
         })
     }
 
-    /// What each of these items says, as the store keeps it, by its uuid:
-    /// its body where its renderer split one off, else its piece as
-    /// written. Read only for these documents' pieces; an item the store
-    /// does not hold is left out.
+    /// The plain words of each of these items, by its uuid. Read only for
+    /// these documents' pieces; an item the store does not hold is left
+    /// out.
     pub fn item_texts(
         &self,
         document_uuids: &[String],
         uuids: &[String],
     ) -> Result<Vec<(String, String)>> {
-        blocking(async {
+        let rows: Vec<(String, String, String)> = blocking(async {
             sql!(
                 "etl.render.store.read_item_texts",
-                "SELECT uuid, text FROM sections \
+                "SELECT uuid, text_form, text FROM sections \
                  WHERE document_uuid IN (SELECT value FROM json_each(?)) \
                  AND uuid IN (SELECT value FROM json_each(?))"
             )
@@ -1982,7 +1982,11 @@ impl IndexedMarkdownStore {
             .fetch_all(&self.pool)
             .await
             .context("read items' texts")
-        })
+        })?;
+        let words = |(uuid, form, text): (String, String, String)| {
+            Ok((uuid, blocks::words(&blocks::read(&form, &text)?).text))
+        };
+        rows.into_iter().map(words).collect()
     }
 
     /// The document's markdown: its front matter drawn
@@ -3425,7 +3429,7 @@ mod tests {
                 "msg".into(),
                 crate::item::Item::new(
                     datalib_schema::sections::ItemForm::Message,
-                    vec![crate::blocks::Block::Plain(said.into())],
+                    vec![blocks::Block::Plain(said.into())],
                 ),
             )
         };
@@ -3965,7 +3969,7 @@ mod tests {
                             heading: Some("Description".into()),
                             ..crate::item::Item::new(
                                 datalib_schema::sections::ItemForm::Message,
-                                vec![crate::blocks::Block::Plain("hi".into())],
+                                vec![blocks::Block::Plain("hi".into())],
                             )
                         },
                     ),

@@ -47,7 +47,7 @@ use datalib_schema::datalib_nodes::{DatalibNode, DatalibNodeColumn};
 use datalib_unified_grid_and_search_index::grid_columns::GridColumn;
 use datalib_unified_grid_and_search_index::group::Within;
 use datalib_unified_grid_and_search_index::hits::index_state::{DocReport, IndexStamp};
-use datalib_unified_grid_and_search_index::hits::{display_snippet, GridIndex, IndexSummary};
+use datalib_unified_grid_and_search_index::hits::{GridIndex, IndexSummary};
 use datalib_unified_grid_and_search_index::query::{parse_query, ParsedQuery, Semantic};
 use datalib_unified_grid_and_search_index::repo::{DocRow, DynIndexRepo, EdgeRowOut};
 use datalib_unified_grid_and_search_index::search::SearchRow;
@@ -985,7 +985,7 @@ async fn land(
             let found = at.map_or((document, String::new()), |at| {
                 let said = at.quote.as_ref().and_then(|uuid| texts.get(uuid));
                 let quoted = said.map_or_else(|| hit.snippet.clone(), |t| idx.quote(t));
-                (at.row.uuid, display_snippet(&quoted))
+                (at.row.uuid, datalib_schema::datalib_nodes::preview(&quoted))
             });
             // Another page may have landed it first, on the same row.
             let _ = cell.set(found);

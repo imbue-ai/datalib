@@ -25,3 +25,13 @@ fn each_top_heading_starts_a_part() {
     let starts: Vec<&str> = w.parts.iter().map(|&p| &w.text[p..p + 3]).collect();
     assert_eq!(starts, ["One", "Two"]);
 }
+
+/// A run that was only a space was dropped, and the words either side of
+/// it read as one.
+#[test]
+fn the_space_between_two_runs_is_kept() {
+    assert_eq!(
+        of_markdown("**Tea** *Earl Grey* `hot`").text,
+        "Tea Earl Grey hot"
+    );
+}
