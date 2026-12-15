@@ -283,7 +283,8 @@ fn a_moved_occurrence_is_listed_where_it_moved_to() {
 }
 
 /// An invitation to one occurrence of someone else's series comes as
-/// the changed occurrence alone.
+/// the changed occurrence alone, and so does one still confirmed after
+/// its series was cancelled.
 #[test]
 fn an_invitation_to_one_occurrence_is_listed_alone() {
     let parsed = google(vec![

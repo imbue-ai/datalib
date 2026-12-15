@@ -17,7 +17,7 @@ use datalib_etl::run_problems::{self, RunProblems};
 use datalib_etl_web::google::{ApiError, GoogleApi};
 use datalib_etl_web::http::{percent_encode, HttpService, LatchkeySettings};
 use serde_json::Value;
-use tracing::warn;
+use tracing::{info, warn};
 
 use super::db::RawDb;
 use super::schema_raw::{AccountRow, CalendarRow, GoogleEventRow, GOOGLE_EVENT_VOLATILE_PATHS};
@@ -197,10 +197,11 @@ struct CalendarOptions<'a> {
 
 /// One calendar: the changes since its sync token, or everything when
 /// it has none. A full listing is the calendar as it is, so what it
-/// does not name is dropped. Each page is one transaction; the token
-/// moves with the prune, in the last. A listing that held an event it
-/// could not identify, which could be any stored one, drops nothing and
-/// leaves the token, and the returned reason says why.
+/// does not name is dropped. Each page is one transaction; what goes
+/// is settled in the last, where the token moves. A listing that held an
+/// event it could not identify, which could be any stored one, drops
+/// nothing it did not name and leaves the token, and the returned reason
+/// says why.
 async fn sync_calendar(
     o: &CalendarOptions<'_>,
     calendar_id: &str,
@@ -218,7 +219,7 @@ async fn sync_calendar(
     let known = db.google_event_payloads(calendar_id).await?;
     let mut seen = Seen::default();
     let mut page: Option<String> = None;
-    let next_sync = loop {
+    loop {
         let url = match window {
             Some(w) => windowed_events_url(calendar_id, w, page.as_deref()),
             None => events_url(calendar_id, token.as_deref(), page.as_deref()),
@@ -249,7 +250,7 @@ async fn sync_calendar(
         page = str_of(&v, "nextPageToken");
         let last = page.is_none();
         let mut tx = db.pool().begin().await.context("begin a page")?;
-        let wrote_rows = apply(
+        let mut wrote_rows = apply(
             &mut tx,
             calendar_id,
             &items,
@@ -259,30 +260,42 @@ async fn sync_calendar(
             o.now,
         )
         .await?;
-        let held_back = seen.held_back();
-        if last {
-            if full && held_back.is_none() {
-                let gone: Vec<String> = known
-                    .keys()
-                    .filter(|id| !seen.listed.contains(*id))
-                    .cloned()
-                    .collect();
-                summary.events_deleted += gone.len();
-                RawDb::delete_google_events(&mut tx, calendar_id, &gone).await?;
-            }
-            let next_sync = match held_back {
-                Some(_) => token.clone(),
-                None => str_of(&v, "nextSyncToken").filter(|_| window.is_none()),
-            };
-            RawDb::set_sync_token(&mut tx, calendar_id, next_sync.as_deref()).await?;
+        if !last {
+            tx.commit().await.context("commit a page")?;
+            wrote(o.sealer, wrote_rows).await;
+            continue;
         }
+        let held_back = seen.held_back();
+        let settled = settle(&known, seen, full && held_back.is_none());
+        wrote_rows += store(&mut tx, &settled.called_off, &known, summary, o.now).await?;
+        summary.events_deleted += settled
+            .gone
+            .iter()
+            .filter(|id| known.contains_key(*id))
+            .count();
+        wrote_rows += settled.gone.len() as u64;
+        RawDb::delete_google_events(&mut tx, calendar_id, &settled.gone).await?;
+        let list_whole = held_back.is_none() && !settled.unanswered.is_empty();
+        let next_sync = match held_back {
+            Some(_) => token.clone(),
+            None if list_whole => None,
+            None => str_of(&v, "nextSyncToken").filter(|_| window.is_none()),
+        };
+        RawDb::set_sync_token(&mut tx, calendar_id, next_sync.as_deref()).await?;
         tx.commit().await.context("commit a page")?;
         wrote(o.sealer, wrote_rows).await;
-        if last {
-            break held_back;
+        if list_whole {
+            info!(
+                event = "google_calendar_cancelled_series_listed_whole",
+                calendar = %calendar_id,
+                occurrences = settled.unanswered.len(),
+                "Google cancelled a series without saying whether its stored occurrences \
+                 stand; listing the calendar whole"
+            );
+            return Box::pin(sync_calendar(o, calendar_id, summary)).await;
         }
-    };
-    Ok(next_sync)
+        return Ok(held_back);
+    }
 }
 
 /// The listing of one window: every event with some part inside it —
@@ -319,13 +332,10 @@ pub fn events_url(calendar_id: &str, sync_token: Option<&str>, page: Option<&str
     url
 }
 
-/// Store a page of events in `tx`. A cancelled occurrence is kept — it
-/// is how a series says one of its dates is off — but a cancelled event
-/// or series is a deletion, and takes its occurrences with it. Pages
-/// come in no particular order, so `cancelled` carries the deleted
-/// series across them: an occurrence listed after its series' deletion
-/// is not stored, and one stored before it is removed with it. Returns
-/// how many rows the page wrote or removed.
+/// Store a page's live events in `tx`, and note in `seen` what it
+/// cancelled. Pages come in no particular order, so whether a cancelled
+/// occurrence is kept is known only once the listing ends (`settle`).
+/// Returns how many rows the page wrote.
 async fn apply(
     tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
     calendar_id: &str,
@@ -335,8 +345,7 @@ async fn apply(
     summary: &mut FetchSummary,
     now: &datalib_time::IsoOffsetTimestamp,
 ) -> Result<u64> {
-    let mut deleted: Vec<String> = Vec::new();
-    let mut kept = Vec::new();
+    let mut live = Vec::new();
     for item in items {
         let (content, volatile) = dr::split_volatile(item, GOOGLE_EVENT_VOLATILE_PATHS);
         let Some(row) = GoogleEventRow::new(calendar_id, &content) else {
@@ -344,23 +353,22 @@ async fn apply(
             seen.unidentified += 1;
             continue;
         };
-        if row.status.as_deref() == Some("cancelled") && row.recurring_event_id.is_none() {
-            seen.cancelled.insert(row.event_id.clone());
-            deleted.push(row.event_id.clone());
-        } else {
-            kept.push((row, volatile));
+        let event = Listed { row, volatile };
+        if seen.note(&event) {
+            live.push(event);
         }
     }
-    let (rows, volatile): (Vec<GoogleEventRow>, Vec<Option<Value>>) = kept
-        .into_iter()
-        .filter(|(r, _)| {
-            !r.recurring_event_id
-                .as_ref()
-                .is_some_and(|series| seen.cancelled.contains(series))
-        })
-        .unzip();
-    for row in &rows {
-        seen.listed.insert(row.event_id.clone());
+    store(tx, &live, known, summary, now).await
+}
+
+async fn store(
+    tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+    events: &[Listed],
+    known: &HashMap<String, Value>,
+    summary: &mut FetchSummary,
+    now: &datalib_time::IsoOffsetTimestamp,
+) -> Result<u64> {
+    for Listed { row, .. } in events {
         // Google re-stamps `etag` and `updated` on events nobody edited;
         // those are volatile, so the content compared here is without them.
         match known.get(&row.event_id) {
@@ -376,35 +384,53 @@ async fn apply(
             Some(_) => {}
         }
     }
+    let (rows, volatile): (Vec<GoogleEventRow>, Vec<Option<Value>>) = events
+        .iter()
+        .map(|e| (e.row.clone(), e.volatile.clone()))
+        .unzip();
     RawDb::upsert_google_events_in_tx(tx, &rows, &volatile, now).await?;
-    let mut wrote = rows.len() as u64;
-    if !deleted.is_empty() {
-        let mut gone = RawDb::google_occurrences_of(tx, calendar_id, &deleted).await?;
-        gone.extend(deleted);
-        for id in &gone {
-            seen.listed.remove(id);
-        }
-        // Only what an earlier run stored is a deletion; the rest were
-        // stored and removed within this one.
-        summary.events_deleted += gone.iter().filter(|id| known.contains_key(*id)).count();
-        wrote += gone.len() as u64;
-        RawDb::delete_google_events(tx, calendar_id, &gone).await?;
-    }
-    Ok(wrote)
+    Ok(rows.len() as u64)
+}
+
+/// One event a listing named, split for storing.
+#[derive(Clone)]
+struct Listed {
+    row: GoogleEventRow,
+    volatile: Option<Value>,
 }
 
 /// What one calendar's listing has shown so far, across its pages.
 #[derive(Default)]
 struct Seen {
-    /// Every event stored by this listing.
-    listed: HashSet<String>,
-    /// Series the listing deleted.
+    /// Every live event, stored as its page came.
+    live: HashSet<String>,
+    /// One-off events and series listed as cancelled.
     cancelled: HashSet<String>,
+    /// Occurrences listed as cancelled, by event id.
+    called_off: HashMap<String, Listed>,
     /// Events listed without an id, which no stored row can be matched to.
     unidentified: usize,
 }
 
 impl Seen {
+    /// Files one listed event, the last listing of it counting, and says
+    /// whether it is live.
+    fn note(&mut self, event: &Listed) -> bool {
+        let id = &event.row.event_id;
+        self.live.remove(id);
+        self.cancelled.remove(id);
+        self.called_off.remove(id);
+        let is_live = event.row.status.as_deref() != Some("cancelled");
+        if is_live {
+            self.live.insert(id.clone());
+        } else if event.row.recurring_event_id.is_none() {
+            self.cancelled.insert(id.clone());
+        } else {
+            self.called_off.insert(id.clone(), event.clone());
+        }
+        is_live
+    }
+
     fn held_back(&self) -> Option<String> {
         (self.unidentified > 0).then(|| {
             format!(
@@ -414,6 +440,61 @@ impl Seen {
             )
         })
     }
+}
+
+/// What the end of a listing does to the store.
+#[derive(Default)]
+struct Settled {
+    /// Cancelled occurrences to store: each is how its series says one of
+    /// its dates is off.
+    called_off: Vec<Listed>,
+    /// Event ids to delete.
+    gone: Vec<String>,
+    /// Stored occurrences whose series the listing cancelled while saying
+    /// nothing of them.
+    unanswered: Vec<String>,
+}
+
+/// `known` is what the store held when the listing began. `whole` says
+/// the listing named everything the calendar has, so a stored event it
+/// did not name is gone.
+///
+/// A cancelled series does not take its confirmed occurrences with it:
+/// Google can cancel the one and leave the others on the calendar. A
+/// cancelled occurrence is kept only beside its series.
+fn settle(known: &HashMap<String, Value>, seen: Seen, whole: bool) -> Settled {
+    let Seen {
+        live,
+        cancelled,
+        called_off,
+        ..
+    } = seen;
+    let held = |id: &String| {
+        live.contains(id) || (!whole && known.contains_key(id) && !cancelled.contains(id))
+    };
+    let mut out = Settled::default();
+    for (id, event) in known {
+        if live.contains(id) || cancelled.contains(id) || called_off.contains_key(id) {
+            continue;
+        }
+        let of_cancelled_series =
+            str_of(event, "recurringEventId").is_some_and(|series| cancelled.contains(&series));
+        if whole || (of_cancelled_series && str_of(event, "status").as_deref() == Some("cancelled"))
+        {
+            out.gone.push(id.clone());
+        } else if of_cancelled_series {
+            out.unanswered.push(id.clone());
+        }
+    }
+    for (id, event) in called_off {
+        if event.row.recurring_event_id.as_ref().is_some_and(held) {
+            out.called_off.push(event);
+        } else {
+            out.gone.push(id);
+        }
+    }
+    out.gone.extend(cancelled);
+    out
 }
 
 /// The token expired or Google dropped it.
