@@ -18,21 +18,23 @@ as needing a rerun
 | `datalib_version`, `git_hash`, `doltlite_version` | the build that last opened it as its owner; a value that build cannot name (a test build's commit) has no row |
 | `schema_hash` | blake3 over the DDL of its tables |
 | `index_hash` | blake3 over the indexes its owner keeps apart from its tables; absent when every index is in `schema_hash` |
-| `schema_version` | its place on its owner's migration ladder (`ladder.rs`) |
+| `schema_version` | its place on its owner's migration ladder (`ladder.rs`); 0 for a store with no ladder |
 | `shared_schema_version` | its place on the framework's ladder for the tables every store shares, `problems` among them (`datalib_problems::SHAPE_VERSION`) |
 | `store_kind` | which of Datalib's stores it is (`StoreKind`) |
 | `schema_hash.<part>` | blake3 over the DDL of one part of its tables, for a store whose owner empties each part alone (`write_parts`); only the grid index has any |
 
-**Every row is written in one commit**: `write` takes the write lock
-(`BEGIN IMMEDIATE`) and commits once, and `write_in` writes on a
-connection inside a transaction the owner already holds, so tables made
-in that transaction get their shape with them (the inference cache's
-`keep_in_shape`). Another process reading the store, which several
+`read` is how anyone asks. **Every row is written in one commit**:
+`write` takes the write lock (`BEGIN IMMEDIATE`) and commits once, and
+`write_in` writes on a connection inside a transaction the owner
+already holds, so tables made in that transaction get their shape with
+them (the inference cache's `keep_in_shape`). Another process reading the store, which several
 processes open at once for a plain-SQLite store such as
 `system/supervisor.sqlite`, finds either no `_datalib_meta` or all of
 it. Otherwise a store being made could be read with its build but no
 `schema_version`, which reads as 0, and its ladder would run again over
-tables already in this build's shape.
+tables already in this build's shape. Both rewrite only a row whose
+value moved and say whether one did, so reopening an unchanged store
+costs its owner no commit.
 
 The last five make a store's **shape** (`Shape`: its tables, its indexes and
 its two ladder positions). A file has one shape, and its `schema_hash`

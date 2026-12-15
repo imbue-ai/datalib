@@ -30,7 +30,8 @@ Both ways in (`carddav`, a server; `vcf`, a folder of files):
 - **The copy holds every address book unless `addressbooks` names some.**
   Cause: Datalib's own choice of default. A name that matches no book is a `config:addressbooks:<name>`
   problem row, and if no name matches at all the run fails rather than
-  mirroring every book.
+  mirroring every book. A book you add to the list has no sync token
+  yet, so the next sync lists it whole.
 - **Narrowing `addressbooks` later does not remove what was already
   copied.** A book you take off the list keeps its last-copied contacts
   in the store, and they keep rendering and showing in search; they are

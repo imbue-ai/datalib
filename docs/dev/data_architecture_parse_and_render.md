@@ -35,8 +35,8 @@ occurrences with `render_occurrences`
 ## 2. The stage contract
 
 Render's input is the raw store, `<data_root>/<name>/ingest/`, and
-**nothing else**: not the API, and not a file-backed source's
-`input_path`, which is the download's input
+**nothing else**: not the API, and not the file or folder a file-backed
+source's method names in its `path`, which is the download's input
 ([why](data_architecture_ingestion.md#layering-of-concerns-download-is-downstream-agnostic)).
 So every parse or render defect is fixed by rendering again, offline.
 
@@ -298,8 +298,9 @@ and who reads them all is
 | a value whose type the contract does not cover | null that field; never pass it through untyped |
 
 Each is a problem that names the record, the field, the reason and a
-sample of the value. The test of one: reading it tells you what to change
-in the projection.
+sample of the value (the row's columns:
+[`step_protocol.md`](step_protocol.md#problems-what-you-could-not-do)).
+The test of one: reading it tells you what to change in the projection.
 
 ### R2 — Three failure categories, not two
 
@@ -308,9 +309,11 @@ in the projection.
   it, report it (R1), go on, exit 0.
 - **Malformed throughout**: the input is not what we think it is, or the
   store will not open. Exit non-zero with a `data` failure
-  ([`step_protocol.md`](step_protocol.md)), which stops every step
-  downstream, the index of every other source among them. No threshold is
-  built that turns many dropped records into this.
+  ([`step_protocol.md`](step_protocol.md#failure-classification)), which
+  the runner does not retry. It stops nothing downstream: the index reads
+  the render store's last published commit, and every other source as
+  usual ([`dag/README.md`](../../datalib/backend/dag/README.md#what-the-loop-runs-and-what-makes-a-step-stale)).
+  No threshold is built that turns many dropped records into this.
 
 ### Verify against the source, not against yesterday's output
 
@@ -547,12 +550,14 @@ chat-common gets this from `render_paged`. Two traps:
 `[env]` table sets the size, either side left empty for its default of 500
 and 64. It changes no document, so it is not a render param.
 
-What a page bounds is the reading side: a cold render of 240k synthetic
-Slack threads peaked at 0.7–1.3 GB paged, against 2.6–3.5 GB reading
-everything first. The rest is the writer's pending edits. **Don't commit
-the SQL transaction more often to trim it**: each commit pins pages that
-later checkpoints keep on disk, and committing every 32 MB took that store
-from 6.9 GB to 10.4 GB for 12% less memory.
+What a page bounds is the reading side, which on a large Slack store was
+most of a cold render's peak: paging cut it to about a third. The rest is
+the writer's pending edits. **Don't commit the SQL transaction more often
+to trim it**: each commit pins pages that later checkpoints keep on disk,
+and committing every 32 MB grew the store by half for an eighth less
+memory. To measure a change, render a large store cold and read the
+step's `peak_rss_bytes` from the run store
+([`logging.md`](logging.md#one-store)).
 
 ### Rendering the delta itself
 
@@ -601,17 +606,12 @@ What a diff cannot show:
 What `created_at`, `modified_at` and `touched_at` each mean, for a
 document's node and for one inside it, is in
 [`datalib_nodes.md`](datalib_nodes.md#created_at-modified_at-and-touched_at).
-How a render fills them:
-
-- **A real upstream stamp where there is one**, on the clock it was
-  written on: an email's `Date:` offset, a calendar event's zone. Always
-  RFC 3339 with an offset, or `Z` where the source records only an instant
-  (AGENTS.md §"Timestamp convention").
-- **A part with no stamp of its own takes its parent's**, bumped a
-  microsecond each (`bump_micros`), so siblings keep their order on every
-  run and never collide with a real stamp.
-- **`datalib-time` reads and writes every one**
-  ([its contract](data_architecture_ingestion.md#single-source-of-truth-datalib-time)).
+How each is written, and what `Z` means against `+00:00`, is the header
+of [`datalib-time`](../../datalib/backend/time/src/lib.rs), which reads
+and writes every one. A render adds one rule: **a part with no stamp of
+its own takes its parent's**, bumped a microsecond each (`bump_micros`),
+so siblings keep their order on every run and never collide with a real
+stamp.
 
 ### A stamp on a page
 
@@ -625,20 +625,18 @@ The header takes the source's offset beside the instant
 (`MessageHeader::offset_secs`), and the message's node keeps the same
 offset in `created_at`. A source that names no clock (epoch milliseconds,
 a service's own `Z`, a Slack `ts`: a profile's `tz` is where its author is
-now) is written in `Z` in both (`IsoOffsetTimestamp::to_rfc9557_secs`); a
-clock that really read UTC stays `+00:00`.
+now) is written in `Z` in both (`IsoOffsetTimestamp::to_rfc9557_secs`).
 
 Not `<time>`s: a contact's details ("Friends since"), and a Garmin
 device's last sync, which Garmin writes without an offset.
 
 ### No fabricated timestamps
 
-- When upstream gives no timestamp and no parent has one to bump,
-  `created_at` is **null**: not the epoch, not "now", not midnight of the
-  row's date. `before:` and `after:` leave such a row out.
-- When upstream sends a stamp that will not parse, the row's stamp is null
-  and the failure is a `problems` row, so an empty time is never mistaken
-  for a record that had none.
+When upstream gives no timestamp and no parent has one to bump,
+`created_at` is **null**: not the epoch, not "now", not midnight of the
+row's date, and `before:` and `after:` leave the row out. A stamp that
+will not parse is null too, and its failure a `problems` row, so an
+empty time is never mistaken for a record that had none.
 
 Perseus breaks this rule: it stamps each section 2026-01-01 plus an offset
 derived from its locator (`render_synth_ts` in `perseus_render`), to give

@@ -108,6 +108,12 @@ fetched by `multiget` through `datalib_etl_web::owed`. A server
 without `sync-collection` can be listed only by the window's
 `calendar-query` above.
 
+The home's listing of calendars (or address books) is whole by nature:
+a collection it no longer names is deleted with everything stored for
+it. A `Depth: 1` listing answers for the home itself too, so one that
+names nothing at all (a 200 with an empty body) is not an empty home:
+it fails the run and deletes nothing (`dav::list_members`).
+
 ## Google Calendar — measured against a live account
 
 latchkey's `google-calendar` service holds the OAuth token, signed in
@@ -118,7 +124,11 @@ latchkey permission (or a gateway's) has to allow both:
 
 - `/users/me/calendarList`, every run, even with `calendars` set: it
   is how a calendar is found by name and how one removed from the
-  account is noticed.
+  account is noticed. A calendar the list no longer names is deleted
+  with its events, unless the list held a calendar with no `id`, which
+  could be any stored one: then nothing is deleted and a
+  `listing:calendars` row says so. A reply with no `items` fails the
+  run.
 - `/calendars/<id>/events`, for each calendar mirrored.
 
 The events call is

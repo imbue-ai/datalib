@@ -109,7 +109,8 @@ the next, but Google signs some afresh every time (*measured*: 2 of 33,
 a photo is keyed by where Google has it from, its link is volatile, and
 a link that is not the one held is fetched again: the bytes say whether
 the photo changed. Only a listing that names the contact does this, so a
-run with nothing new still fetches none.
+run with nothing new still fetches none. A contact that is deleted
+takes its photo's row with it.
 
 ### What a contact carries (*measured*)
 

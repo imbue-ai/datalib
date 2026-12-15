@@ -1,10 +1,11 @@
-# Data architecture: ingestion — practices and open questions
+# Data architecture: ingestion — practices
 
 Companion to
 [`data_architecture_ingestion.md`](data_architecture_ingestion.md), which
 covers the principles and at-rest shape of raw data. This one is the
 practitioner's side: how we test, how to add a provider, how the raw
-schema evolves, and the open questions.
+schema evolves, and what removing a source deletes. What is still open
+is in [`plans/ingestion_open_questions.md`](plans/ingestion_open_questions.md).
 
 ## Testing with TNG fixtures
 
@@ -256,107 +257,19 @@ Two halves to this:
     block type, GitHub renames `merged_by`. Because we preserve raw
     payloads verbatim (see [Wire-fidelity of the raw store](data_architecture_ingestion.md#wire-fidelity-of-the-raw-store)), the new bytes are captured for free:
     the worst case is a reader that does not know the new field, never
-    data loss. No automated drift detector exists; see [Detecting upstream shape drift](#detecting-upstream-shape-drift).
+    data loss. No automated drift detector exists; see [Detecting upstream shape drift](plans/ingestion_open_questions.md#detecting-upstream-shape-drift).
 
-## Unresolved questions
+## Removing a source
 
-Gaps in the principles: places they aren't yet articulated, aren't yet
-verified to be true in code, or haven't been decided. Each is listed as
-a desired principle where we know what we want, and as an open question
-where we don't.
+Taking a source's group out of the config deletes nothing on disk, so
+adding it back finds its data. Only the index acts at once: it drops
+the source's documents, problems and cursor
+(`retire_source` in `etl/render/src/grid_index.rs`).
 
-### Backup, restore, and portability
-
-**Desired principle**: the data root is a self-contained, portable
-artifact. `cp -r <data_root>` (or `rsync`) on one machine and dropping
-it on another should reconstitute the system byte-for-byte, with
-nothing to fetch or build again.
-
-### Removing a source
-
-**Desired principle**: removing a source's group from the config should
-leave the system clean. A single GC pass should reclaim the source's
-raw store, its blob CAS and everything made from them, without
-disturbing other sources.
-
-**Open**: only the index does its part, dropping what it held of the
-source (`retire_source` in `etl/render/src/grid_index.rs`). Nothing
-reclaims the raw store, the blob CAS or the source's other trees, and we
-haven't decided what it should mean. If a user removes Slack from their config, what is the expected
-sequence of operations, and what reclaims the CAS bytes no edge table
-points at any more?
-
-### Observability and the privacy boundary
-
-**Desired principle**: observability (logs, NDJSON events, OTLP
-spans) carries timing, counters, stable IDs, and error metadata only.
-**No item *contents***. A user shipping spans to a Tempo/Jaeger
-collector outside their laptop must not thereby leak Slack DM text,
-Signal message bodies, or email contents.
-
-**Open**: this isn't verified. The `--otlp-endpoint` flag is documented but
-the data-stays-local guarantee is not extended to it. We should audit what
-`tracing` spans actually carry, redact at the source, and state the rule
-explicitly.
-
-### Detecting upstream shape drift
-
-**Desired principle**: when an upstream changes the shape of its
-responses (new field, removed field, renamed field, type change), we
-detect it as part of a sync run and surface it to the user with
-enough context to decide whether to ignore, file a bug, or block
-further syncs.
-
-**Open**: not implemented, and we don't know yet what we want.
-
-### Quantitative bound on "fast incremental"
-
-**Desired principle**: a second sync run immediately after a
-successful one, with no upstream changes, completes in time bounded
-by *upstream API walk time*, not by local work. Concretely: tens of
-seconds for a small source, low single-digit minutes for a large one
-— never tens of minutes, never re-doing the first-sync cost.
-
-**Open**: nothing checks it: no run reports its time against the size of
-what it found.
-
-### Fixture hygiene
-
-**Desired principle**: a shape learned from a real root is rebuilt in
-TNG data; the capture itself stays out of git.
-
-**Open**: how is this enforced? The live golden keeps Slack's
-workspace-wide listings out of its snapshots (`SKIP_PATH_SEGMENTS`), but there is no
-project-wide pre-commit check for "looks like real data." A regex over
-names / emails / domains / known channel patterns is the obvious
-low-cost mitigation.
-
-### The fixtures → playback → doltlite chain
-
-**Desired principle**: the artifact a human edits and reviews in PRs
-is always JSON/JSONL — diffable, language-agnostic, no doltlite
-version skew. The doltlite db is always a *produced* artifact, never
-a checked-in input. The flow is: synth reads JSONL → emits HTTP
-playback responses (`datalib_etl_web::playback`) → download reads playback
-→ writes the runtime `.doltlite_db`.
-
-## Deferred work
-
-  - **VIRTUAL column projection from JSONB payload.** Each
-    `WirePayloadRow`-derived row stores a small set of denormalized
-    columns alongside the payload for cheap predicate queries (`name`,
-    `update_time`, `is_member`, etc.). These are candidates for
-    `VIRTUAL` generated columns over `payload->>'$.x'` expressions,
-    paired with expression indexes. The denormalization stays
-    queryable; the write cost drops to zero and drift-vs-payload
-    becomes impossible by construction. The `WirePayloadRow` macro
-    would need a per-field attribute like
-    `#[wire_payload_row(virtual = "$.profile.real_name")]`. The FIXMEs
-    in `slack/src/ingest/schema_raw.rs` flag the columns that would
-    convert cleanly.
-
-  - **Hand-rolled `BulkUpsertable` impls.** The `RawTable` derive
-    covers payload-less tables ([`etl/macros/README.md`](../../datalib/backend/etl/macros/README.md)),
-    but some provider tables still hand-roll the impl (`git grep "impl
-    BulkUpsertable for" datalib/backend/etl/providers`). Moving each to the
-    derive collapses it to the struct definition.
+A **purge** deletes the rest: once the loop runs a config without the
+group, `POST /api/purge` with the group's id deletes `<root>/<group>/`,
+which holds the raw store, the blob store and every other step's tree,
+and the `steps` rows of the group's steps
+([`dag/README.md` §"Resets and purges"](../../datalib/backend/dag/README.md#resets-and-purges)).
+The app asks to purge only when a comparison is removed, since that tree
+is rebuilt from two commits its source keeps; a download's tree is kept.

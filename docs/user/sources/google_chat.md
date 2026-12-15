@@ -80,6 +80,9 @@ every sync).
 - **Nothing older than `since` is read.** Cause: Datalib's
   implementation. Unset, a space's whole history is read, 100 messages
   a request, one request at a time, so set `since` on a big one.
+  Moving `since` earlier, or naming another space, has the next sync
+  read only what the copy lacks; turning `media` on has it fetch the
+  files left out without reading any space again.
 - **Some content is not captured.** Who reacted (only how many: Google's
   message carries a count per emoji, and naming them is a request per
   message); custom emoji pictures; what you have and have not read;
