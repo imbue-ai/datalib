@@ -347,7 +347,7 @@ mod tests {
     /// stores them.
     fn tng() -> Parsed {
         let mut parsed = Parsed::default();
-        for name in ["Bridge", "Engineering"] {
+        for name in ["Bridge", "Engineering", "TenForward"] {
             let path =
                 format!(
                 "{}/datalib/backend/etl/providers/calendar/tests/fixtures/calendar_tng/{name}.ics",
@@ -405,7 +405,7 @@ mod tests {
     /// lecture invitation stands alone.
     #[test]
     fn the_tng_calendars_render_one_document_per_event_and_changed_occurrence() {
-        let events = normalize_all(&tng(), "tng_calendar");
+        let events = one_per_event(normalize_all(&tng(), "tng_calendar"));
         let titles: Vec<(&str, &str)> = events
             .iter()
             .map(|e| {

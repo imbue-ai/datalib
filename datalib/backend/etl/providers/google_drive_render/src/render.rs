@@ -186,8 +186,6 @@ pub fn render_file(
     if let Err(p) = native {
         problems.push(problem_row(Some(&file.id.uuid), Outcome::Nulled, p.clone()));
     }
-    // One row for all of them: a problem's id is its field and reason on
-    // the file, so two rows for two headings would share it.
     if let Some(first) = body.headings_unkeyed.first() {
         let n = body.headings_unkeyed.len();
         let p = Problem::explained(

@@ -5,7 +5,9 @@
 //! literal. Where the rows are, and what reads them: `etl/README.md`
 //! §"Problems stay in the step that found them".
 
+mod one_per_id;
 mod recorded;
+pub use one_per_id::one_per_id;
 pub use recorded::{log_recorded, note_recorded};
 
 use anyhow::{Context, Result};
