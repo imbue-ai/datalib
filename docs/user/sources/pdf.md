@@ -6,20 +6,24 @@
 every PDF under it, converted to markdown and keyed on content hash, so
 PDFs show up in the grid and in search.
 
-Nothing but a path. Two copies of the same paper convert once and share
-one row; renaming or moving a PDF preserves its identity. No OCR yet: a
-scanned, image-only PDF is recorded (`needs_ocr = 1` in the source's
-`pdf_documents` table) and produces no text.
+`fswalk.path` is the folder to scan, and the only setting a source
+needs. The other options:
+
+- `ignore`: gitignore-style patterns left out of the scan. Default:
+  none.
+- `max_bytes`: files larger than this are not read, in bytes or as a
+  string such as `"1 GB"`. Default 512 MiB; `0` is refused.
+- `ocr`: `true` is refused when the config loads; there is no OCR.
 
 ### Limitations
 
-- **A scanned PDF has no text in the copy.** There is no OCR. A page that is only an image is counted (`pdf_documents.ocr_page_count`) and shown in the rendered document as a one-line note; a document none of whose pages has text renders nothing and is not searchable. Cause: Datalib's own implementation (OCR is not built). Nothing changes it: `ocr = true` is refused when the config loads.
+- **A scanned PDF has no text in the copy.** There is no OCR. A page that is only an image is counted (`pdf_documents.ocr_page_count`) and shown in the rendered document as a one-line note; a document none of whose pages has text renders nothing and is not searchable. Cause: Datalib's own implementation (OCR is not built). Nothing changes it.
 - **One page whose font cannot be decoded hides the whole document.** If any page uses a font with no mapping to Unicode (an Identity-H font without `ToUnicode`, or only Type3 fonts), the document is stored with `has_encoding_issues = 1` and renders nothing, so its readable pages are not searchable either. Cause: Datalib's own implementation, deliberate (garbled text would be indexed as if it meant something). Nothing changes it.
 - **Text from a decodable font that still comes out garbled is not caught.** Only undecodable fonts are detected; wrong text from a font that decodes is indexed as it comes out. Cause: Datalib's own implementation.
 - **Some layouts convert poorly.** Running heads and footers from a browser's "Print to PDF" mostly stay in the text, a floated box or caption (a Wikipedia infobox) can be mixed into the paragraph beside it, and a dense form (a tax form) comes out as a jumble of field labels. Cause: the PDF format (text is placed by position, with no reading order) and the converter Datalib uses. Nothing changes it.
 - **Only files whose name ends in `.pdf` are read.** A PDF saved without the extension is not seen; the match ignores case (`.PDF` is read). Cause: Datalib's own implementation.
-- **Files over 512 MiB are not read.** Such a file is a warning in `problems` and has no document; if an earlier scan read it before it grew, it keeps the row that scan wrote. Cause: Datalib's own implementation. `max_bytes` changes it (512 MiB unless set; `0` is refused).
-- **A PDF that would expand past fixed limits when parsed is refused.** A file is measured before it is parsed, and one with a single stream over 1 GiB decoded, over 64 GiB of streams in total, or over 64 million compressed objects is not read; it is an error row in `problems`, measured again every scan. Cause: Datalib's own implementation, to keep a crafted PDF from exhausting memory. Nothing changes the limits. Some crafted PDFs still get past the check (a chain of cross-reference streams, an encrypted document's object streams); one that makes the step run out of memory fails the whole step, and no `problems` row says which file.
+- **Files over 512 MiB are not read.** Such a file is a warning in `problems` and has no document; if an earlier scan read it before it grew, it keeps the row that scan wrote. Cause: Datalib's own implementation. `max_bytes` changes it.
+- **A PDF that would expand past fixed limits when parsed is refused.** A file is measured before it is parsed, and one with a single stream over 1 GiB decoded, over 64 GiB of streams in total, or over 64 million compressed objects is not read; it is an error row in `problems`, measured again every scan. Cause: Datalib's own implementation, to keep a crafted PDF from exhausting memory. Nothing changes the limits. Some crafted PDFs still get past the check (a chain of cross-reference streams, an encrypted document's object streams); one that makes the step run out of memory fails the whole step, no `problems` row says which file, and the next sync meets it again.
 - **A damaged or unreadable PDF is left out, not half-stored.** A file the classifier cannot read is an error row in `problems` with what the parser said, has no `pdf_paths` row and no document, and is tried again on every scan. Cause: Datalib's own implementation.
 - **What a document is said to be is decided once.** A document is classified (scanned or text, page counts, title, author, dates) the first time a scan meets its bytes, and never again, even after a Datalib upgrade that classifies better. Cause: Datalib's own implementation. Only a change to the file's bytes, or a reset of the step, classifies it again. The rendered text is not affected: a new render version re-converts every document.
 - **Copies of one PDF are one document.** Files with identical bytes share one `pdf_documents` row and one rendered document, whose shown location is the first of its paths in sort order. A PDF whose metadata alone was changed (retitled, or its `/ID` regenerated) is a different document; `content_blake3` links the two. Cause: Datalib's own implementation (a document is named by the hash of its bytes).
@@ -27,7 +31,7 @@ scanned, image-only PDF is recorded (`needs_ocr = 1` in the source's
 - **A document's date is the date written inside the PDF, never the file's date.** The node's time is the PDF's `CreationDate`, else its `ModDate`; a PDF with neither has no date. A date given only as a year reads as 1 January of that year at midnight; one with no time zone is stored with none. Cause: the PDF format and Datalib's own implementation. Nothing changes it.
 - **The PDF's bytes are not kept in Datalib.** The raw store records what each document is; the render step reads the file from disk to convert it. If a file changes between the sync and the render, its document shows a note saying its pages are not shown until the next sync, with a warning in `problems`. Cause: Datalib's own implementation.
 - **A deletion is noticed on the next complete scan and the document leaves the current copy.** A file gone from the tree loses its `pdf_paths` row, and a document no path names is deleted with its rendered page. There is no `when_deleted_upstream` option; the rows stay readable in earlier commits of the store. A scan that could not read part of the tree deletes nothing that run. Cause: Datalib's own implementation.
-- **Hidden files and folders are scanned.** Names starting with a dot are walked (a `.Trash` folder included), `.ignore` files are obeyed everywhere and `.gitignore` files only inside a git repository. Links to files are read as those files; links to folders are not followed. Cause: Datalib's own implementation. `ignore` adds gitignore-style patterns (none by default).
+- **Hidden files and folders are scanned.** Names starting with a dot are walked (a `.Trash` folder included), `.ignore` files are obeyed everywhere and `.gitignore` files only inside a git repository. Links to files are read as those files; links to folders are not followed. Cause: Datalib's own implementation. `ignore` leaves out what it matches.
 - **A PDF stored only in iCloud Drive is downloaded when it is read.** On a Mac with "Optimize Mac Storage", reading an evicted file makes macOS fetch it, so a first scan of such a folder downloads every PDF in it. Cause: the operating system; Datalib's PDF scan does not check for evicted files. An `ignore` pattern is the only way to leave a folder out.
 - **A first scan reads every PDF in full; later scans read only new or changed files.** A file whose size, modified time, change time, inode and device match the last scan is not opened again. Cause: Datalib's own implementation.
 - **A scan cannot be stopped part way, and a scan that is killed keeps nothing.** Nothing is committed until the whole tree is done, so a killed scan leaves the copy as the previous scan left it. Cause: Datalib's own implementation.
@@ -38,15 +42,13 @@ scanned, image-only PDF is recorded (`needs_ocr = 1` in the source's
 
 One rendered document per distinct PDF (by its bytes), titled with the PDF's own title, else its file name. It is a node of kind `PDF Document`, with one of kind `PDF Page` under it for each page that has text; a page without text is a note in the document and has no node. A document all of whose pages lack text, or with an undecodable font (`has_encoding_issues = 1`), is not rendered at all. No time series, no occurrences.
 
-The raw store is `<data_root>/<group id>/ingest/entities.doltlite_db`. `pdf_documents` has one row per distinct PDF, keyed by `blake3` (the lowercase hex hash of the file's bytes); `pdf_paths` has one row per file, its `id` the path under the scan root and its `blake3` the document it holds. Join them on `blake3`. A file's path is `pdf_scan_meta.root || '/' || pdf_paths.id`; `root` is the folder as the config names it, so it is relative to the library when the config names it so. A PDF that would not classify is in neither table; it is a row in `problems`.
-
-`needs_ocr = 1` means at least one page has no text, not that the document was skipped; whether it renders is `has_encoding_issues = 0 AND page_count > ocr_page_count`.
-
 ## The raw store
 
-`pdf` keeps no upstream payload and no copy of any PDF: there is no `payload` column and no `blobs.sqlite`. Each scan walks the folder `fswalk.path` names, reads each `.pdf` file it has not seen before, and records what the file is: a classification of its pages, the metadata in its Info dictionary and XMP packet, and two hashes. Converting it to text is the render step's job, which reads the file from disk.
+The raw store is `<data_root>/<group id>/ingest/entities.doltlite_db`. `pdf` keeps no upstream payload and no copy of any PDF: there is no `payload` column and no `blobs.sqlite`. Each scan walks the folder `fswalk.path` names, reads each `.pdf` file it has not seen before, and records what the file is: a classification of its pages, the metadata in its Info dictionary and XMP packet, and two hashes. Converting it to text is the render step's job, which reads the file from disk.
 
 A document is named by the blake3 hash of its bytes, so identical copies share one `pdf_documents` row, and a moved file keeps its document. Each scan rebuilds `pdf_paths` from what it found, then deletes the `pdf_documents` rows no path names, so both tables hold the tree as of the last complete scan; earlier states are earlier commits. A scan whose walk could not read part of the tree rebuilds nothing: what it saw is written over what was there, and nothing is deleted.
+
+`pdf_documents` and `pdf_paths` join on `blake3`. A file's path is `pdf_scan_meta.root || '/' || pdf_paths.id`. A PDF that would not classify is in neither table; it is a row in `problems`. A document renders when `has_encoding_issues = 0 AND page_count > ocr_page_count`.
 
 **Which id is which:**
 

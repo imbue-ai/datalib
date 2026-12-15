@@ -20,11 +20,11 @@ path = "/Volumes/airvisual"
 ```
 
 Every `YYYYMM_AirVisual_values.txt` under the path is read, the
-`archive*/` folders the device starts on each clock change too; a
-later run re-reads only the month being written. Each device's
-identity is its serial and its name is what it calls itself, both read
-from the folder's `latest_config_measurements.json`; set `serial` for a
-copy without it, and `name` to override what the device says.
+`archive*/` folders the device starts on each clock change too. Each
+device's identity is its serial and its name is what it calls itself,
+both read from the folder's `latest_config_measurements.json`; set
+`serial` for a copy without it, and `name` to override what the device
+says (unset, the device's own name, else the serial).
 
 ### Limitations
 
@@ -46,8 +46,8 @@ copy without it, and `name` to override what the device says.
   `Timestamp` column is its local wall clock read as UTC. Datalib keeps
   it as written in `airvisual_samples.wall_ms` and converts to real time
   only in the rendered page and the time series. Nothing changes it;
-  read real times from the time series, or convert yourself (see
-  Reading the copy).
+  read real times from the time series, or convert yourself (see The
+  raw store).
 - **When the monitor's clock jumps in a way no time zone explains, or
   its time zone is unknown, its readings stay at the time it wrote.**
   Cause: Datalib's clock model needs `history.txt` and a known time
@@ -103,28 +103,16 @@ by instant in **real** Unix milliseconds, into
 `POST /applet/unified_time_series_index/points` (the app must be
 running).
 
-The raw store is `<data_root>/<group>/ingest/entities.doltlite_db`.
-Readings are in `airvisual_samples`, one row per monitor and logged
-second, a column per measurement; `device_id` is the monitor's serial,
-the same as `airvisual_devices.id`. **`wall_ms` is not a real time**: it
-is the monitor's local clock written as UTC, so
-`datetime(wall_ms / 1000, 'unixepoch')` prints the local time the monitor
-showed, and sorting on `wall_ms` is not time order across a clock change.
-For real times use the time series, or subtract the monitor's UTC
-offset for the stretch the row's `source_file` belongs to (a file under
-`archive<N>/` was written before clock change N in
-`airvisual_clock_changes`).
-
 ## The raw store
 
-The store is read from the AirVisual Pro's own files: the monthly
-history files `YYYYMM_AirVisual_values.txt` (one `;`-separated line per
-sample, in the folder and in each `archive<N>/`), `history.txt` (one
-JSON line per clock change) and `latest_config_measurements.json` (the
-monitor's name, serial and settings). There is no `payload` on the
-sample rows: every measurement is a typed column, in the unit the
-monitor logs it. A blank cell and `-1` are both NULL. There is no
-`_bookkeeping` sidecar.
+The raw store is `<data_root>/<group>/ingest/entities.doltlite_db`, read
+from the AirVisual Pro's own files: the monthly history files
+`YYYYMM_AirVisual_values.txt` (one `;`-separated line per sample, in the
+folder and in each `archive<N>/`), `history.txt` (one JSON line per
+clock change) and `latest_config_measurements.json` (the monitor's name,
+serial and settings). There is no `payload` on the sample rows: every
+measurement is a typed column, in the unit the monitor logs it. A blank
+cell and `-1` are both NULL. There is no `_bookkeeping` sidecar.
 
 **Which id is which:**
 
@@ -147,11 +135,14 @@ SELECT device_id, datetime(wall_ms / 1000, 'unixepoch') AS local_time, co2_ppm, 
  ORDER BY wall_ms DESC LIMIT 20;
 ```
 
-The real time is `wall_ms` minus the monitor's UTC offset at the time.
+The real time is `wall_ms` minus the monitor's UTC offset at the time,
+and sorting on `wall_ms` is not time order across a clock change.
 For a monitor that has stayed in one time zone with no clock change
 recorded, that is the zone's offset (`airvisual_devices.timezone`).
 Otherwise it has to be worked out per stretch between clock changes, as
-the source's time series already are.
+the source's time series already are: a row's stretch is its
+`source_file`'s folder, and a file under `archive<N>/` was written
+before clock change N in `airvisual_clock_changes`.
 
 **Daily means, by the monitor's local day:**
 
@@ -181,16 +172,19 @@ SELECT severity, scope_key, sample FROM problems ORDER BY scope_key;
 
 - `listing:device <name or path>`: a monitor's folder was missing or
   empty (most often the share is not mounted), could not be read, or
-  gave no serial. Nothing new was read from that monitor.
+  gave no serial. Nothing new was read from that monitor. It goes on
+  the next sync that reads it.
 - `listing:clock <serial>`: its clock cannot be trusted (a jump no time
-  zone explains, an unknown time zone, an `archive<N>/` with no line in
-  `history.txt`, a newest reading more than 15 minutes in the future).
-  Its readings may be at the wrong real time.
+  zone explains, a jump that disagrees with the one before it, a time
+  zone this build does not know or none at all, an `archive<N>/` with
+  no line in `history.txt`, a newest reading more than 15 minutes in
+  the future). Its readings may be at the wrong real time. It goes on
+  the next sync that finds nothing wrong.
 - `listing:files <serial>`: some entries of the folder could not be
-  read.
-- `airvisual_files:<serial>/<path>`: a history file, or
-  `latest_config_measurements.json`, that could not be read. It is
-  tried again every sync.
+  read. It goes on the next sync whose walk of the folder is clean.
+- `airvisual_files:<serial>/<path>`: a history file that could not be
+  read, or a `latest_config_measurements.json` that could not be read or
+  parsed. It is tried again every sync.
 - `ingested_files:airvisual/export/<serial>:<path>`: a history file that would
   not parse, or lines in it that could not be used, or columns in it
   that are not stored. It stays until the file changes.

@@ -4,7 +4,10 @@ Signal Android's local backup writes a new snapshot every day into one
 folder: `signal-backup-YYYY-MM-DD-HH-MM-SS/`, each holding `metadata`,
 `main` (the encrypted frame stream) and `files` (the list of
 attachments it needs), beside one shared `files/XX/<name>` tree of
-encrypted attachments. Point `backup.path` at that folder.
+encrypted attachments. How to get a backup, what is left out, and the
+store's tables are on the source's page,
+[`docs/user/sources/signal.md`](../../../../../docs/user/sources/signal.md)
+(`datalib-step help signal`); this file is how the download works.
 
 Each sync reads every snapshot the store does not hold, oldest first,
 and commits each on its own, dated when Signal took it (the
@@ -13,16 +16,7 @@ whole of the account, so each one read whole replaces what the store
 held: a message it no longer has is deleted in its commit, and one it
 says something else about is modified. Any two commits therefore diff
 like two days' backups, which is the point — a message lost or edited
-between two backups shows up as a `removed` or `modified` row:
-
-```sh
-datalib-doltlite -readonly signal/ingest/entities.doltlite_db \
-  "SELECT diff_type, coalesce(to_id, from_id)
-     FROM dolt_diff_chat_items('HEAD^1', 'HEAD')"
-```
-
-(`docs/dev/doltlite.md` §"What the upstream deleted on you" has the
-recipes; stock `sqlite3` cannot open the store.)
+between two backups shows up as a `removed` or `modified` row.
 
 The rules, in `src/ingest/backups.rs` and `src/ingest/keys.rs` (pure)
 and `src/ingest/mod.rs`:
@@ -35,11 +29,8 @@ and `src/ingest/mod.rs`:
   (`group:<hash>`), and the account by `self`. A chat takes the key of
   the recipient it is with, and a message is `<chat>#<author>#<date_sent>`.
   A phone switch then adds and removes nothing. Rows whose payload holds
-  the backup's own numbers read as modified. A recipient with nothing
-  stable, or a second one claiming a key already taken, is keyed by its
-  number (`recipient:7`, `chat:12`), which holds for that backup only.
-  A contact first seen by number alone changes key once, in the first
-  backup that carries their ACI.
+  the backup's own numbers read as modified. The fallback keys are on
+  the page.
 
 - **A snapshot is known by its bytes.** The table `ingested_backups`
   is keyed by the blake3 of each of the snapshot's three files, read through
@@ -65,38 +56,19 @@ and `src/ingest/mod.rs`:
   written last names the snapshot HEAD holds. When a run reads an older
   snapshot that turned up late, the newest is read again on top, dated
   now; when HEAD already holds it, nothing more is read.
-- **The newest snapshot held, gone from the folder, leaves HEAD
-  alone.** Reading an older one on top would delete what only the
-  newer one held, and that would read as data loss. It is a `problems`
-  row until a newer snapshot arrives.
-- **A snapshot that will not open is skipped, and only it.** One half
-  synced (a file missing) or corrupt is a problem keyed by its name,
-  and is tried again next run; the rest are read. When every snapshot
-  a run tried fails — most likely a passphrase that is not this
-  account's — the run fails instead.
 - **A symbolic link below the folder is not followed**, since a backup
   folder can be made by anyone (`etl/files/README.md` § "An export can
-  be made by anyone"). A snapshot that is a link, or that has a link
-  for its `metadata`, `main` or `files`, is skipped as one that will
-  not open. An attachment whose path under `files/` passes through a
-  link is not stored, and is a problem on its row.
-- **A frame that would not decode** means its snapshot was not read
-  whole: it deletes nothing, and the `phase:frames` problem describes
-  the last snapshot read, which is what HEAD holds.
-- **A chat item's frame is stored whole, but only a plain message's
-  attachments are decrypted**, so the rest of a long message and the
-  image of a sticker, a quote or a link preview are not in the store.
-  How many items of each kind that Datalib does not show yet (those,
-  chat updates, reactions) the last snapshot held is one
-  `skipped:not_shown:<hash>` warning. Sticker packs, call links, notification
-  profiles and chat folders are not stored at all.
-- **A stop is honoured between snapshots**; one begun is read whole.
+  be made by anyone"). A snapshot with a link for its `metadata`,
+  `main` or `files` is skipped as one that will not open.
+
+What happens to the newest snapshot going missing, a snapshot that will
+not open, a frame that will not decode, the kinds left out, and a stop
+is on the page.
 
 Attachments are decrypted into the blob CAS once: one an earlier
-snapshot already stored is not decrypted again. A snapshot that holds
-an attachment without its bytes keeps the bytes an earlier one stored,
-and nothing is reported missing. This happens after a phone switch,
-since the new phone has not downloaded what the old one had, and on an
-old snapshot whose file the shared tree no longer holds. The bytes are
-named by the attachment's edge row, never by the message's payload. An
-attachment no snapshot held bytes for is a problem on its edge.
+snapshot already stored is not decrypted again. A snapshot holds an
+attachment without its bytes after a phone switch, since the new phone
+has not downloaded what the old one had, and when an old snapshot's
+file is gone from the shared tree; the bytes an earlier one stored are
+kept, and nothing is reported missing. The bytes are named by the
+attachment's edge row, never by the message's payload.

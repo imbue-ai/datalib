@@ -11,7 +11,10 @@ changed. **Read [`lightroom/INGEST.md`](../lightroom/INGEST.md) first**;
 this document covers only what is WhatsApp-shaped, and the one thing the
 engine does not do here: the attachments.
 
-What becomes of a message is in
+How to get the key and the backup, the options, what is left out, and
+the store's tables are on the source's page,
+[`docs/user/sources/whatsapp.md`](../../../../../docs/user/sources/whatsapp.md)
+(`datalib-step help whatsapp`). What becomes of a message is in
 [`../whatsapp_render/TRANSLATE.md`](../whatsapp_render/TRANSLATE.md).
 
 ## What a backup looks like
@@ -80,13 +83,11 @@ row per address-book entry, keyed by jid.
 The mirror engine mirrors one source per store, so `wa.db` is not
 mirrored: the ingest decrypts it and copies `wa_contacts` into
 `wa_db_contacts`, one row per jid holding all that jid's rows as JSON
-(`schema_raw.rs` says why). A backup without `Backups/wa.db.crypt15`
-leaves the stored contacts as they were, as a missing `Media/` does.
+(`schema_raw.rs` says why).
 
-Profile photos are not in any backup: `wa_contacts` has only their
+Profile photos are in no backup: `wa_contacts` has only their
 timestamps (`photo_ts`, `thumb_ts`), and the images stay in the app's
-private storage. `Media/WhatsApp Profile Photos` holds only photos
-someone saved by hand.
+private storage.
 
 ## `skip_churn`: what moves when nothing happened
 
@@ -106,9 +107,6 @@ device row: real data. With the three excluded, mirroring the same
 backup twice produces no commit, which is what makes an unchanged phone
 an unchanged store.
 
-`exclude_tables`, `exclude_columns` and `include_tables` take globs
-exactly as `apple_photos` does.
-
 ## Media: the part the engine does not do
 
 The database names attachments; the bytes are in `Media/`, in the
@@ -123,33 +121,27 @@ named in `MirrorOptions::sidecar_tables`.
 `wa_media_files.name` is anchored at the backup root, with the
 `Media/` prefix, because that is exactly how `message_media.file_path`
 spells it and the join is the only thing linking a message to its bytes.
-The table is an edge of the blob store's, one row per path. A backup
-pulled without `Media/` mirrors fine; copying `Media/` in later and
-running again fills it.
+The table is an edge of the blob store's, one row per path.
 
 ## When part of a backup will not read
 
 msgstore is the backup: if it will not decrypt or mirror, the step
-fails. The things beside it cost only themselves, as `problems` rows,
-and every run tries them again:
-
-| what failed | its row | what is kept |
-| --- | --- | --- |
-| msgstore decrypts to a database with no table in it | `phase:source` | every mirrored table, which a refill from nothing would have emptied (the engine's refusal: [lightroom/INGEST.md](../lightroom/INGEST.md#a-source-with-nothing-in-it-is-refused)) |
-| `wa.db` will not decrypt or read | `phase:wa.db contacts` | the stored `wa_db_contacts` |
-| part of `Media/` will not list | `listing:media` | the whole registry: it is not dropped and refilled that run, since a file the walk could not see is not gone |
-| a media file will not open to be hashed | `media:<path under Media/>` | its registry row; the refill goes on for every other file |
-| a media file's bytes will not read | `wa_media_files:<relative_path>` | its registry row |
+fails. The things beside it cost only themselves, as `problems` rows
+(the page lists them and what each keeps), and every run tries them
+again. A msgstore that decrypts to no table is the engine's refusal
+([lightroom/INGEST.md](../lightroom/INGEST.md#a-source-with-nothing-in-it-is-refused)),
+which keeps every mirrored table a refill from nothing would have
+emptied. A `Media/` that will not list keeps the whole registry, since
+a file the walk could not see is not gone; a media file that will not
+open or read keeps its own registry row, and the refill goes on for
+every other file.
 
 A backup folder can be made by anyone (`etl/files/README.md` § "An
 export can be made by anyone"), so no symbolic link below the folder a
-person chose is followed. A link under `Media/` is a walk error, so a
-`listing:media` row naming it, and the registry is kept whole that run.
+person chose is followed. A link under `Media/` is a walk error.
 `Media`, `Backups/wa.db.crypt15` and `Databases/msgstore.db.crypt15`
 are fixed names, checked part by part (`export_files::refuse_links_below`)
-before anything is read: a link at `Media` is that `listing:media` row
-with `Media/` not walked, one at `wa.db` is `phase:wa.db contacts`, and
-one at msgstore fails the step.
+before anything is read; the page says what a link at each costs.
 
 A run reads again every file whose bytes the CAS lacks, so the
 `<table>:<id>` rows are replaced whole each run that walks `Media/`; a run
@@ -180,11 +172,6 @@ network = "any"
 inputs = ["whatsapp/ingest"]
 reads = "pinned"
 ```
-
-The key comes from the environment variable `key_env_var` names, which
-the wizard sets to `WHATSAPP_BACKUP_DECRYPTION_KEY`; the runner hands a
-step only the variables its params name. How to get it is in
-[its page](/docs/user/sources/whatsapp.md#whatsapp-backups).
 
 ## Measuring a backup
 

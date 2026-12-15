@@ -69,6 +69,14 @@ whole or a part at a time. Every page has one shape, which
   columns, which `datalib_step`'s `raw_stores_doc_test.rs` holds to what
   the code creates.
 
+Each fact has one of those places. A way in's opening text says what it
+copies, how to sign in (a fenced `latchkey …` block, which an auth
+failure's hint prints, `sources::sign_in`) and each option; Limitations
+say what is missing and why, without restating an option; Reading the
+copy is the nodes and documents; the raw store is everything about
+tables. The provider's `INGEST.md` links the page and does not repeat
+it.
+
 A new source type needs its page, its line in `SOURCES` and in
 `docs/user/getting_your_data.md` § "Sources", and a README grid cell
 for each way in; `datalib_step`'s tests name whichever is missing.

@@ -6,22 +6,21 @@
 editions of Greek and Latin texts from the Perseus Digital Library.
 
 No credentials. An empty `github` table pulls 13 editions and
-translations of Thucydides' *Histories* from PerseusDL's
-`canonical-greekLit`; `files` picks others, though only Thucydides is
-rendered. Since
+translations of Thucydides' *Histories* (Greek, English, French,
+German, Italian, Latin) and its `__cts__.xml` catalog file from
+PerseusDL's `canonical-greekLit`; `files` picks others. Since
 it needs nothing of yours, it is a good first sync to check an install
 with.
 
-Aligning two editions sentence by sentence uses a pinned
+`alignment_pairs` on the render step (empty unless set) names pairs of
+editions to align sentence by sentence. Aligning uses a pinned
 Ancient-Greek-BERT model, about 450 MB, fetched once on first use into
 `~/.cache/datalib/models` (or `$XDG_CACHE_HOME/datalib/models`) and
 checked against its pinned sha256 on every load.
 
 ### Limitations
 
-- **Only Thucydides' *Histories* is rendered.** By default the download
-  fetches 13 editions and translations of it (Greek, English, French,
-  German, Italian, Latin) and its `__cts__.xml` catalog file. A file
+- **Only Thucydides' *Histories* is rendered.** A file
   named in `files` that is not an edition of that work (any name not
   starting `tlg0003.tlg001.`) is downloaded but never becomes a
   document, and nothing says so. Cause: Datalib's implementation (the
@@ -50,19 +49,16 @@ checked against its pinned sha256 on every load.
 - **A file that fails to download fails the whole step.** The other
   files are still fetched, and the earlier copy of the failed one is
   kept, but the step ends as failed rather than with a problem row.
-  Cause: Datalib's implementation (there is no store to hold a problem
-  row).
+  Cause: Datalib's implementation.
 - **The dates on Perseus rows are not real dates.** Each book and
-  chapter is given a made-up time in 2026, counting up in reading
+  chapter is given a made-up `created_at` in 2026, counting up in reading
   order, so that sorting the grid by date reads the work from the
   start. Cause: Datalib's implementation.
 - **Editions are not linked to each other unless asked for.** With
   `alignment_pairs` unset, a chapter in one edition has no edge to the
   same chapter in another; the shared locator (book.chapter.section) in
-  each row's title is the only connection. Setting it downloads a pinned Ancient-Greek-BERT model, about
-  450 MB, on first use, and makes rendering much slower. Cause:
-  Datalib's implementation. `alignment_pairs` (empty unless set) on the
-  render step turns it on.
+  each row's title is the only connection. Setting it makes rendering
+  much slower. Cause: Datalib's implementation.
 - **The download needs `curl` on the `PATH`.** Cause: Datalib's
   implementation.
 
@@ -81,16 +77,10 @@ checked against its pinned sha256 on every load.
 - **Editions are linked to one another only for the pairs in
   `alignment_pairs`**: one edge from a chapter to the same chapter in
   each edition it is paired with, and one per aligned pair of
-  sentences. With it unset there are no edges.
-- **There is no raw store.** The source's folder,
-  `<data_root>/<group>/ingest/`, holds the TEI XML files as downloaded
-  (`tlg0003.tlg001.<edition id>.xml`, `__cts__.xml`), and the render
-  reads them directly. Read the documents and nodes, or the XML.
+  sentences.
 - The edition id's last part names the language: `perseus-grc2` is
   Greek (`grc`), `1st1K-eng1` English. Edition titles come from
   `__cts__.xml`.
-- `created_at` on these rows is a made-up reading-order stamp, not a
-  date.
 
 ## The raw store
 
@@ -99,7 +89,8 @@ writes plain files, not an `entities.doltlite_db`, which is why it has
 no entry in `raw_shapes/current.json`. The source's
 `<data_root>/<group>/ingest/` folder holds the TEI XML files fetched
 from `https://raw.githubusercontent.com/PerseusDL/canonical-greekLit/refs/heads/master/data/<path>`,
-each under its base name. The render step reads that folder, or the
+each under its base name (`tlg0003.tlg001.<edition id>.xml`,
+`__cts__.xml`). The render step reads that folder, or the
 folder its `common.input_path` names, if set.
 
 This heading deliberately has no `(`perseus`)` code span: the check on

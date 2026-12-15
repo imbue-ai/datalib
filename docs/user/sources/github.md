@@ -24,16 +24,31 @@ you want. In a terminal that is:
 latchkey auth set github -H "Authorization: Bearer $(pbpaste)"
 ```
 
+An empty `api` table mirrors every pull request you opened, commented
+on or were mentioned in. The options:
+
+- `api.pull_requests`: fetch only these pull requests, each written
+  `owner/repo#NUM` or as a github.com pull request URL, and search for
+  none. Default: empty, search.
+- `api.max_prs`: fetch at most this many pull requests in one run; the
+  rest wait for the next. Default: no cap.
+- `api.refresh_window_days`: how many days back from now each run's
+  search must have covered. A run searches only the part of that window
+  no earlier search did, so a stretch older than the window that a
+  search missed is not searched again. Default 0: no limit.
+- `latchkey_settings.account`: which stored latchkey account to use
+  (`latchkey auth list`). Omit it to use the only one.
+
 ### Limitations
 
-- **Only pull requests are mirrored, and only the ones GitHub's search finds under three filters: ones you opened (`author:@me`), ones you commented on (`commenter:@me`), and ones that mention you (`mentions:@me`).** Datalib does not run other searches, such as a review requested from you, an assignment, or a review you submitted. A pull request that matches only one of those is not in the copy. Plain issues, GitHub Discussions and repositories you never touched are never read. The cause is Datalib's own implementation: the three searches are fixed in the code. No option changes them. The one way to add other pull requests is `api.pull_requests`, which names pull requests one by one. While that list is set, nothing is searched.
+- **Only pull requests are mirrored, and only the ones GitHub's search finds under three filters: ones you opened (`author:@me`), ones you commented on (`commenter:@me`), and ones that mention you (`mentions:@me`).** Datalib does not run other searches, such as a review requested from you, an assignment, or a review you submitted. A pull request that matches only one of those is not in the copy. Plain issues, GitHub Discussions and repositories you never touched are never read. The cause is Datalib's own implementation: the three searches are fixed in the code. No option changes them; `api.pull_requests` replaces them with a list of pull requests.
 - **Only github.com is reached.** GitHub Enterprise Server is not supported. The cause is Datalib's own implementation: the API address `https://api.github.com` is fixed in the code. Nothing can change it.
-- **There is no `since`: the whole history is mirrored.** The first sync lists every matching pull request back to the start of the account and fetches each one. The cause is Datalib's own implementation: the source has no date option. `api.max_prs` (no cap unless set) spreads the first fetch over several runs. It does not narrow what is mirrored.
+- **There is no `since`: the whole history is mirrored.** The first sync lists every matching pull request back to the start of the account and fetches each one. The cause is Datalib's own implementation: the source has no date option. `api.max_prs` spreads the first fetch over several runs. It does not narrow what is mirrored.
 - **A first sync of a large account takes hours.** Pull requests are fetched one at a time. Each one costs at least four requests: the pull request, then its issue comments, its reviews and its review comments, 100 to a page. GitHub allows 5,000 requests an hour, so this is at most about 1,250 pull requests an hour. Searches have a separate limit of 30 requests a minute. When GitHub says a limit is reached, the download waits for as long as GitHub says, or a minute. The cause is the service's API (its rate limits) and Datalib's implementation (one request at a time). `common.download_params` decides when the download gives up waiting. It does not make the sync faster. The store can be read from the first checkpoint, and each pull request is either stored whole or not at all.
 - **An edit or a new comment is seen only when GitHub moves the pull request's `updated_at`.** Each later sync searches only for pull requests updated since the last search. It fetches a pull request again only when the search reports a newer `updated_at` than the stored copy has. When it does, the pull request and all its comments and reviews are fetched again. The cause is Datalib's own implementation, which trusts GitHub's `updated_at`. In a measurement on a real account, no comment, review or review comment was newer than the `updated_at` the search reported. Nothing changes this.
 - **A deleted comment or review may stay in the copy for a long time.** A comment, review or review comment is removed from the copy when a fresh fetch of its pull request no longer lists it. That fetch happens only when the pull request's `updated_at` moves (see above). Whether deleting a comment moves `updated_at` has not been measured. The cause is Datalib's own implementation. `when_deleted_upstream` is not offered.
 - **A pull request that GitHub no longer serves is kept as it was last fetched.** This happens when GitHub answers 404 or 410, for example because the repository was deleted or the token lost access. The pull request leaves the list of pull requests to fetch, and no later sync asks for it again. Its copy stays, and is rendered and searched like any other. The cause is Datalib's own implementation. Nothing changes it.
-- **Pull requests named in `api.pull_requests` are fetched on every run, whatever the store holds.** While the list is set, no search runs, so pull requests found earlier are not refreshed. A pull request that an earlier run could not fetch whole waits for the next run with an empty list. The cause is Datalib's own implementation.
+- **Pull requests named in `api.pull_requests` are fetched on every run, whatever the store holds.** While the list is set, pull requests found earlier are not refreshed. A pull request that an earlier run could not fetch whole waits for the next run with an empty list. The cause is Datalib's own implementation.
 - **The copy holds the conversation, not the code.** It keeps each pull request's record as `GET /repos/{repo}/pulls/{n}` returns it (title, body, state, branches, head and base commits, labels, requested reviewers) and its three comment lists. It does not keep the diff, the changed files, the commits, CI checks or statuses. An image uploaded to GitHub in a description or comment is downloaded with the pull request; an image on another host is downloaded only once you let it load in the app; any other attached file is not downloaded, and the text keeps its link. The rendered document does not show reactions or labels. The cause is Datalib's own implementation. Nothing changes it.
 - **When a search answers more results than it can return, part of a scope may never be listed.** GitHub's search returns at most 1,000 results. The download then searches again below the oldest result, until the scope is covered. That cannot get past more than 1,000 pull requests that share one `updated_at` to the second. Those are left unlisted, a `listing:search <scope>` warning says so, and each run tries again. The cause is the service's API (the search's 1,000-result cap).
 - **A search that GitHub answers with `incomplete_results` counts as not done.** Whatever it listed is kept, and the next run searches the same stretch again. A `listing:search <scope>` row says so. The cause is the service's API.
@@ -42,21 +57,9 @@ latchkey auth set github -H "Authorization: Bearer $(pbpaste)"
 
 One rendered document per pull request, holding its description, reviews, general comments and inline review comments. The pull request's own node has `kind = "GitHub PR"` and carries the description. Each comment is a node of its own: `"GitHub Review"` for a review, `"GitHub PR Comment"` for a comment in the pull request's conversation, and `"GitHub Review Comment"` for an inline comment on the diff. Every node of one pull request shares its `document_uuid`, and the pull request sits under its repository, a node of kind `GitHub Repository` that `project:` finds by its full name. Nothing is rendered as a time series or as occurrences.
 
-The raw store is `<data_root>/<source id>/ingest/entities.doltlite_db`. `pull_requests` holds one row per pull request. Its comments are in `issue_comments`, `pr_reviews` and `pr_review_comments`, each joined to it on `(repo_full_name, pr_number)`.
-
-To tell "you" from others, use the `account` row. Its payload's `login` is the account that synced, and each comment's `user_login` is its author. A review comment's `pull_request_review_id` and `in_reply_to_id` are text, like every table's `id`, so they compare with it as they are.
-
 ## The raw store
 
-GitHub's objects are kept as its REST API returned them, unchanged. Each table's `payload` is one object from one endpoint:
-
-- `account`: from `GET /user`;
-- `pull_requests`: from `GET /repos/{repo}/pulls/{n}`;
-- `issue_comments`: from `GET /repos/{repo}/issues/{n}/comments`;
-- `pr_reviews`: from `GET /repos/{repo}/pulls/{n}/reviews`;
-- `pr_review_comments`: from `GET /repos/{repo}/pulls/{n}/comments`.
-
-No field is set aside in `volatile_payload`.
+The raw store is `<data_root>/<source id>/ingest/entities.doltlite_db`. Each table's `payload` is one object as GitHub's REST API returned it, unchanged; no field is set aside in `volatile_payload`. A pull request's comments and reviews are in `issue_comments`, `pr_reviews` and `pr_review_comments`, each joined to it on `(repo_full_name, pr_number)`.
 
 **Which id is which:**
 
@@ -69,6 +72,8 @@ No field is set aside in `volatile_payload`.
 | a review's id (`#pullrequestreview-<id>`) | `pr_reviews.id`; `pr_review_comments.pull_request_review_id` |
 | a review comment's id (`#discussion_r<id>`) | `pr_review_comments.id`; `in_reply_to_id` on the replies to it |
 | a user's login | `json_extract(payload, '$.login')` on `account`; `user_login` on comments and reviews; `json_extract(payload, '$.user.login')` on `pull_requests` |
+
+A review comment's `pull_request_review_id` and `in_reply_to_id` are text, like every table's `id`, so they compare with it as they are.
 
 **Who "me" is.** `account` is the account the source signs in as.
 
@@ -108,19 +113,13 @@ SELECT r.id AS root, c.id, c.user_login, c.path, c.line, c.created_at
  ORDER BY r.id, c.created_at;
 ```
 
-**A pull request GitHub no longer serves.** When GitHub answers 404 or 410 for a pull request, the stored copy is kept, and its row in `pull_requests_bookkeeping` and in `listed_change_requests` are removed. These queries find such pull requests:
+**A pull request GitHub no longer serves** keeps its copy, and loses its rows in `pull_requests_bookkeeping` and `listed_change_requests`. This query finds such pull requests:
 
 ```sql
 SELECT p.id FROM pull_requests p
   LEFT JOIN pull_requests_bookkeeping b ON b.id = p.id
  WHERE b.id IS NULL;
 ```
-
-**What has been looked at.** The download lists pull requests with GitHub's search, then fetches the ones it does not hold:
-
-- `listed_change_requests` is every pull request a search has named, its `version` the newest `updated_at` any search gave it.
-- `coverage` records the stretch of `updated_at` each search has looked at.
-- A pull request is held at a version when its `pull_requests_bookkeeping.held_version` equals the listed `version`. The query is in the section "Is the copy complete?".
 
 ### Is the copy complete?
 
@@ -140,7 +139,7 @@ SELECT scope_key, severity, reason, sample FROM problems
   - `warning` with reason `fetch_failed`: the search reached GitHub's 1,000-result cap and could not get past it.
 - `phase:search` and `phase:fetch` mean the download gave up after rate limits or failures past its budget, or after 25 failed pull requests in a row. A row stays until a later run gets through.
 
-**2. What is still owed.** A pull request is owed when a search listed it at an `updated_at` that its stored copy does not have:
+**2. What is still owed.** A pull request is owed when a search listed it at an `updated_at` (`listed_change_requests.version`) that its stored copy does not have (`pull_requests_bookkeeping.held_version`):
 
 ```sql
 SELECT l.id, l.version, b.held_version, b.attempt_count, b.last_error
@@ -161,7 +160,7 @@ SELECT scope, count(*) AS spans, min(lo) AS lo, max(hi) AS hi
 
 More than one span, or a non-empty `lo`, is a stretch still to search. A missing filter has never been searched. `hi` is when the last search of that filter began.
 
-The newest `sync_runs` row's `status` says how the last run ended. It is `partial` when a search or the fetch loop ended early. A run with `api.pull_requests` set searches nothing, so neither query above covers the pull requests it names.
+The newest `sync_runs` row's `status` says how the last run ended. It is `partial` when a search or the fetch loop ended early. Neither query above covers the pull requests `api.pull_requests` names.
 
 ### `account`
 

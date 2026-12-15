@@ -36,28 +36,19 @@ it whole. `since` and `until` narrow it to a stretch of days: only
 events with some part in it, and only the changed dates of a series
 that fall in it. Each is a day (`"2026-09-01"`) or an offset from the
 day of the sync (`since = "-2d"`, `until = "+21d"`), which moves with
-it. A windowed calendar is listed whole every run, and an event the
-window no longer reaches leaves the mirror.
-
-**To sync a calendar often, leave the window out.** Neither Google nor
-CalDAV can pick a listing up where the last one stopped once it is
-bounded by dates, so a window costs the whole listing every run; a
-busy calendar takes seconds and several requests each time. Without
+it. **To sync a calendar often, leave the window out**: without
 `since` and `until`, a run after the first asks only for what changed.
-To see just the days around now, select them from the
-`render_occurrences` step's table by `start_utc` and `end_utc`, rather
-than windowing the download.
 
 ### Limitations
 
 Every way in (CalDAV, `.ics`, Fastmail, Google, Calendly):
 
-- **A date a series simply repeats on has no page and no node of its own.** Only one-off events, series and moved or edited dates are documents; a cancelled date is a line on its series' page. This is Datalib's design, so a series with no end does not produce infinitely many pages. To ask what is on given days, read the `render_occurrences` step's `occurrences` table, which covers the entire past, unless its `days_back` says otherwise, and 400 days after its last run, unless its `days_ahead` does.
+- **A date a series simply repeats on has no page and no node of its own.** Only one-off events, series and moved or edited dates are documents; a cancelled date is a line on its series' page. This is Datalib's design, so a series with no end does not produce infinitely many pages. To ask what is on given days, read the `render_occurrences` step's `occurrences` table (see `days_back` and `days_ahead` above).
 - **The occurrences table can be days or weeks old.** The `render_occurrences` step only runs when the download stored something new, so on a calendar where nothing changed its last day stays where the last change left it. This is how Datalib's step runner decides what to run. Nothing changes it except a change upstream or a reset of the step; read `occurrences_window` before trusting a missing date.
 - **Some repeat rules are not expanded into dates.** A rule that repeats hourly, by the minute or by the second, or uses `BYWEEKNO`, is refused by Datalib's own rule reader; so is an event whose time zone name is not in the IANA database, a Windows name or a bare offset (Outlook's `Customized Time Zone`, for example). Such an event is in the `unlisted` table of the occurrences store and in its `problems`, and nothing is guessed. Its page still shows the rule and the wall-clock time, but its node has no start. This is a limitation of Datalib's implementation; nothing in the config changes it.
 - **A deleted event leaves the copy at the next run.** There is no `when_deleted_upstream` for calendars; the old version stays only in the store's history. Nothing changes this.
 - **`since` and `until` are whole days in UTC, not in your own zone.** `since = "2026-09-01"` starts at `2026-09-01T00:00:00Z`, and `until` ends at midnight UTC after the day named. This is Datalib's implementation. An event late in the evening in a zone west of UTC can fall on the other side of the line.
-- **A window costs a whole listing every run, and drops what slides out of it.** Neither Google nor CalDAV can resume a listing bounded by dates (Google refuses `syncToken` beside `timeMin`/`timeMax`, and `sync-collection` has no time bound), so a windowed calendar is listed whole each run. Whatever that listing does not name is deleted from the copy, including an event that only moved out of a relative window (`since = "-30d"`). Leave `since` and `until` out to keep everything and get incremental runs.
+- **A window costs a whole listing every run, and drops what slides out of it.** Neither Google nor CalDAV can resume a listing bounded by dates (Google refuses `syncToken` beside `timeMin`/`timeMax`, and `sync-collection` has no time bound), so a windowed calendar is listed whole each run; a busy calendar takes seconds and several requests each time. Whatever that listing does not name is deleted from the copy, including an event that only moved out of a relative window (`since = "-30d"`). Leave `since` and `until` out to keep everything and get incremental runs; to see just the days around now, select them from the `render_occurrences` step's table by `start_utc` and `end_utc` rather than windowing the download.
 - **Within a window, a series keeps only the moved or edited dates inside the window.** Its other changed dates are not stored. This is how Google's `timeMin`/`timeMax` and CalDAV's `limit-recurrence-set` answer. Leave the window out to keep them all.
 - **A calendar you take out of `calendars` stays in the copy, frozen.** It is no longer downloaded, so edits and deletions to it are not seen, but its stored events keep rendering and showing in search. Only a calendar the account no longer lists at all is deleted. This is an accidental limitation of Datalib's implementation. To drop it, reset the source (`datalib-pipeline reset <data_root> <step>`).
 - **A calendar named in `calendars` that the account does not have is skipped**, with a `config:calendars:<name>` problem; if none of the names match, the run fails. This is Datalib's implementation; names match case-insensitively, or by id.
@@ -98,20 +89,6 @@ one row per date in `occurrences`, covering the days in
 `occurrences_window`. Sort and compare on `start_utc` and `end_utc`,
 never on `start_time`, which is in the event's own zone.
 
-The raw store is `<data_root>/<group id>/ingest/entities.doltlite_db`.
-Events are in `google_events` (Google), `ics_objects` (CalDAV,
-Fastmail and `.ics` files) or `calendly_events` with
-`calendly_invitees` (Calendly), and every one of them joins to
-`calendars` by `calendar_id`. A Google changed date is its own row
-naming its series in `recurring_event_id`; an `ics_objects` row holds
-a series and all its changed dates in one iCalendar text.
-
-Whose calendar this is: `accounts.login` (the CalDAV user's address,
-Google's primary calendar id, the Calendly user's address). In a Google
-payload, the attendee or organizer with `"self": true` is the
-signed-in person; in Calendly, the host whose `user` equals
-`accounts.principal_href`.
-
 ## Calendly
 
 `type = "calendar"` — Calendly's API through latchkey (`calendly`).
@@ -132,14 +109,7 @@ latchkey auth set calendly -H "Authorization: Bearer $(pbpaste)"
 
 The `calendly` table needs nothing else. `since` and `until` narrow it
 to the meetings that start in that stretch of days, each a day or an
-offset from the day of the sync as for [Calendar (CalDAV)](#calendar-caldav);
-a meeting that leaves it is dropped from the copy. Every sync
-lists the meetings whole, and reads a meeting's invitees again only
-when the meeting has changed.
-
-This source was built from Calendly's API reference and has not yet been
-run against a real account. If something comes out wrong, please file
-an issue.
+offset from the day of the sync as for [Calendar (CalDAV)](#calendar-caldav).
 
 ### Limitations
 
@@ -147,7 +117,7 @@ an issue.
 - **Only meetings booked with you are mirrored**: the scheduled events Calendly's `GET /scheduled_events?user=<you>` lists for the signed-in user, cancelled ones included (marked `canceled`). Meetings of other people in your Calendly organization are not. This is Calendly's API rule for that filter. There is no `calendars` option.
 - **`since` and `until` bound by start time only**: a meeting is kept when it starts within the window, in UTC days. A meeting that leaves the window is deleted from the copy. This is Calendly's `min_start_time`/`max_start_time` filter.
 - **Every run lists every meeting in range again**, about one request per 100 meetings. Calendly offers no change token and no "updated since" filter.
-- **The first sync costs one more request per meeting**, for its invitees, one at a time. Calendly allows 500 requests a minute on a paid plan and 50 on the free one (from Calendly's reference, not measured), so a free account with thousands of meetings takes the better part of an hour or more. A `429` is waited out for the seconds Calendly names in `X-RateLimit-Reset`.
+- **The first sync costs one more request per meeting**, for its invitees, one at a time. Calendly allows 500 requests a minute on a paid plan and 50 on the free one (from Calendly's reference, not measured), so a free account with thousands of meetings takes the better part of an hour or more.
 - **A change to an invitee alone (a no-show mark, a reconfirmation) may never be seen.** A meeting's invitees are read again only when the meeting's own listing entry changes. Whether Calendly changes the entry for such an edit is not known. This is Datalib's implementation, chosen to keep runs cheap; nothing in the config changes it.
 - **A meeting whose invitees would not come shows no invitees and no booking answers** until a later run fetches them; it stays owed, with a `calendly_invitees:<id>` problem. Ten failures in a row end the invitee fetching for that run (a `phase:invitees` problem).
 - **A meeting's video link may disappear from the copy.** Calendly's reference says conference details are removed six months after a meeting, and the copy stores each meeting as the listing sends it. Not checked against a live account.
@@ -223,7 +193,9 @@ Everything under [Calendar (CalDAV)](#calendar-caldav) that applies to every way
 
 ## The raw store
 
-Each way in keeps what its service sends. Google Calendar's events are
+The store is `<data_root>/<group id>/ingest/entities.doltlite_db`. Each
+way in keeps what its service sends, and every event row joins to
+`calendars` by `calendar_id`. Google Calendar's events are
 Google's JSON, one row per event resource, in `google_events`. CalDAV
 servers (Fastmail, iCloud) and `.ics` files keep iCalendar text, one
 object per event `UID`, in `ics_objects`. Calendly keeps its JSON, one
@@ -233,29 +205,23 @@ beside it in `calendly_invitees`.
 **A repeating event is one row, not one per date.** Google is asked
 with `singleEvents=false`, so a series is one resource with its
 `recurrence` rules, and an occurrence that was moved or changed is a
-row of its own naming the series in `recurring_event_id`. A cancelled
-occurrence is kept, with `status` `cancelled`: it is how the series
-says that date is off. A cancelled one-off event or series is deleted
-from the mirror, and a cancelled series takes its cancelled occurrences
-with it. An occurrence Google still calls `confirmed` (or `tentative`)
-stays: it still shows on the calendar, and its `recurring_event_id` then
-names a series that has no row. An `ics_objects` row holds a series and
-its changed occurrences together, as CalDAV stores them.
-For one row per date, read the `render_occurrences` step's store
-instead (§ "A calendar's occurrences" below).
+row of its own naming the series in `recurring_event_id`, with
+`status` `cancelled` for a date that is off. A cancelled series takes
+its cancelled occurrences with it; one Google still calls `confirmed`
+(or `tentative`) stays, naming a series that has no row. An
+`ics_objects` row holds a series and its changed occurrences together,
+as CalDAV stores them. For one row per date, read the
+`render_occurrences` step's store instead (§ "Reading the copy"
+above).
+
+**Whose calendar this is**: `accounts.login`. In a Google payload, the
+attendee or organizer with `"self": true` is the signed-in person; in
+Calendly, the host whose `user` equals `accounts.principal_href`.
 
 **Google's `etag` and `updated` are not in `payload`.** Google moves
 them on hundreds of events at once with nothing else changed, so they
 are in `google_events_bookkeeping.volatile_payload` (a row an older
 build wrote may still carry them in `payload`).
-
-When the source sets `since` or `until`, only events with an
-occurrence in that window are mirrored; ask the service for the rest.
-The window is whole UTC days. Calendly keeps a meeting only when it
-starts in the window; `.ics` files take no window.
-A windowed calendar is listed whole every run, and an event the window
-has moved past is **dropped** from the mirror, so a relative window
-(`since = "-30d"`) keeps only what is inside it now.
 
 ### Is the copy complete?
 

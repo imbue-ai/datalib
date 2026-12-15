@@ -6,8 +6,6 @@
 Copies one workspace: issues with their history, comments, documents,
 project updates and attachments, plus the teams, people, states,
 labels, cycles, projects, milestones and initiatives they refer to.
-Nothing is rendered; each kind of object is a table of the objects as
-Linear sent them.
 
 Sign in once in the browser:
 
@@ -24,17 +22,12 @@ latchkey auth set linear -H "Authorization: lin_api_…"
 ```
 
 An empty `api` table copies the whole workspace. To copy part of it,
-name teams by key or name in `teams` and projects by name in
-`projects`. An issue is copied when its team or its project is named,
-and most issues belong to no project, so name their teams. A name that
-matches nothing selects nothing and shows as a problem on the source.
-The first sync copies everything, newest first. Each sync after that
-reads only what changed since, and for a quiet workspace that takes
-seconds.
-
-Archived objects are copied too, and nothing is deleted from the copy:
-an object Linear deletes stays as it was last fetched. Files uploaded
-into Linear (`uploads.linear.app` links) are not copied.
+name teams in `teams`, each by key (`ENG`, in any case), name or id,
+and projects in `projects`, each by name, slug id or id. An issue is
+copied when its team or its project is named. A name that matches
+nothing selects nothing and shows as a problem on the source. The
+first sync copies everything, newest first. Each sync after that reads
+only what changed since.
 
 ### Limitations
 
@@ -44,15 +37,15 @@ into Linear (`uploads.linear.app` links) are not copied.
   `since` option: every record ever written is read on the first sync,
   however old. Cause: Datalib's own implementation (the config has no
   date bound). Nothing changes it, except naming `teams` or `projects`.
-- **Naming `projects` alone leaves out most issues.** With `teams` or
-  `projects` set, an issue is copied only when its team is in `teams`
-  or its project is in `projects`, and most issues belong to no
-  project. Cause: Datalib's own implementation, by design. Name the
-  teams.
+- **Naming `projects` alone leaves out most issues.** Most issues
+  belong to no project, so only their team can bring them in. Cause:
+  Datalib's own implementation, by design. Name the teams.
 - **With a narrowed selection, some kinds of record are still copied
   for the whole workspace, and some are left out entirely.** Teams,
   people, workflow states, labels, project statuses and initiatives are
-  always copied whole. Comments on documents and on initiatives, and
+  always copied whole. Issues, documents and project updates are kept
+  by their team or project, a comment by what it is on, and an
+  attachment by its issue. Comments on documents and on initiatives, and
   documents that belong to an initiative or an issue rather than to a
   chosen team or project, are left out. Cycles are kept only for the
   chosen teams, so an issue brought in by a named project can point at
@@ -140,28 +133,13 @@ into Linear (`uploads.linear.app` links) are not copied.
 
 Nothing is rendered: Linear's issues are not in the Library's tree or
 in search. Its Items count on the Manage screen is the number of rows in
-`issues`. The copy is the raw store,
-`<data_root>/<source id>/ingest/entities.doltlite_db`: one table per
-kind of Linear object, each row `(id, payload)`, `payload` the object
-as Linear's GraphQL API returned it. The main records are in `issues`,
-`comments`, `issue_history` and `documents`.
-
-Two things agents get wrong:
-
-- **`updatedAt`, sort orders, progress series and counts are not in
-  `payload`.** They are moved to `<table>_bookkeeping.volatile_payload`.
-  For issues, comments, documents, project updates and attachments,
-  `<table>_bookkeeping.held_version` is the record's `updatedAt`.
-- **References are ids.** Another object is stored as `{ "id": … }`
-  (`$.team.id`, `$.state.id`, `$.assignee.id`), or on comments and
-  history as a plain id field (`$.issueId`, `$.toStateId`). Join to the
-  other table's `id`. An issue's history is not inside the issue's
-  payload: it is in `issue_history`, joined on `$.issue.id`. The store
-  does not say which person is "me"; match `users` by the email the
-  person signs in to Linear with.
+`issues`. The copy is the raw store, below.
 
 ## The raw store
 
+The raw store is `<data_root>/<source id>/ingest/entities.doltlite_db`,
+one table per kind of Linear object, each row `(id, payload)`; the main
+records are in `issues`, `comments`, `issue_history` and `documents`.
 Linear's objects are kept as its GraphQL API (`api.linear.app/graphql`)
 returned them: `payload` is one node of the connection the table is
 named for (`issues`, `comments`, `documents`, `projectUpdates`,
@@ -169,10 +147,9 @@ named for (`issues`, `comments`, `documents`, `projectUpdates`,
 `projectStatuses`, `cycles`, `projects`, `projectMilestones`,
 `initiatives`), asked for with `includeArchived: true`, so archived
 records are here with `archivedAt` set. A reference to another object is
-stored as `{ "id": "…" }` and nothing else. A list of ids Linear returns
-in no particular order (`labelIds`, and connections such as
-`teams.nodes`) is sorted by id. There is no render step; these tables
-are the whole copy.
+stored as `{ "id": "…" }` and nothing else; join it to the other
+table's `id`. A list of ids Linear returns in no particular order
+(`labelIds`, and connections such as `teams.nodes`) is sorted by id.
 
 **Which id is which:**
 
@@ -190,8 +167,7 @@ are the whole copy.
 | a document's text, from a comment on it | `$.documentContentId` on the comment equals `$.documentContentId` on the document |
 
 **"Me".** The store does not record which person the source signs in
-as: Linear's `isMe` and `viewer` are not asked for, because they
-depend on who is asking. Find the person in `users` by the email they
+as (see Limitations). Find the person in `users` by the email they
 sign in with (`$.email`).
 
 **Set aside from the payload** (in `volatile_payload`): `updatedAt` on
@@ -265,19 +241,7 @@ SELECT h.payload ->> '$.createdAt' AS at,
  ORDER BY at;
 ```
 
-**What is not mirrored**: files uploaded into Linear
-(`uploads.linear.app`); kinds of object other than the tables below
-(initiative updates, customers, releases, notifications, views); with
-`teams` or `projects` set, issues outside them, comments on documents
-and initiatives, and documents that belong to neither a chosen team nor
-a kept project; an issue's relations past 50, a project's teams past 50
-and members past 100, an initiative's projects past 100, and every
-issue's `inverseRelations`. Nothing is ever removed: a record Linear
-deletes stays as last fetched.
-
 ### Is the copy complete?
-
-How to tell whether the Linear copy is complete.
 
 **1. Problems.** Every row means something is missing or late:
 

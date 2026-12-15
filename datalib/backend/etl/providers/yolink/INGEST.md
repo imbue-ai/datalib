@@ -1,20 +1,16 @@
 # YoLink Download
 
 The ingest step of a `yolink` group mirrors per-device sensor history
-from `us.yosmart.com/download/...` into a doltlite raw store:
-
-```
-<data_root>/<group>/ingest/entities.doltlite_db
-  yolink_devices    one row per configured device: its kind, its `start`, half of its credential
-  yolink_readings   one row per sample, keyed device#ts_ms#metric
-  coverage          which stretches of each device's history have been looked at, scope `device:<name>`
-```
+from `us.yosmart.com/download/...` into a doltlite raw store. The
+config, what is left out, and each table's columns are on the source's
+page, [`docs/user/sources/yolink.md`](../../../../../docs/user/sources/yolink.md)
+(`datalib-step help yolink`); this file is how the download works.
 
 Each run wants, per device, the stretch from its configured `start`
 date to the run's pinned now (`DATALIB_DAG_NOW`, not the clock), cut
 down at the bottom to the ~66 days YoLink still serves (below). What
 is owed is the gaps between that and the `coverage` spans the device
-holds, walked oldest first in `window_days` strides (default 7). Each
+holds, walked oldest first in `window_days` strides. Each
 window is a signed-URL CSV fetched through the shared HTTP layer; the
 signing scheme is in `src/ingest/mod.rs` (`window_request`),
 reverse-engineered from YoLink's Android client, since the public API
@@ -22,26 +18,20 @@ exposes no historical CSVs. A window's readings and the record that
 the window was looked at land in one transaction, a window with no
 readings included, so a device that has gone quiet is not asked for
 its silence again. Each window's request begins `overlap_minutes`
-(default 5) before the window, so the newest few minutes of the last
+before the window, so the newest few minutes of the last
 run, which a sensor may not have reported yet, are asked for again;
 re-fetched samples upsert over themselves. The walk stops at the next
 window when the step is told to stop. After each device the store is
 sealed if the checkpoint interval has passed (or a stop was asked
-for), and always at the end of the run.
-
-Moving a device's `start` earlier is a gap below what it holds, walked
-on the next run; moving it later leaves what was fetched in place and
-asks for nothing below the new start.
+for), and always at the end of the run. Moving a device's `start`
+earlier leaves a gap below what it holds, which is owed like any other.
 
 ## When part of a sync fails
 
 Only the store failing fails the step. Everything else costs the thing
-that failed, as a row in the store's `problems` table:
-
-| what | key | when it clears |
-| --- | --- | --- |
-| a device with a window that could not be fetched or parsed (the row names the first); one that cannot be walked (a `start` that is not a date); one abandoned after thirty failed windows in a row; or one with no reading at all whose windows YoLink refused (most likely a wrong id) | `listing:<device>` | the next run that walks it clean, or for the refusals, the first run that gets it a reading |
-| a device with no reading in the last day | `silent:<device>` | it reports again |
+that failed, as a `listing:<device>` or `silent:<device>` row in the
+store's `problems` table; the page says what each means and when it
+clears.
 
 A failed window is a gap: nothing is written for it, so the next run
 asks for it again, before the stretch since the last run. The walk goes
@@ -96,14 +86,7 @@ probe of an early window, repeated later, would settle it.
   the store measured above, one freezer sat silent for 14 days with
   clean run summaries throughout. So every run compares each device's
   newest reading against the clock, and one more than a day old is a
-  `silent:<device>` warning in `problems` until the device reports again. To see every device's last reading (`$dl` is
-  the shell built below):
-
-  ```sh
-  $dl -readonly <data_root>/<group>/ingest/entities.doltlite_db \
-    "SELECT device_name, datetime(MAX(ts_ms)/1000,'unixepoch') AS last_seen
-       FROM yolink_readings GROUP BY device_name ORDER BY last_seen;"
-  ```
+  `silent:<device>` warning in `problems` until the device reports again.
 
 ## Backfilling from an older store
 
@@ -221,16 +204,9 @@ it: opening a raw store adds missing tables and columns and commits
 
 ## Config
 
-The ingest step's `[steps.params.api]` table (`yolink_config`) takes
-`window_days`, `overlap_minutes` and one `[[steps.params.api.devices]]`
-entry per device: `name`, `kind` (`temperature_humidity` or
-`watermeter`), `start` (`YYYY-MM-DD`), `family_device_id`, `device_udid`.
-`docs/user/config_examples/all_sources.toml` has a worked group. A
-device's `name` keys its rows, so renaming one orphans its history.
-
-`family_device_id` and `device_udid` are **per-device read secrets**:
-anyone holding the pair can pull that device's entire CSV history (see
-`schema_raw.rs`). Never commit a real one, and never draw one on a page.
+The page has the options (`yolink_config`). `family_device_id` and
+`device_udid` are **per-device read secrets** (see `schema_raw.rs`):
+never commit a real one, and never draw one on a page.
 
 ## Why the store is shaped unlike `airvisual`'s
 

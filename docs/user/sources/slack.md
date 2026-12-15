@@ -12,32 +12,64 @@ Built into latchkey — no manual export:
 latchkey auth browser slack
 ```
 
-`since` in the `api` table is the oldest message to mirror: a day
-(`"2025-01-01"`) or an offset from the sync (`"-30d"`); unset is the
-whole history, and a first sync of a big workspace then takes hours.
-Messages older than a sliding `since` stay mirrored. The
-user list and bookmarks are re-read at most every `list_every_hours`
-(6 unless set).
+An empty `api` table copies every channel the account is a member of,
+public and private, over the whole history. The options in `api`:
 
-Archived channels are left out unless the `api` table sets
-`archived = true`, or names the channel in `channels`. Set it together
-with `all_channels = true`: Slack drops almost everyone from a channel
-it archives, so without `all_channels` it adds almost nothing. Each
-archived channel is read once; later syncs don't ask it for anything
-new unless Slack unarchives it.
+- `since`: the oldest message to mirror: a day (`"2025-01-01"`), an
+  RFC 3339 instant, or an offset from the sync (`"-30d"`). Unset, or
+  any date before 1970, is the whole history.
+- `channels`: only these channels, by name without `#`, joined or not,
+  archived or not.
+- `all_channels = true`: also every channel the account can see but has
+  not joined. Ignored when `channels` is set.
+- `archived = true`: also archived channels. Set it together with
+  `all_channels = true`: Slack drops almost everyone from a channel it
+  archives, so without `all_channels` it adds almost nothing. With
+  `dms` it also brings in a DM Slack marks archived.
+- `dms = true`: also 1:1 and group DMs; off unless set.
+  `dm_conversations` takes only the DMs it names, each by Slack's id
+  (`D…` for a 1:1, `G…` or `C…` for a group DM) or a pasted link
+  (`https://<workspace>.slack.com/archives/<id>`). A
+  `dm_conversations` list without `dms = true` is refused.
+- `media` (on unless set): download the files messages carry.
+- `custom_emoji` (on unless set): download the workspace's custom emoji
+  and their pictures; off, a message shows one as its `:name:`, and
+  what an earlier sync downloaded stays.
+- `refresh_window_days` (30 unless set; `0` turns it off) and
+  `refresh_every_minutes` (60 unless set; `0` is every sync): re-read
+  that many trailing days of each conversation, at most that often, for
+  edits, reactions and deletions. It never narrows what a sync fetches;
+  `since` does.
+- `list_every_hours` (6 unless set; `0` is every sync): how often the
+  user list, the bookmarks and the custom emoji list are read again.
+- `scope = "involves_me"` (default `"every_conversation"`): walk only
+  the channels where something involves the account. With it,
+  `involves_me` lists what counts: `mention`, `from_me` and `broadcast`
+  (`@here` and `@channel`), all three unless set; `context_before`, an
+  offset (`"-1d"` unless set), is how long before the oldest such
+  message a channel is walked from; `context_after`, an offset such as
+  `"+1d"`, walks only that long after each (unset walks up to now).
+  These three are refused without `scope = "involves_me"`. DMs follow
+  `dms` either way.
+- `common.blob_size_limit_bytes` (no limit unless set): leave out a
+  file larger than this.
 
 ### Limitations
 
 - **With nothing set, the copy holds only the channels the account is a
   member of, public and private, and no direct messages and no archived
-  channels.** Cause: Datalib's own defaults. `dms = true` adds 1:1 and
-  group DMs (`dm_conversations` narrows them); `all_channels = true` adds
-  every channel the account can see but has not joined; `archived = true`
-  adds archived channels (meant together with `all_channels`, since Slack
-  drops most members from a channel it archives); a list in `channels`
-  takes exactly the channels it names, joined or not, archived or not.
-  With `dms` off, Datalib never asks Slack for DMs, so none are in the
-  store at all.
+  channels.** Cause: Datalib's own defaults. `dms`, `all_channels`,
+  `archived` and `channels` widen it. With `dms` off, Datalib never asks
+  Slack for DMs, so none are in the store at all.
+- **A channel that stops matching the config keeps its copy and is not
+  read again, so what was posted in it between the last sync and the
+  change is never copied.** This happens when Slack archives it and
+  `archived` is off, or when the account leaves it and `all_channels`
+  is off; for a channel the account left, that includes what was
+  posted while it could still read it. Cause: Datalib's implementation,
+  on purpose: the config says which channels to read now. (Slack stops
+  serving a private channel's history to an account that left it
+  anyway.)
 - **Every channel added with `all_channels` or `channels` that the
   account has not joined costs a request on every sync, even when
   nothing was posted.** Cause: Datalib's implementation. A sync learns
@@ -51,14 +83,15 @@ new unless Slack unarchives it.
 - **The refresh window re-reads the last 30 days of every mirrored
   conversation once an hour, so a wide scope costs requests every hour.**
   Cause: Datalib's implementation; Slack has no "what changed" call.
-  `refresh_window_days` (30 unless set; `0` turns it off) and
-  `refresh_every_minutes` (60 unless set) set the size and how often.
+  `refresh_window_days` and `refresh_every_minutes` set the size and
+  how often.
 - **An edit or a new reaction on a reply in a thread is not seen until
   someone posts a new reply in that thread.** Cause: the API, plus
   Datalib's implementation. `conversations.history` lists only a
   thread's root, and Datalib reads a thread's replies again
-  (`conversations.replies`) only when the root's `latest_reply` changes;
-  an edit or a reaction does not change it, and the search for new
+  (`conversations.replies`) only when the root's `latest_reply` or
+  `reply_count` changes; an edit or a reaction changes neither, and the
+  search for new
   replies looks only for replies newer than the one already held. This
   holds however recent the reply is, and the refresh window does not
   help. A reply that was also sent to the channel is the exception: it
@@ -71,14 +104,16 @@ new unless Slack unarchives it.
   not when it was edited. Older top-level messages are read again only
   when their thread gets a new reply: then the root is read again with
   it. A top-level message with no replies, older than the window, is
-  never read again. `refresh_window_days` (30) and
-  `refresh_every_minutes` (60) change it.
+  never read again. `refresh_window_days` and `refresh_every_minutes`
+  change it.
 - **A DM closed in the account's Slack sidebar is checked once a day,
   so its new messages, edits and deletions can be up to a day late.**
   Cause: `client.counts` names only conversations open in the sidebar,
-  and Slack's search cannot prove a DM empty. A closed DM is walked on
-  the first sync that finds it closed and then once a day; between
-  those checks it is not read at all, refresh window included. Nothing
+  and Slack's search cannot prove a DM empty. Slack reopens a DM when a
+  message arrives, and the next sync reads it; one closed again before
+  that sync waits for the daily check. A closed DM is walked on the
+  first sync that finds it closed and then once a day; between those
+  checks it is not read at all, refresh window included. Nothing
   changes it.
 - **An archived channel is read once and never again while it stays
   archived.** Cause: Datalib's implementation (archived channels take no
@@ -88,15 +123,20 @@ new unless Slack unarchives it.
   posted within the last 30 days; an older deletion is never noticed.**
   Cause: the API. Slack keeps no record of deletions; a message just
   stops being listed, so Datalib can only see a deletion by re-reading
-  the stretch (the refresh window). A root that goes takes its stored
-  replies with it. `refresh_window_days` (30) changes how far back.
+  the stretch (the refresh window). A deleted root that had replies is
+  the exception: Slack leaves a stand-in from `USLACKBOT` (subtype
+  `tombstone`, "This message was deleted.") at its place, which
+  replaces the copy when the root is read again, and the replies stay.
+  A root that goes takes its stored replies with it.
+  `refresh_window_days` changes how far back.
   `when_deleted_upstream` is not offered: a deletion that is seen is
   always copied (the store's history keeps the old row).
-- **A deleted reply is usually not noticed until someone posts in that
-  thread.** Cause: as for reply edits above. Deleting a reply leaves
-  the root's `latest_reply` where it was, unless the deleted reply was
-  the newest. When it was the newest and the root is inside the refresh
-  window, the next re-read of the window notices it.
+- **A deleted reply is noticed only while its root is inside the
+  refresh window, or once someone posts in that thread.** Cause: as for
+  reply edits above. Deleting a reply lowers the root's `reply_count`,
+  but the root is listed again only by a re-read of the refresh window;
+  outside it, the search for new replies looks only for replies newer
+  than the one already held.
 - **A new reply to an old thread arrives at least 30 minutes after it
   was posted.** Cause: Datalib's implementation. A root older than the
   refresh window is never listed again, so new replies to it are found
@@ -108,27 +148,30 @@ new unless Slack unarchives it.
 - **Nothing older than `since` is read.** Cause: Datalib's
   implementation. Unset, `since` is the whole history, and a first sync
   of a big workspace then takes hours. Moving `since` earlier later reads
-  the gap once; moving it later deletes nothing.
+  the gap once; moving it later, or an offset sliding forward, deletes
+  nothing.
 - **Some content is not captured.** Slack Lists (the session token is
   refused `slackLists.*`); files hosted outside Slack (for example a
   linked Google Drive file) and deleted files, which carry no bytes to
   fetch; file bytes when `media = false`; file bytes over
-  `common.blob_size_limit_bytes` (no limit unless set), until you
+  `common.blob_size_limit_bytes`, until you
   right-click the "not downloaded" file and choose **Fetch this file**,
-  which has the next sync fetch that one file; a workspace's
-  custom emoji pictures, which stay `:name:`; link-preview pictures.
-  Profiles and the bot list change in the copy at most every
-  `list_every_hours` (6 unless set); a bot's name is asked once and not
-  again.
+  which has the next sync fetch that one file; custom emoji pictures
+  when `custom_emoji = false`; link-preview pictures. Turning `media`
+  on, or raising the size limit, has the next sync fetch the files
+  left out without reading any channel again.
+  Profiles change in the copy at most every `list_every_hours`; a
+  bot's name is asked once and not again.
 - **With `scope = "involves_me"`, a channel where nothing mentions the
   account, is posted by it, or says `@here` / `@channel` is not read at
-  all, and a read channel starts only `context_before` (1 day) before
-  the oldest such message.** Cause: Datalib's implementation, through
+  all, and a read channel starts only `context_before` before the
+  oldest such message (and, with `context_after`, stops that long after
+  each).** Cause: Datalib's implementation, through
   Slack search. Measured on one account over 14 days: 103 of 104
   involving messages were found; the one missed was the account's own
   "joined the channel" notice, which search does not list. Mentions of
-  a user group the account is in are not searched for. DMs are read as
-  with the default scope.
+  a user group the account is in are not searched for. A search that
+  fails fails the sync. DMs are read as with the default scope.
 - **How far the account has read a followed thread is only as fresh as
   that thread's last reply.** Cause: the read mark comes on the thread
   read, which happens only when a new reply arrives. A conversation's
@@ -146,21 +189,8 @@ under one place of its own, `DMs` (`Slack DMs`), which has no record in
 Slack. Everyone Slack lists in the workspace has a `Contact` card, with
 their names, email where Slack gives it, title and avatar's address,
 under the workspace's `People` place (kind `People`), which has no
-record in Slack either. No time series. The raw store is
-`<data_root>/<id>/ingest/entities.doltlite_db`: messages in `messages`,
-conversations in `channels`, people in `users`, bots in `bots`.
-
-- **Me** is `workspaces.self_user_id`; a message's author is
-  `messages.user_id`. A bot posts with a `bot_id` in the payload and
-  often no `user_id`: its name is the payload's `username`, else
-  `bot_profile.name`, else `bots.name`.
-- **A thread** is `WHERE thread_key = <root id>`, root included.
-  `is_top_level = 1` marks every top-level message, replied to or
-  not. A reply that was also sent to the channel is stored once, as a
-  reply.
-- **A thread may be incomplete**: compare the root payload's
-  `reply_count` with the replies stored under it; the document says
-  "N not mirrored yet" while they differ.
+record in Slack either. No time series. A thread's document says "N
+not mirrored yet" while Slack counts replies the copy does not hold.
 
 ## The raw store
 
@@ -269,31 +299,6 @@ SELECT EXISTS (SELECT 1 FROM coverage c, q
 This does not say a thread's replies are held; that is the root's
 `threads_bookkeeping.held_version` against its `latest_reply` and
 `reply_count` (above).
-
-**What is not mirrored**: anything before `since`; direct messages,
-unless the source sets `dms = true`; for up to a day, the newest
-messages of a DM closed in the account's Slack sidebar (Slack reopens a
-DM when a message arrives and the next sync reads it, but one closed
-again before that sync is only read by the daily check of closed DMs);
-channels the account is not in,
-unless it sets `all_channels`; archived channels, unless it sets
-`archived = true` or names them in `channels`; with `scope = "involves_me"`, channels
-where nothing involves the account, and the part of each channel
-before `context_before` (and after `context_after`, when set); files, when it sets `media = false`;
-Slack Lists.
-
-**Edits and deletions are seen late, or never.** A top-level message's
-edit, reaction or deletion is seen only while the message was posted
-inside the last `refresh_window_days` (30 by default), the next time
-that window is re-read (at most once every `refresh_every_minutes`, 60
-by default), or when its thread is read again. The window is not
-re-read in a DM closed in the sidebar, which only the daily check of
-closed DMs reads, nor in an archived channel already read. A reply's
-edit, reaction or deletion is seen only when its thread is read again,
-which happens only when the root's `latest_reply` or `reply_count`
-changes: when someone replies, or when a reply is deleted and the root
-is inside the window. A reply also sent to the channel is the exception: the
-channel's history lists it, so it is seen like a top-level message.
 
 **Set aside from the payload** (in `volatile_payload`): a user's
 `updated` and `profile.status_*`, `profile.huddle_*`; a bot's

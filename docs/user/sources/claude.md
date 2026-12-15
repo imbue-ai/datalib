@@ -5,10 +5,7 @@
 `type = "claude"` — web API through latchkey (`api`), **or** an
 unpacked Claude data export on disk (`export`). Mirrors conversations
 across every org, and projects. The `api` route also mirrors the Cowork
-tasks run in the cloud, each as a conversation; `cowork = false` leaves
-them out, and `cowork_session_ids` (ids or `https://claude.ai/cowork/…`
-links) fetches just the tasks it names. A task run on your computer is
-not read.
+tasks run in the cloud, each as a conversation.
 
 `claude.ai` has no official API for your conversations, so the `api`
 route uses the session cookie your browser already has. Register the
@@ -32,9 +29,40 @@ takes.
 
 If you would rather not store a live session at all, request a data
 export from Claude's settings and give the `claude` source an `export`
-table pointing at the unpacked folder instead. The export is a complete
-snapshot, so a re-exported tree that no longer mentions a conversation
-drops it from the store.
+table whose `path` is the unpacked folder (the one holding
+`conversations.json`) instead. Each sync reads the whole folder.
+
+The `api` table's options, each unset by default unless it says
+otherwise:
+
+- `since`: only conversations and Cowork tasks updated at or after
+  this: a day (`YYYY-MM-DD`), an RFC 3339 instant, or an offset from the
+  sync such as `"-30d"`.
+- `max_conversations_per_run`: fetch at most this many conversations a
+  run, the ones never fetched first.
+- `refetch_newest_conversations`: fetch this many of each
+  organization's most recently updated conversations again every run.
+- `seconds_between_requests`: wait this long between requests, 0 to
+  3600.
+- `conv_uuids`: fetch exactly these conversations every run, by UUID or
+  `https://claude.ai/chat/<uuid>` URL, with no listing. `since`,
+  `max_conversations_per_run` and `refetch_newest_conversations` are
+  then ignored, each with a warning in `problems`; Projects are still
+  mirrored.
+- `projects = false` leaves Projects out (true by default).
+- `project_uuids`: mirror only these Projects, by UUID or
+  `https://claude.ai/project/<uuid>` URL.
+- `cowork = false` leaves Cowork tasks out (true by default).
+- `cowork_session_ids`: fetch exactly these Cowork tasks every run, by
+  id (`cse_…` or `session_…`) or `https://claude.ai/cowork/<id>` link,
+  with no listing.
+
+`latchkey_settings` picks which stored latchkey account to sign in as
+when there is more than one. `when_deleted_upstream` is
+`"delete_local_copy"` unless set; `"keep_local_copy"` keeps what is
+deleted on claude.ai, or left out of a newer export, as last fetched.
+The render step's `max_project_doc_bytes` (128 KiB unless set) is where
+a knowledge document is cut on its Project's page.
 
 ### Limitations
 
@@ -42,7 +70,8 @@ drops it from the store.
   conversation in every organization the signed-in account can chat in,
   every Project with its knowledge documents, and every Cowork task run
   in the cloud.** An organization with no chat (an API-console
-  organization) is skipped without a problem row, and one that refuses
+  organization) is skipped without a problem row, and nothing of it is
+  deleted from the copy; one that refuses
   the credential is skipped with a `listing:org:<org uuid>` warning.
   This scope is how Datalib's implementation walks claude.ai.
   `conv_uuids`, `project_uuids`, `projects = false`, `cowork = false`
@@ -65,18 +94,20 @@ drops it from the store.
 - **A conversation is fetched again only when claude.ai's listing shows
   a newer `updated_at` for it.** Any change the listing's `updated_at`
   does not reflect is not seen. The cause is the API: the listing's
-  `updated_at` is the only change signal there is. `refetch_newest_conversations`
-  (unset, so 0) fetches that many of each organization's most recently
-  updated conversations on every run anyway, at one request each per
-  organization per run.
+  `updated_at` is the only change signal there is.
+  `refetch_newest_conversations` fetches that many of each
+  organization's most recently updated conversations on every run
+  anyway, at one request each per organization per run.
 - **A conversation deleted on claude.ai is deleted from the copy at the
   next run that lists its organization.** The listing of one
   organization is one request that returns the whole list, so a
   conversation it leaves out is taken as deleted. If an organization's
-  listing fails or is refused, nothing of it is deleted that run.
-  `when_deleted_upstream = "keep_local_copy"` (default
-  `"delete_local_copy"`) keeps the deleted copy. With `conv_uuids` set,
-  no listing is read, so no deletion is ever noticed.
+  listing fails or is refused, nothing of it is deleted that run. A
+  Cowork task goes the same way when a complete task listing of its
+  organization leaves it out, or its log answers 404.
+  `when_deleted_upstream = "keep_local_copy"` keeps the deleted copy.
+  With `conv_uuids` set, no listing is read, so no deletion is ever
+  noticed.
 - **Datalib assumes claude.ai's conversation listing is never cut
   short.** The listing is one request with no paging. If claude.ai ever
   returned part of the list, the conversations missing from it would be
@@ -121,8 +152,8 @@ drops it from the store.
   claude.ai's rate limit is not lifted within the source's retry
   bounds; the next run carries on with what is left. This is the API's
   rate limit, together with Datalib's choice of one request at a time.
-  `max_conversations_per_run` (unset, no cap) and
-  `seconds_between_requests` (unset, no wait) bound or slow a run.
+  `max_conversations_per_run` and `seconds_between_requests` bound or
+  slow a run.
 - **A run that stops at `max_conversations_per_run` still reports
   `ok`.** Its `sync_runs.status` does not say that conversations were
   left for the next run. This is Datalib's implementation.
@@ -134,12 +165,15 @@ drops it from the store.
   This is Datalib's render. Nothing in the config changes it.
 - **A knowledge document is cut on its Project's page at 128 KiB.** The
   raw store keeps all of it. The render step's `max_project_doc_bytes`
-  (128 KiB unless set) changes the cut, and a re-render backfills.
+  changes the cut, and a re-render backfills.
 - **With the `export` method, the copy has no attachment bytes, no
   organization names and no Cowork tasks.** The
   export holds JSON only, and names no organization. The cause is the
   export format. Switching to `api` fills them in for each conversation
-  the API fetches again.
+  the API fetches again; until then an exported conversation keeps them
+  missing. To have one fetched sooner, raise
+  `refetch_newest_conversations`, name it in `conv_uuids`, or reset the
+  ingest step (`datalib-pipeline reset`).
 - **With the `export` method, a conversation, Project or document that
   a newer export no longer holds is deleted from the copy.** An export
   is treated as a complete snapshot. A part of the export that is
@@ -149,9 +183,10 @@ drops it from the store.
   into the same store deletes what the export predates.
 - **One source cannot use both the `api` and `export` methods.** The
   config is refused. This is Datalib's implementation: the export's
-  deletions would remove what the API fetched. To seed from an export
-  and then keep fresh from the API, run the export once, then replace
-  the `export` table with an `api` one.
+  deletions would remove what the API fetched. To start from an export
+  and go on with the API, sync the `export` table once, then replace it
+  with an `api` table; the first API sync fetches only what changed
+  since the export was taken.
 
 ### Reading the copy
 
@@ -168,24 +203,10 @@ Organization` that `org:` finds by name; one from an export names no
 organization and sits under none. Nothing is rendered as a time series
 or occurrences.
 
-The raw store is `<data_root>/<group id>/ingest/entities.doltlite_db`,
-with attachment bytes in `blobs.sqlite` beside it. Conversations are in
-`conversations`, Projects in `projects` and `project_docs`, Cowork tasks
-in `cowork_sessions` and `cowork_events`.
-
-Two things agents get wrong:
-
-- **"Me"** is every message whose `sender` is `human`; `users` holds the
-  account. A conversation's payload from the API does not name the
-  account.
-- **A conversation's messages are a tree, not a list.**
-  `payload -> '$.chat_messages'` holds every branch. Follow
-  `parent_message_uuid` back from `current_leaf_message_uuid` to read
-  the branch the page shows. In a payload from the API a message's
-  `text` is empty; the words are in its `content[]` blocks of type
-  `text`.
-
 ## The raw store
+
+The store is `<data_root>/<group id>/ingest/entities.doltlite_db`, with
+attachment bytes in `blobs.sqlite` beside it.
 
 `payload` is claude.ai's own JSON. A conversation is the answer of
 `/api/organizations/{org}/chat_conversations/{id}?tree=True&rendering_mode=messages&render_all_tools=true`
@@ -292,8 +313,7 @@ The `scope_key` says what is missing:
   means the copy has never held it; `warning` means it holds an older
   copy.
 - `claude_attachments:<owner>#<file>` — a file without its bytes.
-  `reason = 'not_found'` is a file claude.ai answered 404 or 410 for; it
-  is not asked for again until its conversation changes.
+  `reason = 'not_found'` is a file claude.ai answered 404 or 410 for.
 - `cowork_sessions:<id>` — a Cowork task whose log would not fetch.
 - `project_docs_listings:<project>` — a Project's documents that would
   not list (a `forbidden` warning when claude.ai refused).
@@ -361,9 +381,9 @@ SELECT run_id, started_at_utc, finished_at_utc, status,
 ```
 
 `partial` means the run stopped early (asked to, or at the rate limit)
-and the next run carries on. A run that stopped at
-`max_conversations_per_run` still says `ok`: when that is set and
-`fetched + errors` equals it, more may be owed.
+and the next run carries on. When `max_conversations_per_run` is set
+and `fetched + errors` equals it, more may be owed, though the run says
+`ok`.
 
 ### `users`
 

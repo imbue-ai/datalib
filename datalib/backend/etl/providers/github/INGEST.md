@@ -2,20 +2,11 @@
 
 The ingest step of a `github` source mirrors GitHub pull requests and
 their conversation from `api.github.com` into one doltlite raw store,
-`<data_root>/<source_id>/ingest/entities.doltlite_db`. Every table keeps GitHub's payload untouched; the schema is in
-`src/ingest/schema_raw.rs`.
-
-| table | endpoint |
-|---|---|
-| `account` | `/user` |
-| `pull_requests` | `/repos/{repo}/pulls/{n}` |
-| `issue_comments` | `/repos/{repo}/issues/{n}/comments` |
-| `pr_reviews` | `/repos/{repo}/pulls/{n}/reviews` |
-| `pr_review_comments` | `/repos/{repo}/pulls/{n}/comments` |
-| `listed_change_requests` | every PR a search named, its `version` the `updated_at` it gave |
-| `coverage` | the stretch of `updated_at` each search scope has looked at |
-| `github_attachments` | each image uploaded to a PR's bodies, and its copy in `blobs.sqlite` |
-| `github_remote_media` | each image a PR's bodies load from another host |
+`<data_root>/<source_id>/ingest/entities.doltlite_db`; the schema is in
+`src/ingest/schema_raw.rs`. How to sign in, the options, what is left
+out, and each table's columns are on the source's page,
+[`docs/user/sources/github.md`](../../../../../docs/user/sources/github.md)
+(`datalib-step help github`); this file is how the download works.
 
 The sync (the searches, what is owed, the fetch loop, child pruning,
 what a failure costs) is shared with GitLab in
@@ -24,9 +15,9 @@ endpoints.
 
 ## Auth
 
-One latchkey service: `github` (Bearer token, e.g. a fine-grained PAT
-with read access to pull requests on the target repos). Latchkey injects
-the `Authorization` header; this crate doesn't touch credentials.
+One latchkey service, `github`, sending a Bearer token. Latchkey
+injects the `Authorization` header; this crate doesn't touch
+credentials.
 
 The wizard's connection check is `datalib-step probe github`: one
 `GET /user`, which names the account by its name and login and stores
@@ -35,7 +26,7 @@ nothing (`src/probe.rs`).
 ## Discovery scopes
 
 Each scope in `DEFAULT_SCOPES` (`author:@me`, `commenter:@me`,
-`mentions:@me`; a config cannot change them) goes through the
+`mentions:@me`) goes through the
 search-issues API as `is:pr <scope>`, bounded by
 `updated:` to the stretch that scope has not looked at yet. The union
 of the results is what is listed. `mentions:@me` is the cheap way to
@@ -52,8 +43,7 @@ run ([`data_architecture_ingestion.md`](/docs/dev/data_architecture_ingestion.md
   row goes only when GitHub says the PR is gone.
 
   The search's `updated_at` is trusted to move whenever anything under
-  the PR does, which held on every PR checked live (44 of them). Whether
-  deleting a comment moves it is not known.
+  the PR does, which held on every PR checked live (44 of them).
 - **Looked at.** A search covers a span of `updated_at` in `coverage`
   (scope `search:<scope>`), written in the transaction that stores its
   results. The first search of a scope has no floor and covers from the
@@ -73,7 +63,7 @@ run ([`data_architecture_ingestion.md`](/docs/dev/data_architecture_ingestion.md
 A PR is owed when it is listed at a stamp its sidecar does not hold.
 The ones never fetched go first, then the ones held at an older stamp;
 within each, fewest attempts first, then by key. `max_prs` takes the first N of one run;
-the rest stay owed, with no row saying so. Each PR is a transaction of
+the rest stay owed. Each PR is a transaction of
 its own, sealed on the step's cadence, so a run that dies at any
 request leaves a store the next run finishes
 (`tests/github_tests/interrupt.rs` cuts a run at every request and
@@ -151,9 +141,9 @@ row, and the sync goes on with the rest.
   names it, and its next whole fetch clears the row. Twenty-five
   failures in a row end the run's fetching, as a `phase:fetch` row.
 - **A PR GitHub answers 404 or 410 for** — its repository deleted, or
-  out of this credential's reach — is gone, not failing: it leaves the
-  listing, its row goes, and no later run asks for it again. A copy
-  the store holds is kept, as the last one there was.
+  out of this credential's reach — is gone, not failing: its
+  `listed_change_requests` and bookkeeping rows go (`delete_listed`,
+  `owed::delete_gone`), and its stored copy stays.
 
 A run that was stopped records none of this: once a stop is asked
 for, every request fails at once, and that says nothing about GitHub.
@@ -161,17 +151,9 @@ What it listed before the stop is stored, and the next run fetches it.
 
 ## Named pull requests
 
-`api.pull_requests` (`owner/repo#NUM` or a github.com PR URL, one per
-entry) skips discovery entirely, fetching just those PRs whatever the
-store holds: nothing is listed or covered, and
-a PR an earlier run could not fetch whole waits for the next discovery
-run. A give-up of the retry loop is a `phase:fetch` row.
-
-## Config
-
-The `api` block of a `github` source (`github_config`):
-`refresh_window_days`, `max_prs` (a per-run cap; see above), `pull_requests`.
-`latchkey_settings` picks which stored account to use.
+`api.pull_requests` skips discovery entirely: nothing is listed or
+covered. A give-up of the retry loop is a `phase:fetch` row. The
+options are parsed in `github_config`.
 
 ## Run it
 
