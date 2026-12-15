@@ -6,7 +6,9 @@
 
 use anyhow::{Context, Result};
 use datalib_etl::progress::Progress;
-use datalib_etl_render::blocks::{self, element, line, span, Block, Inline};
+use datalib_etl_render::blocks::{
+    self, chip, element, line, lines, link, source_link, span, Block, Inline,
+};
 use datalib_etl_render::front_matter::Front;
 use datalib_etl_render::grid_index::RenderedDocument;
 use datalib_etl_render::html::without_bidi_controls;
@@ -460,10 +462,7 @@ fn head(doc: &ContactDoc, photo: Option<&str>) -> Block {
         ));
     }
     let mut heading = vec![match head_handle(contact) {
-        Some(handle) => Inline::Chip {
-            shown: name.to_string(),
-            handle: handle.as_str().to_string(),
-        },
+        Some(handle) => chip(name, &handle),
         None if contact.kind == ContactKind::Person => Inline::Entity {
             text: name.to_string(),
             href: contact_page_uri(&doc.doc_uuid),
@@ -472,8 +471,7 @@ fn head(doc: &ContactDoc, photo: Option<&str>) -> Block {
         None => blocks::name(name),
     }];
     if let Some(url) = &contact.source_url {
-        heading.push(blocks::text(" "));
-        heading.push(source_link(url));
+        heading.extend([blocks::text(" "), source_link(url)]);
     }
     let mut who = vec![Block::Heading(1, heading)];
     let role: Vec<&str> = [contact.title.as_deref(), contact.org.as_deref()]
@@ -512,20 +510,6 @@ fn head(doc: &ContactDoc, photo: Option<&str>) -> Block {
     )
 }
 
-/// The ↗ that opens the record where it came from.
-fn source_link(url: &str) -> Inline {
-    Inline::Element {
-        tag: "a".to_string(),
-        attrs: blocks::attrs(&[
-            ("class", "source-link"),
-            ("href", url),
-            ("target", "_blank"),
-            ("rel", "noopener noreferrer"),
-        ]),
-        text: vec![blocks::text("↗")],
-    }
-}
-
 /// The handle the page's heading is drawn as, by the grid's Contact
 /// cell's rule (`columns.rs::contact_identity`): the first address, else
 /// the first number, else a handle of any kind, since a Facebook friend
@@ -554,25 +538,12 @@ fn fields(contact: &NormalizedContact) -> Option<Block> {
         }
         list.push(line("dt", &[], dt));
         list.push(match (&row.handle, &row.href) {
-            (Some(handle), _) => {
-                let chip = Inline::Chip {
-                    shown: row.value.clone(),
-                    handle: handle.as_str().to_string(),
-                };
-                element(
-                    "dd",
-                    &[("class", "chip-identifiers")],
-                    vec![Block::Para(vec![chip])],
-                )
-            }
-            (None, Some(href)) => line(
+            (Some(handle), _) => element(
                 "dd",
-                &[],
-                vec![Inline::Link {
-                    href: href.clone(),
-                    text: lines(&row.value),
-                }],
+                &[("class", "chip-identifiers")],
+                vec![Block::Para(vec![chip(&row.value, handle)])],
             ),
+            (None, Some(href)) => line("dd", &[], vec![link(href, lines(&row.value))]),
             (None, None) => line("dd", &[], lines(&row.value)),
         });
     }
@@ -591,10 +562,7 @@ fn members(doc: &ContactDoc) -> Option<Block> {
         .enumerate()
         .map(
             |(i, name)| match doc.member_handles.get(i).and_then(Option::as_ref) {
-                Some(handle) => vec![Inline::Chip {
-                    shown: name.clone(),
-                    handle: handle.as_str().to_string(),
-                }],
+                Some(handle) => vec![chip(name, handle)],
                 None => vec![blocks::name(name)],
             },
         )
@@ -604,18 +572,6 @@ fn members(doc: &ContactDoc) -> Option<Block> {
         Block::List(list),
     ];
     Some(element("div", &[("class", "contact-members")], says))
-}
-
-/// Text with its line breaks kept.
-fn lines(value: &str) -> Vec<Inline> {
-    let mut out = Vec::new();
-    for (i, l) in value.lines().enumerate() {
-        if i > 0 {
-            out.push(Inline::Break);
-        }
-        out.push(blocks::text(l));
-    }
-    out
 }
 
 /// `None`, with the reason recorded on `problems`, when the row will

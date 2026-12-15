@@ -115,6 +115,34 @@ pub fn name(s: impl Into<String>) -> Inline {
     Inline::Name(s.into())
 }
 
+pub fn chip(shown: &str, handle: &Handle) -> Inline {
+    Inline::Chip {
+        shown: shown.to_string(),
+        handle: handle.as_str().to_string(),
+    }
+}
+
+pub fn link(href: &str, text: Vec<Inline>) -> Inline {
+    Inline::Link {
+        href: href.to_string(),
+        text,
+    }
+}
+
+/// The ↗ that opens the record where it came from.
+pub fn source_link(url: &str) -> Inline {
+    Inline::Element {
+        tag: "a".to_string(),
+        attrs: attrs(&[
+            ("class", "source-link"),
+            ("href", url),
+            ("target", "_blank"),
+            ("rel", "noopener noreferrer"),
+        ]),
+        text: vec![text("↗")],
+    }
+}
+
 pub fn span(class: &str, text: Vec<Inline>) -> Inline {
     Inline::Element {
         tag: "span".to_string(),
@@ -130,6 +158,18 @@ pub fn anchor(uuid: &str, text: Vec<Inline>) -> Inline {
         attrs: attrs(&[("id", &format!("m-{uuid}")), ("data-section-uuid", uuid)]),
         text,
     }
+}
+
+/// Text with its line breaks kept.
+pub fn lines(value: &str) -> Vec<Inline> {
+    let mut out = Vec::new();
+    for (i, l) in value.lines().enumerate() {
+        if i > 0 {
+            out.push(Inline::Break);
+        }
+        out.push(text(l));
+    }
+    out
 }
 
 /// A place, named by its coordinates where nothing else names it.
@@ -201,8 +241,8 @@ fn draw_block(block: &Block) -> String {
             .join("\n"),
         Block::Table(rows) => {
             let row = |cells: &[Vec<Inline>]| {
-                let cells: Vec<String> = cells.iter().map(|c| inline(c)).collect();
-                format!("| {} |", cells.join(" | "))
+                let cells = cells.iter().map(|c| format!(" {}", inline(c)));
+                format!("|{} |", cells.collect::<Vec<_>>().join(" |")).replace("  |", " |")
             };
             let width = rows.first().map_or(0, Vec::len);
             let rule = format!("|{}", " --- |".repeat(width));
