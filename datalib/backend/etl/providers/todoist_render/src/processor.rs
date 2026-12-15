@@ -8,7 +8,7 @@ use async_trait::async_trait;
 use datalib_etl::processor::PlanContext;
 use datalib_etl_render::inputs::{Inputs, RenderUnit};
 use datalib_etl_render::processor::{
-    plan_source_render, Containers, RenderCtx, RenderProcessor, SourceRender,
+    plan_source_render, Containers, NodeName, RenderCtx, RenderProcessor, SourceRender,
 };
 use datalib_etl_todoist::ingest::{db_path_for, RawDb};
 use datalib_etl_todoist_config::TodoistRenderConfig;
@@ -39,10 +39,11 @@ impl SourceRender for TodoistRender {
         RENDER_VERSION
     }
 
-    /// A fetch problem names a project by its id; it belongs on that
-    /// project's document.
-    fn item_of_entity(&self, source_id: &str, table: &str, id: &str) -> Option<String> {
-        (table == "projects").then(|| ids::project(source_id, id).uuid)
+    fn nodes_of_record(&self, source_id: &str, table: &str, id: &str) -> Vec<NodeName> {
+        if table != "projects" {
+            return Vec::new();
+        }
+        vec![ids::project(source_id, id).into()]
     }
 
     async fn run(&self, raw_path: &Path, ctx: &RenderCtx<'_>) -> Result<String> {

@@ -138,8 +138,23 @@ table needs a reason"). A download's problem names
 only its raw entity (`<table>:<id>`, `ProblemKey::record`) and, where it knows them, the
 upstream record (`upstream_entity_kind`, `upstream_id`,
 `upstream_account`). The node it is about is not stored on it, since a
-download knows no node's uuid; a reader finds it through the source's
-`entity_items` (`datalib_step_problems::link`).
+download knows no node's uuid.
+
+Render files each as a node (`IndexedMarkdownStore::file_download_problems`).
+What its key is about (`download_problems::Subject`) says where:
+
+- **A record** goes under the first node its processors name for it that
+  the store holds. `RenderProcessor::nodes_of_record` names them nearest
+  first: the node the record is, then what would hold it. None held, and
+  it goes under the source's data.
+- **A listing, a phase, a config entry upstream lacks, a source gone
+  silent** are about a run, and go under the download's step.
+- **An entry skipped for having no identity** goes under the source's data.
+
+An `info` row makes no node. Only what differs from the last filing is
+written. A record filed under a node is also in the source's
+`entity_items`, by which a reader of the `problems` rows finds that node
+(`datalib_step_problems::link`).
 
 Two steps keep problems under a stage no other step writes:
 `render_time_series`

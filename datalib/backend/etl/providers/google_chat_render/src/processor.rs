@@ -14,7 +14,7 @@ use datalib_etl_google_chat::ingest::schema_raw::{
 };
 use datalib_etl_google_chat_config::GoogleChatRenderConfig;
 use datalib_etl_render::processor::{
-    plan_source_render, Containers, ReadScope, RenderCtx, RenderProcessor, SourceRender,
+    plan_source_render, Containers, NodeName, ReadScope, RenderCtx, RenderProcessor, SourceRender,
 };
 use datalib_schema::providers::Provider;
 
@@ -38,14 +38,6 @@ pub fn plan_render(
 
 struct GoogleChatRender;
 
-/// A message's uuid from its key in the raw store.
-fn message_of(source_id: &str, key: &str) -> Option<String> {
-    let (space, created, id) = split_message_key(key)?;
-    let name = format!("{space}/messages/{id}");
-    let ms = i64::try_from(created / 1000).ok();
-    Some(ids::message(source_id, &name, ms).uuid)
-}
-
 #[async_trait]
 impl SourceRender for GoogleChatRender {
     const PROVIDER: &'static str = "google_chat";
@@ -58,14 +50,21 @@ impl SourceRender for GoogleChatRender {
         datalib_etl_chat_common::render::layout_params()
     }
 
-    /// A message is its own row; a file is its message's.
-    fn item_of_entity(&self, source_id: &str, table: &str, id: &str) -> Option<String> {
+    fn nodes_of_record(&self, source_id: &str, table: &str, id: &str) -> Vec<NodeName> {
         let key = match table {
-            MESSAGES => id,
-            ATTACHMENTS => GoogleChatAttachmentRow::owner_id_of(id)?,
-            _ => return None,
+            MESSAGES => Some(id),
+            ATTACHMENTS => GoogleChatAttachmentRow::owner_id_of(id),
+            _ => None,
         };
-        message_of(source_id, key)
+        let Some((space, created, message)) = key.and_then(split_message_key) else {
+            return Vec::new();
+        };
+        let name = format!("{space}/messages/{message}");
+        let ms = i64::try_from(created / 1000).ok();
+        vec![
+            ids::message(source_id, &name, ms).into(),
+            ids::space(source_id, space).into(),
+        ]
     }
 
     async fn run(&self, raw_path: &Path, ctx: &RenderCtx<'_>) -> Result<String> {
@@ -128,8 +127,17 @@ mod tests {
     #[test]
     fn a_file_is_its_messages_row() {
         let key = message_key("spaces/AAAA", 1_000_000, "m1.m1");
-        let message = ids::message("src", "spaces/AAAA/messages/m1.m1", Some(1_000)).uuid;
-        let item = |table, id: &str| GoogleChatRender.item_of_entity("src", table, id);
+        let message = NodeName::from(ids::message(
+            "src",
+            "spaces/AAAA/messages/m1.m1",
+            Some(1_000),
+        ));
+        let item = |table, id: &str| {
+            GoogleChatRender
+                .nodes_of_record("src", table, id)
+                .into_iter()
+                .next()
+        };
         assert_eq!(item(MESSAGES, &key), Some(message.clone()));
         let edge = GoogleChatAttachmentRow::pk_recipe(&key, "AAAA/log-txt");
         assert_eq!(item(ATTACHMENTS, &edge), Some(message));

@@ -48,11 +48,6 @@ impl SourceRender for BabyConnectRender {
         serde_json::json!({ "time_zone": self.time_zone })
     }
 
-    /// A fetch problem names a day, not a record of a document.
-    fn item_of_entity(&self, _source_id: &str, _table: &str, _id: &str) -> Option<String> {
-        None
-    }
-
     async fn run(&self, raw_path: &Path, ctx: &RenderCtx<'_>) -> Result<String> {
         let db_path = db_path_for(raw_path);
         if !db_path.exists() {
