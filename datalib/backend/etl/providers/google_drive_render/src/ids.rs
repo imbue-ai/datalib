@@ -15,6 +15,7 @@ pub const KIND_DRIVE: &str = "drive";
 pub const KIND_USER: &str = "user";
 pub const KIND_PEOPLE: &str = "people";
 pub const KIND_HEADING: &str = "heading";
+pub const KIND_SLIDE: &str = "slide";
 
 const IDS: Minter = Minter::new(ID_NAMESPACE, RecordStampPrecision::Millis);
 
@@ -54,6 +55,18 @@ pub fn heading(source_id: &str, file_id: &str, in_doc: &str) -> Identity {
         source_id,
         KIND_HEADING,
         composite_key(&[file_id, in_doc]),
+        None,
+    )
+}
+
+/// A slide in the deck `file_id`, by its `objectId`, which Slides keeps
+/// when slides are added, moved or edited around it. No stamp, as for a
+/// heading.
+pub fn slide(source_id: &str, file_id: &str, object_id: &str) -> Identity {
+    IDS.mint(
+        source_id,
+        KIND_SLIDE,
+        composite_key(&[file_id, object_id]),
         None,
     )
 }

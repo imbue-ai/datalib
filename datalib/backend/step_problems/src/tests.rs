@@ -260,7 +260,7 @@ async fn replace_keeps_the_stamps_of_the_unchanged_and_joins_two_reasons() {
         "unchanged keeps its stamp"
     );
     assert_eq!(rows[1].changed_at_utc, at(2).utc);
-    assert_eq!(rows[1].sample, "x; y");
+    assert_eq!(rows[1].sample, "2 times: x; y");
     file.finish(&[], Ended::Succeeded).await.unwrap();
 }
 

@@ -19,6 +19,7 @@ Facebook Inbox "Messenger"  00000000-0000-848f-b236-937c94be725c [place]
     Facebook Message  0b75aa86-33e8-8605-8827-b1fa570515aa
     Facebook Message  0b75aa87-1e48-8895-aafc-f518fd27d57b
     Facebook Message  0b75aa88-04c0-89b5-a659-bd6a070a5dd7
+      Problem "backup_uri has a type the renderer does not handle and was left empty: 2 times: string(44 chars)"  00000000-0000-84fa-98a1-d2ea00248fb5
     Facebook Message  0b75aa88-ef20-8375-82ce-d8d6bbdfda8c
     Facebook Message  0b75aa89-d980-8c93-a669-41b1034c43ae
     Facebook Message  0b75aa8a-c3e0-868b-b7fa-fc8375e4ae82

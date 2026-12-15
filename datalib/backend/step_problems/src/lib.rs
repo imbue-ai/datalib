@@ -40,6 +40,7 @@ pub fn row_of(found: datalib_step_protocol::Problem, source_id: &str) -> Problem
         rule: found.rule.clone(),
         sample: found.sample.clone(),
         severity: found.severity,
+        thing: None,
     };
     ProblemRow {
         upstream_entity_kind: found.upstream_entity_kind.clone(),
@@ -107,7 +108,7 @@ fn is_under(path: &str, under: &str) -> bool {
 /// Write `rows` into the `problems` table `pool` holds, in one
 /// transaction, each stamped against the row it holds under the same id
 /// (`ProblemRow::stamped`), so a problem found again unchanged changes
-/// nothing. Rows sharing an id are one row, their samples joined. Adds
+/// nothing. Rows sharing an id are written as one (`one_per_id`). Adds
 /// every id written to `found`.
 pub async fn record(
     pool: &SqlitePool,
@@ -124,7 +125,7 @@ pub async fn record(
     );
     let mut tx = pool.begin().await.context("begin the problems write")?;
     let mut news = Vec::new();
-    for row in one_per_id(rows) {
+    for row in datalib_problems::one_per_id(rows) {
         let held = sql!(
             "step_problems.read_problem",
             "SELECT * FROM problems WHERE problem_uuid = ?"
@@ -211,28 +212,6 @@ pub async fn replace(pool: &SqlitePool, rows: Vec<ProblemRow>, now: &StoredStamp
     record(pool, rows, now, &mut found).await?;
     clear(pool, &found, &[Covered::All], Ended::Succeeded).await?;
     Ok(())
-}
-
-/// One row per id, in first-seen order, a later row's sample appended
-/// to the first's: two reasons for one record are one problem.
-fn one_per_id(rows: Vec<ProblemRow>) -> Vec<ProblemRow> {
-    let mut out: Vec<ProblemRow> = Vec::with_capacity(rows.len());
-    let mut at: std::collections::HashMap<String, usize> = Default::default();
-    for row in rows {
-        match at.get(&row.problem_uuid) {
-            Some(&i) => {
-                let first = &mut out[i];
-                if !first.sample.split("; ").any(|s| s == row.sample) {
-                    first.sample = format!("{}; {}", first.sample, row.sample);
-                }
-            }
-            None => {
-                at.insert(row.problem_uuid.clone(), out.len());
-                out.push(row);
-            }
-        }
-    }
-    out
 }
 
 /// One run's writer of one step's own `problems.sqlite`:

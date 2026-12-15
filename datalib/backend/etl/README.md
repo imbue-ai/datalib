@@ -118,7 +118,14 @@ sweep key. The owner sweeps it — per document in a render store, per
 entity in a raw store — and only the grid index copies it (reader 2
 below). Raw and render stores
 index it as `problems_by_scope` (`scope_kind, scope_key`), and a lookup
-for one record's rows names that index. A reader finds a step's
+for one record's rows names that index. A problem's
+id names the record, the field and the reason but not where in the
+record, which moves when the record is edited. Where a record can hold
+several things that each go wrong, name the one by upstream's id for it
+(`Problem::about`), and each is a problem of its own: every image a deck
+lacks. Problems that still share an id are folded into one as the store
+writes them (`datalib_problems::one_per_id`): the row says how many times
+and quotes the first few. A reader finds a step's
 problems in the stores directly in its folder, each read as its `main`
 commit has it, which is what the step last sealed
 (`datalib_step_problems::of_step`); a step with no store of its own
