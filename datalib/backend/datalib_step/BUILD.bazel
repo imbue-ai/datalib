@@ -183,6 +183,8 @@ rust_test(
         "//docs/user/config_examples:claude_only.toml",
         "//docs/user/config_examples:sample_config.toml",
         "//datalib/backend/http:src/agent_config_guide.md",
+        # The source grid, which `help.rs` holds to the source pages.
+        "//:README.md",
         # The TNG Garmin account, for the time-series step's problem rows.
         "//datalib/backend/etl/providers/garmin:tng_fixture",
         # The UI's copy of the ingest-method declarations, which

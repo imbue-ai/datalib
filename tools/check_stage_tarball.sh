@@ -118,6 +118,8 @@ check() { # triple, expected runtime triple
         || { echo "ERROR: a doc links to a GitHub page" >&2; grep -rn 'github.com/imbue-ai/datalib/\(blob\|tree\)/' "$dir/docs" >&2; exit 1; }
     grep -q '^# Reading the raw stores' "$dir/docs/user/raw_stores.md" \
         || { echo "ERROR: docs/user/raw_stores.md missing or not the guide" >&2; exit 1; }
+    grep -q '^`type = "slack"`' "$dir/docs/user/sources/slack.md" \
+        || { echo "ERROR: docs/user/sources/slack.md missing or not Slack's page" >&2; exit 1; }
     grep -q '^# Building an app on Datalib' "$dir/docs/user/building_on_datalib.md" \
         || { echo "ERROR: docs/user/building_on_datalib.md missing or not the guide" >&2; exit 1; }
     grep -q '^# Writing a step command' "$dir/docs/dev/step_protocol.md" \
