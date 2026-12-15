@@ -115,10 +115,16 @@ markdown.** What a piece says is a list of blocks
 (`datalib_etl_render::blocks`): text a person typed (`blocks::typed`),
 markdown someone else wrote (`blocks::markdown`), or headings, tables,
 links and chips built from a record's fields. The store keeps that value
-(`sections.text_form` says in which of the three forms), and two things
-are made of it each time it is read: its markdown, by `draw`, and its
-plain words, by `words`. Search, the Contents cell and a hit's quote all
-read `words`, so nothing gets words by parsing markdown Datalib drew.
+(`sections.text_form` says in which of the three forms), and three things
+are made of it each time it is read, so nothing gets words by parsing
+markdown Datalib drew:
+
+- `draw`: its markdown, for the viewer and an export.
+- `words`: its plain words, for the Contents cell and a hit's quote.
+- `structured_words`: those words with the marks that say what a line or
+  a run is (a heading's `#`, a code's language, a nested item's indent),
+  for search. The embedding model reads them, and the keyword index's
+  tokenizer reads past them.
 
 **`draw` escapes a string that is plain text upstream where it becomes
 markup**, by the helper for where it lands;

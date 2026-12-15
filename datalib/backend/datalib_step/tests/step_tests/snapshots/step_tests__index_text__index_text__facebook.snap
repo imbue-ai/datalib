@@ -65,7 +65,7 @@ title: Away team to Risa. Bring the horga'hn, Number One. | text: Jean-Luc Picar
 
 Away team to Risa. Bring the horga'hn, Number One.
 
-The last saved version of a post the export no longer has.
+*The last saved version of a post the export no longer has.*
 
 
 === facebook 00000000-0000-8768-85df-b763ceaebe85 Beverly Crusher
@@ -73,11 +73,9 @@ The last saved version of a post the export no longer has.
 title: Beverly Crusher | text: Source: Facebook
 In: People
 
-Beverly Crusher
+# Beverly Crusher
 
-Friends since
-
-2364-02-14T18:30:00+00:00
+Friends since: 2364-02-14T18:30:00+00:00
 
 === facebook 00000000-0000-88f7-a8ca-8020c717b96b Class of 2327: reunion at Boothby's garden. Bring your own trowel.
 --- chunk 0
@@ -91,22 +89,18 @@ Class of 2327: reunion at Boothby's garden. Bring your own trowel.
 title: William Riker | text: Source: Facebook
 In: People
 
-William Riker
+# William Riker
 
-Friends since
-
-2364-01-06T10:00:00+00:00
+Friends since: 2364-01-06T10:00:00+00:00
 
 === facebook 00000000-0000-8a95-8e69-5d9ef0dcdf0c Data
 --- chunk 0
 title: Data | text: Source: Facebook
 In: People
 
-Data
+# Data
 
-Friends since
-
-2364-01-06T10:05:00+00:00
+Friends since: 2364-01-06T10:05:00+00:00
 
 === facebook 00000000-0000-8b03-b202-0ecc96ba797c Comments
 --- chunk 0
@@ -114,7 +108,7 @@ title: Comments | text: Jean-Luc Picard — Sun 16 Mar 2369 10:00
 
 And the same view an hour later.
 
-Jean-Luc Picard commented on his own photo.
+*Jean-Luc Picard commented on his own photo.*
 
 200000000000004.png
 
@@ -130,7 +124,7 @@ title: Comments | text: Jean-Luc Picard — Tue 18 Mar 2369 15:00
 
 Enjoy the chair, Will.
 
-Jean-Luc Picard commented on William Riker's post.
+*Jean-Luc Picard commented on William Riker's post.*
 
 
 --- chunk 3
@@ -138,7 +132,7 @@ title: Comments | text: Jean-Luc Picard — Sun 23 Mar 2369 01:53
 
 Proud of you, Ensign.
 
-Jean-Luc Picard commented on Wesley Crusher's post in Starfleet Academy Alumni.
+*Jean-Luc Picard commented on Wesley Crusher's post in Starfleet Academy Alumni.*
 
 
 --- chunk 4
@@ -146,7 +140,7 @@ title: Comments | text: Jean-Luc Picard — Wed 2 Apr 2369 08:00
 
 Guinan's synthehol never disappoints. 🍸
 
-Jean-Luc Picard commented on his own album.
+*Jean-Luc Picard commented on his own album.*
 
 
 === facebook 00000000-0000-8ba6-97c6-f48500bf8e47 Happy birthday, Number One. The bridge is yours for the day.
@@ -157,7 +151,7 @@ Happy birthday, Number One. The bridge is yours for the day.
 
 — feeling grateful
 
-Edited Tue Mar 18th, 2369 at 15:00
+*Edited Tue Mar 18th, 2369 at 15:00*
 
 
 === facebook 00000000-0000-8c30-82a5-bc6ccada3dd3 Deanna Troi
@@ -179,7 +173,7 @@ Counselor, I do not need a holiday.
 --- chunk 0
 title: Jean-Luc Picard added a life event from January 5, 2364: Took command of the En… | text: Jean-Luc Picard — Thu 20 Mar 2369 12:00
 
-Took command of the Enterprise
+**Took command of the Enterprise**
 
 Stardate 41153.7 — a new ship, a new crew. ✨
 

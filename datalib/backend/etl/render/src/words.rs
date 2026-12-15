@@ -2,7 +2,10 @@
 //! that a piece keeps as written: markdown ([`of_markdown`]). Words carry
 //! no markup, link targets or escapes; a block ends in a blank line, a
 //! line in a line break, a list item keeps its `- `, a table row's cells
-//! are joined by ` · `, and code is as written.
+//! are joined by ` · `, and code is as written. Structured words
+//! ([`crate::blocks::structured_words`]) keep the marks that say what a
+//! line or a run is: a heading's `#`, emphasis, a code's fence and
+//! language, a nested item's indent, a quote's `>`, a table's `|`.
 
 use pulldown_cmark::{CodeBlockKind, Event, Options, Parser, Tag, TagEnd};
 
@@ -39,9 +42,14 @@ pub(crate) fn put_markdown(md: &str, out: &mut Out) {
             Event::Start(tag) => match tag {
                 Tag::Heading { level, .. } => {
                     out.block();
-                    if (level as usize) <= 2 {
-                        out.part();
-                    }
+                    out.heading(level as u8);
+                }
+                Tag::Strong => out.open("**"),
+                Tag::Emphasis => out.open("*"),
+                Tag::Strikethrough => out.open("~~"),
+                Tag::BlockQuote(_) => {
+                    out.block();
+                    out.indent("> ");
                 }
                 Tag::List(start) => {
                     out.line();
@@ -51,34 +59,50 @@ pub(crate) fn put_markdown(md: &str, out: &mut Out) {
                     out.line();
                     match lists.last_mut() {
                         Some(Some(n)) => {
-                            out.text(&format!("{n}. "));
+                            out.item(&format!("{n}. "));
                             *n += 1;
                         }
-                        _ => out.text("- "),
+                        _ => out.item("- "),
                     }
                 }
                 Tag::TableRow | Tag::TableHead => {
-                    out.line();
+                    out.row();
                     first_cell = true;
                 }
                 Tag::TableCell => {
                     if !first_cell {
-                        out.text(" · ");
+                        out.between_cells();
                     }
                     first_cell = false;
                 }
                 Tag::Image { .. } => {}
                 Tag::Link { dest_url, .. } => links.push((out.len(), dest_url.to_string())),
-                Tag::CodeBlock(CodeBlockKind::Fenced(_) | CodeBlockKind::Indented) => out.line(),
+                Tag::CodeBlock(kind) => {
+                    out.line();
+                    out.open_code(match &kind {
+                        CodeBlockKind::Fenced(lang) => lang,
+                        CodeBlockKind::Indented => "",
+                    });
+                }
                 _ => {}
             },
             Event::End(end) => match end {
-                TagEnd::Paragraph
-                | TagEnd::Heading(_)
-                | TagEnd::CodeBlock
-                | TagEnd::Table
-                | TagEnd::BlockQuote(_)
-                | TagEnd::FootnoteDefinition => out.block(),
+                TagEnd::Paragraph | TagEnd::Table | TagEnd::FootnoteDefinition => out.block(),
+                TagEnd::Heading(_) => {
+                    out.end_heading();
+                    out.block();
+                }
+                TagEnd::CodeBlock => {
+                    out.close_code();
+                    out.block();
+                }
+                TagEnd::BlockQuote(_) => {
+                    out.outdent();
+                    out.block();
+                }
+                TagEnd::Strong => out.close("**"),
+                TagEnd::Emphasis => out.close("*"),
+                TagEnd::Strikethrough => out.close("~~"),
                 TagEnd::HtmlBlock => {
                     put_tags(&std::mem::take(&mut html), out);
                     out.block();
@@ -87,7 +111,11 @@ pub(crate) fn put_markdown(md: &str, out: &mut Out) {
                     lists.pop();
                     out.block();
                 }
-                TagEnd::Item | TagEnd::TableHead | TagEnd::TableRow => out.line(),
+                TagEnd::Item => {
+                    out.outdent();
+                    out.line();
+                }
+                TagEnd::TableHead | TagEnd::TableRow => out.end_row(),
                 TagEnd::Link => {
                     if let Some((at, dest)) = links.pop() {
                         out.address(at, &dest);
@@ -95,7 +123,8 @@ pub(crate) fn put_markdown(md: &str, out: &mut Out) {
                 }
                 _ => {}
             },
-            Event::Text(t) | Event::Code(t) => out.text(&t),
+            Event::Text(t) => out.text(&t),
+            Event::Code(t) => out.code(&t),
             // A block of HTML comes a line at a time, and a tag or a
             // comment may span lines.
             Event::Html(h) => html.push_str(&h),
@@ -167,9 +196,116 @@ pub(crate) struct Out {
     /// The break owed before the next word: a line's (1) or a block's (2).
     owed: u8,
     part_owed: bool,
+    /// Keep the marks that say what a line or a run is; every method
+    /// below that writes one does nothing without this.
+    structured: bool,
+    /// Opening marks the next word is written after, so one around no
+    /// words is never written.
+    opening: String,
+    /// A `<dt>` was just written, whose `<dd>` goes on its line.
+    labelled: bool,
+    /// What each line starts with: a quote's `> `, a list item's hang.
+    indents: Vec<String>,
 }
 
 impl Out {
+    pub(crate) fn structured() -> Self {
+        Out {
+            structured: true,
+            ..Out::default()
+        }
+    }
+
+    pub(crate) fn heading(&mut self, level: u8) {
+        if level <= 2 {
+            self.part();
+        }
+        if self.structured {
+            self.opening = format!("{} ", "#".repeat(usize::from(level)));
+        }
+    }
+
+    pub(crate) fn end_heading(&mut self) {
+        self.opening.clear();
+    }
+
+    pub(crate) fn open(&mut self, mark: &str) {
+        if self.structured {
+            self.opening.push_str(mark);
+        }
+    }
+
+    pub(crate) fn close(&mut self, mark: &str) {
+        if !self.structured {
+            return;
+        }
+        if let Some(before) = self.opening.strip_suffix(mark) {
+            self.opening.truncate(before.len());
+            return;
+        }
+        let said = self.text.trim_end_matches(' ').len();
+        self.text.insert_str(said, mark);
+    }
+
+    pub(crate) fn code(&mut self, s: &str) {
+        self.open("`");
+        self.text(s);
+        self.close("`");
+    }
+
+    pub(crate) fn open_code(&mut self, lang: &str) {
+        if self.structured {
+            self.line();
+            self.text(&format!("```{lang}"));
+            self.line();
+        }
+    }
+
+    pub(crate) fn close_code(&mut self) {
+        if self.structured {
+            self.line();
+            self.text("```");
+        }
+    }
+
+    pub(crate) fn item(&mut self, marker: &str) {
+        self.text(marker);
+        self.indent(&" ".repeat(marker.len()));
+    }
+
+    pub(crate) fn indent(&mut self, with: &str) {
+        self.indents.push(with.to_string());
+    }
+
+    pub(crate) fn outdent(&mut self) {
+        self.indents.pop();
+    }
+
+    pub(crate) fn label(&mut self) {
+        if self.structured {
+            self.text.push(':');
+            self.labelled = true;
+        }
+    }
+
+    pub(crate) fn row(&mut self) {
+        self.line();
+        if self.structured {
+            self.text("| ");
+        }
+    }
+
+    pub(crate) fn between_cells(&mut self) {
+        self.text(if self.structured { " | " } else { " · " });
+    }
+
+    pub(crate) fn end_row(&mut self) {
+        if self.structured {
+            self.text.push_str(" |");
+        }
+        self.line();
+    }
+
     pub(crate) fn text(&mut self, s: &str) {
         let mut breaks = 0u8;
         for (n, line) in s.split('\n').enumerate() {
@@ -187,6 +323,7 @@ impl Out {
             self.owe(breaks.min(2));
             breaks = 0;
             self.pay();
+            self.text.push_str(&std::mem::take(&mut self.opening));
             self.text.push_str(line);
         }
         self.owe(breaks.min(2));
@@ -199,6 +336,11 @@ impl Out {
     }
 
     fn pay(&mut self) {
+        if std::mem::take(&mut self.labelled) {
+            self.text.push(' ');
+            self.owed = 0;
+        }
+        let starts_line = self.owed > 0 || self.text.is_empty();
         if self.owed > 0 && !self.text.is_empty() {
             let kept = self.text.trim_end_matches([' ', '\t']).len();
             self.text.truncate(kept);
@@ -208,6 +350,9 @@ impl Out {
         self.owed = 0;
         if std::mem::take(&mut self.part_owed) {
             self.parts.push(self.text.len());
+        }
+        if self.structured && starts_line {
+            self.text.push_str(&self.indents.concat());
         }
     }
 

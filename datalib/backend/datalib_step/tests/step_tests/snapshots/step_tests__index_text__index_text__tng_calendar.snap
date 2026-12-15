@@ -10,12 +10,12 @@ Kind: Event
 
 Dilithium shipment arrives
 
-When · Tue Sep 22nd, 2026 at 14:30 – Tue Sep 22nd, 2026 at 15:30
-Where · Cargo bay 2
-Calendar · Engineering
-Status · Tentative
-Added · Tue Sep 15th, 2026 at 08:00
-Last changed · Wed Sep 16th, 2026 at 09:00
+| When | Tue Sep 22nd, 2026 at 14:30 – Tue Sep 22nd, 2026 at 15:30 |
+| Where | Cargo bay 2 |
+| Calendar | Engineering |
+| Status | Tentative |
+| Added | Tue Sep 15th, 2026 at 08:00 |
+| Last changed | Wed Sep 16th, 2026 at 09:00 |
 
 === tng_calendar 00000000-0000-82a9-a690-7f4f0a3db659 Senior staff briefing
 --- chunk 0
@@ -25,22 +25,22 @@ Kind: Recurring Event
 
 Senior staff briefing
 
-When · Mon Jan 5th, 2026 at 09:00 – Mon Jan 5th, 2026 at 10:00
-Repeats · Weekly on Monday and Thursday, until Thu 31 Dec 2026
-Where · Observation lounge, Deck 1
-Calendar · Bridge
-Organizer · Jean-Luc Picard <picard@enterprise.test>
-Added · Mon Jan 5th, 2026 at 18:00
-Last changed · Wed Sep 2nd, 2026 at 16:00
+| When | Mon Jan 5th, 2026 at 09:00 – Mon Jan 5th, 2026 at 10:00 |
+| Repeats | Weekly on Monday and Thursday, until Thu 31 Dec 2026 |
+| Where | Observation lounge, Deck 1 |
+| Calendar | Bridge |
+| Organizer | Jean-Luc Picard <picard@enterprise.test> |
+| Added | Mon Jan 5th, 2026 at 18:00 |
+| Last changed | Wed Sep 2nd, 2026 at 16:00 |
 
-Attendees
+## Attendees
 
-Who · Response
-Jean-Luc Picard <picard@enterprise.test> · Accepted
-William Riker <riker@enterprise.test> · Accepted
-Data <data@enterprise.test> · Accepted
-Deanna Troi <troi@enterprise.test> · Maybe
-Geordi La Forge <laforge@enterprise.test> · No reply
+| Who | Response |
+| Jean-Luc Picard <picard@enterprise.test> | Accepted |
+| William Riker <riker@enterprise.test> | Accepted |
+| Data <data@enterprise.test> | Accepted |
+| Deanna Troi <troi@enterprise.test> | Maybe |
+| Geordi La Forge <laforge@enterprise.test> | No reply |
 
 
 --- chunk 1
@@ -48,14 +48,14 @@ title: Senior staff briefing | text: Source: Calendar
 In: Bridge (Calendar)
 Kind: Recurring Event
 
-Description
+## Description
 
 Ship's status, then department heads in turn.
 Bring your PADDs.
 
-Occurrences
+## Occurrences
 
-Rule: RRULE:FREQ=WEEKLY;BYDAY=MO,TH;UNTIL=20261231T170000Z
+Rule: `RRULE:FREQ=WEEKLY;BYDAY=MO,TH;UNTIL=20261231T170000Z`
 
 Changed:
 
@@ -74,17 +74,17 @@ Kind: Changed Occurrence
 
 Starfleet Academy guest lecture: first contact protocols
 
-When · Mon Oct 5th, 2026 at 14:00 – Mon Oct 5th, 2026 at 15:30
-Occurrence of · a series that is not on this calendar, originally Mon Oct 5th, 2026 at 14:00
-Where · Starfleet Academy, San Francisco
-Calendar · Bridge
-Organizer · Admiral Brand <brand@starfleet.test>
-Last changed · Tue Sep 15th, 2026 at 10:00
+| When | Mon Oct 5th, 2026 at 14:00 – Mon Oct 5th, 2026 at 15:30 |
+| Occurrence of | a series that is not on this calendar, originally Mon Oct 5th, 2026 at 14:00 |
+| Where | Starfleet Academy, San Francisco |
+| Calendar | Bridge |
+| Organizer | Admiral Brand <brand@starfleet.test> |
+| Last changed | Tue Sep 15th, 2026 at 10:00 |
 
-Attendees
+## Attendees
 
-Who · Response
-Jean-Luc Picard <picard@enterprise.test> · Accepted
+| Who | Response |
+| Jean-Luc Picard <picard@enterprise.test> | Accepted |
 
 === tng_calendar 00000000-0000-854d-a3a0-48a8548f84bc Warp core maintenance
 --- chunk 0
@@ -94,22 +94,22 @@ Kind: Recurring Event
 
 Warp core maintenance
 
-When · Tue Jan 6th, 2026 at 08:00 – Tue Jan 6th, 2026 at 12:00
-Repeats · Monthly on the first Tuesday, 12 times
-Where · Main Engineering
-Calendar · Engineering
-Organizer · Geordi La Forge <laforge@enterprise.test>
-Added · Sat Dec 20th, 2025 at 10:15
-Last changed · Sat Dec 20th, 2025 at 10:15
+| When | Tue Jan 6th, 2026 at 08:00 – Tue Jan 6th, 2026 at 12:00 |
+| Repeats | Monthly on the first Tuesday, 12 times |
+| Where | Main Engineering |
+| Calendar | Engineering |
+| Organizer | Geordi La Forge <laforge@enterprise.test> |
+| Added | Sat Dec 20th, 2025 at 10:15 |
+| Last changed | Sat Dec 20th, 2025 at 10:15 |
 
-Attendees
+## Attendees
 
-Who · Response
-Geordi La Forge <laforge@enterprise.test> · Accepted
-Wesley Crusher <crusher.w@enterprise.test> · Accepted
-Main Engineering <engineering-room@enterprise.test> (room) · Accepted
+| Who | Response |
+| Geordi La Forge <laforge@enterprise.test> | Accepted |
+| Wesley Crusher <crusher.w@enterprise.test> | Accepted |
+| Main Engineering <engineering-room@enterprise.test> (room) | Accepted |
 
-Description
+## Description
 
 Take the core offline, recalibrate the dilithium matrix.
 Join from the pod: https://meet.enterprise.test/warp-core
@@ -120,11 +120,11 @@ title: Warp core maintenance | text: Source: Calendar
 In: Engineering (Calendar)
 Kind: Recurring Event
 
-Occurrences
+## Occurrences
 
-Rule: RRULE:FREQ=MONTHLY;COUNT=12;BYDAY=1TU
+Rule: `RRULE:FREQ=MONTHLY;COUNT=12;BYDAY=1TU`
 
-Links
+## Links
 
 - Core checklist.pdf
 
@@ -136,21 +136,21 @@ Kind: Changed Occurrence
 
 Senior staff briefing — Borg incursion
 
-When · Thu Mar 12th, 2026 at 11:00 – Thu Mar 12th, 2026 at 12:30
-Occurrence of · Senior staff briefing, originally Thu Mar 12th, 2026 at 09:00
-Where · Main Engineering
-Calendar · Bridge
-Organizer · Jean-Luc Picard <picard@enterprise.test>
-Added · Mon Jan 5th, 2026 at 18:00
-Last changed · Tue Mar 10th, 2026 at 12:00
+| When | Thu Mar 12th, 2026 at 11:00 – Thu Mar 12th, 2026 at 12:30 |
+| Occurrence of | Senior staff briefing, originally Thu Mar 12th, 2026 at 09:00 |
+| Where | Main Engineering |
+| Calendar | Bridge |
+| Organizer | Jean-Luc Picard <picard@enterprise.test> |
+| Added | Mon Jan 5th, 2026 at 18:00 |
+| Last changed | Tue Mar 10th, 2026 at 12:00 |
 
-Attendees
+## Attendees
 
-Who · Response
-Jean-Luc Picard <picard@enterprise.test> · Accepted
-William Riker <riker@enterprise.test> · Accepted
-Geordi La Forge <laforge@enterprise.test> · Accepted
-Worf <worf@enterprise.test> · Accepted
+| Who | Response |
+| Jean-Luc Picard <picard@enterprise.test> | Accepted |
+| William Riker <riker@enterprise.test> | Accepted |
+| Geordi La Forge <laforge@enterprise.test> | Accepted |
+| Worf <worf@enterprise.test> | Accepted |
 
 
 --- chunk 1
@@ -158,7 +158,7 @@ title: Senior staff briefing — Borg incursion | text: Source: Calendar
 In: Bridge (Calendar)
 Kind: Changed Occurrence
 
-Description
+## Description
 
 Moved to Main Engineering so Commander La Forge can show the new shield modulations.
 
@@ -172,22 +172,30 @@ Kind: Event
 
 Reception for the Klingon delegation
 
-When · Fri Sep 18th, 2026 at 19:00 – Fri Sep 18th, 2026 at 22:00
-Where · Ten Forward
-Calendar · Bridge
-Organizer · Deanna Troi <troi@enterprise.test>
-Added · Thu Aug 20th, 2026 at 15:00
-Last changed · Thu Aug 20th, 2026 at 15:00
+| When | Fri Sep 18th, 2026 at 19:00 – Fri Sep 18th, 2026 at 22:00 |
+| Where | Ten Forward |
+| Calendar | Bridge |
+| Organizer | Deanna Troi <troi@enterprise.test> |
+| Added | Thu Aug 20th, 2026 at 15:00 |
+| Last changed | Thu Aug 20th, 2026 at 15:00 |
 
-Attendees
+## Attendees
 
-Who · Response
-Deanna Troi <troi@enterprise.test> · Accepted
-Worf <worf@enterprise.test> · Accepted
-Jean-Luc Picard <picard@enterprise.test> · Maybe
-Guinan <guinan@enterprise.test> (optional) · Declined
+| Who | Response |
+| Deanna Troi <troi@enterprise.test> | Accepted |
+| Worf <worf@enterprise.test> | Accepted |
+| Jean-Luc Picard <picard@enterprise.test> | Maybe |
+| Guinan <guinan@enterprise.test> (optional) | Declined |
 
-Description
+
+--- chunk 1
+title: Reception for the Klingon delegation | text: Source: Calendar
+In: Bridge (Calendar)
+In: Engineering (Calendar)
+In: Ten Forward (Calendar)
+Kind: Event
+
+## Description
 
 Ambassador K'Ehleyr arrives at 1900. Formal uniforms.
 Worf has asked that no one serve gagh.
@@ -200,16 +208,16 @@ Kind: Recurring Event
 
 Data's activation day
 
-When · Mon Feb 2nd, 2026 (all day)
-Repeats · Yearly
-Calendar · Engineering
-Shows as · Free
-Added · Mon Dec 1st, 2025 at 00:00
-Last changed · Thu Jan 1st, 2026 at 00:00
+| When | Mon Feb 2nd, 2026 (all day) |
+| Repeats | Yearly |
+| Calendar | Engineering |
+| Shows as | Free |
+| Added | Mon Dec 1st, 2025 at 00:00 |
+| Last changed | Thu Jan 1st, 2026 at 00:00 |
 
-Occurrences
+## Occurrences
 
-Rule: RRULE:FREQ=YEARLY
+Rule: `RRULE:FREQ=YEARLY`
 
 === tng_calendar 00000000-0000-8aeb-bdcd-d6fc06647223 Away team: Lord Howe Island tide survey
 --- chunk 0
@@ -243,16 +251,16 @@ Kind: Recurring Event
 
 Officers' poker night
 
-When · Thu Jan 15th, 2026 at 20:00 – Thu Jan 15th, 2026 at 23:00
-Repeats · Every 2 weeks on Thursday
-Where · Commander Riker's quarters
-Calendar · Bridge
-Added · Sat Jan 10th, 2026 at 03:00
-Last changed · Sat Jan 10th, 2026 at 03:00
+| When | Thu Jan 15th, 2026 at 20:00 – Thu Jan 15th, 2026 at 23:00 |
+| Repeats | Every 2 weeks on Thursday |
+| Where | Commander Riker's quarters |
+| Calendar | Bridge |
+| Added | Sat Jan 10th, 2026 at 03:00 |
+| Last changed | Sat Jan 10th, 2026 at 03:00 |
 
-Occurrences
+## Occurrences
 
-Rule: RRULE:FREQ=WEEKLY;INTERVAL=2;BYDAY=TH
+Rule: `RRULE:FREQ=WEEKLY;INTERVAL=2;BYDAY=TH`
 
 === tng_calendar 00000000-0000-8e84-b1b4-36b2c92cc0a2 Shore leave on Risa
 --- chunk 0
@@ -262,12 +270,12 @@ Kind: Event
 
 Shore leave on Risa
 
-When · Mon Jul 13th, 2026 – Fri Jul 17th, 2026 (all day)
-Calendar · Bridge
-Shows as · Free
-Added · Mon Jun 1st, 2026 at 12:00
-Last changed · Mon Jun 1st, 2026 at 12:00
+| When | Mon Jul 13th, 2026 – Fri Jul 17th, 2026 (all day) |
+| Calendar | Bridge |
+| Shows as | Free |
+| Added | Mon Jun 1st, 2026 at 12:00 |
+| Last changed | Mon Jun 1st, 2026 at 12:00 |
 
-Description
+## Description
 
 Horga'hn optional.

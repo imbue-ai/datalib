@@ -9,10 +9,12 @@ In: Ready room (Folder)
 Path: Ready room/Captain's log.md
 
 Captain's log
+```yaml
 tags: [log, enterprise]
 aliases: [Stardate 41153.7]
 created: 2364-04-13
-Captain's log, stardate 41153.7
+```
+# Captain's log, stardate 41153.7
 
 Mon Apr 13th, 2364 at 09:00
 
@@ -32,10 +34,10 @@ In: Bridge › Away teams (Folder)
 Path: Bridge/Away teams/Roster.markdown
 
 Roster
-Officer · Station
-Riker · Away team lead
-Data · Science
-Worf · Security
+| Officer | Station |
+| Riker | Away team lead |
+| Data | Science |
+| Worf | Security |
 
 Data stays aboard when the away team beams down to a planet with cats; see his cat.
 
@@ -45,10 +47,12 @@ title: Captain's log | text: Source: Markdown
 Path: Captain's log.md
 
 Captain's log
+```yaml
 tags: [log, enterprise]
 aliases: [Stardate 41153.7]
 created: 2364-04-13
-Captain's log, stardate 41153.7
+```
+# Captain's log, stardate 41153.7
 
 Mon Apr 13th, 2364 at 09:00
 
@@ -86,7 +90,7 @@ Tue Apr 14th, 2364 at 08:30
 Starfleet Medical, San Francisco
 
 Dr. Crusher: patient temperature 38�C, recovering.
-Follow-up
+## Follow-up
 
 Mon Apr 20th, 2364 at 14:00
 
@@ -105,11 +109,13 @@ Antimatter containment holding at 98%. Geordi recommends a full
 diagnostic before the next jump.
 
 The warp core at full power
-Diagnostics
+## Diagnostics
 
+```text
 # level 1 diagnostic
 dilithium matrix: aligned
 plasma flow:      nominal
+```
 
 Engineering note
 
