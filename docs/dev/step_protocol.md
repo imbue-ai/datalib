@@ -752,7 +752,7 @@ runs only read the files.
 
 `datalib-step` decides for each store it keeps by comparing the store's
 `_datalib_meta` with this build's, so a store already in shape costs one
-read (`datalib/backend/store_meta/README.md` has the shapes and the check):
+read ([`store_meta/README.md`](../../datalib/backend/store_meta/README.md) has the shapes and the check):
 
 * **An ingest** opens its raw store with the provider's migration ladder
   and closes it: every rung, the additive DDL and an old blob store's
@@ -1025,7 +1025,7 @@ the five verbs, which Datalib's configs declare for it in
 commits there. It reports its output's version however it ends: a
 download the last commit that moved what its readers read (the branch
 `datalib_content`,
-`datalib/backend/etl/README.md`),
+[`etl/README.md`](../../datalib/backend/etl/README.md)),
 `render_markdown` its store's tree, the time-series steps their store's
 head commit, and the index a count it raises only when a reader would
 see a change. It reads three knobs a config sets in `[env]`:
