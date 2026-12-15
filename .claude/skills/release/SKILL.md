@@ -127,14 +127,15 @@ published from a local machine — the tag is the trigger.
    `scripts/lint_repo.py`'s check 3 fails locally — but neither of those
    is the version test you just ran, so stage it whenever that command
    prints anything.
-7. Commit as `Release vX.Y'.Z'` with a short summary of what the
+7. Commit as `Release vX.Y.Z` with a short summary of what the
    release carries (see commit `eeacde63a` for the shape, under its old
    title). The tag sits on this PR's merge commit, so its title is the
    line GitHub shows beside the release and `git log --first-parent`
    shows for it; `tools/release_notes.py` leaves it out of the PR list
    by that title. Expected files: `Cargo.toml`,
    `Cargo.lock`, the three `BUILD.bazel`, a new
-   `raw_shapes/X.Y.Z.json` when step 3 made one, and
+   `raw_shapes/X.Y.Z.json` when step 3 made one, a new
+   `tests/fixtures/curated/shapes/X.Y.Z/` when step 3 kept it, and
    `MODULE.bazel.lock` (per step 6 — expect it, don't treat it as a
    surprise), plus possibly `datalib/tauri/Cargo.lock`.
    Sanity-check before pushing: re-run step 6's *second* (env-var-free)
@@ -150,7 +151,7 @@ published from a local machine — the tag is the trigger.
    ```sh
    git push -u origin release-vX.Y.Z
    gh pr create --base main --head release-vX.Y.Z \
-     --title "Release vX.Y'.Z'"
+     --title "Release vX.Y.Z"
    gh pr checks <n> --watch --fail-fast
    gh pr merge <n> --merge
    ```
