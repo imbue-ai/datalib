@@ -223,11 +223,6 @@ files = ["*/unified_grid_and_search_index/db.sqlite"]
 why = "Reads this follow's own staging table, `temp.descendants_from`, whole by design."
 
 [[scan]]
-statement = "/* sql:etl.render.descendants.redo_below_moved */ INSERT OR IGNORE INTO temp.descendants_redo (uuid) SELECT uuid FROM temp.descendants_from"
-files = ["*/unified_grid_and_search_index/db.sqlite"]
-why = "Reads this follow's own staging table, `temp.descendants_from`, whole by design."
-
-[[scan]]
 statement = "/* sql:etl.render.descendants.walk_touched */ INSERT INTO temp.descendants_from (uuid) SELECT uuid FROM temp.descendants_touched"
 files = ["*/unified_grid_and_search_index/db.sqlite"]
 why = "Reads this follow's own staging table, `temp.descendants_touched`, whole by design."
