@@ -74,7 +74,6 @@ expression: source.render()
   upstream_id: IMAGE-0104-WORF
   pictured: Worf
   collection: Crew portraits
-  time_zone: unknown
 00000000-0000-8459-895b-795f4dcdd90e  Photo
   title: picard_ready_room.dng
   label: Bridge
