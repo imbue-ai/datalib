@@ -29,15 +29,7 @@ An empty `api` table copies everything. Completed tasks are read back
 to the day you joined Todoist, a quarter at a time; set `since` (a
 day, an RFC 3339 instant, or an offset from the sync such as `"-90d"`)
 to stop sooner, or `completed = false` to leave them out. Each sync
-after the first reads only what changed; one with nothing new is a
-single request.
-
-Nothing is deleted from the copy: a task, project or comment you delete
-is kept, marked deleted, and left out of the documents. Not copied: the
-files attached to comments (their links are kept), comments on tasks
-completed before the first sync, and filters, reminders and the
-activity log. An archived project's own node may be missing; its
-completed tasks still come, in a document titled by the project's id.
+after the first reads only what changed.
 
 ### Limitations
 
@@ -56,11 +48,8 @@ completed tasks still come, in a document titled by the project's id.
 - **`since` limits only the completed tasks.** Every open task, project,
   section and comment comes in the first sync whatever `since` says,
   because `/sync` answers with all active data and has no date filter.
-  `since` (a day, an RFC 3339 instant, or an offset such as `"-90d"`)
-  only stops the read of completed tasks; without it that read goes
-  back to the account's `joined_at`. Cause: the service's API (`POST
-  /sync` has no time window). `completed = false` (default `true`)
-  turns the completed-task read off; tasks already stored stay.
+  Cause: the service's API (`POST /sync` has no time window). With
+  `completed = false`, tasks already stored stay.
 - **Comments on a task that was completed before the first sync are not
   copied.** `/sync` sends comments on active tasks only, and the
   completed-tasks endpoint carries only a count (`note_count`).
@@ -147,14 +136,6 @@ section`; a project sits under the project above it; `project:` finds a
 project by name, with everything under it. Nothing is rendered as a
 time series.
 
-The raw store is `<data_root>/<source id>/ingest/entities.doltlite_db`.
-Open tasks are in `items`; completed tasks are in `completed_items`,
-and a task completed after the first sync is in both. When a task is
-in both, the `items` row is the current one. "Me" is the one row of
-`user`: its `id` is the user id that tasks and comments name in
-`added_by_uid`, `responsible_uid` and `posted_uid`. A task names its
-labels by name, not by `labels.id`.
-
 ## The raw store
 
 Todoist's objects are kept as its API v1 returned them: `payload` is
@@ -181,8 +162,10 @@ on tasks. Every table but `sync_state` and `coverage` is just `id` and
 A task's link is `https://app.todoist.com/app/task/<id>`. **"Me"** is
 the `user` row; `collaborators` may list the account too.
 
-**A task's current state.** Take the `items` row when there is one,
-else the `completed_items` row. It is completed when the `items` row
+**A task's current state.** Open tasks are in `items` and completed
+tasks in `completed_items`; a task completed after the first sync is in
+both. Take the `items` row when there is one, else the
+`completed_items` row. It is completed when the `items` row
 says `checked`, or when only `completed_items` has it; leave out a row
 with `is_deleted`.
 
@@ -225,9 +208,6 @@ SELECT n.id, n.payload ->> '$.posted_uid', n.payload ->> '$.posted_at', n.payloa
  WHERE n.payload ->> '$.item_id' = :task_id AND NOT coalesce(n.payload ->> '$.is_deleted', 0)
  ORDER BY n.payload ->> '$.posted_at';
 ```
-
-**Nothing is ever deleted from these tables**: a record Todoist deleted
-stays with `is_deleted: true`. Filter on it.
 
 **Set aside from the payload** (in `volatile_payload`): a task's
 `day_order` (in `items` and `completed_items`); the account's `karma`,

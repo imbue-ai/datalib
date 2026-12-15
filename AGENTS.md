@@ -13,7 +13,7 @@ explains.
 
 | layer | what it is | where it is described |
 |---|---|---|
-| **Raw** | what a source's ingest keeps of upstream, as upstream sent it | [`data_architecture_ingestion.md`](docs/dev/data_architecture_ingestion.md), each provider's `INGEST.md` |
+| **Raw** | what a source's ingest keeps of upstream, as upstream sent it | [`data_architecture_ingestion.md`](docs/dev/data_architecture_ingestion.md), each source's page in [`docs/user/sources/`](docs/user/sources/) (its tables) and `INGEST.md` (how the download works) |
 | **Indexed** | every thing as a node in one tree, with its edges and search terms | [`datalib_nodes.md`](docs/dev/datalib_nodes.md), [`search.md`](docs/dev/search.md) |
 | **Rendered** | how one document reads to a person | [`data_architecture_parse_and_render.md`](docs/dev/data_architecture_parse_and_render.md), each provider's `TRANSLATE.md` |
 | **Applets** | programs that read the others and serve an app | [`applets.md`](docs/dev/applets.md), [`contacts.md`](docs/dev/contacts.md) |
