@@ -58,7 +58,7 @@ const REMOVED_PROBLEMS: Sql = sql!(
 const PROBLEMS_TO_FILE: Sql = sql!(
     "etl.render.store.read_problems_to_file",
     "SELECT * FROM problems INDEXED BY problems_by_scope \
-      WHERE scope_kind IN (?, ?) \
+      WHERE scope_kind IN (SELECT value FROM json_each(?)) \
         AND scope_key IN (SELECT value FROM json_each(?)) AND stage <> ? \
       ORDER BY problem_uuid"
 );
@@ -3027,8 +3027,10 @@ impl IndexedMarkdownStore {
         let scopes = serde_json::to_string(&scopes.into_iter().collect::<BTreeSet<_>>())?;
         let found: Vec<ProblemRow> = PROBLEMS_TO_FILE
             .query()
-            .bind(ScopeKind::Markdown.as_str())
-            .bind(ScopeKind::Entity.as_str())
+            .bind(serde_json::to_string(&[
+                ScopeKind::Markdown.as_str(),
+                ScopeKind::Entity.as_str(),
+            ])?)
             .bind(&scopes)
             .bind(Stage::Fetch.as_str())
             .fetch_all(&mut *conn)
