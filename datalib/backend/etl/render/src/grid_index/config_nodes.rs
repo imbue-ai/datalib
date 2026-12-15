@@ -5,9 +5,11 @@
 //! *Comparisons* and *Indexes* under *Manage*, a group under its area, a
 //! step under its group, a source's data under *Data* (a comparison's
 //! under its group), and the source's top rows under its data
-//! ([`super::nodes::under_its_source`]). All but a step are places. The index step writes them once a
-//! pass, from what the runner hands it ([`ConfigEntries`]), in a seal of
-//! their own.
+//! ([`super::nodes::under_its_source`]). All but a step are places. The index
+//! step brings them to what the runner hands it ([`ConfigEntries`]) in two
+//! seals around its sources' ([`write`], [`drop_gone`]): every document is
+//! below these rows, so one that comes or goes while the documents are there
+//! has each of them placed again.
 
 use std::collections::HashSet;
 
@@ -21,7 +23,7 @@ use datalib_step_protocol::ConfigEntries;
 use datalib_uri::library::{group_uuid, source_data_uuid, step_uuid, Area};
 use sqlx::{SqliteConnection, SqlitePool};
 
-use super::WriteLock;
+use super::{IndexProgress, WriteLock};
 use crate::kinds::{AREA, COMPARISON, INDEX, PROBLEM, SOURCE, SOURCE_DATA, STEP};
 
 /// The type of a group that compares two of a source's commits.
@@ -151,12 +153,40 @@ async fn held(conn: &mut SqliteConnection) -> Result<Vec<String>> {
         .context("list the config's rows the index holds")
 }
 
-/// Bring the index's config rows to `entries`: write those that changed,
-/// delete those the config no longer has, and raise the generation when
-/// either happened. Returns how many rows it wrote or deleted.
-pub async fn put(pool: &SqlitePool, entries: &ConfigEntries) -> Result<usize> {
+/// Write the rows of `entries` that the index lacks or holds otherwise:
+/// before the sources are read, so each document is placed once, under
+/// rows that are there. Returns how many it wrote.
+pub async fn write(
+    pool: &SqlitePool,
+    entries: &ConfigEntries,
+    progress: &impl IndexProgress,
+) -> Result<usize> {
+    // A build can empty `node_descendants` alone, and the fill takes a
+    // table holding any pair as full, so it goes before the first pair.
+    super::fill_descendants(&WriteLock::for_index(pool.clone()), progress).await?;
+    change(pool, &rows(entries), &[]).await
+}
+
+/// Delete the rows of what the config no longer has: after the sources, so
+/// the documents of a source that left it are gone already. Returns how
+/// many it deleted.
+pub async fn drop_gone(pool: &SqlitePool, entries: &ConfigEntries) -> Result<usize> {
+    let keep: HashSet<String> = rows(entries).into_iter().map(|r| r.uuid).collect();
+    let gone: Vec<String> = held(&mut *pool.acquire().await?)
+        .await?
+        .into_iter()
+        .filter(|uuid| !keep.contains(uuid))
+        .collect();
+    if gone.is_empty() {
+        return Ok(0);
+    }
+    change(pool, &[], &gone).await
+}
+
+/// Write `rows` and delete `gone` in one seal, raising the generation when
+/// either changed a row. Returns how many rows it wrote or deleted.
+async fn change(pool: &SqlitePool, rows: &[DatalibNode], gone: &[String]) -> Result<usize> {
     let write_lock = &WriteLock::for_index(pool.clone());
-    let rows = rows(entries);
     write_lock
         .begin_transaction()
         .await
@@ -164,24 +194,18 @@ pub async fn put(pool: &SqlitePool, entries: &ConfigEntries) -> Result<usize> {
     let written = async {
         let mut guard = write_lock.acquire().await?;
         let conn = guard.conn();
-        let keep: HashSet<&str> = rows.iter().map(|r| r.uuid.as_str()).collect();
-        let gone: Vec<String> = held(conn)
-            .await?
-            .into_iter()
-            .filter(|uuid| !keep.contains(uuid.as_str()))
-            .collect();
         let deleted: Vec<String> = sql!(
             "etl.render.grid.delete_config_rows",
             "DELETE FROM datalib_nodes INDEXED BY sqlite_autoindex_datalib_nodes_1 \
               WHERE uuid IN (SELECT value FROM json_each(?)) RETURNING uuid"
         )
         .query_scalar()
-        .bind(serde_json::to_string(&gone)?)
+        .bind(serde_json::to_string(gone)?)
         .fetch_all(&mut **conn)
         .await
         .context("delete the config's rows it no longer has")?;
         write_lock.note_gone(deleted);
-        super::page::write_datalib_nodes(conn, write_lock, &rows).await?;
+        super::page::write_datalib_nodes(conn, write_lock, rows).await?;
         let changed = write_lock.changed_rows();
         if changed > 0 {
             super::follow_changes(conn, write_lock, |_, _| {}).await?;
@@ -320,6 +344,11 @@ mod tests {
             && r.source_label == LABEL));
     }
 
+    /// Both halves, as the step runs them around its sources.
+    async fn put(pool: &SqlitePool, entries: &ConfigEntries) -> usize {
+        write(pool, entries, &|_: &str| {}).await.unwrap() + drop_gone(pool, entries).await.unwrap()
+    }
+
     async fn held_uuids(pool: &SqlitePool) -> Vec<String> {
         test_sql!("SELECT uuid FROM datalib_nodes WHERE provider = 'datalib' ORDER BY uuid")
             .query_scalar()
@@ -339,7 +368,7 @@ mod tests {
             .await
             .expect("open_index");
         let all = entries();
-        assert_eq!(put(&pool, &all).await.unwrap(), rows(&all).len());
+        assert_eq!(put(&pool, &all).await, rows(&all).len());
         super::super::build_grid_index_for(
             &pool,
             td.path(),
@@ -350,16 +379,12 @@ mod tests {
         )
         .await
         .unwrap();
-        assert_eq!(put(&pool, &all).await.unwrap(), 0);
+        assert_eq!(put(&pool, &all).await, 0);
 
         let mut fewer = all.clone();
         fewer.groups.retain(|g| g.id != "slack");
         fewer.steps.retain(|s| !s.starts_with("slack/"));
-        assert_eq!(
-            put(&pool, &fewer).await.unwrap(),
-            3,
-            "a group, its data and a step"
-        );
+        assert_eq!(put(&pool, &fewer).await, 3, "a group, its data and a step");
         let mut want: Vec<String> = rows(&fewer).into_iter().map(|r| r.uuid).collect();
         want.sort();
         assert_eq!(held_uuids(&pool).await, want);
@@ -374,8 +399,8 @@ mod tests {
             .unwrap()
     }
 
-    /// The config's rows are written outside a source's pass, so `put`
-    /// keeps `node_descendants` itself: without it `under:` a group would
+    /// The config's rows are written outside a source's pass, so they
+    /// keep `node_descendants` themselves: without it `under:` a group would
     /// find none of its steps, and a group taken out would leave its pairs.
     #[tokio::test]
     async fn a_groups_steps_are_below_it() {
@@ -384,7 +409,7 @@ mod tests {
             .await
             .expect("open_index");
         let all = entries();
-        put(&pool, &all).await.unwrap();
+        put(&pool, &all).await;
         let mut slack = vec![group_uuid("slack"), step_uuid("slack/ingest")];
         slack.sort();
         assert_eq!(below(&pool, &group_uuid("slack")).await, slack);
@@ -394,13 +419,45 @@ mod tests {
         let mut fewer = all.clone();
         fewer.groups.retain(|g| g.id != "slack");
         fewer.steps.retain(|s| !s.starts_with("slack/"));
-        put(&pool, &fewer).await.unwrap();
+        put(&pool, &fewer).await;
         assert_eq!(
             below(&pool, &group_uuid("slack")).await,
             Vec::<String>::new()
         );
         let manage = below(&pool, &Area::Manage.uuid()).await;
         assert!(!manage.contains(&step_uuid("slack/ingest")), "{manage:?}");
+        super::super::close_index(pool).await.unwrap();
+    }
+
+    /// A build that changes `node_descendants` empties it and keeps the
+    /// rows. A group added meanwhile must not leave the documents out of it:
+    /// the fill takes a table with any pair in it as full.
+    #[tokio::test]
+    async fn an_emptied_table_is_filled_before_a_new_group_is_written() {
+        let td = tempfile::tempdir().unwrap();
+        let pool = super::super::open_index(&td.path().join("db.sqlite"))
+            .await
+            .expect("open_index");
+        let all = entries();
+        put(&pool, &all).await;
+        let write_lock = WriteLock::for_index(pool.clone());
+        let mut tea = crate::grid_index::source_cursor_tests::doc("slack", "d-tea", "Earl Grey");
+        tea.rows[0].parent_uuid = Some(source_data_uuid("slack"));
+        super::super::apply_one(&write_lock, &tea).await.unwrap();
+        for sql in [
+            test_sql!("DELETE FROM node_descendants"),
+            test_sql!("DELETE FROM node_counts"),
+        ] {
+            sql.query().execute(&pool).await.unwrap();
+        }
+
+        let mut more = all.clone();
+        more.groups.push(group("mail", None, Some("email")));
+        put(&pool, &more).await;
+
+        let data = below(&pool, &Area::Data.uuid()).await;
+        assert!(data.contains(&"d-tea".to_string()), "{data:?}");
+        assert!(data.contains(&source_data_uuid("mail")), "{data:?}");
         super::super::close_index(pool).await.unwrap();
     }
 }
