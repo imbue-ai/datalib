@@ -10,7 +10,8 @@ CAS), and the account's own state: `channel_read_states`, `read_marks`,
 `saved_items` and `bookmarks`. Each row is keyed by its upstream Slack identifier — a
 message and a thread by `{team}#{channel}#{ts}` — with the response
 stored as JSONB in `payload` and a `<table>_bookkeeping` sidecar beside
-each table.
+each table. What becomes of them is in
+[`../slack_render/TRANSLATE.md`](../slack_render/TRANSLATE.md).
 
 ## Auth
 
@@ -104,8 +105,8 @@ Two consequences, both load-bearing:
   * **The member filter cannot be applied to a DM.** With neither
     `channels` nor `all_channels` set, the walk keeps only channels the
     account is a member of (`members_only`). A 1:1 DM has no
-    `is_member` field, so that predicate would reject every one of them
-    — on a real workspace, 99 of 203 DM rows. Hence the `is_dm` column:
+    `is_member` field, so that predicate would reject every one of them.
+    Hence the `is_dm` column:
     the `is_member` predicate runs only against `is_dm = 0`.
     `is_archived` applies to everything.
   * **Both DM shapes reduce to one participant list.** `dm_user_ids`
@@ -116,11 +117,8 @@ Two consequences, both load-bearing:
     it — for either shape, so a group DM needs no special case. (It
     never subtracts to nothing: a DM with yourself keeps your name.)
 
-A DM is titled after its counterparts — `@Jean-Luc Picard`,
-`@William T. Riker, Worf` — since `#D0123ABCD` is unreadable. Slack's
-`mpdm-…` handle is the fallback when participants can't be resolved;
-it is not split back into people, because a Slack handle may itself
-contain dashes.
+Slack's `mpdm-…` handle cannot be split back into people, because a Slack
+handle may itself contain dashes.
 
 ### Archived channels
 
@@ -128,16 +126,14 @@ Every run lists `conversations.list` with the archived channels in
 (`exclude_archived=false`), whatever the config, so each stored
 `is_archived` follows Slack's. A listing that left them out would
 never say that a channel mirrored while open had since been archived,
-and the run would go on walking it. Listing them costs no extra
-request: on a real workspace, 850 channels, 469 of them archived, took
-5 calls at 1000, as many as its 381 open ones alone.
+and the run would go on walking it. At 1000 channels a page, listing them
+costs next to nothing.
 
 Which of them a run walks is `channels_for_fetch`'s choice: archived
 ones only when the source sets `archived = true`, or names them in
 `channels` (a named channel is mirrored archived or not). Without
 `all_channels` the member filter above still applies, and Slack mostly
-drops membership when it archives a channel: of those 469, the account
-was still a member of 7. So **`archived` is meant with
+drops membership when it archives a channel. So **`archived` is meant with
 `all_channels`**; on its own it adds next to nothing.
 
 The flag covers every conversation the run mirrors, so with `dms` it
@@ -145,9 +141,8 @@ also brings in a DM Slack marks archived. With `scope = "involves_me"`
 an archived channel is one more channel search can choose.
 
 **An archived channel is read once.** It takes no new messages and no
-edits, but `client.counts` rarely says so: it listed 1 of those 469
-archived channels (and 127 of the 381 open ones), so each of the rest
-would have cost a history request every run. Instead, the first run
+edits, but `client.counts` rarely lists one, so each would cost a history
+request every run. Instead, the first run
 that finds a channel archived walks it whole, as any channel
 `client.counts` does not name, and stamps a sweep marker
 (`archived:<id>`) when that walk ends. While the marker is there the
@@ -177,17 +172,13 @@ in `datalib/backend/etl/fake_services/` hold the run to this.
 
 **This is intended.** The config says which channels to read now, and a
 channel that no longer matches it is not read, even to finish what was
-posted before the change. The alternative would be one last walk of
-such a channel, up to the change: the read an archived channel gets
-when `archived` is on (above). For a channel the account left it could
-not always work anyway, since Slack stops serving a private channel's
-history to an account that left it.
+posted before the change. (Slack stops serving a private channel's
+history to an account that left it anyway.)
 
 ### Which conversations a run walks
 
 Asking a conversation's history whether it has anything new costs a
-rate-limited call apiece, one after another, every run: 126 quiet
-channels took 80 seconds. So a run first asks `client.counts` (already
+rate-limited call apiece, every run. So a run first asks `client.counts` (already
 called for the read states, below), which names the newest message of
 every conversation open in the account's sidebar in one call. A
 conversation it names is walked only when that message is one what we
@@ -227,16 +218,13 @@ whatever stamp they had.
 
 Checked against the live API:
 
-- `client.counts` named all 126 channels an account was a member of,
-  each with a `latest`. In 23 of 25 sampled, it was the newest message
-  `conversations.history` returned; in the other two that message was a
-  join or leave notice, which `latest` skips. Such a notice is picked
-  up by the next walk of the channel or its next refresh.
-- `conversations.list` gives a DM no `latest`. Its `updated` is not
-  activity: of 45 DMs sampled, a dozen had messages newer than
-  `updated`, by up to 626 days.
-- `client.counts` names only the DMs open in the sidebar (26 of several
-  hundred).
+- `client.counts` names every channel an account is a member of, each
+  with a `latest`, the newest message `conversations.history` returns but
+  for join and leave notices, which `latest` skips. Such a notice is
+  picked up by the next walk of the channel or its next refresh.
+- `conversations.list` gives a DM no `latest`, and its `updated` is not
+  activity: messages can be newer by more than a year.
+- `client.counts` names only the DMs open in the sidebar.
 - Search cannot prove a DM empty: `is:dm` and `in:<#D…>` both missed
   one of five DMs with messages that week.
 
@@ -292,15 +280,10 @@ those mentions and nothing else, while `<!here>` and `<!channel>`
 match the words. A user group's `<!subteam^…>` and `@handle` matched
 no message carrying the mention, so user groups are not searched for.
 
-**What it misses, measured.** On one real account over 14 days, a
-sync with this scope and one with every channel were compared. Of the
-104 channel messages in the full mirror that involve the account (a
-mention of it, its own message, or `@here` / `@channel`), 103 were in
-the narrow one, and the DM messages were the same in both. The one
-missed was the account's own "joined the channel" notice
-(`subtype: channel_join`), in a channel where nothing else involved it:
-search does not list join notices, so a channel the account only
-joined is not walked.
+**What it misses.** Compared with a full mirror of 14 days on one real
+account, only a "joined the channel" notice (`subtype: channel_join`):
+search does not list those, so a channel the account only joined is not
+walked.
 
 A search match is never stored as the message. It lacks `reactions`,
 `edited` and a broadcast's `subtype`, and its `text` loses mrkdwn
@@ -418,9 +401,6 @@ per request, `conversations.replies` is walked to its end, and
 the stored replies the walk did not return, and holds the thread at the
 version it was listed at, all in the run's open transaction. A walk cut
 off part way stores nothing of the thread.
-Until a thread is read, its root's page says how many replies are not
-mirrored yet ([`../slack_render/TRANSLATE.md`](../slack_render/TRANSLATE.md)
-§"Replies not mirrored yet").
 
 A root's `latest_reply` only moves when history lists the root again,
 and outside the refresh window it never does. So before the channels are
@@ -446,8 +426,7 @@ that stores the page's span, and the thread is then owed like any other.
 - A conversation whose history nothing has covered yet is not searched:
   the walk ahead reads every root it has fresh. Its reply time up to now
   is stored as covered at the start of the run, with no search.
-- A store from before the search has walked history and searched
-  nothing, so its first run searches back to `since`, once.
+
 - Only a token that may search can call `search.messages`. A browser
   session's can; a refusal is a `problems` row and costs only the search.
 
@@ -457,8 +436,7 @@ A message that did not change is rewritten identically, which doltlite
 stores as no change. That needs one field set aside: Slack mints a new
 `block_id` on every read for a rich-text block the poster gave none, so
 `blocks[].block_id` is volatile (`MESSAGE_VOLATILE_PATHS`) and kept in
-`messages_bookkeeping.volatile_payload`. A message stored before that
-loses its block ids from the content row the next time it is read, once.
+`messages_bookkeeping.volatile_payload`.
 
 ## The order a run fetches in
 
@@ -512,10 +490,8 @@ is out, and an answer that arrived after the stop, is dropped unwritten
 and stays owed. Rate limits and retries stay per request, in the
 shared transport ([Rate limits and transient errors](#rate-limits-and-transient-errors)).
 
-Three is what was measured: on one workspace, pages of 999 three at a
-time read history 5.5 times as fast as pages of 200 one at a time, and
-Slack rate-limited none of it. Slack limits each method on its own, so
-more at once would mostly wait out 429s.
+Slack rate-limited nothing at three, and limits each method on its own,
+so more at once would mostly wait out 429s.
 
 ### One transaction between two seals
 
@@ -527,14 +503,8 @@ users through `owed::drain_into`. The transaction commits when a seal
 is due, and at the end of the run. Why one transaction, and what it
 asks of the code around it:
 [`etl/README.md`](../../README.md#what-a-write-costs-the-transaction-is-the-unit-and-the-key-decides-the-size).
-Measured on a synthetic workspace through playback (20 channels of
-1,000 messages in pages of 200, a thread of 4 replies on every 20th
-message; no media, no seal due mid-run):
-
-| writes | store after the first run | after a second run that finds nothing new | first run |
-|---|---|---|---|
-| a transaction per page and per thread (1,100) | 84.8 MB | +29 KB | 1.7 s |
-| one transaction | 16.5 MB | +29 KB | 1.6 s to 2.1 s |
+On a made-up workspace, a transaction per page and per thread made the
+first run's store five times larger (84.8 MB against 16.5 MB).
 
 A stop still ends the run at a seal, and what is owed is still a query
 over the store, so a run cut off anywhere is finished by the next
@@ -623,13 +593,6 @@ and the reply search looks only for replies newer than the stored
 `latest_reply`, so a deletion there waits for the next post in the
 thread.
 
-The `reply_count` joined the version later than `latest_reply`. A thread
-held by an earlier build is held at a bare `latest_reply`, which no root
-matches, so the first run of this build reads every thread with replies
-once more. Nothing carries the old versions over: that run costs one
-`conversations.replies` call per thread, and leaves every thread held at
-its new version.
-
 ### A page that claims more and gives no cursor
 
 Slack pages with a cursor. A response with `has_more` and no cursor to
@@ -671,9 +634,7 @@ or users, so each is found its own way.
 - **Channels.** Every run lists `conversations.list` whole, so a channel
   created a minute ago, or the DMs `dms = true` just asked for, are
   walked by the next run. It asks for 1000 a page, archived channels
-  included ([Archived channels](#archived-channels)); on a real
-  workspace 850 channels took 5 calls at 1000, where its 381 open ones
-  had taken 23 at 200.
+  included ([Archived channels](#archived-channels)).
 - **Users.** `users.list` is listed at most once per `list_every_hours`
   (six by default), since its rows change only when someone edits a
   profile. A
@@ -692,10 +653,7 @@ or users, so each is found its own way.
   adds a `bots` row with no payload for a bot not already there, and
   `bots.info` is asked for each such row beside the authors' lookups,
   once: a bot's name rarely changes. A lookup that fails is an attempt
-  on the bot's own row (`bots:<id>`), asked again the next run. A store
-  from before `bots` gets a row for each bot its messages name when it
-  is opened (rung 3 of `schema_raw::LADDER`). On one real workspace,
-  320,000 messages named 50 bots.
+  on the bot's own row (`bots:<id>`), asked again the next run.
 
 A sweep marker only says "do not list again yet"; it is not progress.
 
@@ -718,8 +676,7 @@ and the sync goes on with the rest.
 - **A thread** whose `conversations.replies` fails is an attempt on the
   thread's own row (`threads:<team>#<channel>#<ts>`, the key its root
   message has), an error while its replies have never been read and a
-  warning once they have. Render names the root's grid row, so the
-  problem shows on the thread's document. The held version did not move,
+  warning once they have. The held version did not move,
   so the thread is still owed and the next run asks again; the read that
   succeeds clears the row. Storing the root again does not: the thread's
   row is its own, so a history page cannot touch it.
@@ -740,17 +697,15 @@ tokens (`emoji.list` needs `emoji:read`). A token
 Slack refuses them (`unknown_method`, `not_allowed_token_type`,
 `missing_scope`), or a request latchkey's permissions or its gateway
 do not allow (the gateway's own 403), will be refused the same way
-every sync until someone changes the token. Asking anyway would put a
-warning or an error on the Manage row of every sync, though nothing
-else was missing.
+every sync until someone changes the token. Asking anyway would leave a
+warning or an error after every sync, though nothing else was missing.
 
 So a refusal is remembered: a `refused:<method>` sweep marker
 (`slack:sweep:refused:client.counts` in `sync_scope_state`), stamped
 with the run's `now`. While it is younger than `REFUSAL_REMEMBERED_FOR`
 (a week) the call is not made, and the run writes one `info` row,
 `listing:<method>`, saying when it was refused, when it will be asked
-again, and what goes without it. `info` is not counted on the Manage
-row; the problems grid shows it. Once the marker is a week old the
+again, and what goes without it. Once the marker is a week old the
 next run asks again: a call that succeeds deletes the marker and the
 row goes, a refusal stamps it anew. A failure that may pass (an HTTP
 5xx, curl failing, Slack's `internal_error` or `fatal_error`) is not a
@@ -763,8 +718,7 @@ included.
 
 Without `client.counts` a run walks every conversation, as when the
 call fails, and the read marks it carries stay as they were; without
-`saved.list` the saved items stay as they were; without `emoji.list`
-a message shows a custom emoji it has not listed as its `:name:`.
+`saved.list` the saved items stay as they were.
 
 ## Attachments
 
@@ -809,16 +763,13 @@ A workspace's own emoji are images Slack hosts. `emoji.list`
 `alias:<other name>`; it is asked at most once per `list_every_hours`,
 like the user listing, because a workspace adds an emoji now and then.
 Each name is a `custom_emoji` row, its `url` or its `alias_for`. A name
-the listing no longer gives is kept, so a message that used an emoji
-the workspace has since deleted still shows it.
+the listing no longer gives is kept, since stored messages may use it.
 
 Each `url` is an edge in `custom_emoji_images`, keyed by the emoji's
 name and the address, written without a `blake3` with the row. After
 the walk the step fetches the edges that hold no bytes yet into the
 blob CAS (`datalib_etl_web::remote_media::fetch_own`), whatever `media`
-says: an emoji is part of how a message reads, and each image is
-fetched once. An alias has no edge; the render follows it to the image
-of the name it names. An image is asked only from Slack's image hosts,
+says, each once. An alias has no edge. An image is asked only from Slack's image hosts,
 `https://*.slack-edge.com/`, as plain `curl` through the same HTTP
 layer as the API (`HttpRequest::plain`), so it carries no credential
 and a playback tree answers it. One that fails is a `problems` row and
@@ -826,10 +777,9 @@ is owed again next run. If the address of an emoji changes, the old
 edge goes and the new one is owed.
 
 `custom_emoji = false` turns both off: the run asks no `emoji.list` and
-fetches no image, and a message shows each custom emoji as its
-`:name:`, except those whose image an earlier run already holds. A
-workspace can have thousands of emoji, so a source that only wants a
-few channels may not want them all.
+fetches no image; what an earlier run holds stays. A workspace can have
+thousands of emoji, so a source that only wants a few channels may not
+want them all.
 
 The TNG capture lists four emoji (`raw_api/emoji.list/`), two of them
 aliases, and keeps the two images under `emoji_images/<name>.<ext>`,
@@ -841,9 +791,8 @@ Three tables record where the account itself stands, rather than what
 was said. All three cover only the conversations this run mirrors, so
 `channels`, `dms` and `dm_conversations` narrow them the way they narrow
 messages. They are fetched after the conversation listing and before
-the message walk. A listing that fails becomes a `problems` row on the
-Manage screen (a warning when Slack refused the token, an error
-otherwise), leaves that table as it was, and does not stop the sync.
+the message walk. A listing that fails becomes a `problems` row (a
+warning when Slack refused the token, an error otherwise), leaves that table as it was, and does not stop the sync.
 A refused `client.counts` or `saved.list` is not asked again for a week
 and is an `info` row instead
 ([A call this token may not make](#a-call-this-token-may-not-make)).
@@ -855,7 +804,7 @@ and is an `info` row instead
   `last_read` goes to `read_marks` (below); **the rest is volatile**:
   the content payload is just `{"id": …}`, and the state lives in the
   `volatile_payload` column of `channel_read_states_bookkeeping`, so a
-  new `latest` alone does not make the render step run again.
+  new `latest` alone does not move the store's version.
   `RawDb::load_read_states` lays the three back together. Upserted every
   run; never pruned.
 - **A followed thread's own mark.** `conversations.replies` puts
@@ -874,10 +823,8 @@ and is an `info` row instead
   thread's by its thread key, `{team}#{channel}#{ts}`; the two cannot
   collide, as a thread key has two `#` and a conversation id none
   (`schema_raw::is_thread_mark`). A mark is content: reading a channel
-  moves the store's version, so the render step runs again and redraws
-  only the threads the mark crossed. A thread's mark goes with the thread
-  when history prunes it. A store from before the table has its marks
-  moved out of the two sidecars by rung 2 of the raw ladder.
+  moves the store's version. A thread's mark goes with the thread
+  when history prunes it.
 - **`saved_items`**, from `saved.list`: in progress, completed and
   archived. With no `filter` Slack returns only the in-progress ones, so
   the walk asks for each of `saved`, `completed` and `archived` (checked
@@ -890,8 +837,7 @@ and is an `info` row instead
   listed (its label is in the channel's `properties.tabs`). A
   conversation is asked only when its `properties.tabs` shows a
   `bookmarks` or `folder` tab, or when we already hold bookmarks for it.
-  On a real workspace 75 of 128 channels had no such tab, and
-  none of the 25 of those we asked held a bookmark. Listed at most once
+  Listed at most once
   per `list_every_hours`, like the user list. The listing is not paged,
   so it is the conversation's whole set, and a bookmark it no longer
   names is deleted.
@@ -899,10 +845,6 @@ and is an `info` row instead
 **Slack Lists are not mirrored.** `slackLists.*` answers the session
 token with `not_allowed_token_type`, and no List turned up through
 `files.list` or search on the workspace we checked.
-
-Render reads both marks: a top-level message after its conversation's
-`last_read`, or a reply after its followed thread's, renders unread
-([`slack_render/TRANSLATE.md`](../slack_render/TRANSLATE.md)).
 
 ## What a run asks first
 

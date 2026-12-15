@@ -16,6 +16,7 @@ use datalib_sql::{test_sql_id, Sql};
 use datalib_sql_work::Budget;
 use datalib_table::BulkUpsertable;
 use datalib_unified_grid_and_search_index::dolt_repo::DoltRepo;
+use datalib_unified_grid_and_search_index::kind_columns::RowValue;
 use datalib_unified_grid_and_search_index::problems::{Ids, ProblemsQuery};
 use datalib_unified_grid_and_search_index::repo::IndexRepo;
 
@@ -60,7 +61,7 @@ fn message(uuid: &str, document: &str, source: &str) -> DatalibNode {
         .provider(Provider::Test)
         .kind(datalib_schema::kinds::Kind::new("Test"))
         .source_label("Test")
-        .body("hello")
+        .words("hello")
         .document_uuid(Some(document.to_string()))
         .build()
         .unwrap();
@@ -100,7 +101,9 @@ fn render_store(
     others: &[ProblemRow],
     linked: &[(String, String)],
 ) -> PathBuf {
-    let store = IndexedMarkdownStore::open(&root.join(step)).unwrap();
+    let store =
+        IndexedMarkdownStore::open(&root.join(step), datalib_schema::providers::Provider::Test)
+            .unwrap();
     store.put_document_problems(document.0, document.1).unwrap();
     store
         .replace_stage_problems(Stage::DatalibNode, others)
@@ -294,8 +297,11 @@ async fn the_problems_grid_reads_the_index_and_opens_no_store() {
     let (groups, _) = whole
         .check(
             "the problem groups",
-            lib.repo
-                .problem_groups(&q, &Ids::Any, &[ProblemRowColumn::Severity]),
+            lib.repo.problem_groups(
+                &q,
+                &Ids::Any,
+                &[RowValue::Column(ProblemRowColumn::Severity)],
+            ),
         )
         .await;
     assert_eq!(groups.unwrap().groups.len(), 2);

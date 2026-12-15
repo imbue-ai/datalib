@@ -88,7 +88,7 @@ export default function photos(appletId, uuid) {
           img.alt = p.title;
           img.src = `${base}/photo/${encodeURIComponent(p.uuid)}/image?size=thumb`;
           tile.append(img, el("span", "", p.title));
-          tile.addEventListener("click", () => ctx.host.openCards(documentOf(p.uuid)));
+          tile.addEventListener("click", () => ctx.host.open(documentOf(p.uuid)));
           grid.appendChild(tile);
         }
         if (data.next_offset !== null && data.next_offset !== undefined) {
@@ -141,7 +141,7 @@ export default function photos(appletId, uuid) {
       };
       const chip = (text, q) => {
         const c = el("span", "ph-chip", text);
-        c.addEventListener("click", () => ctx.host.openCards(search(q)));
+        c.addEventListener("click", () => ctx.host.open(search(q)));
         return c;
       };
       // A <time> the app draws as its date chip.

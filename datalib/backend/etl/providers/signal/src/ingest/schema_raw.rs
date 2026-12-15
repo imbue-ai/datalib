@@ -93,6 +93,9 @@ pub fn chat_item_attachment_id_recipe(chat_item_id: &str, slot: usize) -> String
 /// A row exists only once ingestion finished successfully; a reset
 /// empties the table so the next run re-processes even a snapshot
 /// already seen.
+///
+/// `blake3` is of the snapshot's `metadata`, `main` and `files`, one after
+/// the other.
 pub const INGESTED_BACKUPS_DDL: &str = "CREATE TABLE IF NOT EXISTS ingested_backups (
     fingerprint TEXT PRIMARY KEY,
     blake3 TEXT NOT NULL,
@@ -101,14 +104,6 @@ pub const INGESTED_BACKUPS_DDL: &str = "CREATE TABLE IF NOT EXISTS ingested_back
     ingested_at_utc TEXT NOT NULL,
     tz_offset TEXT NULL
 )";
-
-/// Documentation-only: the recipe for [`INGESTED_BACKUPS_DDL`]'s
-/// forensic `blake3` column. Kept as a const string rather than a
-/// function because the actual hashing happens in `ingest/mod.rs`
-/// with streaming I/O — the recipe is a one-line invariant rather
-/// than a callable helper.
-pub const SNAPSHOT_BLAKE3_RECIPE_DOC: &str =
-    "blake3.hex(snapshot_dir/metadata || snapshot_dir/main || snapshot_dir/files)";
 
 /// A content fingerprint for one Signal snapshot: the blake3 of each of its
 /// three files, joined in `(metadata, main, files)` order.

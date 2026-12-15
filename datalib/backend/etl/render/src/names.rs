@@ -211,7 +211,8 @@ mod tests {
     fn stored(md: RenderedDocument) -> RenderedDocument {
         let td = tempfile::tempdir().unwrap();
         let dir = td.path();
-        let st = IndexedMarkdownStore::open(dir).unwrap();
+        let st =
+            IndexedMarkdownStore::open(dir, datalib_schema::providers::Provider::Test).unwrap();
         st.put_document(&md).unwrap();
         st.commit("one document").unwrap();
         st.close();
@@ -251,7 +252,7 @@ mod tests {
             .kind(datalib_schema::kinds::Kind::new("Event"))
             .source_label("Test")
             .document_uuid(Some("md-1".to_string()))
-            .body("Orders \u{202E}exe.live stays as written in a body")
+            .words("Orders \u{202E}exe.live stays as written in a body")
             .is_document(true)
             .item_count(Some(1))
     }

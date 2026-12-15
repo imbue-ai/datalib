@@ -119,19 +119,25 @@ async fn each_meeting_becomes_a_chat_with_every_turn() {
     let chat = build_chat("granola", Some(PICARD), &held[0], &mut unparsed).unwrap();
     assert!(unparsed.is_empty());
     let items = &chat.render_units[0].items;
-    let said: Vec<(&str, &str)> = items
+    let said: Vec<(&str, String)> = items
         .iter()
-        .map(|i| (i.author_display.as_str(), i.text.as_deref().unwrap_or("")))
+        .map(|i| {
+            (
+                i.author_display.as_str(),
+                datalib_etl_render::blocks::words(&i.text).text,
+            )
+        })
         .collect();
     assert_eq!(
         said,
         [
             ("Me", ""),
-            ("Summary", "### Farpoint\n\n- Investigate the station"),
+            ("Summary", "Farpoint\n\n- Investigate the station"),
             ("Me", "Mister Data, what do we know of Farpoint?"),
             ("System audio (spk1)", "Very little, Captain."),
             ("Me", "Then we shall find out."),
         ]
+        .map(|(by, said)| (by, said.to_string()))
     );
     assert!(chat.account_handles.iter().any(|h| h.value() == PICARD));
 }

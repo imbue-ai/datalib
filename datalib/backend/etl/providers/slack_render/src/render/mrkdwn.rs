@@ -1,4 +1,4 @@
-//! Slack mrkdwn → CommonMark: the markup chat-common reads
+//! Slack's mrkdwn: the markup chat-common reads
 //! (`datalib_etl_chat_common::mrkdwn`), with Slack's own names in it —
 //! `<@U…>`, `<#C…>`, `<!subteam^…>`, `<!here>` — and its emoji.
 
@@ -6,14 +6,13 @@ use datalib_html_entities::decode;
 use std::collections::BTreeMap;
 use std::sync::LazyLock;
 
-use datalib_etl_chat_common::mrkdwn::{self, encode, Dialect, Named};
-use datalib_etl_render::html::{escape_md_inline, escape_name_inline};
+use datalib_etl_chat_common::mrkdwn::{self, Dialect};
+use datalib_etl_render::blocks::{self, Block, Inline};
 use datalib_etl_render::inputs::Lookup;
-use datalib_etl_render::message::chip_link;
 use datalib_handle::Handle;
 use regex::{Captures, Regex};
 
-use super::emoji::{emojize, emojize_with, CustomEmoji};
+use super::emoji::{self, emojize, CustomEmoji};
 
 // What is between a construct's brackets.
 static USER_REF: LazyLock<Regex> =
@@ -44,62 +43,46 @@ pub struct Labels<'a> {
 }
 
 impl Dialect for Labels<'_> {
-    fn named(&self, inner: &str) -> Option<Named> {
-        let labels = *self;
+    fn named(&self, inner: &str) -> Option<Inline> {
         if let Some(caps) = USER_REF.captures(inner) {
-            return Some(Named {
-                markdown: user_mention(&caps, labels),
-                text: format!("@{}", user_label(&caps, labels, str::to_string)),
+            let shown = format!("@{}", self.label(&caps, self.users));
+            return Some(match Handle::slack(self.team_id, &caps[1]) {
+                Some(handle) => blocks::chip(&shown, &handle),
+                None => blocks::name(shown),
             });
         }
         if let Some(caps) = CHANNEL_REF.captures(inner) {
-            return Some(Named {
-                markdown: format!("#{}", channel_label(&caps, labels, md_name)),
-                text: format!("#{}", channel_label(&caps, labels, str::to_string)),
-            });
+            let label = self.label(&caps, self.channels);
+            return Some(blocks::name(format!("#{label}")));
         }
         if let Some(caps) = SUBTEAM_REF.captures(inner) {
             let name = decode(caps.get(1).map_or("group", |m| m.as_str()));
-            return Some(Named {
-                markdown: format!("@{}", md_name(&name)),
-                text: format!("@{name}"),
-            });
+            return Some(blocks::name(format!("@{}", emojize(&name))));
         }
-        SPECIAL_REF.captures(inner).map(|caps| Named {
-            markdown: format!("@{}", &caps[1]),
-            text: format!("@{}", &caps[1]),
+        let caps = SPECIAL_REF.captures(inner)?;
+        Some(blocks::text(format!("@{}", &caps[1])))
+    }
+
+    fn text(&self, text: &str) -> Vec<Inline> {
+        emoji::shown(text, self.emoji)
+    }
+}
+
+impl Labels<'_> {
+    /// What a `<@U…>` or a `<#C…>` shows: the label inside it, which is
+    /// message text, entities and all; else the id's name, else the id.
+    fn label(&self, caps: &Captures<'_>, names: Lookup<'_, BTreeMap<String, String>>) -> String {
+        let label = caps.get(2).map(|m| m.as_str()).filter(|l| !l.is_empty());
+        emojize(&match label {
+            Some(label) => decode(label).into_owned(),
+            None => names.get(&caps[1]).unwrap_or(&caps[1].to_string()).clone(),
         })
     }
-
-    fn emojize(&self, text: &str) -> String {
-        emojize_with(text, self.emoji, str::to_string)
-    }
 }
 
-/// Render Slack mrkdwn `text` into CommonMark. A `<#C…|name>` carries
-/// its own label; a bare `<#C…>` or `<#C…|>` is looked up in
-/// `labels.channels`.
-pub fn to_commonmark(text: &str, labels: Labels<'_>) -> String {
-    mrkdwn::to_commonmark(text, &labels)
-}
-
-/// Mentions and emoji only, as plain text — what a thread title needs,
-/// without the rest of the CommonMark conversion.
-pub fn resolve_mentions(text: &str, labels: Labels<'_>) -> String {
-    decode(&emojize(&mentions_as_text(text, labels))).into_owned()
-}
-
-/// Each user and channel mention as the name it shows, still
-/// entity-encoded as Slack's text is.
-fn mentions_as_text(text: &str, labels: Labels<'_>) -> String {
-    mrkdwn::replace_constructs(text, |inner| {
-        if let Some(caps) = USER_REF.captures(inner) {
-            return Some(format!("@{}", user_label(&caps, labels, encode)));
-        }
-        CHANNEL_REF
-            .captures(inner)
-            .map(|caps| format!("#{}", channel_label(&caps, labels, encode)))
-    })
+/// What Slack mrkdwn `text` says.
+pub fn read(text: &str, labels: Labels<'_>) -> Vec<Block> {
+    mrkdwn::read(text, &labels)
 }
 
 /// The people a message's text mentions (`<@U…>`), each once, in the
@@ -117,49 +100,6 @@ pub fn mentioned_users(text: &str, team_id: &str) -> Vec<Handle> {
         }
     }
     out
-}
-
-/// Who a `<@U…>` names, through `name`: a label inside the mention is
-/// message text, entities and all, and is decoded before `name` sees it;
-/// a name from the users table is plain already.
-fn user_label(caps: &Captures<'_>, labels: Labels<'_>, name: fn(&str) -> String) -> String {
-    let uid = &caps[1];
-    match caps.get(2) {
-        Some(label) => name(&decode(label.as_str())),
-        None => labels
-            .users
-            .get(uid)
-            .map_or_else(|| uid.to_string(), |n| name(n)),
-    }
-}
-
-/// A `<@U…>` in a body: a chip link naming the user (`chip_link`), so
-/// the viewer draws who they are; `@Name` as plain text where the id
-/// makes no handle. The name is what the message showed, as
-/// [`user_label`] reads it.
-fn user_mention(caps: &Captures<'_>, labels: Labels<'_>) -> String {
-    let shown = format!("@{}", emojize(&user_label(caps, labels, str::to_string)));
-    match Handle::slack(labels.team_id, &caps[1]) {
-        Some(handle) => chip_link(&shown, &handle),
-        None => escape_name_inline(&shown),
-    }
-}
-
-fn channel_label(caps: &Captures<'_>, labels: Labels<'_>, name: fn(&str) -> String) -> String {
-    let cid = &caps[1];
-    match caps.get(2).map(|m| m.as_str()).filter(|l| !l.is_empty()) {
-        Some(label) => name(&decode(label)),
-        None => labels
-            .channels
-            .get(cid)
-            .map_or_else(|| cid.to_string(), |n| name(n)),
-    }
-}
-
-/// A person's or a channel's name on a markdown line, emoji shortcodes
-/// and all.
-fn md_name(name: &str) -> String {
-    escape_md_inline(&emojize(name))
 }
 
 #[cfg(test)]
@@ -200,35 +140,43 @@ mod tests {
         }
     }
 
+    fn md(text: &str, labels: Labels<'_>) -> String {
+        blocks::draw(&read(text, labels)).trim_end().to_string()
+    }
+
+    fn said(text: &str, labels: Labels<'_>) -> String {
+        blocks::words(&read(text, labels)).text
+    }
+
     #[test]
     fn bold_strike_user_url() {
         let lbl = labels();
-        assert_eq!(to_commonmark("hello *world*", lbl), "hello **world**");
-        assert_eq!(to_commonmark("~old~ news", lbl), "~~old~~ news");
+        assert_eq!(md("hello *world*", lbl), "hello **world**");
+        assert_eq!(md("~old~ news", lbl), "<s>old</s> news");
         assert_eq!(
-            to_commonmark("hi <@U_PICARD>!", lbl),
+            md("hi <@U_PICARD>!", lbl),
             "hi [@Jean-Luc Picard](slack://user?team=T01&id=U_PICARD \
              \"@Jean-Luc Picard (slack:T01/U_PICARD)\")!"
         );
         assert_eq!(
-            to_commonmark("<https://slack.com|Slack>", lbl),
+            md("<https://slack.com|Slack>", lbl),
             "[Slack](https://slack.com)"
         );
         assert_eq!(
-            to_commonmark("<https://slack.com>", lbl),
-            "<https://slack.com>"
+            md("<https://slack.com>", lbl),
+            "[https://slack.com](https://slack.com)"
         );
     }
 
     #[test]
     fn channel_subteam_special() {
         let lbl = no_labels();
-        assert_eq!(to_commonmark("see <#C_BRIDGE|bridge>", lbl), "see #bridge");
+        assert_eq!(md("see <#C_BRIDGE|bridge>", lbl), "see #bridge");
         assert_eq!(
-            to_commonmark("<!subteam^S_OPS|ops-team> deploy", lbl),
+            md("<!subteam^S_OPS|ops-team> deploy", lbl),
             "@ops-team deploy"
         );
-        assert_eq!(to_commonmark("<!here> heads up", lbl), "@here heads up");
+        assert_eq!(md("<!here> heads up", lbl), "@here heads up");
     }
 
     /// Slack emits `<#C…|>` — an empty label — for a channel the reader
@@ -239,18 +187,12 @@ mod tests {
     #[test]
     fn unlabelled_channel_mentions_resolve_through_the_channel_table() {
         let lbl = labels();
-        assert_eq!(
-            to_commonmark("lunch in <#C_BRIDGE|>", lbl),
-            "lunch in #bridge"
-        );
-        assert_eq!(
-            to_commonmark("lunch in <#C_BRIDGE>", lbl),
-            "lunch in #bridge"
-        );
-        assert_eq!(resolve_mentions("<#C_BRIDGE|> now", lbl), "#bridge now");
+        assert_eq!(md("lunch in <#C_BRIDGE|>", lbl), "lunch in #bridge");
+        assert_eq!(md("lunch in <#C_BRIDGE>", lbl), "lunch in #bridge");
+        assert_eq!(said("<#C_BRIDGE|> now", lbl), "#bridge now");
         // An id the table does not have still shows as a channel, not as
         // raw mrkdwn.
-        assert_eq!(to_commonmark("<#C_UNKNOWN|>", lbl), "#C_UNKNOWN");
+        assert_eq!(md("<#C_UNKNOWN|>", lbl), "#C_UNKNOWN");
     }
 
     #[test]
@@ -259,12 +201,12 @@ mod tests {
         // Entities stay entities in running text: markdown-it shows them
         // as the characters, and never reads them as HTML.
         assert_eq!(
-            to_commonmark("a &amp; b &lt;3 &gt;_&lt;", lbl),
-            "a &amp; b &lt;3 &gt;_&lt;"
+            md("a &amp; b &lt;3 &gt;_&lt;", lbl),
+            "a &amp; b &lt;3 &gt;\\_&lt;"
         );
-        assert!(to_commonmark(":thumbsup:", lbl).contains('👍'));
+        assert!(md(":thumbsup:", lbl).contains('👍'));
         // Unknown shortcode passes through.
-        assert_eq!(to_commonmark(":notarealemoji:", lbl), ":notarealemoji:");
+        assert_eq!(md(":notarealemoji:", lbl), ":notarealemoji:");
     }
 
     /// The regression: `Foo::new::bar` in code showed as `Foo:🆕:bar`.
@@ -272,12 +214,12 @@ mod tests {
     fn code_keeps_its_shortcodes() {
         let lbl = no_labels();
         assert_eq!(
-            to_commonmark("`Foo::new::bar` is :new::skin-tone-2:", lbl),
+            md("`Foo::new::bar` is :new::skin-tone-2:", lbl),
             "`Foo::new::bar` is 🆕🏻"
         );
         assert_eq!(
-            to_commonmark("```\nlet x = a::new::b;\n```\n:+1::skin-tone-3:", lbl),
-            "```\nlet x = a::new::b;\n```\n👍🏼"
+            md("```\nlet x = a::new::b;\n```\n:+1::skin-tone-3:", lbl),
+            "```\nlet x = a::new::b;\n```\n\n👍🏼"
         );
     }
 
@@ -287,23 +229,23 @@ mod tests {
     fn markup_typed_into_slack_renders_as_typed() {
         let lbl = no_labels();
         assert_eq!(
-            to_commonmark("&lt;script&gt;x&lt;/script&gt; &amp; co", lbl),
+            md("&lt;script&gt;x&lt;/script&gt; &amp; co", lbl),
             "&lt;script&gt;x&lt;/script&gt; &amp; co"
         );
         assert_eq!(
-            to_commonmark("run `a &lt; b &amp;&amp; c`\n```\n&lt;div&gt;\n```", lbl),
-            "run `a < b && c`\n```\n<div>\n```"
+            md("run `a &lt; b &amp;&amp; c`\n```\n&lt;div&gt;\n```", lbl),
+            "run `a < b && c`\n\n```\n<div>\n```"
         );
         assert_eq!(
-            to_commonmark("&gt; quoted &lt;b&gt;\nplain", lbl),
+            md("&gt; quoted &lt;b&gt;\nplain", lbl),
             "> quoted &lt;b&gt;\n\nplain"
         );
         assert_eq!(
-            to_commonmark("<https://e.invalid/?a=1&amp;b=2|see [this]>", lbl),
+            md("<https://e.invalid/?a=1&amp;b=2|see [this]>", lbl),
             "[see \\[this\\]](https://e.invalid/?a=1&b=2)"
         );
         assert_eq!(
-            resolve_mentions("&lt;b&gt; &amp; co", lbl),
+            said("&lt;b&gt; &amp; co", lbl),
             "<b> & co",
             "a thread title is plain text; Title escapes it"
         );
@@ -315,15 +257,15 @@ mod tests {
     fn markdown_typed_into_slack_renders_as_typed() {
         let lbl = no_labels();
         assert_eq!(
-            to_commonmark("[x](https://e.test) ![](https://t.test/i.png) a|b", lbl),
+            md("[x](https://e.test) ![](https://t.test/i.png) a|b", lbl),
             "\\[x\\](https://e.test) !\\[\\](https://t.test/i.png) a\\|b"
         );
         assert_eq!(
-            to_commonmark("# not a heading\n---\n- item *bold*", lbl),
-            "\\# not a heading\n\\---\n\\- item **bold**"
+            md("# not a heading\n---\n- item *bold*", lbl),
+            "\\# not a heading<br>\\---<br>\\- item **bold**"
         );
         assert_eq!(
-            to_commonmark("`[x](y)` and <https://x.test/[a]|[b]>", lbl),
+            md("`[x](y)` and <https://x.test/[a]|[b]>", lbl),
             "`[x](y)` and [\\[b\\]](https://x.test/[a])"
         );
     }
@@ -342,7 +284,7 @@ mod tests {
             emoji: None,
         };
         assert_eq!(
-            to_commonmark("hi <@U_Q> and <@U_X|`b`&lt;i&gt;>", lbl),
+            md("hi <@U_Q> and <@U_X|`b`&lt;i&gt;>", lbl),
             "hi [@\\[Q\\](https://e.test) \\*](slack://user?team=T01&id=U_Q \
              \"@[Q](https://e.test) * (slack:T01/U_Q)\") \
              and [@\\`b\\`&lt;i&gt;](slack://user?team=T01&id=U_X \
@@ -350,7 +292,7 @@ mod tests {
             "a name in markdown is text in the link, and the title is the name as shown"
         );
         assert_eq!(
-            resolve_mentions("hi <@U_Q> and <@U_X|a&amp;b>", lbl),
+            said("hi <@U_Q> and <@U_X|a&amp;b>", lbl),
             "hi @[Q](https://e.test) * and @a&b",
             "a thread title is plain text; Title escapes it"
         );
@@ -381,18 +323,15 @@ mod tests {
     fn a_mention_is_a_chip_link_and_a_title_stays_plain() {
         let lbl = labels();
         assert_eq!(
-            to_commonmark("<@U_DATA|Data>, report", lbl),
+            md("<@U_DATA|Data>, report", lbl),
             "[@Data](slack://user?team=T01&id=U_DATA \"@Data (slack:T01/U_DATA)\"), report"
         );
         assert_eq!(
-            to_commonmark("<@U_NOBODY> there?", lbl),
+            md("<@U_NOBODY> there?", lbl),
             "[@U_NOBODY](slack://user?team=T01&id=U_NOBODY \"@U_NOBODY (slack:T01/U_NOBODY)\") there?",
             "an id with no profile is still the person"
         );
-        assert_eq!(
-            resolve_mentions("<@U_DATA>, report", lbl),
-            "@Lt. Cmdr. Data, report"
-        );
+        assert_eq!(said("<@U_DATA>, report", lbl), "@Lt. Cmdr. Data, report");
         let no_team = Labels {
             users: INPUTS.lookup("users", &USERS),
             channels: INPUTS.lookup("channels", &CHANNELS),
@@ -400,7 +339,7 @@ mod tests {
             emoji: None,
         };
         assert_eq!(
-            to_commonmark("<@U_DATA> there?", no_team),
+            md("<@U_DATA> there?", no_team),
             "@Lt. Cmdr. Data there?",
             "no workspace, no handle: plain text"
         );
@@ -412,16 +351,16 @@ mod tests {
     fn a_mention_in_code_is_its_name_as_text() {
         let lbl = labels();
         assert_eq!(
-            to_commonmark("ask `<@U_DATA>` or <@U_DATA>", lbl),
+            md("ask `<@U_DATA>` or <@U_DATA>", lbl),
             "ask `@Lt. Cmdr. Data` or [@Lt. Cmdr. Data](slack://user?team=T01&id=U_DATA \
              \"@Lt. Cmdr. Data (slack:T01/U_DATA)\")"
         );
         assert_eq!(
-            to_commonmark("```\n<@U_DATA>, <@U_X|a&amp;b>\n```", lbl),
+            md("```\n<@U_DATA>, <@U_X|a&amp;b>\n```", lbl),
             "```\n@Lt. Cmdr. Data, @a&b\n```"
         );
         assert_eq!(
-            to_commonmark("`<#C_BRIDGE> <!here> <https://x.test/a|b>`", lbl),
+            md("`<#C_BRIDGE> <!here> <https://x.test/a|b>`", lbl),
             "`#bridge @here https://x.test/a`",
             "a channel is its name and a link its URL"
         );
@@ -433,16 +372,16 @@ mod tests {
     fn a_bang_before_a_construct_is_not_an_image() {
         let lbl = labels();
         assert_eq!(
-            to_commonmark("wow!<@U_DATA>", lbl),
+            md("wow!<@U_DATA>", lbl),
             "wow\\![@Lt. Cmdr. Data](slack://user?team=T01&id=U_DATA \
              \"@Lt. Cmdr. Data (slack:T01/U_DATA)\")"
         );
         assert_eq!(
-            to_commonmark("!<https://x.test/i.png|pic>", lbl),
+            md("!<https://x.test/i.png|pic>", lbl),
             "\\![pic](https://x.test/i.png)"
         );
         assert_eq!(
-            to_commonmark("hi! there", lbl),
+            md("hi! there", lbl),
             "hi! there",
             "a lone `!` is left alone"
         );
@@ -456,15 +395,15 @@ mod tests {
     fn a_code_block_on_the_fence_lines_is_closed() {
         let lbl = no_labels();
         assert_eq!(
-            to_commonmark("```Kitchen\nPassword: a1```\nafter", lbl),
-            "```\nKitchen\nPassword: a1\n```\nafter"
+            md("```Kitchen\nPassword: a1```\nafter", lbl),
+            "```\nKitchen\nPassword: a1\n```\n\nafter"
         );
         assert_eq!(
-            to_commonmark("see ```x = 1``` then *this*", lbl),
-            "see\n```\nx = 1\n```\nthen **this**"
+            md("see ```x = 1``` then *this*", lbl),
+            "see \n\n```\nx = 1\n```\n\n then **this**"
         );
         assert_eq!(
-            to_commonmark("```a ```` b```", lbl),
+            md("```a ```` b```", lbl),
             "`````\na ```` b\n`````",
             "a fence is longer than any backtick run inside it"
         );
@@ -478,20 +417,20 @@ mod tests {
     fn backticks_across_a_blank_line_are_text() {
         let lbl = no_labels();
         assert_eq!(
-            to_commonmark("`x\n\n&lt;img src=x&gt;\n\n`", lbl),
+            md("`x\n\n&lt;img src=x&gt;\n\n`", lbl),
             "\\`x\n\n&lt;img src=x&gt;\n\n\\`"
         );
         assert_eq!(
-            to_commonmark("`x\n\n## [Picard](tel:+15550100)\n\n`", lbl),
+            md("`x\n\n## [Picard](tel:+15550100)\n\n`", lbl),
             "\\`x\n\n\\## \\[Picard\\](tel:+15550100)\n\n\\`"
         );
         assert_eq!(
-            to_commonmark("`a\n\nb` `[c](tel:+1)`", lbl),
+            md("`a\n\nb` `[c](tel:+1)`", lbl),
             "\\`a\n\nb` `\\[c\\](tel:+1)\\`",
             "a backtick left alone by the blank line pairs with the next one"
         );
         assert_eq!(
-            to_commonmark("```\nfirst\n\nsecond\n```", lbl),
+            md("```\nfirst\n\nsecond\n```", lbl),
             "```\nfirst\n\nsecond\n```",
             "a ``` block holds blank lines"
         );
@@ -504,11 +443,8 @@ mod tests {
     #[test]
     fn code_over_lines_is_one_line() {
         let lbl = no_labels();
-        assert_eq!(
-            to_commonmark("`a\n## [b](tel:+1)`", lbl),
-            "`a ## [b](tel:+1)`"
-        );
-        assert_eq!(to_commonmark("`a\n&lt;div&gt;`", lbl), "`a <div>`");
+        assert_eq!(md("`a\n## [b](tel:+1)`", lbl), "`a ## [b](tel:+1)`");
+        assert_eq!(md("`a\n&lt;div&gt;`", lbl), "`a <div>`");
     }
 
     /// A backtick outside code is escaped. Left as it is, it paired with
@@ -518,11 +454,11 @@ mod tests {
     fn a_backtick_outside_code_pairs_with_nothing() {
         let lbl = no_labels();
         assert_eq!(
-            to_commonmark("<https://e.test|a`b> `&lt;img src=x&gt;`", lbl),
+            md("<https://e.test|a`b> `&lt;img src=x&gt;`", lbl),
             "[a\\`b](https://e.test) `<img src=x>`"
         );
         assert_eq!(
-            to_commonmark("` x ``&lt;img src=x&gt;``", lbl),
+            md("` x ``&lt;img src=x&gt;``", lbl),
             "\\` x `<img src=x>`",
             "code is written with a fence of its own length"
         );
@@ -535,15 +471,15 @@ mod tests {
     fn a_backtick_in_a_url_opens_no_code() {
         let lbl = no_labels();
         assert_eq!(
-            to_commonmark("<https://a.test/`> &lt;img src=x&gt; `y`", lbl),
-            "<https://a.test/%60> &lt;img src=x&gt; `y`"
+            md("<https://a.test/`> &lt;img src=x&gt; `y`", lbl),
+            "[https://a.test/\\`](<https://a.test/%60>) &lt;img src=x&gt; `y`"
         );
     }
 
     #[test]
     fn blockquote_terminator() {
         let lbl = no_labels();
-        let out = to_commonmark("> quoted\nplain follow", lbl);
+        let out = md("> quoted\nplain follow", lbl);
         assert_eq!(out, "> quoted\n\nplain follow");
     }
 }

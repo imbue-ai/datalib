@@ -111,11 +111,11 @@ Three ways in, from least to most hands-on:
 
 Just looking? Every release publishes a
 [**sample library**](docs/user/sample_library.md),
-[`star_trek_tng_demo_library.zip`](https://github.com/imbue-ai/datalib/releases/latest/download/star_trek_tng_demo_library.zip): made-up data from the world of *Star
-Trek: The Next Generation* across 27 sources, already synced. Unzip it
-and open the folder in the app to try search, the documents, contacts
-and annotations without handing Datalib anything of yours; syncing it
-reaches nothing outside the folder.
+[`star_trek_tng_demo_library.zip`](https://github.com/imbue-ai/datalib/releases/latest/download/star_trek_tng_demo_library.zip):
+made-up data from the world of *Star Trek: The Next Generation*, already
+synced. Unzip it and open the folder in the app to try search, the
+documents, contacts and annotations without handing Datalib anything of
+yours; syncing it reaches nothing outside the folder.
 
 The sample library also shows that a library is nothing but its files.
 A release's build machine syncs it and zips the folder; you unzip it on
@@ -340,7 +340,7 @@ Two mechanisms carry it here:
   source makes a *diff group*: the source's own renderer run at both
   commits and subtracted, written as an ordinary source. Its documents
   carry the changes marked — added and removed sections on green and
-  red, edited words inside a modified one — and its grid rows say
+  red, edited words inside a modified one — and its nodes say
   `added`, `removed` or `modified` and which columns moved, so
   everything that works on a source works on the difference.
 
@@ -381,7 +381,7 @@ A mirror you can't leave is just another silo, so the exits are plain:
 - **Search** — `datalib-applet search <data_root> '<query>'` answers as
   the app's search box does, as JSON, with no server: for scripts and
   agents.
-- **SQL** — the grid's table, `unified_grid_and_search_index/unified_grid_and_search_index/db.sqlite`,
+- **SQL** — the table of every node, `datalib_nodes` in `unified_grid_and_search_index/unified_grid_and_search_index/db.sqlite`,
   is plain SQLite. Each source's own stores are doltlite:
   `datalib-doltlite` ships with the tools and is a `sqlite3` shell that
   understands the versioned format, and one pipe writes a plain SQLite

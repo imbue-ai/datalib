@@ -8,6 +8,7 @@ use datalib_schema::datalib_nodes::DatalibNodeColumn;
 
 use crate::at_node::Arms;
 use crate::db::ANY_VALUE;
+use crate::kind_columns::{self, KindColumn};
 use crate::terms_keys::{self, TermsKey, TermsValue, TERMS_KEYS};
 use crate::under_node::{self, Under};
 
@@ -20,6 +21,9 @@ pub enum Field<C: 'static> {
     Is(C),
     /// A key that compares one column.
     Column(&'static SearchKey<C>),
+    /// A key that compares what only one kind of row has
+    /// (`crate::kind_columns`).
+    OfKind(&'static KindColumn),
     /// A key that reads the search terms (`crate::terms_keys`).
     Terms(&'static TermsKey),
     /// The row's text holds these words in this order: a quoted phrase or a
@@ -420,6 +424,9 @@ fn field<C: Column>(
     if let Some(under) = under_node::key(key).filter(|_| !terms.is_empty()) {
         return Ok(Field::Under(under));
     }
+    if let Some(k) = kind_columns::key(key).filter(|_| !terms.is_empty()) {
+        return within_vocabulary(key, k.vocabulary, value).map(|()| Field::OfKind(k));
+    }
     let t = || <C::Table as SearchTable>::FLAGS;
     let ranged = <C::Table as SearchTable>::RANGE.is_some();
     match key {
@@ -451,7 +458,7 @@ fn field<C: Column>(
                 )
             }),
         _ => table::key::<C::Table>(key)
-            .map(|k| within_vocabulary(key, k, value).map(|()| Field::Column(k)))
+            .map(|k| within_vocabulary(key, k.vocabulary, value).map(|()| Field::Column(k)))
             .unwrap_or_else(|| {
                 let mut known: Vec<&str> = <C::Table as SearchTable>::KEYS
                     .iter()
@@ -467,6 +474,7 @@ fn field<C: Column>(
                 if !terms.is_empty() {
                     known.push(AT);
                     known.extend(under_node::names());
+                    known.extend(kind_columns::KIND_COLUMNS.iter().map(|k| k.key));
                 }
                 Err(format!(
                     "`{key}:` is not something the search can filter on; try one of {}",
@@ -477,8 +485,12 @@ fn field<C: Column>(
 }
 
 /// A closed key takes one of its words, or `*`.
-fn within_vocabulary<C>(typed: &str, key: &SearchKey<C>, value: &str) -> Result<(), String> {
-    let Some(words) = key.vocabulary.map(|words| words()) else {
+fn within_vocabulary(
+    typed: &str,
+    vocabulary: Option<fn() -> Vec<&'static str>>,
+    value: &str,
+) -> Result<(), String> {
+    let Some(words) = vocabulary.map(|words| words()) else {
         return Ok(());
     };
     if value == crate::db::ANY_VALUE || words.contains(&value) {

@@ -13,37 +13,26 @@ own history files into one doltlite raw store:
 ```
 
 **Plain SQL, no payload, no bookkeeping sidecar.** `airvisual_samples`
-is keyed `PRIMARY KEY (device_id, wall_ms)` and holds typed columns only:
-every column of a line is typed (`Temperature(F)` is `temperature_c`
-converted), so keeping the line as JSON beside them would only repeat
-it, and a sensor sample has no fetch to retry, so the `_bookkeeping`
-row the shared upsert writes per entity would double the row count
-for nothing — `file_inventory` makes the same call. `schema_raw::upsert_samples`
-is the chunked multi-row upsert, and one device's files all go in one
-transaction with its device row and its cursor stamps: a full re-read
-is a minute, so the per-file durability `contacts` and `google_takeout`
-buy with a transaction per file would rewrite the touched pages once per
-file here for nothing
-([doltlite.md § What a write costs](/docs/dev/doltlite.md#what-a-write-costs);
-1,597 dead chunks per cold run against 174). Measured over two real Pros
-(384,622 samples from 24 MB of history text) on doltlite 0.50.3: the
-store went from 275 MB with payload and sidecar to 80 MB without, 66 MB
-after `dolt_gc()`; the same rows as plain SQLite are 44 MB (33 MB of
-rows, 11 MB of primary-key index).
-`source_file` is a third of each row; an integer reference into
-`ingested_files` would take ~13 MB off, at the cost of the column a
-person reads.
+is keyed `PRIMARY KEY (device_id, wall_ms)` and holds typed columns
+only: every column of a line is typed (`Temperature(F)` is
+`temperature_c` converted), so keeping the line as JSON beside them
+would only repeat it, and a sensor sample has no fetch to retry, so the
+`_bookkeeping` row the shared upsert writes per entity would double the
+row count for nothing. Over two real Pros (384,622 samples) the store is
+80 MB this way and was 275 MB with both. One device's files all go in
+one transaction with its device row and its cursor stamps: a full
+re-read is a minute, and a transaction per file would rewrite the
+touched pages once per file ([doltlite.md § What a write
+costs](/docs/dev/doltlite.md#what-a-write-costs)).
 
-**Samples are rows, not time-series chunks.** Storing them in the
-chunk encoding `render_time_series` uses
-([`time_series.md`](/docs/dev/time_series.md)) would shrink the store
-to a few MB, but at this size that is not worth what it costs: the
-encoding would become a format kept at rest, which must stay readable
-for good rather than costing a re-render when it changes; chunks would
-have to be cut by month rather than by position, or re-reading an older
-file would rewrite every chunk after it; and the shell could no longer
-query or diff a sample by its value. Reconsider if a root holds many
-Pros' worth of history.
+**Samples are rows, not time-series chunks.** Storing them in the chunk
+encoding `render_time_series` uses
+([`time_series.md`](/docs/dev/time_series.md)) would shrink the store to
+a few MB, but at this size that is not worth what it costs: the encoding
+would become a format kept at rest, which must stay readable for good;
+chunks would have to be cut by month rather than by position, or
+re-reading an older file would rewrite every chunk after it; and the
+shell could no longer query or diff a sample by its value.
 
 The one method is `export`, with one `devices` entry per Pro: the folder
 it serves over Samba (`smb://<ip>/airvisual`, user `airvisual`, password
@@ -97,9 +86,9 @@ checked against the wall-clock column on every line of two Pros over more
 than three years, across each DST change and a move between time zones.
 
 So the raw store's `wall_ms` is what the device wrote, kept as it wrote it, and
-it is wrong by the device's offset. **The render is what turns it into real
-time** (`ingest/clock.rs`), so reading a raw store directly means converting
-too; `airvisual_devices.last_wall_ms` is the same count.
+it is wrong by the device's offset. Anything that reads the store has to
+convert it, with `ingest/clock.rs`; `airvisual_devices.last_wall_ms` is the
+same count.
 
 **One offset per stretch between clock jumps, not the zone's rule for each
 moment.** `history.txt` logs each jump with the time zone after it, stored in
@@ -165,28 +154,23 @@ appends.
 
 ## Incrementality
 
-`file_changes_scan` + `file_checkpoint`, the same pair `contacts`' `.vcf` mode and
-`google_takeout` use: the host-wide fingerprint cache decides which
-files to re-hash (`(mtime, size, ctime, inode, dev)` unchanged → reuse the
-hash), and `ingested_files` decides which to re-parse (hash unchanged →
-skip). Measured over the SMB mount: **17 s cold for the 31 files, 3.9 s
-warm with 30 skipped** — the month being written is re-read whole
-every run, which is a few thousand lines. macOS's SMB client
+`file_changes_scan` + `file_checkpoint`, the same pair `contacts`'
+`.vcf` mode and `google_takeout` use: the host-wide fingerprint cache
+decides which files to re-hash (`(mtime, size, ctime, inode, dev)`
+unchanged → reuse the hash), and `ingested_files` decides which to
+re-parse (hash unchanged → skip). The month being written is re-read
+whole every run, which is a few thousand lines. macOS's SMB client
 synthesizes inodes; on a filesystem without them the cursor falls back
-to `(mtime, size, ctime)`, and the worst case after a remount is a re-hash of
-8.5 MB, never a re-ingest.
+to `(mtime, size, ctime)`, and the worst case after a remount is a
+re-hash of every file, never a re-ingest.
 
 A reset (`datalib-pipeline reset <data_root> <group>/ingest`) empties the store, the
 cursor with it; the next run re-reads everything from the share.
 
-**Where the time goes is the share, not the parse.** Measured over two
-mounted Pros (91 files, 384,657 lines): a 1,400-line
-file costs read 0 ms, parse 18 ms, upsert 29 ms; the cold run's 3
-minutes were the scan hashing 24 MB over Wi-Fi. The same 31-file scan
-took 8.2 s, 16.7 s and 1.3 s on three consecutive warm runs, with
-nothing hashed — the unit on weaker Wi-Fi (41 ms ping, 20–100 KB/s
-reads when it was bad) — and 1.5 s then 0.1 s on the other. The
-`airvisual_scan` and `airvisual_file` events carry `scan_ms`,
+**Where the time goes is the share, not the parse.** A cold run over
+two mounted Pros took 3 minutes, nearly all of it hashing 24 MB over
+Wi-Fi, and a warm scan that hashes nothing takes from 0.1 to 17 s with
+the Wi-Fi. The `airvisual_scan` and `airvisual_file` events carry `scan_ms`,
 `read_ms`, `parse_ms` and `upsert_ms` so a slow run says which it was.
 
 ## Identity and name
@@ -194,12 +178,10 @@ reads when it was bad) — and 1.5 s then 0.1 s on the other. The
 A device's **identity is its serial number** — IQAir issues one per
 unit, the device reports it in `latest_config_measurements.json`
 (`serial_number`), and it is the `device_id` in every sample's
-`(device_id, wall_ms)` key, the name of its file cursor, and the seed of
-the device's `datalib_nodes` uuid. Its **name** is what a
-person calls it: `settings.node_name` from the same file, the name on
-the device's screen and in the app. The two are the id/name split
-`AGENTS.md` makes for sources, for the same reason — the name can change
-without re-keying anything.
+`(device_id, wall_ms)` key and the name of its file cursor. Its **name**
+is what a person calls it: `settings.node_name` from the same file, the
+name on the device's screen and in the app. The name can change without
+re-keying anything.
 
 Per `devices` entry, `serial` and `name` in the config override what
 the folder says; `serial` is required for a copied folder that lacks
@@ -207,8 +189,7 @@ the JSON, and a device with no serial from either place fails alone
 while the others ingest. The same file also gives `model`,
 `mac_address`, `app_version`, `system_version` and `timezone`, kept on
 the device row, which is written only when one of those changes
-(`upsert_device`), so an unchanged run writes nothing and re-renders
-nothing.
+(`upsert_device`), so an unchanged run writes nothing.
 
 ## When part of a run fails
 
@@ -247,6 +228,4 @@ live month ending in NULs. Its clocks behave like a real device's: every
 `Timestamp` is the line's local time read as UTC, *Sickbay* moves a time zone,
 and *Ten Forward* moves one and then takes a clock change hours late, so its
 two stretches overlap in its own count. A test holds it to that shape, so
-change the fixture's dates with it in mind. The `fixture_e2e` module of
-`:airvisual_tests` ingests and renders it; the central fixture pipeline (`//tests/fixtures:ingested_tng`)
-carries it as the `ship-air` source, so it reaches the grid golden.
+change the fixture's dates with it in mind.

@@ -114,10 +114,6 @@ export async function renameLabel(uuid: string, name: string): Promise<void> {
   await send("POST", `/label/${encodeURIComponent(uuid)}/rename`, { name });
 }
 
-export async function moveLabel(uuid: string, parent: string | null): Promise<void> {
-  await send("POST", `/label/${encodeURIComponent(uuid)}/move`, { parent_uuid: parent });
-}
-
 export async function removeLabel(uuid: string): Promise<void> {
   await call(`/label/${encodeURIComponent(uuid)}`, { method: "DELETE" });
 }

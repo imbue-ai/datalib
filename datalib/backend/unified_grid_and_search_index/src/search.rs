@@ -39,8 +39,8 @@ pub struct SearchRow {
     pub sender: String,
     /// Null when the row has no source-side timestamp (e.g. contacts
     /// without a `REV:` field, or any row whose underlying entity isn't
-    /// event-shaped). See data_architecture_ingestion.md §"Entities
-    /// without a time-shape".
+    /// event-shaped). See data_architecture_parse_and_render.md
+    /// §"Entities without a time-shape".
     pub created_at: Option<String>,
     /// When the thing last changed, where the source says; null for a
     /// row not known to have changed since `created_at`.
@@ -170,6 +170,12 @@ pub struct SearchRow {
     /// The row's picture, as a `datalib:photo/…` name; `None` on a row
     /// with none of its own.
     pub image: Option<String>,
+    /// On a problem's own row: `error` or `warning`, what went wrong as
+    /// its writer names it, and the step that found it. Read beside the
+    /// row from `problem_nodes`; `None` on any other.
+    pub severity: Option<String>,
+    pub code: Option<String>,
+    pub step_id: Option<String>,
     /// Rank score for this row, when the search ranked its free text.
     /// `None` for a query of structured terms alone. Surfaced to the UI as
     /// a sortable "Score" column.

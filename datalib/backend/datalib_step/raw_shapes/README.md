@@ -31,8 +31,5 @@ walks create at run time.
   root last opened by that release then needs a reset of the sources
   that refuse.
 
-`0.37.0.json` covers 0.36.1 and 0.37.0, `0.39.0.json` covers 0.38.0 and
-0.39.0, which left the same shapes as each other; `0.40.0.json` is the
-release after. They were recorded from those tags by the same dump, run
-against each tag's own code. Releases before 0.36.1 wrote no
-`_datalib_meta` and are not recorded.
+`0.37.0.json` also covers 0.36.1, and `0.39.0.json` 0.38.0. Releases
+before 0.36.1 wrote no `_datalib_meta` and are not recorded.

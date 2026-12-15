@@ -226,7 +226,7 @@ const MANAGE_PANES: Record<string, string> = {
 };
 
 /// The chip a node of the tree is drawn as: a group as its own and a step
-/// as its own (docs/dev/chips.md § "A group or a step"), a source's data as
+/// as its own (docs/dev/chips.md), a source's data as
 /// its group's, a place as its node's (§ "A node"), a link of Home as what
 /// it names'. Null for the rest, which draw as text: an area, an applet, a
 /// contact label, a folder of Home, a link to what is gone.

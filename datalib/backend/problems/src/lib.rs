@@ -20,16 +20,9 @@ use sqlx::Row;
 /// (`datalib_step_protocol::problems`).
 pub use datalib_step_protocol::problems::{Outcome, Reason, ScopeKind, Severity, Stage};
 
-/// The stages a step other than the download and the render records in a
-/// store of its own, each that step's alone. `unified_grid_and_search_index`
-/// copies each one's rows apart from the render store's, so neither copy
-/// erases the other's.
-pub const OWN_STORE_STAGES: [Stage; 2] = [Stage::TimeSeries, Stage::Occurrences];
-
 /// The index every per-record lookup (`scope_kind = ? AND scope_key = ?`)
 /// names with `INDEXED BY`. A store creates it as it opens and keeps it
 /// out of its recorded shape, so adding it re-renders nothing.
-pub const BY_SCOPE_INDEX: &str = "problems_by_scope";
 pub const BY_SCOPE_INDEX_DDL: &str =
     "CREATE INDEX IF NOT EXISTS problems_by_scope ON problems (scope_kind, scope_key)";
 
@@ -349,7 +342,7 @@ pub struct ProblemRow {
     #[col(sql = "INTEGER")]
     pub render_version: Option<i64>,
     /// The upstream record the problem is about, as the step that found
-    /// it named it: the values a grid row carries under the same names,
+    /// it named it: the values a node carries under the same names,
     /// which is how a reader finds the row a problem is about.
     #[col(sql = "TEXT")]
     pub upstream_entity_kind: Option<String>,

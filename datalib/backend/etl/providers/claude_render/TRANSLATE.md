@@ -2,10 +2,12 @@
 
 Every conversation and every Project in a `claude` group's raw store,
 whichever ingest method filled it
-([`../claude/INGEST.md`](../claude/INGEST.md)), is rendered as a page
-through chat-common. Shared machinery is documented once: the page
-layout and `LAYOUT_VERSION` in [`chat-common/README.md`](../../chat-common/README.md), and change detection in
-[`data_architecture_parse_and_render.md` §5](../../../../../docs/dev/data_architecture_parse_and_render.md#5-incrementality-and-deletion).
+([`../claude/INGEST.md`](../claude/INGEST.md)), is a document, through
+chat-common. Shared machinery is documented once: the page layout and
+`LAYOUT_VERSION` in
+[`chat-common/README.md`](../../chat-common/README.md), and change
+detection in [`data_architecture_parse_and_render.md`
+§5](../../../../../docs/dev/data_architecture_parse_and_render.md#5-incrementality-and-deletion).
 
 ## Conversations
 
@@ -25,8 +27,7 @@ Each message becomes one item whose `kind` comes from its sender: `User
 Input` for `human`, `LLM Response` for `assistant` (authored by the
 conversation's `model`), `Tool Call` for anything else. Its body is the
 `text` blocks after its last `thinking`, `tool_use` or `tool_result`
-block, so search prose is not polluted by thinking or tool traffic;
-then a numbered **Sources** list of every page any of its `text`
+block; then a numbered **Sources** list of every page any of its `text`
 blocks' `citations` name, once each by url; then each `attachments[]`
 entry's extracted text as a quoted block, headed by its file name, or
 "Pasted text" when the name is empty (a paste is an attachment with
@@ -67,30 +68,22 @@ them. A task claude.ai has made a chat is a conversation already.
 
 ## Projects
 
-A Project renders as a page of its own through the same renderer, with
-the grid `kind` `Project`: its description, its custom instructions,
-and one `Project Knowledge` section per knowledge document. A document
-is cut at the render step's `max_project_doc_bytes` (default 128 KiB)
-with a visible marker; the raw store keeps all of it. A conversation in
-a project sits in the project's page, which owns the project's node (kind
-`Project`, which `project:` finds by name). A project the store holds no
-row of has no page: it is emitted once, with no name, under the render
-unit `organizations and projects with no page`, listed by seeks over the
-raw store's `conversations_by_project` index on the payload's
-`project.uuid`, which reads no payload.
+A Project is a document of its own, of kind `Project`: its description,
+its custom instructions, and one `Project Knowledge` section per
+knowledge document. A document is cut at the render step's
+`max_project_doc_bytes` (default 128 KiB) with a visible marker; the raw
+store keeps all of it. A conversation in a project sits under it. A
+project the store holds no row of has no page, and is a place with no
+name.
 
 ## Organizations
 
-A conversation and a project page sit under the organization they are
-in (the raw store's `org_uuid`), a node of kind `Claude Organization`
-that `org:` finds by name. Each organization is emitted once, under the
-same render unit as the projects with no page, listed by seeks over the
-raw store's `conversations_org` index and from the stored projects, and
-named by the `org_name` of
-one conversation or project in it, or by its uuid where none names it. A
-project with no page sits in the organization one of its conversations
-is in. A conversation ingested from an export carries no organization
-and sits under none.
+A conversation and a project sit under the organization they are in (the
+raw store's `org_uuid`), a node of kind `Claude Organization` named by
+the `org_name` of one conversation or project in it, or by its uuid
+where none names it. A project with no page sits in the organization one
+of its conversations is in. A conversation ingested from an export
+carries no organization and sits under none.
 
 ## Ids and links
 

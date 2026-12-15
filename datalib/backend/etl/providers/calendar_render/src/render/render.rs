@@ -20,25 +20,8 @@ use datalib_schema::providers::Provider;
 use super::parse::Parsed;
 use super::{calendly, google, ics, ids};
 
-/// Bump when the rendered layout changes enough that every event needs
-/// re-rendering: 2 when a Google time started showing in its own zone;
-/// 6 so a full walk sweeps the occurrences earlier versions kept after a
-/// "this and following" edit moved them to a new UID; 7 when "Added" and
-/// "Last changed" became `<time>` stamps; 8 when an organizer or guest
-/// with an address became a chip; 9 when an event's row was placed at its
-/// start rather than its last edit; 10 when a Windows zone name or a
-/// `GMT-0700` `TZID` began to resolve; 11 when an iCalendar description
-/// written as HTML began to read as text; 12 when each calendar was
-/// emitted once rather than copied into every event; 13 when an "Added"
-/// or "Last changed" the service wrote in `Z` kept it; 14 when the
-/// account became one card under the source's `People`; 15 when an
-/// event's node stopped naming the account its row does not; 16 when an
-/// account card with no name was called by its address, not `email:…`;
-/// 17 when a calendar's node became what `calendar:` finds; 18 when an
-/// event was keyed by its own id alone, not its calendar's, so renaming
-/// or moving the calendar keeps it and two calendars holding it make
-/// one event, filed under both; 19 when each calendar whose copy of an
-/// event differs became a problem of its own.
+/// Bump when what this crate writes for a document changes, so that the
+/// documents already stored are rendered again.
 pub const RENDER_VERSION: u32 = 19;
 
 /// A calendar as its events need it.

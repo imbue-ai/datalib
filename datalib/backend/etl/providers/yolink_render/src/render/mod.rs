@@ -11,17 +11,6 @@ pub mod render;
 pub mod time_series;
 pub mod units;
 
-/// Bump when the rendered markdown layout or the grid
-/// row shape changes enough that an existing page must be
-/// re-rendered. Stamped onto the `node_renders` row AND into the render
-/// cursor's `params` (see [`render::cursor_params`]), so a bump
-/// invalidates the "HEAD unchanged → skip" fast path too. v3: `account`
-/// stopped carrying the source name. v4: ids are minted through
-/// `datalib_id` under the configured source, every row carries its
-/// backpointer, and a device's `upstream_id` is its name rather than
-/// its kind. Every uuid moved.
-/// v9: every stamp on a page is a `<time>`.
-/// v10: a device's box is a part of the page (`PAGE_PART`), drawn flat.
-/// v11: a reading's time, which names no clock, is written `Z`.
-/// v12: a device's row has no `author`; its name is its `channel`.
+/// Bump when what this crate writes for a document changes, so that the
+/// documents already stored are rendered again.
 pub const RENDER_VERSION: u32 = 12;

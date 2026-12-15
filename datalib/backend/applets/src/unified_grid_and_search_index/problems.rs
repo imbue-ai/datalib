@@ -294,7 +294,7 @@ pub fn columns() -> Vec<ColumnSpec> {
             .hidden(),
         ColumnSpec::new("document_uuid", "Document id", ColumnType::Text).hidden(),
         ColumnSpec::new("item_uuid", "Item", ColumnType::Text)
-            .describe("The grid row the record has, or would have had.")
+            .describe("The node the record has, or would have had.")
             .hidden(),
         ColumnSpec::new("scope_kind", "Scope", ColumnType::Text)
             .describe("What clears this row when reprocessed: the document, or the raw entity.")
@@ -750,7 +750,7 @@ mod tests {
                 .provider(Provider::Test)
                 .kind(datalib_schema::kinds::Kind::new("Test"))
                 .source_label("Test")
-                .body("hello")
+                .words("hello")
                 .document_uuid(Some("doc-1".to_string()))
                 .build()
                 .unwrap()
@@ -794,6 +794,7 @@ mod tests {
         // Render says which message that record belongs to.
         let render = datalib_etl_render::indexed_markdown::IndexedMarkdownStore::open(
             &root.join("riker/render_markdown"),
+            datalib_schema::providers::Provider::Test,
         )
         .unwrap();
         render

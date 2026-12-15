@@ -38,9 +38,12 @@ I'll read the crew list first.
 
 ## [claude-opus-5-5](datalib:handle/ai_model/claude-opus-5-5 "claude-opus-5-5") <time class="msg-ts" datetime="2369-04-14T09:00:08Z" title="2369-04-14 09:00:08 UTC">Mon Apr 14th, 2369 at 09:00</time>
 
-<details><summary>Tool use: Read</summary>
+<details>
+
+<summary>Tool use: Read</summary>
 
 Read `/sessions/ready-room/crew.txt`
+
 </details>
 
 </div>
@@ -49,7 +52,9 @@ Read `/sessions/ready-room/crew.txt`
 
 ## [claude-opus-5-5](datalib:handle/ai_model/claude-opus-5-5 "claude-opus-5-5") <time class="msg-ts" datetime="2369-04-14T09:00:08Z" title="2369-04-14 09:00:08 UTC">Mon Apr 14th, 2369 at 09:00</time>
 
-<details><summary>Tool result: Read</summary>
+<details>
+
+<summary>Tool result: Read</summary>
 
 ```
 Picard, Riker, Data, La Forge
@@ -63,7 +68,9 @@ Picard, Riker, Data, La Forge
 
 ## [claude-opus-5-5](datalib:handle/ai_model/claude-opus-5-5 "claude-opus-5-5") <time class="msg-ts" datetime="2369-04-14T09:00:08Z" title="2369-04-14 09:00:08 UTC">Mon Apr 14th, 2369 at 09:00</time>
 
-<details><summary>Tool use: Write</summary>
+<details>
+
+<summary>Tool use: Write</summary>
 
 Create `/sessions/ready-room/roster.md`
 
@@ -75,6 +82,7 @@ Create `/sessions/ready-room/roster.md`
 - Lieutenant Commander Data: second officer and operations
 - Lieutenant Commander Geordi La Forge: chief engineer
 ```
+
 </details>
 
 </div>
@@ -83,7 +91,9 @@ Create `/sessions/ready-room/roster.md`
 
 ## [claude-opus-5-5](datalib:handle/ai_model/claude-opus-5-5 "claude-opus-5-5") <time class="msg-ts" datetime="2369-04-14T09:00:08Z" title="2369-04-14 09:00:08 UTC">Mon Apr 14th, 2369 at 09:00</time>
 
-<details><summary>Tool result: Write</summary>
+<details>
+
+<summary>Tool result: Write</summary>
 
 ```
 File written: roster.md
@@ -118,7 +128,9 @@ Add Worf, chief of security.
 
 ## [claude-opus-5-5](datalib:handle/ai_model/claude-opus-5-5 "claude-opus-5-5") <time class="msg-ts" datetime="2369-04-14T09:03:10Z" title="2369-04-14 09:03:10 UTC">Mon Apr 14th, 2369 at 09:03</time>
 
-<details><summary>Tool use: Edit</summary>
+<details>
+
+<summary>Tool use: Edit</summary>
 
 Edit `/sessions/ready-room/roster.md`
 
@@ -126,7 +138,6 @@ Replace:
 
 ```markdown
 - Lieutenant Commander Geordi La Forge: chief engineer
-
 ```
 
 with:
@@ -134,8 +145,8 @@ with:
 ```markdown
 - Lieutenant Commander Geordi La Forge: chief engineer
 - Lieutenant Worf: chief of security
-
 ```
+
 </details>
 
 </div>
@@ -144,7 +155,9 @@ with:
 
 ## [claude-opus-5-5](datalib:handle/ai_model/claude-opus-5-5 "claude-opus-5-5") <time class="msg-ts" datetime="2369-04-14T09:03:10Z" title="2369-04-14 09:03:10 UTC">Mon Apr 14th, 2369 at 09:03</time>
 
-<details><summary>Tool result: Edit</summary>
+<details>
+
+<summary>Tool result: Edit</summary>
 
 ```
 Edited roster.md

@@ -499,7 +499,8 @@ mod tests {
         for row in rows.iter_mut().filter(|row| row.uuid == md) {
             row.set_node(&thread);
         }
-        let store = IndexedMarkdownStore::open(dir).unwrap();
+        let store =
+            IndexedMarkdownStore::open(dir, datalib_schema::providers::Provider::Test).unwrap();
         store
             .put_nodes(&[
                 RenderedNode::new(channel_node, Provider::Slack, "Slack", "channels", 1).into(),
@@ -547,7 +548,7 @@ mod tests {
                 .created_at(Some(when.to_string()))
                 .author((!author.is_empty()).then(|| author.to_string()))
                 .message_index(index)
-                .body(text)
+                .words(text)
                 .document_uuid(Some(md.to_string()))
                 .build()
                 .unwrap()
@@ -576,7 +577,7 @@ mod tests {
             .is_document(true)
             .item_count(Some(msgs.len() as i64))
             .created_at(msgs.first().map(|m| m.3.to_string()))
-            .body("")
+            .words("")
             .document_uuid(Some(md.to_string()))
             .build()
             .unwrap();
@@ -590,7 +591,7 @@ mod tests {
                     .created_at(Some((*when).to_string()))
                     .author(Some((*author).to_string()))
                     .message_index(Some(*index))
-                    .body(*text)
+                    .words(*text)
                     .document_uuid(Some(md.to_string()))
                     .build()
                     .unwrap()

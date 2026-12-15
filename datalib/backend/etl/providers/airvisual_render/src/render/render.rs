@@ -5,8 +5,8 @@ use std::fmt::Write as _;
 
 use anyhow::Result;
 use datalib_etl::progress::Progress;
+use datalib_etl_render::blocks::{facts, heading, joined, text as plain, Block, Inline};
 use datalib_etl_render::grid_index::RenderedDocument;
-use datalib_etl_render::html::{escape_md_inline, md_code_span};
 use datalib_etl_timeseries_render::page::{Device, Page, PageProfile};
 use datalib_etl_timeseries_render::text::{stamp, thousands};
 use datalib_id::IdNamespace;
@@ -32,11 +32,11 @@ pub const PROFILE: PageProfile = PageProfile {
     decimals: 1,
     metrics: METRICS,
     quantities: QUANTITIES,
-    no_devices: "*(no devices)*",
+    no_devices: "(no devices)",
     devices_preamble: None,
     orphan_key_word: "serial",
     devices_table: "airvisual_devices",
-    orphan_hint: "the device was most likely given a different `serial` in the config.",
+    orphan_hint: "the device was most likely given a different serial in the config.",
     render_version: RENDER_VERSION,
 };
 
@@ -74,23 +74,20 @@ pub fn render_all(
 }
 
 fn device(dev: &super::parse::DeviceRow) -> Device {
-    let mut facts: Vec<String> = vec![format!("serial {}", md_code_span(&dev.id))];
+    let mut says: Vec<Vec<Inline>> = vec![vec![plain("serial "), Inline::Code(dev.id.clone())]];
+    let mut say = |s: String| says.push(vec![plain(s)]);
     if let Some(m) = &dev.model {
-        facts.push(format!("model {}", escape_md_inline(m)));
+        say(format!("model {m}"));
     }
     if let (Some(a), Some(sv)) = (&dev.app_version, &dev.system_version) {
-        facts.push(format!(
-            "firmware {} / {}",
-            escape_md_inline(a),
-            escape_md_inline(sv)
-        ));
+        say(format!("firmware {a} / {sv}"));
     }
     if let Some(tz) = &dev.timezone {
-        facts.push(format!("clock in {}", escape_md_inline(tz)));
+        say(format!("clock in {tz}"));
     }
-    facts.push(match dev.last_ts_ms.map(stamp) {
-        Some(t) => format!("last sample {t}"),
-        None => "no samples yet".to_string(),
+    says.push(match dev.last_ts_ms.map(stamp) {
+        Some(t) => vec![plain("last sample "), t],
+        None => vec![plain("no samples yet")],
     });
     let mut grid_text = format!("{} (serial {})", dev.name, dev.id);
     if let Some(m) = &dev.model {
@@ -99,36 +96,30 @@ fn device(dev: &super::parse::DeviceRow) -> Device {
     Device {
         key: dev.id.clone(),
         name: dev.name.clone(),
-        facts: facts.join(" · "),
+        facts: joined(says, plain(" · ")),
         grid_text,
         last_ts_ms: dev.last_ts_ms,
     }
 }
 
 /// The history files read, and nothing about the store's own history.
-fn store_section(parsed: &ParsedAirvisual) -> String {
-    let mut out = String::new();
-    out.push_str("## Store\n\n");
-    out.push_str("| | |\n| --- | --- |\n");
-    let _ = writeln!(out, "| Samples | {} |", thousands(parsed.sample_count));
-    let _ = writeln!(out, "| History files read | {} |", parsed.files.len());
-    let _ = writeln!(
-        out,
-        "| History bytes read | {} |",
-        thousands(parsed.files.iter().map(|f| f.size_bytes).sum())
-    );
-    out.push('\n');
+fn store_section(parsed: &ParsedAirvisual) -> Vec<Block> {
+    let count = |n: i64| vec![plain(thousands(n))];
+    let bytes = parsed.files.iter().map(|f| f.size_bytes).sum();
+    let mut out = vec![
+        heading(2, "Store"),
+        facts([
+            ("Samples", count(parsed.sample_count)),
+            ("History files read", count(parsed.files.len() as i64)),
+            ("History bytes read", count(bytes)),
+        ]),
+    ];
     if !parsed.files.is_empty() {
-        out.push_str("| File | Bytes |\n| --- | ---: |\n");
-        for f in &parsed.files {
-            let _ = writeln!(
-                out,
-                "| {} | {} |",
-                md_code_span(&f.rel_path).replace('|', "\\|"),
-                thousands(f.size_bytes)
-            );
-        }
-        out.push('\n');
+        let header = vec![vec![plain("File")], vec![plain("Bytes")]];
+        let files = parsed.files.iter();
+        let files =
+            files.map(|f| vec![vec![Inline::Code(f.rel_path.clone())], count(f.size_bytes)]);
+        out.push(Block::Table(std::iter::once(header).chain(files).collect()));
     }
     out
 }
@@ -151,7 +142,7 @@ mod tests {
             last_ts_ms: None,
         };
         assert_eq!(
-            device(&dev).facts,
+            datalib_etl_render::blocks::inline(&device(&dev).facts),
             "serial `` a`b `` · model &lt;script&gt;x&lt;/script&gt; &amp; co · \
              clock in &lt;i&gt;UTC&lt;/i&gt; · no samples yet"
         );

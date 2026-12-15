@@ -4,8 +4,7 @@
 // anchor_uuid, where anchor_uuid is the same value emitted by the
 // renderer as `data-section-uuid` on the wrapping element). Edges are
 // how Datalib records discovered linkages between documents — e.g.
-// URL-in-slack-message → notion-page, or first-word-of-greek-section ↔
-// first-word-of-english-section. The table is intentionally generic:
+// first-word-of-greek-section ↔ first-word-of-english-section. The table is intentionally generic:
 // src and dst are symmetric in shape (both can be whole docs or spans).
 // A render that records no edges leaves the table empty.
 

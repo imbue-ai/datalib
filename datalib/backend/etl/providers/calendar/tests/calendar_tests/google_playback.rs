@@ -128,9 +128,9 @@ async fn ids(store: &Path) -> Vec<String> {
 }
 
 /// A paged first listing stores the series, its moved and cancelled
-/// occurrences and a one-off; the next sync's cancelled series takes its
-/// occurrences with it; an expired token on the other calendar is
-/// listed whole rather than failing the run.
+/// occurrences and a one-off; the next sync's cancelled series goes with
+/// the occurrences cancelled beside it; an expired token on the other
+/// calendar is listed whole rather than failing the run.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn pages_then_syncs_and_survives_an_expired_token() {
     let d = tempfile::tempdir().expect("tempdir");
@@ -180,7 +180,8 @@ async fn pages_then_syncs_and_survives_an_expired_token() {
                  "start": {"dateTime": "2026-09-18T19:00:00-07:00"}, "end": {"dateTime": "2026-09-18T22:00:00-07:00"}},
                 {"id": "gone01", "status": "cancelled"},
                 // A deleted series lists as cancelled, and its occurrences
-                // may come on either side of it; neither side is stored.
+                // may come on either side of it: one that is cancelled
+                // goes with it, one that is confirmed stands.
                 {"id": "old01_20260105T170000Z", "status": "cancelled", "recurringEventId": "old01",
                  "originalStartTime": {"dateTime": "2026-01-05T09:00:00-08:00"}},
                 {"id": "old01", "status": "cancelled", "recurrence": ["RRULE:FREQ=DAILY"]},
@@ -198,7 +199,11 @@ async fn pages_then_syncs_and_survives_an_expired_token() {
         &two,
         &events_url(PRIMARY, Some("s1"), None),
         page(
-            json!([{"id": "staff01", "status": "cancelled"}]),
+            json!([
+                {"id": "staff01_20260312T170000Z", "status": "cancelled", "recurringEventId": "staff01",
+                 "originalStartTime": {"dateTime": "2026-03-12T09:00:00-08:00", "timeZone": "America/Los_Angeles"}},
+                {"id": "staff01", "status": "cancelled"}
+            ]),
             None,
             Some("s2"),
         ),
@@ -229,28 +234,202 @@ async fn pages_then_syncs_and_survives_an_expired_token() {
     let first = run(&one, &store).await;
     assert_eq!(
         (first.calendars, first.events_new, first.errors),
-        (2, 5, 0),
+        (2, 6, 0),
         "{first:?}"
     );
     assert_eq!(
         ids(&store).await,
         vec![
             format!("{AWAY}#away01"),
+            format!("{PRIMARY}#old01_20260106T170000Z"),
             format!("{PRIMARY}#reception01"),
             format!("{PRIMARY}#staff01"),
             format!("{PRIMARY}#staff01_20260312T170000Z"),
             format!("{PRIMARY}#staff01_20260402T160000Z"),
         ],
-        "a cancelled one-off is not stored, nor a deleted series' occurrences; \
-         a cancelled occurrence of a live series is"
+        "a cancelled one-off is not stored, nor a deleted series and its \
+         cancelled occurrences; a cancelled occurrence of a live series is"
     );
 
     let second = run(&two, &store).await;
     assert_eq!((second.events_deleted, second.errors), (3, 0), "{second:?}");
     assert_eq!(
         ids(&store).await,
-        vec![format!("{AWAY}#away01"), format!("{PRIMARY}#reception01")],
+        vec![
+            format!("{AWAY}#away01"),
+            format!("{PRIMARY}#old01_20260106T170000Z"),
+            format!("{PRIMARY}#reception01"),
+        ],
     );
+}
+
+fn poker_series(status: &str) -> Value {
+    json!({"id": "poker01", "status": status, "summary": "Officers' poker night",
+        "start": {"dateTime": "2026-10-02T20:00:00-07:00"}, "end": {"dateTime": "2026-10-02T23:00:00-07:00"},
+        "recurrence": ["RRULE:FREQ=WEEKLY;BYDAY=FR;UNTIL=20261031T000000Z"]})
+}
+
+/// The poker night of `day` of October 2026, moved to nine.
+fn poker_night(day: u32, status: &str) -> Value {
+    json!({"id": poker_id(day), "status": status, "recurringEventId": "poker01",
+        "summary": "Officers' poker night",
+        "originalStartTime": {"dateTime": format!("2026-10-{day:02}T20:00:00-07:00")},
+        "start": {"dateTime": format!("2026-10-{day:02}T21:00:00-07:00")},
+        "end": {"dateTime": format!("2026-10-{day:02}T23:30:00-07:00")}})
+}
+
+fn poker_id(day: u32) -> String {
+    format!("poker01_202610{:02}T030000Z", day + 1)
+}
+
+fn stored_id(event_id: &str) -> String {
+    format!("{PRIMARY}#{event_id}")
+}
+
+/// Runs against the primary calendar alone, each given its replies to a
+/// listing as `(token, page token, reply)`.
+async fn run_replies(
+    dir: &Path,
+    store: &Path,
+    replies: &[(Option<&str>, Option<&str>, HttpResponse)],
+) -> FetchSummary {
+    std::fs::create_dir_all(store).unwrap();
+    calendar_list_of(dir, false);
+    for (token, page_token, reply) in replies {
+        fixture(
+            dir,
+            &events_url(PRIMARY, *token, *page_token),
+            reply.clone(),
+        );
+    }
+    run(dir, store).await
+}
+
+/// Google can cancel a series and leave some of its occurrences
+/// confirmed; they still show on the calendar. Guards against dropping
+/// them with the series, whether a first listing names the series
+/// cancelled or a later one cancels a series the store holds, whichever
+/// side of the series they are listed on, and on whichever page.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_confirmed_occurrence_outlives_its_cancelled_series() {
+    let series = || poker_series("cancelled");
+    let stands = || poker_night(9, "confirmed");
+    let goes = || poker_night(16, "cancelled");
+    let orders = [
+        ("series first", vec![series(), stands(), goes()]),
+        ("series last", vec![stands(), goes(), series()]),
+        ("series between", vec![goes(), series(), stands()]),
+    ];
+    for (order, items) in orders {
+        for split in 0..items.len() {
+            for held_before in [false, true] {
+                let case = format!("{order}, page break at {split}, held before: {held_before}");
+                let d = tempfile::tempdir().unwrap();
+                let store = d.path().join("store");
+                let token = held_before.then_some("s1");
+                if held_before {
+                    let before = [
+                        poker_series("confirmed"),
+                        poker_night(9, "confirmed"),
+                        poker_night(16, "confirmed"),
+                        poker_night(23, "cancelled"),
+                    ];
+                    let reply = page(json!(before), None, Some("s1"));
+                    let first =
+                        run_replies(&d.path().join("one"), &store, &[(None, None, reply)]).await;
+                    assert_eq!(first.events_new, 4, "{case}");
+                }
+                let (one, two) = items.split_at(split);
+                let summary = run_replies(
+                    &d.path().join("two"),
+                    &store,
+                    &[
+                        (token, None, page(json!(one), Some("p2"), None)),
+                        (token, Some("p2"), page(json!(two), None, Some("s2"))),
+                    ],
+                )
+                .await;
+                assert_eq!(ids(&store).await, [stored_id(&poker_id(9))], "{case}");
+                let counts = (summary.events_new, summary.events_updated);
+                let (new, deleted) = if held_before { (0, 3) } else { (1, 0) };
+                assert_eq!(counts, (new, 0), "{case}: {summary:?}");
+                assert_eq!(summary.events_deleted, deleted, "{case}: {summary:?}");
+
+                // Cancelled later, on its own, the survivor goes too.
+                let reply = page(json!([poker_night(9, "cancelled")]), None, Some("s3"));
+                let last = run_replies(
+                    &d.path().join("three"),
+                    &store,
+                    &[(Some("s2"), None, reply)],
+                )
+                .await;
+                assert_eq!(last.events_deleted, 1, "{case}");
+                assert!(ids(&store).await.is_empty(), "{case}");
+            }
+        }
+    }
+}
+
+/// A listing of changes that cancels a series and says nothing of an
+/// occurrence the store holds as confirmed leaves open whether it
+/// stands, so the calendar is listed whole in the same run, and what
+/// that names is what is kept.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_occurrence_its_cancelled_series_says_nothing_of_is_asked_about() {
+    let d = tempfile::tempdir().unwrap();
+    let store = d.path().join("store");
+    let before = [
+        poker_series("confirmed"),
+        poker_night(9, "confirmed"),
+        poker_night(16, "confirmed"),
+    ];
+    let reply = page(json!(before), None, Some("s1"));
+    run_replies(&d.path().join("one"), &store, &[(None, None, reply)]).await;
+
+    let alone = page(json!([poker_series("cancelled")]), None, Some("s2"));
+    let whole = page(
+        json!([poker_night(9, "confirmed"), poker_series("cancelled")]),
+        None,
+        Some("s3"),
+    );
+    let second = run_replies(
+        &d.path().join("two"),
+        &store,
+        &[(Some("s1"), None, alone), (None, None, whole)],
+    )
+    .await;
+    assert_eq!(ids(&store).await, [stored_id(&poker_id(9))]);
+    assert_eq!(second.events_deleted, 2, "{second:?}");
+    assert_eq!(second.requests, 3, "the calendars, the changes, the whole");
+
+    // The next run goes on from the whole listing's token.
+    let quiet = page(json!([]), None, Some("s4"));
+    let third = run_replies(
+        &d.path().join("three"),
+        &store,
+        &[(Some("s3"), None, quiet)],
+    )
+    .await;
+    assert_eq!((third.events_deleted, third.errors), (0, 0), "{third:?}");
+    assert_eq!(ids(&store).await, [stored_id(&poker_id(9))]);
+}
+
+/// A date of the series already off when the series is cancelled goes
+/// with it, named again or not, and asks for no whole listing.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_cancelled_occurrence_goes_with_its_cancelled_series_unasked() {
+    let d = tempfile::tempdir().unwrap();
+    let store = d.path().join("store");
+    let before = [poker_series("confirmed"), poker_night(16, "cancelled")];
+    let reply = page(json!(before), None, Some("s1"));
+    run_replies(&d.path().join("one"), &store, &[(None, None, reply)]).await;
+    assert_eq!(ids(&store).await.len(), 2);
+
+    let alone = page(json!([poker_series("cancelled")]), None, Some("s2"));
+    let second = run_replies(&d.path().join("two"), &store, &[(Some("s1"), None, alone)]).await;
+    assert_eq!((second.events_deleted, second.errors), (2, 0), "{second:?}");
+    assert_eq!(second.requests, 2, "{second:?}");
+    assert!(ids(&store).await.is_empty());
 }
 
 /// A windowed calendar is listed whole every run with the window's

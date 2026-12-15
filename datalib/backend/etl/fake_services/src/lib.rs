@@ -516,17 +516,6 @@ impl Fakes {
         }
         refused.len()
     }
-
-    /// The access-log lines of `service` whose URL contains `needle`.
-    pub fn requests_matching(&self, service: &str, needle: &str) -> Vec<Value> {
-        self.access_log()
-            .into_iter()
-            .filter(|line| {
-                line["service"] == service
-                    && line["url"].as_str().is_some_and(|u| u.contains(needle))
-            })
-            .collect()
-    }
 }
 
 // A test harness has no progress display for a line on stderr to corrupt.

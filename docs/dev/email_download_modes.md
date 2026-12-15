@@ -1,8 +1,8 @@
 # The `email` source's download modes
 
-`type: email` has four download modes, all writing one raw schema. The
-code is `datalib/backend/etl/providers/email/` (download; paths below are
-relative to it), `email_render/` and `email_config/`.
+`type: email` has four download modes, all writing one raw schema, and
+one pairing of two of them. The code is
+`datalib/backend/etl/providers/email/`; paths below are relative to it.
 
 | mode | selected by | for |
 |------|-------------|-----|
@@ -12,39 +12,26 @@ relative to it), `email_render/` and `email_config/`.
 | Apple Mail | `[steps.params.apple_mail]` | the accounts of the Mail app on a Mac (§6) |
 | Gmail API from a Takeout | both tables, in one step | a Gmail account with a Takeout of it to start from (§3, "Starting from a Takeout") |
 
-Render reads only the raw store, so it is mode-agnostic and needs no
-changes when a mode is added. See
-[`data_architecture_ingestion.md`](data_architecture_ingestion.md) for
-the surrounding ingestion architecture.
-
 Which Fastmail credential reaches what — and the read-only API token
-the JMAP mode can use — is in [`fastmail.md`](fastmail.md).
+the JMAP mode can use — is in [`latchkey.md`](latchkey.md#fastmail).
 
-Three of the four have a wizard form: **Gmail**, **Fastmail** and
-**Apple Mail** are separate entries in `datalib/ui/src/config/catalog.ts`,
-each writing the table that selects its mode; the Gmail form also asks whether to start
-from a Takeout, and writes `mbox.path` beside `gmail` when it does. They are not one form with a mode dropdown
-— they authenticate against different latchkey services and want
-different words on screen — and `variantKey` is what tells two entries
-of one step type apart. The mbox mode, and a JMAP server other than
-Fastmail, have no form: the catch-all "Email (mbox or JMAP)"
-entry sends you to the config editor.
+Gmail, Fastmail and Apple Mail each have their own entry in
+`datalib/ui/src/config/catalog.ts`. An mbox, and a JMAP server other than
+Fastmail, are set up in the config editor.
 
-The Gmail and Fastmail forms fill their label pickers from `datalib-step probe email`
-(`src/probe.rs`), which reads the
-account's real labels — one `users.labels.list` or one `Mailbox/get` —
-and returns them spelled exactly the way `only_extract_labels` matches.
-That spelling is the whole point of the probe — Gmail hands us the same
-label under three different names depending on how we ask, and the
-table in `src/ingest/labels.rs` is where they are reconciled.
+`datalib-step probe email` (`src/probe.rs`) lists an account's labels
+(one `users.labels.list` or one `Mailbox/get`) spelled exactly the way
+`only_extract_labels` matches. Gmail hands us one label under three
+different names depending on how we ask, and the table in
+`src/ingest/labels.rs` is where they are reconciled.
 
 ## 1. Why modes of one source, not separate source types
 
 - `src/ingest/schema_raw.rs` is one schema for every mode: `accounts`,
   `mailboxes`, `threads`, `emails`, `email_blobs`, the two join tables
   `email_mailboxes` and `email_keywords`, `read_marks` (whether each
-  email was read), and the two tables the two
-  API modes keep their progress in: `listed_messages` (what upstream
+  email was read), and the two tables the two API modes keep their
+  progress in: `listed_messages` (what upstream
   named, with what is held for it on the table's sidecar) and
   `messages_listings`.
 - `src/mailbox_labels.rs` resolves `Parent/Child` label paths the same
@@ -54,8 +41,6 @@ table in `src/ingest/labels.rs` is where they are reconciled.
 - `whole_threads` (on by default) keeps every message of a thread a
   message the filter keeps is in, in every mode, and each thread counts
   what upstream has for it (INGEST.md §"Whole threads").
-- The `↗` outlink for Gmail is built from `Message-ID` (`gmail_outlink`
-  in the `email_render` crate), which every mode supplies.
 
 Mode selection is **explicit**: `EmailConfig::live_mode()` returns the
 selected live transport and errors when both `jmap` and `gmail` are
@@ -142,8 +127,7 @@ list at all fails the run.
 **A mailbox's counts are volatile.** JMAP's `totalEmails`,
 `unreadEmails`, `totalThreads` and `unreadThreads` go to the sidecar's
 `volatile_payload` (`MAILBOX_VOLATILE_PATHS`), so a message arriving
-does not change the Inbox's row. The email raw store's ladder rung 1
-took them out of stores written before.
+does not change the Inbox's row.
 
 **Thread ids.** A Gmail thread id is keyed the way a message id is:
 the API's `threadId` is hex, Takeout's `X-GM-THRID` header is the same
@@ -152,8 +136,7 @@ zero-padded hex (`GmailId::key`), so one conversation stays one thread
 and every Gmail id in the store is spelled one way. The API drops the
 leading zero, which only an id from Gmail's first months in 2004 has.
 An mbox message with no `X-GM-THRID` is a thread of its own, keyed by
-its email id; JMAP keeps its own `threadId`. The email raw store's
-ladder rung 7 rewrote the decimal thread ids of stores written before.
+its email id; JMAP keeps its own `threadId`.
 
 ## 3. The Gmail API mode
 
@@ -319,9 +302,9 @@ Quota-limited rather than byte-limited:
 `QuotaThrottle` is a leaky bucket priced in **units**, not requests, so a
 mixed workload meters accurately. It holds ten seconds of its rate, so
 no minute spends more than the ceiling and a sixth: at the default
-5000, under Google's 6000. (A bucket holding a whole minute let a
-run's first minute spend nearly twice the ceiling; measured, the rate
-limit that followed cut the ceiling to half for the rest of the run.)
+5000, under Google's 6000. (One that held a whole minute would let a
+run's first minute spend nearly twice the ceiling, and the rate limit
+that follows lowers the ceiling for the rest of the run.)
 It is the first line, not the last:
 Google is the authority on the limit, and the code is built to bump
 into it and keep going, the way the Slack provider does.
@@ -331,12 +314,11 @@ into it and keep going, the way the Slack provider does.
   Google spells the per-user limit two ways — 429 `rateLimitExceeded`
   and **403 `userRateLimitExceeded`** — and a 403 read as an auth error
   is the trap: the run would walk on and "succeed" with every
-  remaining message marked failed. 500 `backendError` is
-  retried too, per Google's own guidance; an unassigned 5xx (509, or 512 and above), and a 2xx
-  that is not JSON, is sent up to two more times
-  (`json_api_retryability`); a 403 about scopes, or
-  `dailyLimitExceeded`, is not — nothing shorter than a person, or a
-  day, fixes those.
+  remaining message marked failed. 500 `backendError` is retried too,
+  per Google's own guidance. A 403 about scopes, or
+  `dailyLimitExceeded`, is not: nothing shorter than a person, or a day,
+  fixes those. Any other answer is the shared layer's
+  ([`etl/web/README.md`](/datalib/backend/etl/web/README.md#retries-and-giving-up)).
 - **Rate-limit responses lower the throttle's ceiling** by a fifth for
   the rest of the run (once per batch of responses seen since the last
   request), to a floor of a quarter of the configured value, and empty
@@ -356,8 +338,7 @@ into it and keep going, the way the Slack provider does.
 A 100k-message mailbox is ~17 hours of backfill; the run is expected
 to take that long, or to start from a Takeout (below), which takes the
 time down to that of the mail newer than the Takeout. `message_budget` stops a run early with a
-partial result and is kept for experiments and the live test, which uses
-it to prove a partial run walks forward; the wizard does not offer it.
+partial result; it is for experiments and the live test.
 
 **Batching was considered and skipped.** Gmail's batch endpoint saves
 round trips, not quota units, and quota is what binds — so it would add
@@ -468,9 +449,7 @@ Each of these fails silently: a single run passes.
   check after `messages.get` compares those ids with the message's
   `labelIds`. Compared with the labels' paths, a filter written as ids
   (`INBOX` against `Inbox`) drops every message, and a dropped message
-  loses its listing, so it is never asked for again. Raw-store rung 5
-  has every Gmail store walk its labels once more for what such a
-  filter dropped.
+  loses its listing, so it is never asked for again.
 - **Repeated `labelIds` intersect.** `only_extract_labels` means
   "carrying **any** of these", and `messages.list` cannot express a
   union: asking for three labels at once returns the messages carrying
@@ -642,11 +621,10 @@ HTTP playback: `gmail_label_union`,
 `INGEST.md` §"Tests" says what the interrupt tests require). `apple_mail` syncs a made-up Mail folder three times: once
 whole, once with nothing moved (nothing written), and once after a
 message is read and another deleted in the index. `apple_mail_tng`
-syncs and renders the TNG Mail folder
+syncs the TNG Mail folder
 (`:tng_apple_mail`, written by `tests/fixtures/make_apple_mail_folder.py`
 with Python's own SQLite): a Gmail and a Fastmail account, partial files,
-a message in both accounts and one only in the index's WAL. It is the
-Apple Mail mode's own fixture, not part of the joint TNG demo.
+a message in both accounts and one only in the index's WAL.
 Incremental correctness against the real service needs the **live
 test** — the `live` module of `tests/email_tests/`, which the
 `email_tests` target skips with `--skip live::`:
@@ -674,5 +652,4 @@ for any label. Two of them need more than one run to fail:
 - **No recorded JMAP traffic.** The `jmap_*` tests replay answers
   written by hand in RFC 8621's shapes (`tests/email_tests/jmap_tape.rs`),
   `tests/email_tests/playback_roundtrip.rs` is a placeholder, and there
-  is no JMAP live test. A synth + playback pair matching the slack/notion
-  pattern would let a live test's invariants run in CI.
+  is no JMAP live test.

@@ -4,6 +4,7 @@
 //! types, so one renderer serves it and the seven other chat sources
 //! alike.
 
+use datalib_etl_render::blocks::typed;
 use datalib_handle::Handle;
 use std::collections::HashMap;
 
@@ -156,9 +157,9 @@ fn to_item(
     let (text, mentions) = match &item.text {
         Some(text) => {
             let (text, mentions) = with_mentions(recipients, by_aci, text, &item.mentions);
-            (Some(text), mentions)
+            (typed(&text), mentions)
         }
-        None => (None, Vec::new()),
+        None => (Vec::new(), Vec::new()),
     };
     NormalizedChatItem {
         place: None,

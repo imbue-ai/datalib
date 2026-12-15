@@ -8,15 +8,15 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
+use crate::feeds::marked_link;
 use datalib_etl_chat_common::findings::{noted, shape_of, unread_keys};
 use datalib_etl_chat_common::types::{
     own_stamp_ms, AuthorKind, FileKey, ItemKind, NamedPerson, NormalizedAttachment, NormalizedChat,
     NormalizedChatItem, NormalizedDoc, NormalizedReaction, UpstreamRef,
 };
 use datalib_etl_google_takeout::ingest::schema_raw::ChatAttachmentRow;
-use datalib_etl_render::html::{escape_md_block, escape_md_inline, md_link_dest};
+use datalib_etl_render::blocks::{em, strong, text as plain, typed, Block, Inline};
 use datalib_etl_render::inputs::Inputs;
-use datalib_etl_render::message::stamp_html;
 use datalib_handle::Handle;
 use datalib_schema::problems::{Problem, Reason, Severity};
 use serde_json::Value;
@@ -446,25 +446,21 @@ fn message_items(
         &mut problems,
     );
 
-    let mut parts: Vec<String> = Vec::new();
+    let mut parts: Vec<Block> = Vec::new();
     if let Some(first) = thread_starter {
         let who = first
             .get("creator")
             .and_then(|c| c.get("name"))
             .and_then(Value::as_str)
             .unwrap_or("someone");
-        parts.push(format!(
-            "↪ *In the thread {} started*",
-            escape_md_inline(who)
-        ));
+        let thread = em(format!("In the thread {who} started"));
+        parts.push(Block::Para(vec![plain("↪ "), thread]));
     }
     if let Some(q) = m.get("quoted_message_metadata") {
         parts.push(quote(q, &mut problems));
     }
     let text = m.get("text").and_then(Value::as_str).unwrap_or("");
-    if !text.trim().is_empty() {
-        parts.push(escape_md_block(text));
-    }
+    parts.extend(typed(text));
     let shown = Shown::read(
         m.get("annotations"),
         text,
@@ -491,21 +487,21 @@ fn message_items(
         .filter(|u| !u.trim().is_empty());
     if let Some(u) = edited {
         let ms = own_stamp_ms(Some(u), "updated_date", parse_date_ms, &mut problems);
-        parts.push(
-            match ms.and_then(|ms| {
-                datalib_time::IsoOffsetTimestamp::from_unix_millis_at(ms, parse_date_offset_secs(u))
-            }) {
-                Some(t) => format!("*Edited {}*", stamp_html(&t)),
-                None => "*Edited*".to_string(),
-            },
-        );
+        let at = ms.and_then(|ms| {
+            datalib_time::IsoOffsetTimestamp::from_unix_millis_at(ms, parse_date_offset_secs(u))
+        });
+        let edited = match at {
+            Some(t) => Inline::Em(vec![plain("Edited "), Inline::Time(t.to_rfc9557_secs())]),
+            None => em("Edited"),
+        };
+        parts.push(Block::Para(vec![edited]));
     }
     if let Some(acting) = creator
         .and_then(|c| c.get("acting_user"))
         .and_then(|a| a.get("name"))
         .and_then(Value::as_str)
     {
-        parts.push(format!("*Sent via {}*", escape_md_inline(acting)));
+        parts.push(Block::Para(vec![em(format!("Sent via {acting}"))]));
     }
 
     let mut labels = Vec::new();
@@ -523,7 +519,6 @@ fn message_items(
         labels.push("Starred".to_string());
     }
 
-    let body = (!parts.is_empty()).then(|| parts.join("\n\n"));
     let id = ids::message(ctx.source_id, ctx.message_id, date_ms);
     let mut item = NormalizedChatItem {
         place: None,
@@ -540,7 +535,7 @@ fn message_items(
             .get("created_date")
             .and_then(Value::as_str)
             .and_then(parse_date_offset_secs),
-        text: body,
+        text: parts,
         kind: ItemKind::Text,
         attachments: files,
         reactions: Vec::new(),
@@ -561,22 +556,17 @@ fn message_items(
     if let Some(call) = shown.call {
         // A call with nothing else to show is a system note; one with a
         // text, a link or a file says so under them.
-        if item.text.is_none() && item.attachments.is_empty() {
+        if item.text.is_empty() && item.attachments.is_empty() {
             item.kind = ItemKind::System;
             item.system_note = Some(call);
         } else {
-            let mut t = item.text.take().unwrap_or_default();
-            if !t.is_empty() {
-                t.push_str("\n\n");
-            }
-            t.push_str(&format!("*{call}*"));
-            item.text = Some(t);
+            item.text.push(Block::Para(vec![em(call)]));
         }
     }
     if !item.attachments.is_empty() {
         item.kind = ItemKind::Attachment;
     }
-    if item.text.is_none() && item.attachments.is_empty() && item.system_note.is_none() {
+    if item.text.is_empty() && item.attachments.is_empty() && item.system_note.is_none() {
         item.kind = ItemKind::System;
         item.system_note = Some("No content in the export".to_string());
         problems.push(noted(
@@ -644,10 +634,7 @@ fn versions(
             .and_then(Value::as_str);
         let date_ms = own_stamp_ms(stamp, "updated_date", parse_date_ms, &mut problems);
         let text = v.get("text").and_then(Value::as_str).unwrap_or("");
-        let mut parts: Vec<String> = Vec::new();
-        if !text.trim().is_empty() {
-            parts.push(escape_md_block(text));
-        }
+        let mut parts = typed(text);
         let shown = Shown::read(
             v.get("annotations"),
             text,
@@ -672,7 +659,7 @@ fn versions(
             message_uuid: id.uuid,
             date_ms,
             date_offset_secs: stamp.and_then(parse_date_offset_secs),
-            text: (!parts.is_empty()).then(|| parts.join("\n\n")),
+            text: parts,
             kind: if files.is_empty() {
                 ItemKind::Text
             } else {
@@ -693,7 +680,7 @@ fn versions(
 }
 
 /// The message a reply quotes, as a quote block above the reply.
-fn quote(q: &Value, problems: &mut Vec<Problem>) -> String {
+fn quote(q: &Value, problems: &mut Vec<Problem>) -> Block {
     let path = "/message/quoted_message_metadata";
     problems.extend(unread_keys(q, QUOTE_KEYS, path));
     let creator = q.get("creator");
@@ -706,10 +693,8 @@ fn quote(q: &Value, problems: &mut Vec<Problem>) -> String {
         .or_else(|| creator.and_then(|c| c.get("email")).and_then(Value::as_str))
         .unwrap_or("Unknown");
     let text = q.get("text").and_then(Value::as_str).unwrap_or("");
-    let mut lines = vec![format!("**{}**:", escape_md_inline(who))];
-    if !text.trim().is_empty() {
-        lines.push(escape_md_block(text));
-    }
+    let mut lines = vec![Block::Para(vec![strong(who), plain(":")])];
+    lines.extend(typed(text));
     // The quoted message's own previews and files are drawn where it is;
     // here they only need counting.
     let mut ignored = Vec::new();
@@ -735,30 +720,18 @@ fn quote(q: &Value, problems: &mut Vec<Problem>) -> String {
             a.len()
         });
     if n_files > 0 {
-        lines.push(format!(
-            "*{n_files} attached file{}*",
-            if n_files == 1 { "" } else { "s" }
-        ));
+        let s = if n_files == 1 { "" } else { "s" };
+        let files = em(format!("{n_files} attached file{s}"));
+        lines.push(Block::Para(vec![files]));
     }
-    lines
-        .join("\n\n")
-        .lines()
-        .map(|l| {
-            if l.is_empty() {
-                ">".to_string()
-            } else {
-                format!("> {l}")
-            }
-        })
-        .collect::<Vec<_>>()
-        .join("\n")
+    Block::Quote(lines)
 }
 
 /// What a message's annotations add to its text: a link, a Drive file or
 /// a video the text does not already show, a Meet link, a call.
 #[derive(Default)]
 struct Shown {
-    lines: Vec<String>,
+    lines: Vec<Block>,
     call: Option<String>,
 }
 
@@ -783,10 +756,7 @@ impl Shown {
                     .map(str::trim)
                     .filter(|t| !t.is_empty());
                 if let Some(url) = url.filter(|url| !text.contains(url)) {
-                    out.lines.push(match title {
-                        Some(t) => format!("🔗 [{}]({})", escape_md_inline(t), md_link_dest(url)),
-                        None => format!("🔗 [{}]({})", escape_md_inline(url), md_link_dest(url)),
-                    });
+                    out.lines.push(marked_link("🔗", url, title.unwrap_or(url)));
                 }
             }
             if let Some(d) = a.get("drive_metadata") {
@@ -807,11 +777,7 @@ impl Shown {
                         .filter(|t| !t.is_empty())
                         .unwrap_or("A Drive file");
                     let url = format!("https://drive.google.com/open?id={id}");
-                    out.lines.push(format!(
-                        "📄 [{}]({})",
-                        escape_md_inline(title),
-                        md_link_dest(&url)
-                    ));
+                    out.lines.push(marked_link("📄", &url, title));
                 }
             }
             if let Some(y) = a.get("youtube_metadata") {
@@ -826,7 +792,7 @@ impl Shown {
                     .filter(|id| !text.contains(id))
                 {
                     let url = format!("https://www.youtube.com/watch?v={id}");
-                    out.lines.push(format!("▶ [{url}]({url})"));
+                    out.lines.push(marked_link("▶", &url, &url));
                 }
             }
             if let Some(f) = a.get("format_metadata") {
@@ -862,11 +828,7 @@ impl Shown {
                         .and_then(Value::as_str)
                         .filter(|u| !text.contains(u))
                     {
-                        out.lines.push(format!(
-                            "📹 [{}]({})",
-                            escape_md_inline(url),
-                            md_link_dest(url)
-                        ));
+                        out.lines.push(marked_link("📹", url, url));
                     }
                 }
             }
@@ -1061,12 +1023,12 @@ mod tests {
         let got = items(&chats);
         assert_eq!(got.len(), 2);
         assert_eq!(got[0].branch, ["versions:AAAA-BRIDGE/t1/m1"]);
-        assert_eq!(got[0].text.as_deref(), Some("Spot is well."));
+        assert_eq!(
+            datalib_etl_render::blocks::draw(&got[0].text).trim_end(),
+            "Spot is well."
+        );
         assert!(got[1].branch.is_empty());
-        assert!(got[1]
-            .text
-            .as_deref()
-            .unwrap()
+        assert!(datalib_etl_render::blocks::draw(&got[1].text)
             .contains("*Edited <time datetime=\"2364-02-11T"));
         assert!(got.iter().all(|i| i.problems.is_empty()), "{got:?}");
     }
@@ -1088,13 +1050,13 @@ mod tests {
             }),
         );
         let chats = build("src", &[first, reply], &[group()], &[]);
-        let text = items(&chats)[1].text.clone().unwrap();
+        let text = datalib_etl_render::blocks::draw(&items(&chats)[1].text);
         assert!(text.starts_with("↪ *In the thread Data started*"), "{text}");
         assert!(
             text.contains("> **Data**:\n>\n> Shall I feed Spot?"),
             "{text}"
         );
-        assert!(text.ends_with("Make it so."));
+        assert!(text.ends_with("Make it so.\n\n"));
     }
 
     #[test]
@@ -1131,7 +1093,7 @@ mod tests {
         );
         let chats = build("src", &[link, call], &[group()], &[]);
         let got = items(&chats);
-        let text = got[0].text.clone().unwrap();
+        let text = datalib_etl_render::blocks::draw(&got[0].text);
         assert!(
             text.contains("🔗 [Spot](https://memory-alpha.example/wiki/Spot)"),
             "{text}"
@@ -1157,8 +1119,7 @@ mod tests {
         let item = items(&chats)[0];
         assert_eq!(item.kind, ItemKind::Text);
         assert_eq!(
-            item.text.as_deref(),
-            Some("📹 [https://meet.google.com/tng-tenf-wrd](https://meet.google.com/tng-tenf-wrd)\n\n*Call ended*")
+            datalib_etl_render::blocks::draw(&item.text).trim_end(), "📹 [https://meet.google.com/tng-tenf-wrd](https://meet.google.com/tng-tenf-wrd)\n\n*Call ended*"
         );
     }
 

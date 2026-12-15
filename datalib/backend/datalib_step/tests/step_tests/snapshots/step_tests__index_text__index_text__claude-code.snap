@@ -14,12 +14,10 @@ title: Scan the emitter logs since stardate 41153.7 for phase… — subagent of
 
 Tool use: Grep
 
-```json
 {
   "path": "/Users/picard/src/enterprise/logs/emitter",
   "pattern": "phase drift"
 }
-```
 
 
 --- chunk 2
@@ -27,11 +25,9 @@ title: Scan the emitter logs since stardate 41153.7 for phase… — subagent of
 
 Tool result: Grep
 
-```
 logs/emitter/41154.2.log:phase drift 0.12
 logs/emitter/41155.0.log:phase drift 0.24
 logs/emitter/41156.1.log:phase drift 0.31
-```
 
 
 --- chunk 3
@@ -62,11 +58,9 @@ title: Why does the replicator return cold Earl Grey? Screenshot attached. | tex
 
 Tool use: Bash
 
-```json
 {
   "command": "replicator status --item 'tea, earl grey, hot'"
 }
-```
 
 
 --- chunk 3
@@ -74,9 +68,7 @@ title: Why does the replicator return cold Earl Grey? Screenshot attached. | tex
 
 Tool result: Bash (error)
 
-```
 error: pattern buffer 3 offline
-```
 
 
 --- chunk 4
@@ -84,11 +76,9 @@ title: Why does the replicator return cold Earl Grey? Screenshot attached. | tex
 
 Tool use: Read
 
-```json
 {
   "file_path": "/Users/picard/src/enterprise/pattern_buffer_3.gif"
 }
-```
 
 
 --- chunk 5
@@ -117,7 +107,7 @@ title: Deflector dish drift | text: claude-opus-5 — Sat 11 Apr 2364 10:00
 
 Thinking
 
-> The emitter array logs are the first place to look.
+The emitter array logs are the first place to look.
 
 
 --- chunk 2
@@ -125,12 +115,10 @@ title: Deflector dish drift | text: claude-opus-5 — Sat 11 Apr 2364 10:00
 
 Tool use: Bash
 
-```json
 {
   "command": "bin/diag emitter --verbose",
   "description": "Run the emitter diagnostic"
 }
-```
 
 
 --- chunk 3
@@ -138,11 +126,9 @@ title: Deflector dish drift | text: Claude Code — Sat 11 Apr 2364 10:00
 
 Tool result: Bash
 
-```
 emitter array: 24 of 24 online
 phase variance: 0.31 deg
 last calibration: stardate 41153.7
-```
 
 
 --- chunk 4
@@ -150,11 +136,9 @@ title: Deflector dish drift | text: claude-opus-5 — Sat 11 Apr 2364 10:00
 
 Tool use: Read
 
-```json
 {
   "file_path": "/Users/picard/src/enterprise/src/deflector/calibrate.py"
 }
-```
 
 
 --- chunk 5
@@ -168,13 +152,11 @@ title: Deflector dish drift | text: Claude Code — Sat 11 Apr 2364 10:00
 
 Tool result: Read
 
-```
      1	def calibrate(emitters):
      2	    variance = phase_variance(emitters)
      3	    if variance > 0.5:
      4	        realign(emitters)
      5	    return variance
-```
 
 
 --- chunk 7
@@ -182,19 +164,17 @@ title: Deflector dish drift | text: claude-opus-5 — Sat 11 Apr 2364 10:00
 
 Tool use: Agent
 
-```json
 {
   "description": "Scan emitter logs",
   "prompt": "Scan the emitter logs since stardate 41153.7 for phase drift events.",
   "subagent_type": "Explore"
 }
-```
 
 
 --- chunk 8
 title: Deflector dish drift | text: claude-opus-5 — Sat 11 Apr 2364 10:00
 
-The threshold is 0.5 degrees, so a 0.31 degree drift never triggers `realign`. I'll delegate the log check while I fix it.
+The threshold is 0.5 degrees, so a 0.31 degree drift never triggers realign. I'll delegate the log check while I fix it.
 
 
 --- chunk 9
@@ -202,9 +182,7 @@ title: Deflector dish drift | text: Claude Code — Sat 11 Apr 2364 10:01
 
 Tool result: Agent
 
-```
 Three drift events since 41153.7, all after the warp core recalibration on 41154.2.
-```
 
 
 --- chunk 10
@@ -212,13 +190,11 @@ title: Deflector dish drift | text: claude-opus-5 — Sat 11 Apr 2364 10:01
 
 Tool use: Edit
 
-```json
 {
   "file_path": "/Users/picard/src/enterprise/src/deflector/calibrate.py",
   "new_string": "    if variance > 0.25:",
   "old_string": "    if variance > 0.5:"
 }
-```
 
 
 --- chunk 11
@@ -226,15 +202,13 @@ title: Deflector dish drift | text: Claude Code — Sat 11 Apr 2364 10:01
 
 Tool result: Edit
 
-```
 The file has been updated successfully.
-```
 
 
 --- chunk 12
 title: Deflector dish drift | text: claude-opus-5 — Sat 11 Apr 2364 10:01
 
-Lowered the realignment threshold to 0.25 degrees in `src/deflector/calibrate.py`. The drift started after the warp core recalibration on stardate 41154.2, so it is worth checking whether that changed the emitter phase reference.
+Lowered the realignment threshold to 0.25 degrees in src/deflector/calibrate.py. The drift started after the warp core recalibration on stardate 41154.2, so it is worth checking whether that changed the emitter phase reference.
 
 
 --- chunk 13
@@ -248,11 +222,9 @@ title: Deflector dish drift | text: claude-opus-5 — Sat 11 Apr 2364 10:01
 
 Tool use: Bash
 
-```json
 {
   "command": "gh pr create --title 'Lower deflector realignment threshold' --body 'Drift of 0.31 deg never triggered realign.'"
 }
-```
 
 
 --- chunk 15
@@ -260,9 +232,7 @@ title: Deflector dish drift | text: Claude Code — Sat 11 Apr 2364 10:01
 
 Tool result: Bash
 
-```
 https://github.com/starfleet/enterprise/pull/1701
-```
 
 
 --- chunk 16

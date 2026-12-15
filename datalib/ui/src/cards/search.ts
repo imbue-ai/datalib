@@ -110,13 +110,17 @@ export function setOneRowPerDocument(query: string, on: boolean): string {
 /// holds: a name that only repeats `within` (a channel's threads, each
 /// named for the channel) says nothing, so its author leads instead, else
 /// the first line of its text, which the text under it then leaves out.
+/// Text that is the name again, as a problem's is, is not drawn under it.
 export function titleWithin(
   row: { name: string | null; author: string | null; snippet: string; kind: string },
   within: string | null,
 ): { title: string; snippet: string; repeats: boolean } {
   const name = row.name?.trim() || null;
   const repeats = name !== null && name === within?.trim();
-  if (!repeats) return { title: name ?? (row.kind || "Untitled"), snippet: row.snippet, repeats };
+  if (!repeats) {
+    const snippet = row.snippet.trim() === name ? "" : row.snippet;
+    return { title: name ?? (row.kind || "Untitled"), snippet, repeats };
+  }
   const [first, ...rest] = row.snippet.trim().split("\n");
   const author = row.author?.trim();
   if (author) return { title: author, snippet: row.snippet, repeats };

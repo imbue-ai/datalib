@@ -16,11 +16,6 @@ pub mod time_series;
 #[allow(clippy::module_inception)]
 pub mod render;
 
-/// Bump when the rendered page or the grid row shape changes enough
-/// that an existing page must be re-rendered.
-/// v2: ids are minted through `datalib_id` under the configured source
-///     and every row carries its backpointer. Every uuid moved.
-/// v8: every stamp on a page is a `<time>`.
-/// v9: each box is a part of the page (`PAGE_PART`), drawn flat.
-/// v10: a weigh-in's time, which names no clock, is written `Z`.
+/// Bump when what this crate writes for a document changes, so that the
+/// documents already stored are rendered again.
 pub const RENDER_VERSION: u32 = 10;
