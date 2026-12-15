@@ -275,13 +275,18 @@ A run the loop stopped is not a failure (rule 4); one that reported
 `cancelled` on its own is. A step turned off or on while nothing is
 open reaches its `steps` row the same way: the loop does not exit when
 the last request closes, and every wake is a tick, with or without a
-request. A request naming a step the loop's config lacks is closed
+request. A request naming a step the config lacks is closed
 `failed` if the loop read it with nothing open, or at its first tick
 after taking work on; one that arrives while the loop is busy waits for
-a config that has the step.
+a config that has the step, and is closed or run by the config file as it
+is once the loop has nothing else open.
 
-**The loop re-reads the config while it runs**, when told it changed
-(below, "What wakes the loop"). A source added mid-sync
+**The loop re-reads the config while it runs**: when told it changed
+(below, "What wakes the loop"), and whenever it finds a request or a job
+it has not seen. The second is what a sync relies on: the server hears of
+an edit made in an editor from the operating system's file events, which
+can come after the request the edit was made for, or never. A source added
+mid-sync
 starts beside the sync already going, and a step edited mid-sync runs
 under its new definition from its next start. A running step keeps the
 definition it started with and records that one, so the edit leaves it
@@ -898,9 +903,9 @@ to every FIFO in `system/supervisor-listeners/`, and to delete each FIFO
 no process holds open (below). `Store` does, after
 every commit it makes (`request opened <id>`, `turned off <step>`, `record
 saved`, …), and so do the two writers that are not the store: the
-server, when its watch sees `config.toml` move (`config changed`, which
-is what makes the loop re-read its config), and whoever lets go of
-`runner-lock`. [`announce.rs`](../supervisor_store/src/announce.rs) in
+server, when it writes `config.toml` itself or its watch sees someone
+else's write (`config changed`, which makes the loop re-read its config),
+and whoever lets go of `runner-lock`. [`announce.rs`](../supervisor_store/src/announce.rs) in
 `datalib_supervisor_store` is all of it.
 
 A listener is a FIFO in `system/supervisor-listeners/`, named
@@ -932,7 +937,7 @@ filling or being freed.
 
 A `datalib-pipeline` running the loop with no server up, a sync or a
 `serve`, has nobody watching the config, so it starts using an edit
-when it next takes work on with none open, not mid-sync.
+when the next request or job is opened.
 
 A host holding the lock runs one loop until it is told to stop,
 `Runner::run_forever` (`supervisor/round.rs`). Idle is a tick that starts

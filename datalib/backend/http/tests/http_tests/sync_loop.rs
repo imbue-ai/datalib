@@ -474,7 +474,9 @@ fn running(record: &datalib_supervisor_store::record::LoopState, step: &str) -> 
 async fn a_source_added_on_disk_mid_sync_starts_beside_the_running_one() {
     let td = tempfile::tempdir().unwrap();
     let root = td.path();
-    std::fs::write(root.join("config.toml"), source(root, "a", HELD)).unwrap();
+    // Made once: making it again rewrites the script `a` is running.
+    let only_a = source(root, "a", HELD);
+    std::fs::write(root.join("config.toml"), &only_a).unwrap();
     let state = server(root).await;
     let store = datalib_supervisor_store::store::Store::open(root)
         .await
@@ -485,7 +487,7 @@ async fn a_source_added_on_disk_mid_sync_starts_beside_the_running_one() {
     when(&store, &mut heard, "a to run", |r, _| running(r, "a/out")).await;
     // As an editor or an agent writes it: a temp file renamed into place.
     let tmp = root.join("config.tmp");
-    std::fs::write(&tmp, source(root, "a", HELD) + &source(root, "b", HELD)).unwrap();
+    std::fs::write(&tmp, only_a + &source(root, "b", HELD)).unwrap();
     std::fs::rename(&tmp, root.join("config.toml")).unwrap();
     let b = sync(&state, "b/out").await;
     when(&store, &mut heard, "b to run beside a", |r, _| {
@@ -754,7 +756,9 @@ async fn a_derived_step_out_of_date_syncs_alone() {
         "{up_to_date}"
     );
 
-    std::fs::write(root.join("config.toml"), chain(root, "v2")).unwrap();
+    let edited = serde_json::json!({ "text": chain(root, "v2") });
+    let saved = call(&state, "PUT", "/api/config", Some(edited)).await;
+    assert_eq!(saved["ok"], true, "{saved}");
     until(
         "the derived step's Sync to read out of date",
         Duration::from_secs(10),
