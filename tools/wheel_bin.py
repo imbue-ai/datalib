@@ -13,9 +13,13 @@ from pathlib import Path
 
 def split_wheel_bin(argv: list[str], name: str) -> tuple[Path, list[str]]:
     if "--" not in argv:
-        raise SystemExit(f"expected the wheel's files, then `--`, then arguments; got {argv}")
+        raise SystemExit(
+            f"expected the wheel's files, then `--`, then arguments; got {argv}"
+        )
     split = argv.index("--")
     found = [Path(p) for p in argv[:split] if Path(p).parts[-2:] == ("bin", name)]
     if len(found) != 1 or not found[0].is_file():
-        raise SystemExit(f"expected one bin/{name} among the wheel's files, found {found}")
+        raise SystemExit(
+            f"expected one bin/{name} among the wheel's files, found {found}"
+        )
     return found[0], argv[split + 1 :]
