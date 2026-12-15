@@ -336,7 +336,17 @@ IMAGES = [
         "BC",
     ),
     (103, "IMAGE-0103-TROI", "2364-03-13T20:02:11", "JPG", 4032, 3024, 3, 13, "AB"),
-    (104, "IMAGE-0104-WORF", "2364-03-14T06:00:00+02:00", "RAW", 6000, 4000, None, 14, "AB"),
+    (
+        104,
+        "IMAGE-0104-WORF",
+        "2364-03-14T06:00:00+02:00",
+        "RAW",
+        6000,
+        4000,
+        None,
+        14,
+        "AB",
+    ),
 ]
 
 # image id_local -> the dates its XMP packet carries, as attributes of its
