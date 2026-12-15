@@ -97,14 +97,31 @@ async fn each_photo_says_where_its_offset_came_from() {
     let root = d.path();
     ingest(root);
     step(root, "render_markdown", serde_json::json!({}));
-    let row = |file: &str, at: &str, from: &str| (file.to_string(), at.to_string(), from.to_string());
+    let row =
+        |file: &str, at: &str, from: &str| (file.to_string(), at.to_string(), from.to_string());
     assert_eq!(
         captured(root).await,
         [
-            row("data_at_ops.dng", "2364-03-12T09:41:30-07:00", "date_created"),
-            row("picard_ready_room.dng", "2364-03-12T09:15:00-07:00", "date_time_original"),
-            row("troi_ten_forward.jpg", "2364-03-13T20:02:11+00:00", "assumed_utc"),
-            row("worf_tactical.dng", "2364-03-14T06:00:00+02:00", "capture_time"),
+            row(
+                "data_at_ops.dng",
+                "2364-03-12T09:41:30-07:00",
+                "date_created"
+            ),
+            row(
+                "picard_ready_room.dng",
+                "2364-03-12T09:15:00-07:00",
+                "date_time_original"
+            ),
+            row(
+                "troi_ten_forward.jpg",
+                "2364-03-13T20:02:11+00:00",
+                "assumed_utc"
+            ),
+            row(
+                "worf_tactical.dng",
+                "2364-03-14T06:00:00+02:00",
+                "capture_time"
+            ),
         ]
     );
 }
