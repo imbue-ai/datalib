@@ -336,7 +336,8 @@ async fn insert(conn: &mut Conn, group: &str, rows: &[Found]) -> Result<()> {
         .with_context(|| {
             format!("the problems table's INSERT is not the shape this build extends: {one_row}")
         })?;
-    let one = format!("({}{values}", "?, ".repeat(FROM.len()));
+    // One `?` for each of `FROM`.
+    let one = format!("(?, ?, ?, {values}");
     let ours = FROM.join(", ");
     // SQLite binds at most 32,766 values in one statement.
     let per_statement = 32_000 / (1 + FROM.len() + ProblemRow::TYPED_COLUMNS.len());
