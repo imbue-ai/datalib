@@ -30,23 +30,43 @@ const chipMenu = (page: Page) => page.locator(".chip-menu");
 const rowAt = (page: Page, level: number, name: string) =>
   page.locator(`vs-tree .monaco-list-row[aria-level="${level}"][aria-label="${name}"]`);
 
-type Level = { children: { name: string; source?: string }[] };
+type Level = { children: { name: string; label: string; source?: string }[] };
+
+const APPLET = "/applet/unified_grid_and_search_index";
+
+/// One level of the tree as its route answers it: the top, or what is
+/// under `node`.
+async function treeLevel(page: Page, node: string | null): Promise<Level["children"]> {
+  const query = node === null ? "" : `?node=${encodeURIComponent(node)}`;
+  const resp = await page.request.get(`${APPLET}/library/children${query}`);
+  expect(resp.status()).toBe(200);
+  return ((await resp.json()) as Level).children;
+}
+
+/// The name of the node `label` is on, one level of the tree.
+function nameOf(level: Level["children"], label: string): string {
+  const found = level.find((c) => c.label === label);
+  if (!found) throw new Error(`no ${label} among ${level.map((c) => c.label).join(", ")}`);
+  return found.name;
+}
 
 /// The name of a source's data node, as the tree route answers it under
 /// Data, the top's first area.
 async function sourceDataName(page: Page, source: string): Promise<string> {
-  const level = async (node: string | null): Promise<Level> => {
-    const query = node === null ? "" : `?node=${encodeURIComponent(node)}`;
-    const resp = await page.request.get(
-      `/applet/unified_grid_and_search_index/library/children${query}`,
-    );
-    expect(resp.status()).toBe(200);
-    return (await resp.json()) as Level;
-  };
-  const data = (await level(null)).children[0].name;
-  const found = (await level(data)).children.find((c) => c.source === source);
+  const data = (await treeLevel(page, null))[0].name;
+  const found = (await treeLevel(page, data)).find((c) => c.source === source);
   if (!found) throw new Error(`no data node under Data names the source ${source}`);
   return found.name;
+}
+
+/// How many rows a search finds below a node, at any depth: `under:` finds
+/// the node itself too.
+async function rowsBelow(page: Page, name: string): Promise<number> {
+  const uuid = name.slice(name.lastIndexOf("/") + 1);
+  const q = encodeURIComponent(`under:${uuid}`);
+  const resp = await page.request.get(`${APPLET}/search?q=${q}&limit=1`);
+  expect(resp.status()).toBe(200);
+  return ((await resp.json()) as { total: number }).total - 1;
 }
 
 async function openLibrary(page: Page) {
@@ -401,6 +421,34 @@ test("the top is Data, Applets, Home and Manage, and Manage shows the Sources ta
   await rowAt(page, 2, "Sources").click();
   await rowAt(page, 2, "config.toml").click();
   await expect(shownCards(page).getByRole("button", { name: "Save", exact: true })).toBeVisible();
+});
+
+/// The index keeps the count drawn beside an area; the search counts the
+/// rows themselves, so the two agree only while the kept one is right.
+test("each area counts the rows below it", async ({ page }) => {
+  await openLibrary(page);
+  // Closed, so the rows below Data are in view.
+  await rowAt(page, 1, "Data").click();
+  await expect(rowAt(page, 1, "Data")).toHaveAttribute("aria-expanded", "false");
+  await rowAt(page, 1, "Manage").click();
+  await expect(rowAt(page, 1, "Manage")).toHaveAttribute("aria-expanded", "true");
+
+  const top = await treeLevel(page, null);
+  const manage = nameOf(top, "Manage");
+  const inManage = await treeLevel(page, manage);
+  const areas = [
+    { level: 1, label: "Data", name: nameOf(top, "Data") },
+    { level: 1, label: "Manage", name: manage },
+    { level: 2, label: "Sources", name: nameOf(inManage, "Sources") },
+    { level: 2, label: "Indexes", name: nameOf(inManage, "Indexes") },
+  ];
+  for (const { level, label, name } of areas) {
+    const below = await rowsBelow(page, name);
+    expect(below, `${label} holds rows`).toBeGreaterThan(0);
+    await expect(rowAt(page, level, label).locator(".count"), label).toHaveText(
+      below.toLocaleString("en-US"),
+    );
+  }
 });
 
 /// A folder made in Home holds links: a source's data linked from its
