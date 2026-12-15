@@ -11,8 +11,8 @@ and [`data_architecture_parse_and_render.md` §5](../../../../../docs/dev/data_a
 
 A thread's root and all of its replies are one document; reactions,
 files and edits fold into its items. A message that starts no thread is
-a thread of one. The grid rows are one `Slack Thread` row per document
-and one `Slack Message` row per message. The document is titled
+a thread of one. The nodes are one `Slack Thread` per document
+and one `Slack Message` per message. The document is titled
 `#channel: <root snippet>`; a DM is named after the people in it
 (`@Jean-Luc Picard`), less the account itself.
 

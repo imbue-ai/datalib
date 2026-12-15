@@ -141,7 +141,7 @@ package that writes a store's `problems` table
 table needs a reason"). A download's problem names
 only its raw entity (`<table>:<id>`, `ProblemKey::record`) and, where it knows them, the
 upstream record (`upstream_entity_kind`, `upstream_id`,
-`upstream_account`); the grid row it is about is not stored on it.
+`upstream_account`); the node it is about is not stored on it.
 Render knows that row: for each record the download's problems name,
 it asks its processors which row the record is or belongs to
 (`RenderProcessor::item_of_entity`, else `upstream_of_entity` and the

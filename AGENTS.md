@@ -666,11 +666,32 @@ it should not have.
 
 ## The datalib_nodes union table
 
-The grid is one denormalized table, `datalib_nodes` (the `DatalibNode` struct in
-`datalib/backend/schema/src/datalib_nodes.rs`), which `unified_grid_and_search_index` fills
-from every source's render store and the `unified_grid_and_search_index` applet reads
-with one SELECT — no per-provider branches in the query path.
+Every thing in the mirror, a message as much as a channel or a page, is
+a node: one row of one denormalized table, `datalib_nodes` (the
+`DatalibNode` struct in `datalib/backend/schema/src/datalib_nodes.rs`),
+which `unified_grid_and_search_index` fills from every source's render
+store and the `unified_grid_and_search_index` applet reads with one
+SELECT — no per-provider branches in the query path.
 `docs/dev/datalib_nodes.md` has the checklist for adding a column.
+
+### A row is a node, not a "grid row"
+
+The grid came first, so older comments, plans and names call a
+`datalib_nodes` row a "grid row". **It is a node, and its home is the
+Library's tree**; the grid is one of several ways to look at it. So in
+docs, comments, PR titles and anything a person reads:
+
+- **Say "node"**, or "a `datalib_nodes` row" where the table is the
+  point. "A render's problems are nodes", not "are rows of the grid".
+- **Describe a feature by the tree first**: where the node sits, what is
+  under it, what its counts add up to. Then how search finds it.
+- **"Grid" means the table a search draws** (its Table view), a card of
+  that kind, or the widget (`docs/dev/cards.md` §"The grid, and how to
+  swap it"). "The grid index" is the index file's name until it is
+  renamed.
+
+Reword a comment that says "grid row" when you edit near it; plans and
+audits stay as they were written.
 
 ## Rendered markdown is never parsed back
 
@@ -1072,7 +1093,7 @@ crate's `kinds.rs`.
 | a configured entry upstream does not have; a listing or phase a run could not do | `ProblemReason`, `RunProblemKind` | `etl/src/download_problems.rs` |
 | how a diff group's row differs between two renders | `DiffStatus` | `schema/src/diff_status.rs` |
 | what an edge means, stored as its number | `EdgeKind` | `schema/src/edges.rs` (`datalib_schema`) |
-| what a term is to its grid row | `SearchTermKind` | `schema/src/search_terms.rs` (`datalib_schema`) |
+| what a term is to its node | `SearchTermKind` | `schema/src/search_terms.rs` (`datalib_schema`) |
 | a config's source type | `SourceType` | `datalib_step/lib/src/source_type.rs` |
 | whether an ingest method reaches a service or reads files | `Reach` | `source_common/src/lib.rs` |
 | which of Datalib's stores a file is, in its `_datalib_meta` | `StoreKind` | `store_meta/src/lib.rs` (`datalib_store_meta`) |

@@ -340,7 +340,7 @@ Two mechanisms carry it here:
   source makes a *diff group*: the source's own renderer run at both
   commits and subtracted, written as an ordinary source. Its documents
   carry the changes marked — added and removed sections on green and
-  red, edited words inside a modified one — and its grid rows say
+  red, edited words inside a modified one — and its nodes say
   `added`, `removed` or `modified` and which columns moved, so
   everything that works on a source works on the difference.
 
@@ -381,7 +381,7 @@ A mirror you can't leave is just another silo, so the exits are plain:
 - **Search** — `datalib-applet search <data_root> '<query>'` answers as
   the app's search box does, as JSON, with no server: for scripts and
   agents.
-- **SQL** — the grid's table, `unified_grid_and_search_index/unified_grid_and_search_index/db.sqlite`,
+- **SQL** — the table of every node, `datalib_nodes` in `unified_grid_and_search_index/unified_grid_and_search_index/db.sqlite`,
   is plain SQLite. Each source's own stores are doltlite:
   `datalib-doltlite` ships with the tools and is a `sqlite3` shell that
   understands the versioned format, and one pipe writes a plain SQLite

@@ -60,7 +60,7 @@ The scan goes on, and what it could not do is a `problems` row:
   every scan (above), and the scan that identifies it clears the row; a
   scan that cannot see it (under an entry its walk could not read) keeps
   it.
-  The fixture's `holodeck/corrupt.pdf` is one, on purpose. No grid row
+  The fixture's `holodeck/corrupt.pdf` is one, on purpose. No node
   carries it: a document that never identified never renders. A file refused
   for what it would cost to read is one too (§"A PDF can be made by anyone").
 - **A document that renders nothing** is identified and stored, and is not
@@ -323,13 +323,13 @@ folder the config names by its absolute path, and
 `datalib:file/<path>` for one it names relative to the library. For an
 absolute folder, three things follow, all deliberate:
 
-- **PDF grid rows are machine-specific.** The backend index is a derived
+- **PDF nodes are machine-specific.** The backend index is a derived
   artifact — rebuilt from the per-source render stores by
   `unified_grid_and_search_index` — so this does not corrupt anything shared. But it does
   mean two machines indexing the same corpus produce different rows for
   the same document.
-- **Moving the corpus rewrites its rows.** The path is in every grid
-  row's `source_url`, so a changed path changes the row. That is
+- **Moving the corpus rewrites its rows.** The path is in every
+  node's `source_url`, so a changed path changes the row. That is
   arguably correct (the URL really did change) and cheap at ~6 ms/page,
   but it is worth knowing before relocating a large tree.
 - **A folder named relative to the library avoids all three.** A

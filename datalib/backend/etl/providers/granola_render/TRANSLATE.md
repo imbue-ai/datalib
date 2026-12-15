@@ -61,7 +61,7 @@ there. The other labels say which audio a voice came in on, not who
 spoke, so they are not search participants, and two of them in a row
 each get a header.
 
-## Grid rows
+## Nodes
 
 | row | kind |
 |---|---|

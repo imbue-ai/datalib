@@ -6,7 +6,7 @@ chart on a page is a `data-time-series` element naming time series from
 §"Time series", which the document view draws
 (`docs/dev/time_series.md` §"Charts in documents"):
 
-| document | what it shows | grid rows |
+| document | what it shows | nodes |
 |---|---|---|
 | the overview | **Weight**: the latest weigh-in, a chart of every weigh-in (kilograms, with body fat on a second axis when the scale reports it) and a table of the newest thirty. **Devices**: one section per registered device. **Store**: counts, and a per-metric table of days walked against days with data. | `Garmin Weight` for the page (`author` the account's full name); `Garmin Device` per device, its text the device's name and id |
 | one per family | one family of per-day metrics: the latest day, a chart per quantity among its number fields, and a table of the newest 90 days | `Garmin Metrics`, one per page |

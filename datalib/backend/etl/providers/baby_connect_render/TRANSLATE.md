@@ -26,7 +26,7 @@ taken as UTC and written `Z` (the clock unknown), the page says so, and
 each document carries a warning problem row
 (`entry_time_assumed_utc`), which the Manage row counts.
 
-## Grid rows
+## Nodes
 
 | row | kind | notes |
 |---|---|---|
