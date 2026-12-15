@@ -261,10 +261,10 @@ naming two, so a store is filled one way. Three pairs are the
 exception, each a past and a present of one thing, so a step may name
 both and the present lands on top: `lightroom`'s `backups` folder and
 its `catalog`; email's `mbox` beside `gmail`, a Takeout of the account
-the API starts from ([Gmail](../user/getting_your_data.md#gmail)); and
+the API starts from ([Gmail](../user/sources/email.md#gmail)); and
 `chatgpt`'s `export` beside `api`, which fills in the conversations the
 store has never held before the API runs
-([ChatGPT](../user/getting_your_data.md#chatgpt)).
+([ChatGPT](../user/sources/chatgpt.md#chatgpt)).
 
 Knobs that apply whatever the method (email's `only_extract_labels`,
 the `common.*` envelope) stay at the top level of `params`. Render
@@ -337,7 +337,7 @@ Whatever the source, the sections mean the same:
   refused.
 
 Only Gmail has it (`labels`, `since`, `whole_threads`;
-[Different labels to different depths](../user/getting_your_data.md#different-labels-to-different-depths)
+[Different labels to different depths](../user/sources/email.md#different-labels-to-different-depths)
 is the person's version). **No wizard form writes `fetch`**: edit the
 config. Reopening such a source in its form keeps `fetch`, but the form
 reads as if there were no filter, and choosing labels there writes the

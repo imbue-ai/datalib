@@ -6,7 +6,7 @@ Workspace account can read in Google Chat into
 beside it: its spaces, group chats and direct messages, who is in each,
 their messages, and the files people uploaded to them. The tables and
 how to query them are in
-[`raw_stores.md`](/docs/user/raw_stores.md#google-chat-google_chat);
+[its page](/docs/user/sources/google_chat.md#the-raw-store);
 what becomes of them, in
 [`../google_chat_render/TRANSLATE.md`](../google_chat_render/TRANSLATE.md).
 

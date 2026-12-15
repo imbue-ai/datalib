@@ -64,15 +64,14 @@ header, not here.
 
 The rest: `ls docs/dev docs/user`, and the README beside the code.
 
-Three directories hold records, not reference, and each file opens with
+Two directories hold records, not reference, and each file opens with
 a banner saying how current it is:
 
 - [`docs/dev/plans/`](docs/dev/plans/): intended work, some partly
   built. A plan whose banner links a Claude Doc is a mirror: change the
-  doc, then export it over the file.
-- [`docs/dev/plans/completed/`](docs/dev/plans/completed/): landed plans.
-  Rewrite one as reference if people need it; **delete it** when it
-  stops being worth keeping.
+  doc, then export it over the file. Once a plan has landed, put what
+  people still need in a reference doc and **delete the plan**; git
+  keeps the record.
 - [`docs/dev/audits/`](docs/dev/audits/): dated reads of the tree.
 
 ## Repo layout

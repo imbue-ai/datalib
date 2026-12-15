@@ -168,7 +168,7 @@ async fn a_root_says_its_replies_are_not_mirrored_until_they_are() {
     );
 }
 
-/// The rule in `docs/user/raw_stores.md` for whether a `ts` is mirrored,
+/// The rule in `docs/user/sources/slack.md` for whether a `ts` is mirrored,
 /// its `:channel` and `:ts` written `?1` and `?2`.
 const IS_MIRRORED: Sql = test_sql!(
     "\

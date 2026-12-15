@@ -1,15 +1,15 @@
-//! `docs/user/raw_stores.md` names every table and column of the raw
-//! stores it covers, and those names are checked here against
-//! `raw_shapes/current.json`, which `prepare.rs` keeps equal to what the
-//! code creates. A column added, renamed or dropped in a covered source
-//! fails this until the doc says what it holds.
+//! Each source's page names every table and column of its raw store under
+//! "The raw store", and `docs/user/raw_stores.md` the tables every store
+//! shares; those names are checked here against `raw_shapes/current.json`,
+//! which `prepare.rs` keeps equal to what the code creates. A column
+//! added, renamed or dropped fails this until the doc says what it holds.
 //!
-//! The doc's shape, which the parser below reads: a source is a `## …
-//! (`<type>`)` heading; each table under it is a `### `<table>`` heading
-//! followed by rows `| `<column>` | … |`. The tables every store shares
-//! sit under a `##` heading that says "every raw store", and
-//! `<table>_bookkeeping` there stands for each table's sidecar.
+//! A table is a `### `<table>`` heading followed by rows `| `<column>` |
+//! … |`. The shared tables sit under a `##` heading of raw_stores.md that
+//! says "every raw store", and `<table>_bookkeeping` there stands for each
+//! table's sidecar.
 
+use datalib_agent_docs::sources::{page_of, SOURCES};
 use datalib_sql::{test_sql_id, Sql};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -24,53 +24,50 @@ struct Doc {
     sources: BTreeMap<String, Tables>,
 }
 
-enum Section {
-    Other,
-    Shared,
-    Source(String),
-}
-
 fn first_code_span(line: &str) -> Option<&str> {
     let (_, rest) = line.split_once('`')?;
     rest.split_once('`').map(|(name, _)| name)
 }
 
-fn documented(markdown: &str) -> Doc {
-    let mut doc = Doc::default();
-    let mut section = Section::Other;
+/// The tables `markdown` names, each with its columns.
+fn tables_in(markdown: &str) -> Tables {
+    let mut tables = Tables::new();
     let mut table: Option<String> = None;
     for line in markdown.lines() {
-        if let Some(heading) = line.strip_prefix("## ") {
+        if line.starts_with("## ") {
             table = None;
-            section = match heading.trim_end().strip_suffix("`)") {
-                Some(rest) => match rest.rsplit_once("(`") {
-                    Some((_, source_type)) => Section::Source(source_type.to_string()),
-                    None => Section::Other,
-                },
-                None if heading.contains("every raw store") => Section::Shared,
-                None => Section::Other,
-            };
         } else if let Some(heading) = line.strip_prefix("### ") {
             table = first_code_span(heading).map(str::to_string);
-            let tables = match &section {
-                Section::Shared => &mut doc.shared,
-                Section::Source(t) => doc.sources.entry(t.clone()).or_default(),
-                Section::Other => continue,
-            };
             if let Some(name) = &table {
                 tables.entry(name.clone()).or_default();
             }
         } else if let (Some(name), Some(column)) = (&table, line.strip_prefix("| `")) {
             let column = column.split('`').next().unwrap_or_default().to_string();
-            let tables = match &section {
-                Section::Shared => &mut doc.shared,
-                Section::Source(t) => doc.sources.entry(t.clone()).or_default(),
-                Section::Other => continue,
-            };
             tables.entry(name.clone()).or_default().insert(column);
         }
     }
-    doc
+    tables
+}
+
+fn documented() -> Doc {
+    let shared = raw_stores_doc()
+        .split("\n## ")
+        .filter(|section| {
+            section
+                .lines()
+                .next()
+                .is_some_and(|h| h.contains("every raw store"))
+        })
+        .map(|section| tables_in(&format!("## {section}")))
+        .fold(Tables::new(), |mut all, t| {
+            all.extend(t);
+            all
+        });
+    let sources = SOURCES
+        .iter()
+        .map(|d| (d.topic.to_string(), tables_in(page_of(d.topic).raw_store)))
+        .collect();
+    Doc { shared, sources }
 }
 
 /// The tables a store's `CREATE TABLE` statements declare, with their
@@ -190,11 +187,7 @@ fn current_shapes() -> BTreeMap<String, Tables> {
 
 #[test]
 fn the_raw_stores_doc_names_every_table_and_column_of_what_it_covers() {
-    let doc = documented(
-        datalib_agent_docs::doc("raw-stores")
-            .expect("compiled in")
-            .text,
-    );
+    let doc = documented();
     let shapes = current_shapes();
     let mut wrong = disagreements(&doc, &shapes);
     for (source_type, tables) in &shapes {
@@ -207,14 +200,14 @@ fn the_raw_stores_doc_names_every_table_and_column_of_what_it_covers() {
             .is_some_and(|t| !own || !t.is_empty())
         {
             wrong.push(format!(
-                "`{source_type}`: no tables under a `## … (`{source_type}`)` heading; \
-                 every source with a raw store has a section"
+                "`{source_type}`: no tables under its page's \"The raw store\"; \
+                 every source with a raw store lists them"
             ));
         }
     }
     assert!(
         wrong.is_empty(),
-        "docs/user/raw_stores.md disagrees with raw_shapes/current.json:\n{}",
+        "the source pages and raw_stores.md disagree with raw_shapes/current.json:\n{}",
         wrong.join("\n")
     );
 }
@@ -233,10 +226,16 @@ fn a_declared_table_is_its_columns_without_its_constraints() {
 
 #[test]
 fn a_column_missing_from_the_doc_or_extra_in_it_is_named() {
-    let doc = documented(
-        "## Mail (`email`)\n\n### `emails`\n\n| column | what |\n|---|---|\n\
-         | `id` | the id |\n| `gone` | nothing |\n",
-    );
+    let doc = Doc {
+        shared: Tables::new(),
+        sources: BTreeMap::from([(
+            "email".to_string(),
+            tables_in(
+                "## The raw store\n\n### `emails`\n\n| column | what |\n|---|---|\n\
+                 | `id` | the id |\n| `gone` | nothing |\n",
+            ),
+        )]),
+    };
     let shapes = BTreeMap::from([(
         "email".to_string(),
         declared(&["CREATE TABLE emails( id TEXT PRIMARY KEY, payload TEXT NULL)".to_string()]),
@@ -288,6 +287,12 @@ async fn memory_db(setup: &[&'static str]) -> sqlx::SqliteConnection {
     db
 }
 
+fn source_page(source_type: &str) -> &'static str {
+    datalib_agent_docs::sources::source(source_type)
+        .expect("compiled in")
+        .text
+}
+
 fn raw_stores_doc() -> &'static str {
     datalib_agent_docs::doc("raw-stores")
         .expect("compiled in")
@@ -298,7 +303,7 @@ fn raw_stores_doc() -> &'static str {
 /// recipe, and it agrees with what the API writes: the id's hex, unpadded.
 #[tokio::test]
 async fn the_docs_gmail_id_sql_turns_a_mirror_id_into_the_apis_and_back() {
-    let [to_api, from_api] = sql_after(raw_stores_doc(), "From the mirror's spelling")
+    let [to_api, from_api] = sql_after(source_page("email"), "From the mirror's spelling")
         .try_into()
         .expect("two statements");
     let mut db = memory_db(&[
@@ -340,7 +345,7 @@ async fn the_docs_gmail_id_sql_turns_a_mirror_id_into_the_apis_and_back() {
 /// doc's SQL is the recipe, and it builds the link the render does.
 #[tokio::test]
 async fn the_docs_slack_permalink_sql_builds_the_renders_link() {
-    let [permalink] = sql_after(raw_stores_doc(), "A message's permalink")
+    let [permalink] = sql_after(source_page("slack"), "A message's permalink")
         .try_into()
         .expect("one statement");
     let mut db = memory_db(&[
@@ -380,36 +385,37 @@ async fn the_docs_slack_permalink_sql_builds_the_renders_link() {
 /// Each source's `## … (`<type>`)` section, with the statements of every
 /// ```sql block in it. A statement on doltlite's own functions
 /// (`dolt_…`) is left out: plain SQLite has none of them.
-fn sql_by_source(doc: &str) -> BTreeMap<String, Vec<String>> {
-    let mut out: BTreeMap<String, Vec<String>> = BTreeMap::new();
-    let mut source: Option<String> = None;
+fn sql_by_source() -> BTreeMap<String, Vec<String>> {
+    SOURCES
+        .iter()
+        .map(|d| (d.topic.to_string(), sql_in(d.text)))
+        .filter(|(_, statements)| !statements.is_empty())
+        .collect()
+}
+
+/// The statements of every ```sql block in `markdown`, but those that
+/// reach Doltlite's own tables or attach a file.
+fn sql_in(markdown: &str) -> Vec<String> {
+    let mut out = Vec::new();
     let mut block: Option<String> = None;
-    for line in doc.lines() {
+    for line in markdown.lines() {
         if let Some(code) = block.as_mut() {
             if line.starts_with("```") {
                 let code = block.take().unwrap_or_default();
-                if let Some(t) = &source {
-                    out.entry(t.clone()).or_default().extend(
-                        code.split(';')
-                            .map(str::trim)
-                            .filter(|s| {
-                                !s.is_empty() && !s.contains("dolt_") && !s.starts_with("ATTACH")
-                            })
-                            .map(str::to_string),
-                    );
-                }
+                out.extend(
+                    code.split(';')
+                        .map(str::trim)
+                        .filter(|s| {
+                            !s.is_empty() && !s.contains("dolt_") && !s.starts_with("ATTACH")
+                        })
+                        .map(str::to_string),
+                );
             } else {
                 code.push_str(without_comment(line));
                 code.push('\n');
             }
         } else if line.starts_with("```sql") {
             block = Some(String::new());
-        } else if let Some(heading) = line.strip_prefix("## ") {
-            source = heading
-                .trim_end()
-                .strip_suffix("`)")
-                .and_then(|rest| rest.rsplit_once("(`"))
-                .map(|(_, t)| t.to_string());
         }
     }
     out
@@ -487,10 +493,10 @@ const MIRRORS_UPSTREAM_TABLES: &[&str] = &[
 ];
 
 /// An agent copies a doc's query as it stands, so one naming a column the
-/// store does not have costs it a wrong turn; every query in a source's
-/// section must compile against that source's tables.
+/// store does not have costs it a wrong turn; every query on a source's
+/// page must compile against that source's tables.
 #[tokio::test]
-async fn every_query_in_a_sources_section_compiles_against_its_store() {
+async fn every_query_on_a_sources_page_compiles_against_its_store() {
     let path = runfiles::Runfiles::create()
         .expect("runfiles tree")
         .rlocation("_main/datalib/backend/datalib_step/raw_shapes/current.json")
@@ -498,7 +504,7 @@ async fn every_query_in_a_sources_section_compiles_against_its_store() {
     let json: serde_json::Value =
         serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
     let mut wrong = Vec::new();
-    for (source_type, statements) in sql_by_source(raw_stores_doc()) {
+    for (source_type, statements) in sql_by_source() {
         let ddl: Vec<String> = serde_json::from_value(json[&source_type]["sql"].clone())
             .unwrap_or_else(|_| panic!("`{source_type}` has no shape in current.json"));
         use sqlx::Connection;

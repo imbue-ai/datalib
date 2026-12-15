@@ -131,8 +131,9 @@ header, and a step's `params` sub-tables come after its plain keys — a
   does.
 - **Credentials**: web-API sources authenticate through `latchkey`,
   which ships beside the binaries. Per-source
-  walkthroughs for getting cookies/tokens/exports:
-  [`docs/user/getting_your_data.md`](user/getting_your_data.md).
+  walkthroughs for getting cookies/tokens/exports are each source's
+  page ([`docs/user/getting_your_data.md`](user/getting_your_data.md)
+  lists them).
   On auth failure, sync events include a `hint` with the exact
   `latchkey` command for that provider (`latchkey auth browser …` or
   `latchkey auth set …`). With `LATCHKEY_GATEWAY`
@@ -558,8 +559,9 @@ Pick the surface that fits the question:
   isn't enough: Slack's and Google Calendar's JSON, Gmail's original
   message. [Reading the raw stores](user/raw_stores.md) is the map: how
   to open one (`payload` is JSONB, so
-  `json(payload)`), how to read one commit and follow changes, and
-  each table and column, with the ids that trip people up. An
+  `json(payload)`), how to read one commit and follow changes; each
+  table and column, with the ids that trip people up, is under "The
+  raw store" on the source's page (`datalib-step help <type> tables`). An
   attachment or a person's photo a page links as
   `/data/<group>/<function>/blob/<hash>`, as a source not yet on keys
   links one, is a row of that step's
@@ -641,8 +643,9 @@ write. Datalib is designed for this: a raw store re-uses the service's
 identifiers, so an id from an API response finds its row in the mirror,
 and a row in the mirror names what to send the API. A few ids are
 normalized on the way in, such as Gmail's, which are padded to 16 hex
-digits; the "Which id is which" tables in [Reading the raw
-stores](user/raw_stores.md) give the mapping. [Building on
+digits; the "Which id is which" table on each source's page, under "The raw
+store" ([the pages](user/getting_your_data.md#sources)), gives the
+mapping. [Building on
 Datalib](user/building_on_datalib.md) § "When to ask the service
 instead" lists, source by source, what the mirror does not hold, and §
 "Your app's own writes" says how a write reaches it.
