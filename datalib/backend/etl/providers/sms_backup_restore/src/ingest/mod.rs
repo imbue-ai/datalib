@@ -612,14 +612,10 @@ fn call_type_str(t: i64) -> &'static str {
 }
 
 fn ms_to_rfc3339(ms: i64) -> Option<String> {
-    use chrono::TimeZone;
     if ms <= 0 {
         return None;
     }
-    chrono::Utc
-        .timestamp_millis_opt(ms)
-        .single()
-        .map(|dt| dt.to_rfc3339_opts(chrono::SecondsFormat::Millis, false))
+    datalib_time::IsoOffsetTimestamp::from_unix_millis(ms).map(|t| t.to_rfc3339_millis())
 }
 
 #[cfg(test)]

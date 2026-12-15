@@ -437,8 +437,8 @@ async fn a_listing_it_cannot_fully_read_drops_nothing() {
     let store = d.path().join("store");
     std::fs::create_dir_all(&store).unwrap();
     let window = Window {
-        start: chrono::NaiveDate::from_ymd_opt(2026, 11, 1),
-        end: chrono::NaiveDate::from_ymd_opt(2026, 12, 1),
+        start: Some(jiff::civil::date(2026, 11, 1)),
+        end: Some(jiff::civil::date(2026, 12, 1)),
     };
     let url = events_url(USER, Some(&window), None);
     assert!(

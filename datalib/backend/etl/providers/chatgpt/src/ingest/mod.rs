@@ -21,7 +21,6 @@ use std::sync::Mutex;
 use std::time::Duration;
 
 use anyhow::{Context, Result};
-use chrono::DateTime;
 use datalib_etl::account;
 use datalib_etl::doltlite_raw as dr;
 use datalib_etl::download_problems::{ignored_beside, DownloadProblem};
@@ -31,6 +30,7 @@ use datalib_etl::upstream::Upstream;
 use datalib_etl_web::http::LatchkeySettings;
 use datalib_etl_web::owed::{self, Fetcher, Listed, Loop};
 use datalib_time::IsoOffsetTimestamp;
+use jiff::Timestamp;
 use serde::Serialize;
 use serde_json::Value;
 use tokio::time::sleep;
@@ -701,9 +701,9 @@ pub(crate) fn canonicalize_conversation_payload(payload: &Value) -> Value {
 fn update_time_secs(v: &Value) -> Option<i64> {
     match v {
         Value::Number(n) => n.as_f64().map(|f| f.floor() as i64),
-        Value::String(s) if !s.is_empty() => DateTime::parse_from_rfc3339(s)
+        Value::String(s) if !s.is_empty() => datalib_time::parse_strict(s)
             .ok()
-            .map(|dt| dt.timestamp())
+            .map(|t| unix_secs(t.timestamp()))
             // Tolerate a stringified epoch just in case the API ever
             // quotes the number.
             .or_else(|| s.parse::<f64>().ok().map(|f| f.floor() as i64)),
@@ -948,7 +948,13 @@ fn parse_since_secs(s: &str) -> Result<i64> {
     let t = datalib_time::parse_strict(s)
         .or_else(|_| datalib_time::parse_yyyy_mm_dd_assumed_utc(s))
         .with_context(|| format!("expected RFC 3339 or YYYY-MM-DD, got {s:?}"))?;
-    Ok(t.inner().timestamp())
+    Ok(unix_secs(t.timestamp()))
+}
+
+/// Whole seconds since 1970, floored: a part-second before 1970 counts
+/// back, as the float epoch's `floor` does.
+fn unix_secs(at: Timestamp) -> i64 {
+    at.as_second() - i64::from(at.subsec_nanosecond() < 0)
 }
 
 #[cfg(test)]
@@ -958,10 +964,7 @@ mod tests {
 
     fn iso_for_epoch(epoch: f64) -> String {
         let micros = (epoch * 1_000_000.0).round() as i64;
-        DateTime::from_timestamp_micros(micros)
-            .unwrap()
-            .format("%Y-%m-%dT%H:%M:%S%.6f+00:00")
-            .to_string()
+        IsoOffsetTimestamp::utc(Timestamp::from_microsecond(micros).unwrap()).to_rfc3339_micros()
     }
 
     #[test]

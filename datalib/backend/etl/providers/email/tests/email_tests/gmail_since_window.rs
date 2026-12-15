@@ -75,8 +75,8 @@ fn ids(v: &[&str]) -> BTreeSet<String> {
 fn after(since: &str) -> String {
     let secs = datalib_time::parse_strict(since)
         .unwrap()
-        .inner()
-        .timestamp();
+        .to_unix_millis()
+        .div_euclid(1000);
     format!("{}&q=after%3A{secs}", gmail_list_url(&[]))
 }
 

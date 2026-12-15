@@ -286,9 +286,8 @@ fn window_widened(listed_from: Option<&str>, since: Option<&IsoOffsetTimestamp>)
     match (listed_from, since) {
         (None, _) => false,
         (Some(_), None) => true,
-        (Some(from), Some(since)) => {
-            datalib_time::parse_strict(from).map_or(true, |from| since.inner() < from.inner())
-        }
+        (Some(from), Some(since)) => datalib_time::parse_strict(from)
+            .map_or(true, |from| since.timestamp() < from.timestamp()),
     }
 }
 
@@ -688,7 +687,10 @@ impl Run<'_> {
                 return Ok(());
             }
             let indexing = scope == listed::THREAD_INDEX;
-            let after = self.plan.since(&scope).map(|t| t.inner().timestamp());
+            let after = self
+                .plan
+                .since(&scope)
+                .map(|t| t.to_unix_millis().div_euclid(1000));
             let label_id = (scope != WHOLE_ACCOUNT && !indexing).then_some(scope.as_str());
             let label = match label_id {
                 _ if indexing => "threads".to_string(),

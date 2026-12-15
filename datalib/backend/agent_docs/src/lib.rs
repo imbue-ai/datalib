@@ -7,9 +7,11 @@
 
 mod commands;
 mod markdown;
+pub mod sources;
 
 pub use commands::{commands, Command, CHECKED_PROGRAMS, PROGRAMS, UNCHECKED_PROGRAMS};
 pub use markdown::{fenced_blocks, headings, links, slug, Block, Link};
+pub use sources::SOURCES;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
@@ -30,9 +32,6 @@ pub struct Doc {
     pub about: &'static str,
     pub text: &'static str,
 }
-
-pub const GETTING_YOUR_DATA: &str = "docs/user/getting_your_data.md";
-pub const RAW_STORES: &str = "docs/user/raw_stores.md";
 
 /// One applet, as `datalib-step help` lists it. `datalib-applet`'s tests
 /// hold this list to its subcommands.
@@ -94,9 +93,9 @@ pub const DOCS: &[Doc] = &[
     },
     Doc {
         topic: "getting-your-data",
-        path: GETTING_YOUR_DATA,
+        path: "docs/user/getting_your_data.md",
         kind: Kind::Guide,
-        about: "every source's sign-in or export; `help <type>` prints one source's part",
+        about: "what every source's page holds, and the list of them; `help <type>` prints one",
         text: include_str!("../../../../docs/user/getting_your_data.md"),
     },
     Doc {
@@ -122,9 +121,10 @@ pub const DOCS: &[Doc] = &[
     },
     Doc {
         topic: "raw-stores",
-        path: RAW_STORES,
+        path: "docs/user/raw_stores.md",
         kind: Kind::Guide,
-        about: "what each source's raw store holds, and how to read and follow it",
+        about: "opening a source's raw store, reading and following it, and the tables every \
+                store has",
         text: include_str!("../../../../docs/user/raw_stores.md"),
     },
     Doc {
@@ -286,8 +286,17 @@ pub fn doc(topic: &str) -> Option<&'static Doc> {
     DOCS.iter().find(|d| d.topic == topic)
 }
 
+/// A doc or a source's page, by its path in the repo.
 pub fn by_path(path: &str) -> Option<&'static Doc> {
-    DOCS.iter().find(|d| d.path == path)
+    DOCS.iter().chain(SOURCES).find(|d| d.path == path)
+}
+
+/// Every markdown file compiled in: the docs but the configs, and every
+/// source's page. What one doc is checked for, every one is.
+pub fn markdown_docs() -> impl Iterator<Item = &'static Doc> {
+    DOCS.iter()
+        .filter(|d| d.kind != Kind::Config)
+        .chain(SOURCES)
 }
 
 /// The doc as `datalib-step help <topic>` prints it, and as a release
@@ -305,7 +314,7 @@ pub fn page(doc: &Doc, git_ref: &str) -> String {
 pub enum Reader<'a> {
     /// All of the doc being printed.
     WholeDoc,
-    /// One source type's sections of getting_your_data.md and no more.
+    /// One source type's page, `datalib-step help <type>`, and no more.
     SourcePage(&'a str),
 }
 
@@ -361,8 +370,7 @@ pub fn resolve(target: &str, doc_path: &str) -> Target {
 /// Every command line in the docs that runs `program`, with where it is
 /// (`docs/agent_user.md:138`), for that program's tests to parse.
 pub fn commands_running(program: &str) -> Vec<(String, Vec<String>)> {
-    DOCS.iter()
-        .filter(|d| d.kind != Kind::Config)
+    markdown_docs()
         .flat_map(|d| {
             commands(d.text).into_iter().filter_map(move |c| {
                 let argv = c.argv?;
@@ -375,23 +383,6 @@ pub fn commands_running(program: &str) -> Vec<(String, Vec<String>)> {
 /// The heading an anchor names in an embedded doc, by GitHub's slug.
 pub fn heading_for(doc: &Doc, fragment: &str) -> Option<&'static str> {
     headings(doc.text).into_iter().find(|h| slug(h) == fragment)
-}
-
-/// The one source type a section of getting_your_data.md declares, so a
-/// link to that section prints as the command for that source's page,
-/// which is the section and no more.
-pub fn section_type(heading: &str) -> Option<&'static str> {
-    let doc = by_path(GETTING_YOUR_DATA)?;
-    let start = doc.text.find(&format!("\n## {heading}\n"))? + 1;
-    let rest = &doc.text[start + 3..];
-    let section = &rest[..rest.find("\n## ").unwrap_or(rest.len())];
-    let mut types = section.lines().filter_map(|l| {
-        l.strip_prefix("`type = \"")
-            .and_then(|r| r.split_once('"'))
-            .map(|(t, _)| t)
-    });
-    let first = types.next()?;
-    types.all(|t| t == first).then_some(first)
 }
 
 /// Every link in `markdown` printed for a reader with no repo: one to an
@@ -419,15 +410,13 @@ fn print_link(link: &Link, doc_path: &str, git_ref: &str, reader: Reader) -> Str
         return format!("[{text}]({REPO_RAW}/{git_ref}/{path})");
     };
     let heading = fragment.as_deref().and_then(|f| heading_for(target, f));
+    if reader == Reader::SourcePage(target.topic) && SOURCES.iter().any(|s| s.path == target.path) {
+        return match heading {
+            Some(h) => format!("{text} (§ \"{h}\")"),
+            None => text.to_string(),
+        };
+    }
     if let Some(h) = heading {
-        if target.path == GETTING_YOUR_DATA {
-            if let Some(t) = section_type(h) {
-                if reader == Reader::SourcePage(t) {
-                    return format!("{text} (§ \"{h}\")");
-                }
-                return format!("{text} (`datalib-step help {t}`)");
-            }
-        }
         if reader == Reader::WholeDoc && target.path == doc_path {
             return format!("{text} (§ \"{h}\")");
         }

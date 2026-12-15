@@ -179,7 +179,7 @@ fn involves_me(o: FetchOptions) -> FetchOptions {
                 InvolvesMe::FromMe,
                 InvolvesMe::Broadcast,
             ],
-            before: chrono::Duration::days(-1),
+            before: jiff::SignedDuration::from_hours(-24),
             after: None,
         }),
         ..o

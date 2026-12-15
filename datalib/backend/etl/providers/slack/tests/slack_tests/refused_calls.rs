@@ -7,7 +7,6 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 
-use chrono::{DateTime, Duration, Utc};
 use datalib_etl::store_handle::RawStoreHandle;
 use datalib_etl_slack::ingest::{
     db_path_for, fetch, FetchOptions, RawDb, MESSAGES_PER_PAGE, REFUSAL_REMEMBERED_FOR,
@@ -18,6 +17,7 @@ use datalib_etl_slack::recorded::{
 use datalib_etl_web::http::{HttpRequest, HttpResponse, HttpService};
 use datalib_etl_web::playback::{self, Asked, Playback};
 use datalib_etl_web::synthesize::write_fixture;
+use jiff::{SignedDuration, Timestamp};
 use serde_json::{json, Value};
 
 use crate::support::{msg, serve, stored_ts};
@@ -28,8 +28,8 @@ const A: &str = "1735689600.000100";
 /// The first run's `now`; a later run is so many days after it.
 const DAY_0: &str = "2025-01-02T00:00:00Z";
 
-fn day(n: i64) -> DateTime<Utc> {
-    DAY_0.parse::<DateTime<Utc>>().unwrap() + Duration::days(n)
+fn day(n: i64) -> Timestamp {
+    DAY_0.parse::<Timestamp>().unwrap() + SignedDuration::from_hours(24 * n)
 }
 
 /// One of the two calls, and how a tape answers it.
@@ -220,7 +220,7 @@ async fn a_refusal_is_remembered_for_a_week(call: &Call, refusal: Answer) {
     assert!(asked.count("conversations.history") > 0, "the walk went on");
     assert_eq!(problems(&out).await, first, "the same row, word for word");
 
-    let past = REFUSAL_REMEMBERED_FOR.num_days() + 1;
+    let past = REFUSAL_REMEMBERED_FOR.as_hours() / 24 + 1;
     let asked = sync(&out, past, call, Answer::Ok).await;
     assert!(
         asked.count(call.method) >= 1,

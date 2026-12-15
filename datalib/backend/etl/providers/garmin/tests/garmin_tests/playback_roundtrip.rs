@@ -39,7 +39,7 @@ async fn run_with(
         db: db.clone(),
         latchkey: Default::default(),
         api: api.clone(),
-        today: chrono::NaiveDate::from_ymd_opt(2369, 4, 15).unwrap(),
+        today: jiff::civil::date(2369, 4, 15),
         progress,
         control: DownloadControl::default(),
         sealer: None,

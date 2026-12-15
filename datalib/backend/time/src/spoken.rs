@@ -4,7 +4,7 @@
 //! and weekday names only. A year is required: `April 3` alone could be
 //! any of them.
 
-use chrono::{Datelike, NaiveDate, NaiveDateTime, NaiveTime, Weekday};
+use jiff::civil::{Date, DateTime, Time, Weekday};
 
 const MONTHS: [&str; 12] = [
     "january",
@@ -24,19 +24,19 @@ const TIMES: &[&str] = &["%H:%M", "%I:%M %p", "%I:%M%p"];
 
 /// The wall-clock time `s` names, midnight for a bare day. `None` for
 /// anything else, and for a weekday the date does not fall on.
-pub(crate) fn spoken(s: &str) -> Option<NaiveDateTime> {
+pub(crate) fn spoken(s: &str) -> Option<DateTime> {
     let lower = s.to_lowercase().replace(',', " ");
     let mut words: Vec<&str> = lower
         .split_whitespace()
         .filter(|w| *w != "at")
         .map(without_ordinal)
         .collect();
-    let weekday = match words.first().map(|w| w.parse::<Weekday>()) {
-        Some(Ok(day)) => {
+    let weekday = match words.first().and_then(|w| weekday(w)) {
+        Some(day) => {
             words.remove(0);
             Some(day)
         }
-        _ => None,
+        None => None,
     };
     let [a, b, year, time @ ..] = words.as_slice() else {
         return None;
@@ -49,31 +49,46 @@ pub(crate) fn spoken(s: &str) -> Option<NaiveDateTime> {
     if year.len() != 4 {
         return None;
     }
-    let date = NaiveDate::from_ymd_opt(year.parse().ok()?, month, day.parse().ok()?)?;
+    let date = Date::new(year.parse().ok()?, month, day.parse().ok()?).ok()?;
     let time = if time.is_empty() {
-        NaiveTime::MIN
+        Time::midnight()
     } else {
         let mut time = time.join(" ").to_uppercase();
-        // chrono reads no hour without its minutes: `9PM` is `9:00PM`.
+        // strftime reads no hour without its minutes: `9PM` is `9:00PM`.
         if !time.contains(':') {
             let hour = time.bytes().take_while(u8::is_ascii_digit).count();
             time.insert_str(hour, ":00");
         }
-        TIMES
-            .iter()
-            .find_map(|f| NaiveTime::parse_from_str(&time, f).ok())?
+        TIMES.iter().find_map(|f| Time::strptime(f, &time).ok())?
     };
     weekday
         .is_none_or(|d| date.weekday() == d)
-        .then(|| date.and_time(time))
+        .then(|| date.to_datetime(time))
 }
 
 /// `april`, `apr` or `sept` → 4 or 9.
-fn month(word: &str) -> Option<u32> {
+fn month(word: &str) -> Option<i8> {
     MONTHS
         .iter()
         .position(|m| word.len() >= 3 && (m.starts_with(word)))
-        .map(|i| i as u32 + 1)
+        .map(|i| i as i8 + 1)
+}
+
+/// `tuesday`, `tue` → Tuesday: a weekday's full name or its first
+/// three letters.
+fn weekday(word: &str) -> Option<Weekday> {
+    const DAYS: [(&str, Weekday); 7] = [
+        ("monday", Weekday::Monday),
+        ("tuesday", Weekday::Tuesday),
+        ("wednesday", Weekday::Wednesday),
+        ("thursday", Weekday::Thursday),
+        ("friday", Weekday::Friday),
+        ("saturday", Weekday::Saturday),
+        ("sunday", Weekday::Sunday),
+    ];
+    DAYS.iter()
+        .find(|(name, _)| word == *name || word == &name[..3])
+        .map(|(_, day)| *day)
 }
 
 /// `15th` → `15`; any other word as it is.
@@ -94,8 +109,8 @@ fn without_ordinal(word: &str) -> &str {
 mod tests {
     use super::*;
 
-    fn at(y: i32, m: u32, d: u32, h: u32, min: u32) -> Option<NaiveDateTime> {
-        NaiveDate::from_ymd_opt(y, m, d)?.and_hms_opt(h, min, 0)
+    fn at(y: i16, m: i8, d: i8, h: i8, min: i8) -> Option<DateTime> {
+        DateTime::new(y, m, d, h, min, 0, 0).ok()
     }
 
     #[test]

@@ -22,16 +22,7 @@
 # stays where it was. Use `tools/repin_cargo.sh` (referenced in
 # the failure message below) to force the refresh.
 
-# --- begin runfiles.bash initialization v3 ---
-set -uo pipefail; set +e
-f=bazel_tools/tools/bash/runfiles/runfiles.bash
-# shellcheck disable=SC1090
-source "${RUNFILES_DIR:-/dev/null}/$f" 2>/dev/null || \
-  source "$(grep -sm1 "^$f " "${RUNFILES_MANIFEST_FILE:-/dev/null}" | cut -f2- -d' ')" 2>/dev/null || \
-  source "$0.runfiles/$f" 2>/dev/null || \
-  source "$(grep -sm1 "^$f " "$0.runfiles_manifest" | cut -f2- -d' ')" 2>/dev/null || \
-  { echo>&2 "ERROR: cannot find $f"; exit 1; }; f=; set -e
-# --- end runfiles.bash initialization v3 ---
+set -euo pipefail
 
 cargo_toml="$(rlocation _main/datalib/backend/Cargo.toml)"
 cargo_lock="$(rlocation _main/datalib/backend/Cargo.lock)"

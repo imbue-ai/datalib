@@ -96,11 +96,9 @@ impl ValueType {
 /// `t` for a [`TimeKind::Day`] point: days since 1970-01-01 of a
 /// `YYYY-MM-DD` date. `None` for anything else.
 pub fn day_number(date: &str) -> Option<i64> {
-    let d = chrono::NaiveDate::parse_from_str(date, "%Y-%m-%d").ok()?;
-    Some(
-        d.signed_duration_since(chrono::NaiveDate::default())
-            .num_days(),
-    )
+    let d = jiff::civil::Date::strptime("%Y-%m-%d", date).ok()?;
+    let since_epoch = d.since(jiff::civil::date(1970, 1, 1)).ok()?;
+    Some(i64::from(since_epoch.get_days()))
 }
 
 /// The values of a run of points, all of one type.

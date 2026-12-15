@@ -211,6 +211,30 @@ Occurrences
 
 Rule: RRULE:FREQ=YEARLY
 
+=== tng_calendar 00000000-0000-8aeb-bdcd-d6fc06647223 Away team: Lord Howe Island tide survey
+--- chunk 0
+title: Away team: Lord Howe Island tide survey | text: Source: Calendar
+In: Bridge (Calendar)
+Kind: Event
+
+Away team: Lord Howe Island tide survey
+
+When · Sun Oct 4th, 2026 at 02:45 – Sun Oct 4th, 2026 at 03:15
+Where · Transporter Room 3
+Calendar · Bridge
+Organizer · William Riker <riker@enterprise.test>
+Added · Tue Sep 15th, 2026 at 16:00
+Last changed · Tue Sep 15th, 2026 at 16:00
+
+Attendees
+
+Who · Response
+Data <data@enterprise.test> · Accepted
+
+Description
+
+Beam down at 02:15 island time, the night the island's clocks go forward half an hour.
+
 === tng_calendar 00000000-0000-8c23-a41f-562ad94ef8b1 Officers' poker night
 --- chunk 0
 title: Officers' poker night | text: Source: Calendar

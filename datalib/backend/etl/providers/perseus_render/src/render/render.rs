@@ -2,7 +2,7 @@
 //! emitting into the render store all rows for that doc.
 
 use anyhow::{Context, Result};
-use chrono::{DateTime, Duration, TimeZone, Utc};
+use jiff::{SignedDuration, Timestamp};
 
 use datalib_etl::progress::Progress;
 use datalib_etl_render::blocks::{attrs, para, text as plain, Block, Inline};
@@ -27,14 +27,12 @@ const DEFAULT_EDITION_URN: &str = "urn:cts:greekLit:tlg0003.tlg001.perseus-grc2"
 
 /// Synthetic `created_at` base. Drives the grid's global sort so default
 /// ordering yields reading order (Book 1 Chapter 1 first).
-fn ts_base() -> DateTime<Utc> {
-    Utc.with_ymd_and_hms(2026, 1, 1, 0, 0, 0).unwrap()
+fn ts_base() -> Timestamp {
+    "2026-01-01T00:00:00Z".parse().expect("a literal instant")
 }
 
-fn render_synth_ts(ts: DateTime<Utc>) -> String {
-    datalib_time::IsoOffsetTimestamp::try_from(ts)
-        .expect("a reading-order stamp is in 2026")
-        .to_rfc3339()
+fn render_synth_ts(ts: Timestamp) -> String {
+    datalib_time::IsoOffsetTimestamp::utc(ts).to_rfc3339()
 }
 
 #[derive(Debug, Default, Clone)]
@@ -382,7 +380,7 @@ fn book_text_for_grid(book: &Book) -> String {
 fn synth_stamp(book_n: &str, ch_n: i64) -> String {
     let bi: i64 = book_n.parse().unwrap_or(0);
     let offset = bi * 10_000 + ch_n;
-    render_synth_ts(ts_base() + Duration::seconds(offset))
+    render_synth_ts(ts_base() + SignedDuration::from_secs(offset))
 }
 
 /// `None`, with the reason recorded on `problems`, when the row will
@@ -472,7 +470,9 @@ fn section_datalib_node(
     let created_at = {
         let ci_i64: i64 = ci as i64;
         let chapter_secs = bi as i64 * 10_000 + ci_i64;
-        let ts = ts_base() + Duration::seconds(chapter_secs) + Duration::milliseconds(idx + 1);
+        let ts = ts_base()
+            + SignedDuration::from_secs(chapter_secs)
+            + SignedDuration::from_millis(idx + 1);
         render_synth_ts(ts)
     };
     DatalibNode::builder()
