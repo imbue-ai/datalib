@@ -350,7 +350,10 @@ mod tests {
             })
         );
         let video = xmp(None, Some("2364-03-02T15:59:12Z"));
-        let edited_video = xmp(Some("2364-03-02T16:59:12.000"), Some("2364-03-02T15:59:12Z"));
+        let edited_video = xmp(
+            Some("2364-03-02T16:59:12.000"),
+            Some("2364-03-02T15:59:12Z"),
+        );
         for (wall, video) in [
             ("2364-03-02T15:59:12", &video),
             ("2364-03-02T16:59:12.000", &edited_video),
