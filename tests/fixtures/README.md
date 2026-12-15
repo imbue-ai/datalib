@@ -173,7 +173,7 @@ table is in `:ingested_tng`.
 | `markdown` | `P/markdown/tests/fixtures/markdown_tng/`, and the symbolic links `markdown_tng_links.json` lists beside it | files: notes, images and links; every file last modified at 1980-01-01T00:00:00 UTC (`VAULT_MTIME` in [`run_sync_pipeline.py`](run_sync_pipeline.py)) |
 | `claude_code` | `P/claude_code/tests/fixtures/claude_code_tng/` | files, written by [`make_claude_code_fixtures.py`](make_claude_code_fixtures.py) |
 | `codex` | `P/codex/tests/fixtures/codex_tng/` | files, written by [`make_codex_fixtures.py`](make_codex_fixtures.py) |
-| `calendar` | `P/calendar/tests/fixtures/calendar_tng/` | files (two `.ics` calendars) |
+| `calendar` | `P/calendar/tests/fixtures/calendar_tng/` | files (three `.ics` calendars, one event on all three) |
 | `calendar` | `P/calendar/tests/fixtures/google_calendar_tng/` | recorded API answers: Picard's Google calendar list and its events, as the source `google-calendar` |
 | `airvisual` | `P/airvisual/tests/fixtures/airvisual_tng/` | files (two monitors' data folders) |
 | `signal` | `P/signal/tests/fixtures/signal_tng/tng.json` | spec → encrypted backup |

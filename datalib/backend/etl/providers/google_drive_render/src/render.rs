@@ -62,7 +62,8 @@ use crate::{doc, sheet, slide};
 /// v19: a Doc's heading is a row under the heading above it, its part of
 ///      the Doc a box under it, and a comment thread sits in the heading
 ///      whose part it was made on.
-pub const RENDER_VERSION: u32 = 19;
+/// v20: an image the download kept no bytes of says so.
+pub const RENDER_VERSION: u32 = 20;
 
 pub const SOURCE_LABEL: &str = "Google Drive";
 
@@ -109,7 +110,8 @@ pub fn render_file(
     let image_paths: HashMap<String, String> = capture
         .parts
         .iter()
-        .filter_map(|(_, part, _)| {
+        .filter_map(|(_, part, bytes)| {
+            bytes.as_ref()?;
             let pointer = image_pointer(part, file_id)?;
             let key = ref_address(blob_step, CAPTURE_PARTS, part);
             Some((pointer.to_string(), key))
@@ -186,8 +188,6 @@ pub fn render_file(
     if let Err(p) = native {
         problems.push(problem_row(Some(&file.id.uuid), Outcome::Nulled, p.clone()));
     }
-    // One row for all of them: a problem's id is its field and reason on
-    // the file, so two rows for two headings would share it.
     if let Some(first) = body.headings_unkeyed.first() {
         let n = body.headings_unkeyed.len();
         let p = Problem::explained(

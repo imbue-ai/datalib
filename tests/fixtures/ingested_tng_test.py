@@ -162,6 +162,15 @@ FACEBOOK_CALL_DURATION_UNREAD = (
     "|0b75aa8d-8300-8a42-b652-9507008d5441"  # the video-chat message
     "|call_duration|uncovered_type|int"
 )
+# Both photos of one of his messages carry a key the render does not read:
+# one problem, found twice.
+FACEBOOK_PHOTOS_BACKUP_UNREAD = (
+    "fe43f467-e8ec-5d00-960a-e8f681ab7e97"
+    "|warning|parse|markdown"
+    "|00000000-0000-8c82-8a32-5b80abc87553"  # Riker's conversation
+    "|0b75aa88-04c0-89b5-a659-bd6a070a5dd7"  # the message with two photos
+    "|backup_uri|uncovered_type|2 times: string(44 chars)"
+)
 FACEBOOK_TEN_FORWARD = "00000000-0000-8ef0-a5ad-33a9d1bb3c0b"  # its document
 FACEBOOK_SENDER_WHO_LEFT = (
     "4351998a-60ae-52f5-a8d4-3721f9bb495c"
@@ -400,6 +409,31 @@ NOTE_NOT_UTF8 = (
     "||text|coercion_failed"
     "|not UTF-8 from byte 132: each byte that is not is stored as U+FFFD"
 )
+# Riker's away-team deck shows two images linked from a host that is not
+# Google's: the download leaves them out, and the deck lacks both.
+DRIVE_DECK = "00000000-0000-82ba-9f1d-9e3d360751f4"
+DRIVE_IMAGES_LEFT_OUT = (
+    "b23dac23-863a-51d9-8c97-e08c480a4eac"
+    "|warning|fetch|entity|files:1RikerAwayTeamBriefing"
+    "|||fetch_failed|2 image(s) were left out, their links not on "
+    "docs.google.com or googleusercontent.com: "
+    "https://holodeck.example/p2_bandi.png, https://holodeck.example/p2_tunnels.png"
+)
+DRIVE_IMAGES_MISSING = (
+    "a36eab1d-28d3-5650-b24b-c7828143c393"
+    f"|warning|render|markdown|{DRIVE_DECK}|{DRIVE_DECK}"
+    "|image|blob_missing|2 times: /slides/1/pageElements/1/image/contentUrl; "
+    "/slides/1/pageElements/2/image/contentUrl"
+)
+# The Klingon reception is on three calendars, and the second and third
+# copies each say something else.
+CALENDAR_COPIES_DIFFER = (
+    "e1b8532a-e588-5ab1-90ed-38d335176f61"
+    "|info|parse|markdown|00000000-0000-8809-b2d8-95faeb21f0ec"
+    "|||deliberate_loss|2 times: Engineering holds this event too, and its "
+    "copy says something else; that copy is not shown; Ten Forward holds this "
+    "event too, and its copy says something else; that copy is not shown"
+)
 EXPECTED_PROBLEMS = {
     "claude-api": [POISONED_PROBLEM, CLAUDE_ATTACHMENT_WITHOUT_BYTES],
     "garmin": [GARMIN_RIDE_WITH_NO_FIT],
@@ -411,12 +445,15 @@ EXPECTED_PROBLEMS = {
             FACEBOOK_TABLES_NOT_READ,
             FACEBOOK_VIDEO_NOT_IN_EXPORT,
             FACEBOOK_CALL_DURATION_UNREAD,
+            FACEBOOK_PHOTOS_BACKUP_UNREAD,
             FACEBOOK_SENDER_WHO_LEFT,
             FACEBOOK_DELETED_ACCOUNTS_TOGETHER,
             FACEBOOK_EDIT_OF_A_DELETED_POST,
             FACEBOOK_GROUP_LEFT_SINCE,
         ]
     ),
+    "google-drive": sorted([DRIVE_IMAGES_LEFT_OUT, DRIVE_IMAGES_MISSING]),
+    "tng_calendar": [CALENDAR_COPIES_DIFFER],
     "tng_notes": [NOTE_NOT_UTF8],
     "tng_pdfs": [PDFS_WITH_NO_TEXT, PDF_THAT_WILL_NOT_IDENTIFY],
     "whatsapp": [
@@ -2374,8 +2411,8 @@ class IngestedTngPipelineTest(unittest.TestCase):
         # that record belongs to, and the reader links the two. These are
         # the rows a person opens from the problem: the claude
         # conversation (its uuid minted from the raw key), Riker's and
-        # Data's Takeout messages (found by their upstream ids), and the
-        # Discord message each file is on.
+        # Data's Takeout messages (found by their upstream ids), Riker's
+        # deck, and the Discord message each file is on.
         self.assertEqual(
             self._linked_fetch_problems(),
             {
@@ -2388,6 +2425,7 @@ class IngestedTngPipelineTest(unittest.TestCase):
                 TAKEOUT_CHAT_ATTACHMENT_AMBIGUOUS.split("|")[0]: (
                     "01956840-4f80-8afb-8f82-3320564eac1a"
                 ),
+                DRIVE_IMAGES_LEFT_OUT.split("|")[0]: DRIVE_DECK,
                 DISCORD_FILE_GONE.split("|")[0]: (
                     "018f33da-ac00-8cd8-95e0-e67cf1265158"
                 ),

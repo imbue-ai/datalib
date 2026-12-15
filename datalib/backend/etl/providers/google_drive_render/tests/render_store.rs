@@ -744,3 +744,45 @@ fn headings_with_no_heading_id_are_one_problem() {
         unkeyed[0]
     );
 }
+
+/// An image the download left out on purpose (too large, or linked from a
+/// host that is not Google's) keeps its part, with no bytes. It was drawn
+/// as a link to nothing, and no problem said so.
+#[test]
+fn an_image_kept_with_no_bytes_says_it_was_not_downloaded() {
+    let entry = json!({
+        "id": DECK, "name": "Away team",
+        "mimeType": "application/vnd.google-apps.presentation",
+    });
+    let native = json!({"presentationId": DECK, "slides": [{"pageElements": [
+        {"objectId": "i", "title": "Farpoint Station", "image": {}}]}]});
+    let part = image_part(DECK, DECK_IMAGE);
+    let md = render_file(
+        "drive",
+        &FileInput {
+            file_id: DECK,
+            entry: &entry,
+            capture: &store::Capture {
+                id: CaptureRow::id_for(DECK, "12"),
+                parts: vec![(format!("{DECK}#12#{part}"), part, None)],
+            },
+            native: Ok(&native),
+            blob_step: "drive/ingest",
+            comments: &[],
+            places: &tree::Places::default(),
+        },
+        &Inputs::default(),
+    )
+    .unwrap();
+    let text = md.markdown();
+    assert!(
+        text.contains("*(image not downloaded: Farpoint Station)*"),
+        "{text}"
+    );
+    let missing: Vec<_> = md
+        .problems
+        .iter()
+        .filter(|p| p.field.as_deref() == Some("image"))
+        .collect();
+    assert_eq!(missing.len(), 1, "{:?}", md.problems);
+}

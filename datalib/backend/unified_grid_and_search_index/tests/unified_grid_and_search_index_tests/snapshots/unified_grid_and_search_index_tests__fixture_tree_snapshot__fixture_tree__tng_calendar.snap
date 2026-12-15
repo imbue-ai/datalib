@@ -6,10 +6,13 @@ Calendar "Engineering"  00000000-0000-816c-a310-21acba28c500 [place]
   Recurring Event "Warp core maintenance"  00000000-0000-854d-a3a0-48a8548f84bc [document]
   Recurring Event "Data's activation day"  00000000-0000-886c-8da1-d29bed392fdb [document]
   Event "Dilithium shipment arrives"  00000000-0000-828e-9e63-4aa92f03da99 [document]
+Calendar "Ten Forward"  00000000-0000-8351-8f85-12ce2b77d9c0 [place]
 Calendar "Bridge"  00000000-0000-8e27-90d0-0cd7d7bffcfe [place]
   Recurring Event "Senior staff briefing"  00000000-0000-82a9-a690-7f4f0a3db659 [document]
   Recurring Event "Officers' poker night"  00000000-0000-8c23-a41f-562ad94ef8b1 [document]
   Changed Occurrence "Senior staff briefing — Borg incursion"  00000000-0000-87fe-acbf-5e8cf9590a0f [document]
   Event "Shore leave on Risa"  00000000-0000-8e84-b1b4-36b2c92cc0a2 [document]
   Event "Reception for the Klingon delegation"  00000000-0000-8809-b2d8-95faeb21f0ec [document]
+    also under 00000000-0000-816c-a310-21acba28c500 (Calendar)
+    also under 00000000-0000-8351-8f85-12ce2b77d9c0 (Calendar)
   Changed Occurrence "Starfleet Academy guest lecture: first contact protocols"  00000000-0000-8465-ac37-f94ec00c8839 [document]
