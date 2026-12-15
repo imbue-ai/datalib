@@ -369,6 +369,8 @@ struct Derived {
     /// The shape this build records at each rung of the store's ladder,
     /// for a store that keeps one.
     at_rung: Option<fn(u32) -> datalib_store_meta::Shape>,
+    /// A store that climbs from below this rung is run once more.
+    rerun_below: u32,
 }
 
 fn derived_store(env: &StepEnv, data_root: &Path, tree: &Path) -> Option<Derived> {
@@ -386,6 +388,7 @@ fn derived_store(env: &StepEnv, data_root: &Path, tree: &Path) -> Option<Derived
             path: indexed_markdown::path_for(tree),
             want: indexed_markdown::shape(),
             at_rung: Some(indexed_markdown::shape_at),
+            rerun_below: indexed_markdown::RERUN_BELOW,
         });
     }
     let (path, want) = match env.function {
@@ -409,6 +412,7 @@ fn derived_store(env: &StepEnv, data_root: &Path, tree: &Path) -> Option<Derived
         path,
         want,
         at_rung: None,
+        rerun_below: 0,
     })
 }
 
@@ -818,11 +822,9 @@ async fn bring_to_shape(env: &StepEnv, emitter: &Emitter, derived: &Derived) -> 
         return Ok(Standing::Absent);
     }
     let meta = meta_of(store).await?;
-    let standing = standing(
-        meta.map(|m| m.shape()).as_ref(),
-        &derived.want,
-        derived.at_rung,
-    );
+    let have = meta.map(|m| m.shape());
+    let climbs_from = have.as_ref().map(|have| have.versions.schema);
+    let standing = standing(have.as_ref(), &derived.want, derived.at_rung);
     match standing {
         Standing::Other => {
             tracing::info!(step = %env.step, "prepare: the store is in another shape; it needs a rerun");
@@ -835,7 +837,11 @@ async fn bring_to_shape(env: &StepEnv, emitter: &Emitter, derived: &Derived) -> 
             emitter
                 .progress()
                 .set_message("updating the store for this build; nothing is rendered again");
-            tracing::info!(step = %env.step, "prepare: bringing the store up to date in place")
+            tracing::info!(step = %env.step, "prepare: bringing the store up to date in place");
+            if climbs_from.is_some_and(|rung| rung < derived.rerun_below) {
+                tracing::info!(step = %env.step, "prepare: the store lacks what its step's next run writes; it needs a rerun");
+                emitter.needs_rerun();
+            }
         }
         Standing::Current | Standing::Absent => {
             tracing::debug!(step = %env.step, "prepare: the store is in this build's shape")
@@ -1706,9 +1712,11 @@ mod tests {
 
     /// A render store from before `document_sizes` climbs to it in
     /// prepare, which fills it from the sections the store holds, rather
-    /// than rendering every document of the source again.
+    /// than rendering every document of the source again. It asks for one
+    /// run all the same, which files the download's problems: a source
+    /// with nothing new to download would get no other.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    async fn a_render_store_below_its_ladders_top_climbs_without_a_rerun() {
+    async fn a_render_store_below_its_ladders_top_climbs_and_asks_for_a_run() {
         use datalib_etl_render::indexed_markdown;
         let root = tempfile::tempdir().unwrap();
         let env = env_of("mail/render_markdown", Function::RenderMarkdown);
@@ -1761,9 +1769,13 @@ mod tests {
 
         let emitter = Emitter::new(env.step.clone());
         run(&env, root.path(), &emitter).await.unwrap();
-        assert!(!emitter.reported_needs_rerun());
+        assert!(emitter.reported_needs_rerun());
         let meta = datalib_store_meta::guard::read_at(&db).await.unwrap();
         assert_eq!(meta.map(|m| m.shape()), Some(indexed_markdown::shape()));
+
+        let again = Emitter::new(env.step.clone());
+        run(&env, root.path(), &again).await.unwrap();
+        assert!(!again.reported_needs_rerun(), "once it has climbed");
     }
 
     /// The document viewer reads a document at the commit the index read.
