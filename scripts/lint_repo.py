@@ -31,8 +31,9 @@ instead from `bazel run //:precommit` and as a plain step in
      into.
  12. Every sqlx SQLite pool turns off `idle_timeout` and `max_lifetime`,
      and none is built by a shortcut that takes sqlx's defaults: either
-     setting gives the pool a maintenance task, and sqlx 0.9's can spin
-     forever and hang the process at exit.
+     setting gives the pool a maintenance task that can retire a
+     connection under a reader, and sqlx 0.9.0's could spin forever and
+     hang the process at exit.
  13. Every source icon is one file in datalib/ui/src/assets/ that both
      catalogs name alike, that shows on the light and the dark theme,
      and that the README's source grid uses rather than a copy; and
@@ -1079,9 +1080,11 @@ def _check_no_floating_npx(root: Path) -> int:
 # `acquire` can decrement it first and wrap it to `usize::MAX`. A
 # maintenance task that reads it then never leaves its poll, and the
 # runtime's drop waits on that worker forever: the `render_contract_test`
-# exit stall (Sep 2026, datalib/backend/etl/README.md "Connection
-# pools"). With both settings off, and no `min_connections`, sqlx spawns
-# no task at all. A doltlite pool needs them off for its own reason too.
+# exit stall (datalib/backend/etl/README.md "Connection pools"). sqlx
+# 0.9.1, which the tree locks, fixed the counter (launchbadge/sqlx#3645).
+# The rule stays: with both settings off, and no `min_connections`, sqlx
+# spawns no task at all, and a doltlite pool needs them off for its own
+# reason, since the task would retire a connection pinned to a commit.
 #
 # The builder is read from `SqlitePoolOptions::new()` to the statement's
 # `;`, which covers the one-chain form and the `let mut options = …;`
