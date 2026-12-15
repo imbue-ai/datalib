@@ -519,7 +519,10 @@ mod tests {
             header: None,
             rows: vec![vec![vec![para("Picard\nRiker")]]],
         });
-        assert_eq!(md(std::slice::from_ref(&t)), "| |\n| --- |\n| Picard<br>Riker |");
+        assert_eq!(
+            md(std::slice::from_ref(&t)),
+            "| |\n| --- |\n| Picard<br>Riker |"
+        );
     }
 
     #[test]
