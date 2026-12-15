@@ -1153,6 +1153,7 @@ fn folded(quoted: &[Said]) -> Option<Block> {
         Said::Typed(_) => line.to_string(),
         Said::Markdown(_) => of_markdown(line).text,
     };
+    let summary = summary.split_whitespace().collect::<Vec<_>>().join(" ");
     let summary = match summary.len() {
         1..=120 => summary,
         _ => "Quoted text".to_string(),
@@ -1543,6 +1544,15 @@ fn rewrite_cid_srcs(html: &str, cid_to_blob: &HashMap<String, String>) -> String
 mod tests {
     use super::*;
 
+    fn drawn(said: &[Said]) -> String {
+        let blocks: Vec<Block> = said.iter().flat_map(Said::blocks).collect();
+        blocks::draw(&blocks).trim_end().to_string()
+    }
+
+    fn fold(quoted: &[Said]) -> String {
+        blocks::draw(&Vec::from_iter(folded(quoted)))
+    }
+
     /// The page holds a remote image back until it is held only when its
     /// edge's name says it is a third party's.
     #[test]
@@ -1587,28 +1597,26 @@ mod tests {
                      On Tue, Apr 14, Data <data@enterprise.invalid> wrote:\n\
                      > The warp core is at <99.7%>.\n\
                      > Proceed?";
-        let md = plain_body_markdown(typed);
         assert_eq!(
-            md,
+            drawn(&[Said::Typed(typed.to_string())]),
             "&lt;script&gt;x&lt;/script&gt; &amp; co\n\
              \\# not a heading\n\
              see <https://e.invalid/log?a=1&b=2>.\n\
              \n\
              On Tue, Apr 14, Data &lt;data@enterprise.invalid&gt; wrote:\n\
+             \n\
              > The warp core is at &lt;99.7%&gt;.\n\
              > Proceed?"
         );
-        let (fresh, quoted) = split_quoted(&md);
+        let (fresh, quoted) = split_quoted(vec![Said::Typed(typed.to_string())]);
         assert!(
-            fresh
-                .trim_end()
-                .ends_with("see <https://e.invalid/log?a=1&b=2>."),
-            "{fresh}"
+            drawn(&fresh).ends_with("see <https://e.invalid/log?a=1&b=2>."),
+            "the reply history still folds"
         );
-        let quoted = quoted.expect("the reply history still folds");
         assert!(
-            quoted.contains("> The warp core is at &lt;99.7%&gt;."),
-            "{quoted}"
+            drawn(&quoted).contains("> The warp core is at &lt;99.7%&gt;."),
+            "{}",
+            drawn(&quoted)
         );
     }
 
@@ -1640,12 +1648,14 @@ Content-Transfer-Encoding: base64\r\n\r\niVBORw0KGgo=\r\n\
     #[test]
     fn split_quoted_folds_attribution_and_keeps_fresh() {
         let body = "Sounds good, let's do it.\n\nOn Tue, Apr 14, Data wrote:\n> The warp core is at 99.7%.\n> Proceed?";
-        let (fresh, quoted) = split_quoted(body);
-        assert_eq!(fresh.trim(), "Sounds good, let's do it.");
-        let q = quoted.expect("quoted folded");
-        assert!(q.contains("<details>"));
-        assert!(q.contains("On Tue, Apr 14, Data wrote:"));
-        assert!(q.contains("The warp core is at 99.7%."));
+        let (fresh, quoted) = split_quoted(vec![Said::Typed(body.to_string())]);
+        assert_eq!(drawn(&fresh), "Sounds good, let's do it.");
+        assert_eq!(
+            fold(&quoted),
+            "<details>\n\n<summary>On Tue, Apr 14, Data wrote:</summary>\n\n\
+             On Tue, Apr 14, Data wrote:\n\n\
+             > The warp core is at 99.7%.\n> Proceed?\n\n</details>\n\n"
+        );
     }
 
     /// The attribution line becomes the fold's `<summary>`, raw HTML: a
@@ -1654,17 +1664,17 @@ Content-Transfer-Encoding: base64\r\n\r\niVBORw0KGgo=\r\n\
     #[test]
     fn a_tag_in_the_attribution_line_shows_as_typed() {
         let body = "ok\n\nOn Tue, \\*Q\\* <div style=\"display:none\"> wrote:\n> a\n> b";
-        let (_, quoted) = split_quoted(body);
-        let quoted = quoted.expect("quoted folded");
+        let (_, quoted) = split_quoted(vec![Said::Markdown(body.to_string())]);
         assert!(
-            quoted.starts_with("<details><summary>On Tue, *Q* wrote:</summary>"),
-            "{quoted}"
+            fold(&quoted).starts_with("<details>\n\n<summary>On Tue, *Q* wrote:</summary>"),
+            "{}",
+            fold(&quoted)
         );
-        let typed = plain_body_markdown("ok\n\nOn Tue, Data <data@e.invalid> wrote:\n> a\n> b");
-        let (_, quoted) = split_quoted(&typed);
-        assert!(quoted
-            .expect("quoted folded")
-            .starts_with("<details><summary>On Tue, Data &lt;data@e.invalid&gt; wrote:</summary>"),);
+        let typed = "ok\n\nOn Tue, Data <data@e.invalid> wrote:\n> a\n> b";
+        let (_, quoted) = split_quoted(vec![Said::Typed(typed.to_string())]);
+        assert!(fold(&quoted).starts_with(
+            "<details>\n\n<summary>On Tue, Data &lt;data@e.invalid&gt; wrote:</summary>"
+        ));
     }
 
     /// htmd wrote a `<pre>` without a `<code>` as its decoded text, so an
@@ -1715,17 +1725,17 @@ Content-Transfer-Encoding: base64\r\n\r\niVBORw0KGgo=\r\n\
     #[test]
     fn split_quoted_no_marker_leaves_body_whole() {
         let body = "Just a plain message with no quoting.";
-        let (fresh, quoted) = split_quoted(body);
-        assert_eq!(fresh, body);
-        assert!(quoted.is_none());
+        let (fresh, quoted) = split_quoted(vec![Said::Typed(body.to_string())]);
+        assert_eq!(fresh.iter().map(Said::written).collect::<String>(), body);
+        assert!(quoted.is_empty());
     }
 
     #[test]
     fn split_quoted_all_quoted_is_not_hidden() {
         let body = "On Mon, X wrote:\n> everything is quoted";
-        let (fresh, quoted) = split_quoted(body);
-        assert_eq!(fresh, body);
-        assert!(quoted.is_none());
+        let (fresh, quoted) = split_quoted(vec![Said::Typed(body.to_string())]);
+        assert_eq!(fresh.iter().map(Said::written).collect::<String>(), body);
+        assert!(quoted.is_empty());
     }
 
     #[test]

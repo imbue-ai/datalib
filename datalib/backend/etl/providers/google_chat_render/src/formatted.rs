@@ -118,6 +118,7 @@ fn bullets(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use datalib_etl_render::blocks::{self, Inline};
 
     /// An app's `[label](url)` showed as typed, brackets and address and
     /// all, where Google draws a link.
@@ -145,23 +146,25 @@ mod tests {
     struct NoOne;
 
     impl Dialect for NoOne {
-        fn named(&self, _: &str) -> Option<datalib_etl_chat_common::mrkdwn::Named> {
+        fn named(&self, _: &str) -> Option<Inline> {
             None
         }
-        fn emojize(&self, text: &str) -> String {
-            text.to_string()
+        fn text(&self, text: &str) -> Vec<Inline> {
+            vec![blocks::text(typed(text))]
         }
     }
 
     fn md(formatted: &str) -> String {
-        to_markdown(formatted, "", &NoOne)
+        blocks::draw(&read(formatted, "", &NoOne))
+            .trim_end()
+            .to_string()
     }
 
     /// Google escapes a `!` it shows as typed, `\!`, and the backslash
     /// was kept as typed too, so every such message read "Engage\!".
     #[test]
     fn googles_escape_shows_the_character_alone() {
-        assert_eq!(md(r"Engage\! Make it so\!\!"), r"Engage\! Make it so\!\!");
+        assert_eq!(md(r"Engage\! Make it so\!\!"), "Engage! Make it so!!");
         assert_eq!(md(r"a typed backslash: \\"), r"a typed backslash: \\");
     }
 
@@ -171,7 +174,7 @@ mod tests {
     fn an_escaped_character_opens_no_markup() {
         assert_eq!(md(r"\*not bold\* but *bold*"), r"\*not bold\* but **bold**");
         assert_eq!(md("\\* not a bullet"), r"\* not a bullet");
-        assert_eq!(md(r"\<users/1701\>"), r"\<users/1701\>");
+        assert_eq!(md(r"\<users/1701\>"), "&lt;users/1701&gt;");
         assert_eq!(md(r"\[x\](https://e.test)"), r"\[x\](https://e.test)");
     }
 

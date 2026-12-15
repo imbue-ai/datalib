@@ -417,7 +417,7 @@ mod tests {
         let keys: Vec<Option<&str>> = sections.iter().map(|s| s.uuid.as_deref()).collect();
         assert_eq!(keys, [None, Some("p1"), Some("p2")], "{sections:#?}");
         assert_eq!(
-            sections[0].md,
+            sections[0].md(),
             "# &lt;script&gt;x&lt;/script&gt; &amp; co\n\n"
         );
         let first = &join(&sections[1..2]);
@@ -426,12 +426,15 @@ mod tests {
             "{first}"
         );
         assert!(
-            first.contains("phase += 0.5\n```\n</div>"),
+            first.contains("phase += 0.5\n```\n\n</div>"),
             "the fence is closed: {first}"
         );
         assert_eq!(
             rows,
-            [(1, pages[0].text.clone()), (2, pages[1].text.clone())],
+            [
+                (1, "Warp core\n\nphase += 0.5".to_string()),
+                (2, pages[1].text.clone())
+            ],
             "the grid keeps the words"
         );
     }

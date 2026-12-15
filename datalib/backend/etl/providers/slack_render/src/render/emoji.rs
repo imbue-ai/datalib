@@ -287,11 +287,10 @@ mod tests {
         let (listed, held) = workspace();
         let inputs = Inputs::default();
         let custom = CustomEmoji::new(&inputs, &listed, &held, "slack/ingest");
-        let drawn = emojize_with(
+        let drawn = blocks::inline(&shown(
             ":ferengi-dance: :latinum: :tribble: :qapla: :nog: :+1:",
             Some(custom),
-            str::to_string,
-        );
+        ));
         let (dance, latinum) = (dance_img("ferengi-dance"), dance_img("latinum"));
         assert_eq!(drawn, format!("{dance} {latinum} :tribble: 💪 :nog: 👍"));
         let declared: Vec<(String, String)> = inputs
@@ -319,9 +318,7 @@ mod tests {
         let (listed, held) = workspace();
         let inputs = Inputs::default();
         let custom = Some(CustomEmoji::new(&inputs, &listed, &held, "slack/ingest"));
-        let drawn = emojize_with("*a* :ferengi-dance::skin-tone-2: _b_", custom, |s| {
-            s.replace('*', "\\*").replace('_', "\\_")
-        });
+        let drawn = blocks::inline(&shown("*a* :ferengi-dance::skin-tone-2: _b_", custom));
         assert_eq!(
             drawn,
             format!("\\*a\\* {}🏻 \\_b\\_", dance_img("ferengi-dance"))

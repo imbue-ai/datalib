@@ -422,14 +422,18 @@ mod tests {
 
     #[test]
     fn a_message_in_markup_renders_escaped_under_its_reply_line() {
+        let drawn = |said: Vec<Block>| datalib_etl_render::blocks::draw(&said);
         assert_eq!(
-            message_body(Some("$evt`1"), Some("<script>x</script> & co")).as_deref(),
-            Some("> ↪ in reply to `` $evt`1 ``\n\n&lt;script&gt;x&lt;/script&gt; &amp; co")
+            drawn(message_body(
+                Some("$evt`1"),
+                Some("<script>x</script> & co")
+            )),
+            "> ↪ in reply to `` $evt`1 ``\n\n&lt;script&gt;x&lt;/script&gt; &amp; co\n\n"
         );
         assert_eq!(
-            message_body(None, Some("# Engage")).as_deref(),
-            Some("\\# Engage")
+            drawn(message_body(None, Some("# Engage"))),
+            "\\# Engage\n\n"
         );
-        assert_eq!(message_body(None, Some("")), None);
+        assert_eq!(message_body(None, Some("")), Vec::new());
     }
 }

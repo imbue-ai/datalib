@@ -336,14 +336,14 @@ mod tests {
             [("1702".to_string(), "Will *Riker*".to_string())].into();
         let channels: BTreeMap<String, String> = [("71".to_string(), "bridge".to_string())].into();
         let roles: BTreeMap<String, String> = [("81".to_string(), "officers".to_string())].into();
-        to_commonmark(
-            text,
-            Labels {
-                users: inputs.lookup("users", &users),
-                channels: inputs.lookup("channels", &channels),
-                roles: inputs.lookup("roles", &roles),
-            },
-        )
+        let labels = Labels {
+            users: inputs.lookup("users", &users),
+            channels: inputs.lookup("channels", &channels),
+            roles: inputs.lookup("roles", &roles),
+        };
+        datalib_etl_render::blocks::draw(&read(text, labels))
+            .trim_end()
+            .to_string()
     }
 
     #[test]
@@ -364,33 +364,33 @@ mod tests {
     /// Discord breaks a line where one was typed.
     #[test]
     fn a_line_break_stays_one() {
-        assert_eq!(convert("Make it so.\nEngage."), "Make it so.  \nEngage.");
+        assert_eq!(convert("Make it so.\nEngage."), "Make it so.<br>Engage.");
         assert_eq!(convert("One.\n\n\nTwo."), "One.\n\nTwo.");
     }
 
     #[test]
     fn emphasis_stays_and_an_underline_and_a_strike_are_discords() {
-        assert_eq!(convert("**bold** *it* _it_"), "**bold** *it* _it_");
-        assert_eq!(convert("__under__ ~~gone~~"), "<u>under</u> ~~gone~~");
+        assert_eq!(convert("**bold** *it* _it_"), "**bold** *it* *it*");
+        assert_eq!(convert("__under__ ~~gone~~"), "<u>under</u> <s>gone</s>");
         assert_eq!(convert("\\*not\\* so"), "\\*not\\* so");
     }
 
     /// A `##` line in a body would be styled as a message's own header.
     #[test]
     fn a_heading_is_bold_and_never_a_heading() {
-        assert_eq!(convert("## Orders\nEngage."), "**Orders**  \nEngage.");
+        assert_eq!(convert("## Orders\nEngage."), "**Orders**<br>Engage.");
         assert!(convert("#### four").starts_with("\\#### four"));
         assert_eq!(convert("-# by the way"), "<small>by the way</small>");
     }
 
     #[test]
     fn quotes_and_lists_end_where_they_end() {
-        assert_eq!(convert("> one\n> two\nthree"), "> one  \n> two\n\nthree");
-        assert_eq!(convert(">>> one\ntwo"), "> one  \n> two");
+        assert_eq!(convert("> one\n> two\nthree"), "> one<br>two\n\nthree");
+        assert_eq!(convert(">>> one\ntwo"), "> one<br>two");
         assert_eq!(convert("- a\n- b\nc"), "- a\n- b\n\nc");
         assert_eq!(
             convert(">>> # Tea\n- hot\n  - very"),
-            "> **Tea**\n>\n> - hot\n>   - very"
+            "> **Tea**\n>\n> - hot\n>     - very"
         );
         assert_eq!(convert("> - hot\nnow"), "> - hot\n\nnow");
         // A block inside a quote stays in it.
@@ -417,13 +417,16 @@ mod tests {
     fn links_keep_their_punctuation_outside() {
         assert_eq!(
             convert("see https://a.test/x_y_z. And (https://b.test/w(1))"),
-            "see <https://a.test/x_y_z>. And (<https://b.test/w(1)>)"
+            "see [https://a.test/x_y_z](https://a.test/x_y_z). And ([https://b.test/w(1)](<https://b.test/w(1)>))"
         );
         assert_eq!(
             convert("[the *log*](https://a.test/1)"),
             "[the \\*log\\*](https://a.test/1)"
         );
-        assert_eq!(convert("<https://a.test/>"), "<https://a.test/>");
+        assert_eq!(
+            convert("<https://a.test/>"),
+            "[https://a.test/](https://a.test/)"
+        );
         assert_eq!(
             convert("[x](javascript:alert)"),
             "\\[x\\](javascript:alert)"

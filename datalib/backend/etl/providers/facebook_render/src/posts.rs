@@ -573,8 +573,7 @@ mod tests {
         let item = &chats[0].render_units[0].items[0];
         assert_eq!(item.kind, ItemKind::Text);
         assert_eq!(
-            item.text.as_deref(),
-            Some("Tea, Earl Grey, hot.\n\n📍 [Ten Forward](https://www.facebook.com/pages/Ten-Forward/1) — Deck 10")
+            datalib_etl_render::blocks::draw(&item.text).trim_end(), "Tea, Earl Grey, hot.\n\n📍 [Ten Forward](https://www.facebook.com/pages/Ten-Forward/1) — Deck 10"
         );
         assert_eq!(chats[0].display, "Tea, Earl Grey, hot.");
         assert_eq!(item.date_ms, Some(12_600_000_000_000));
@@ -631,11 +630,9 @@ mod tests {
             &owner(),
         );
         assert_eq!(
-            chats[0].render_units[0].items[0].text.as_deref(),
-            Some(
-                "&lt;script&gt;x&lt;/script&gt; &amp; co\n\n\
+            datalib_etl_render::blocks::draw(&chats[0].render_units[0].items[0].text).trim_end(),
+            "&lt;script&gt;x&lt;/script&gt; &amp; co\n\n\
                  📍 [&lt;script&gt;x&lt;/script&gt; &amp; co](https://www.facebook.com/pages/x/1)"
-            )
         );
         assert_eq!(chats[0].display, "<script>x</script> & co");
     }
@@ -667,7 +664,10 @@ mod tests {
         );
         assert_eq!(item.attachments[0].mime_type.as_deref(), Some("image/jpeg"));
         // Two photos titled "Album" contribute one caption, not two.
-        assert_eq!(item.text.as_deref(), Some("Album"));
+        assert_eq!(
+            datalib_etl_render::blocks::draw(&item.text).trim_end(),
+            "Album"
+        );
         assert_eq!(chats[0].display, "Album");
     }
 
@@ -691,9 +691,9 @@ mod tests {
             },
             &owner(),
         );
-        let text = chats[0].render_units[0].items[0].text.as_deref().unwrap();
+        let text = datalib_etl_render::blocks::draw(&chats[0].render_units[0].items[0].text);
         assert_eq!(
-            text,
+            text.trim_end(),
             "**Took command**\n\nA new ship. Data\n\n📍 Farpoint Station\n\n— with Data"
         );
         // A body that opens with the event heading is not a snippet; the
@@ -775,8 +775,8 @@ mod tests {
         let item = &chats[0].render_units[0].items[0];
         assert_eq!(item.kind, ItemKind::Attachment);
         assert_eq!(
-            item.text.as_deref(),
-            Some("Happy birthday, Number One.\n\n— feeling grateful")
+            datalib_etl_render::blocks::draw(&item.text).trim_end(),
+            "Happy birthday, Number One.\n\n— feeling grateful"
         );
         assert_eq!(chats[0].external_id.as_deref(), Some("400000000000001"));
         let tables: Vec<&str> = chats[0].inputs.iter().map(|i| i.table.as_str()).collect();

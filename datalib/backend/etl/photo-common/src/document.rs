@@ -249,11 +249,7 @@ fn summary(photo: &NormalizedPhoto) -> Vec<Block> {
         ("Rating", rating.unwrap_or_default()),
         (
             "Favorite",
-            photo
-                .favorite
-                .then_some("♥")
-                .unwrap_or_default()
-                .to_string(),
+            if photo.favorite { "♥" } else { "" }.to_string(),
         ),
     ];
     let lines = lines.into_iter().filter(|(_, value)| !value.is_empty());
@@ -343,7 +339,7 @@ pub(crate) mod tests {
                 vec![vec![hide.to_string()]],
             ),
         );
-        let md = &built.section.md;
+        let md = &built.section.md();
         assert!(!md.contains('<'), "{md}");
         assert!(
             md.starts_with("# &lt;div style=\"display:none\"&gt;warp\n\nEngage.\n"),

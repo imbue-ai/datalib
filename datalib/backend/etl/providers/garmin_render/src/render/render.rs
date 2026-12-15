@@ -776,14 +776,9 @@ mod tests {
             days: Default::default(),
             unparsed: Vec::new(),
         };
-        let mut pieces = Pieces::new();
-        render_device_section(&mut pieces, &parsed, "garmin");
-        render_weight_section(&mut pieces, &parsed, "garmin");
-        let sections = pieces.into_sections();
-        assert_eq!(
-            sections[1].uuid.as_deref(),
-            Some(device_uuid("garmin", "<i>1</i>").as_str())
-        );
+        let (_, sections) = render_markdown(&parsed, "garmin", "page");
+        let device = device_uuid("garmin", "<i>1</i>");
+        assert!(sections.iter().any(|s| s.uuid.as_ref() == Some(&device)));
         let out = datalib_etl_render::section::join(&sections);
         assert!(!out.contains("<script>") && !out.contains("<b>"), "{out}");
         assert!(

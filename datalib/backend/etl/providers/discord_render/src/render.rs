@@ -733,7 +733,7 @@ mod tests {
             "71",
             vec![message("1", RIKER, "Shall we?\nNow?"), reply.clone()],
         );
-        let body = got[1].text.as_deref().unwrap();
+        let body = datalib_etl_render::blocks::draw(&got[1].text);
         assert!(
             body.starts_with("> ↪ [Will Riker](datalib:handle/discord/1702"),
             "{body}"
@@ -741,7 +741,10 @@ mod tests {
         assert!(body.contains("Shall we?\n\nMake it so."), "{body}");
         assert_eq!(got[1].reply_to.as_ref(), Some(&got[0].message_uuid));
         let alone = items("71", vec![reply]);
-        assert_eq!(alone[0].text.as_deref(), Some("Make it so."));
+        assert_eq!(
+            datalib_etl_render::blocks::draw(&alone[0].text).trim_end(),
+            "Make it so."
+        );
         assert_eq!(alone[0].reply_to, None);
     }
 
@@ -787,7 +790,10 @@ mod tests {
             got[1].system_note.as_deref(),
             Some("Will Riker started a thread: Warp core")
         );
-        assert_eq!(got[2].text.as_deref(), Some("from the future"));
+        assert_eq!(
+            datalib_etl_render::blocks::draw(&got[2].text).trim_end(),
+            "from the future"
+        );
         assert_eq!(got[2].problems.len(), 1, "a type nothing covers is said");
     }
 

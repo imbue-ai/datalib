@@ -400,14 +400,17 @@ mod tests {
         assert_eq!(chat.display, "Shore leave");
         let items = &chat.render_units[0].items;
         assert_eq!(items[0].kind, ItemKind::Text, "searched with the rest");
-        assert_eq!(items[0].text.as_deref(), Some("Where the crew unwinds"));
         assert_eq!(
-            items[1].text.as_deref(),
-            Some("**[Risa](https://www.google.com/maps/place/risa)**")
+            datalib_etl_render::blocks::draw(&items[0].text).trim_end(),
+            "Where the crew unwinds"
         );
         assert_eq!(
-            items[2].text.as_deref(),
-            Some("**[Ten Forward](https://www.google.com/maps/place/tf)**\n\nAsk Guinan")
+            datalib_etl_render::blocks::draw(&items[1].text).trim_end(),
+            "**[Risa](https://www.google.com/maps/place/risa)**"
+        );
+        assert_eq!(
+            datalib_etl_render::blocks::draw(&items[2].text).trim_end(),
+            "**[Ten Forward](https://www.google.com/maps/place/tf)**\n\nAsk Guinan"
         );
         let unread: Vec<&str> = items[1]
             .problems
@@ -446,17 +449,17 @@ mod tests {
             items[0].kind_label.map(datalib_schema::kinds::Kind::label),
             Some("My Maps Pin")
         );
-        let text = items[0].text.as_deref().unwrap();
+        let text = datalib_etl_render::blocks::draw(&items[0].text);
         assert!(text.starts_with("**Risa**\n\nHorga'hn optional."), "{text}");
         assert!(text.contains("📍 [37.8, -122.4]("), "{text}");
         assert!(
-            text.ends_with(
+            text.trim_end().ends_with(
                 "🖼 [https://memory-alpha.example/risa.jpg](https://memory-alpha.example/risa.jpg)"
             ),
             "{text}"
         );
         assert!(items[0].problems.is_empty(), "{:?}", items[0].problems);
-        assert!(items[1].text.as_deref().unwrap().ends_with("〰 2 points"));
+        assert!(datalib_etl_render::blocks::draw(&items[1].text).ends_with("〰 2 points\n\n"));
         let unread: Vec<&str> = items[1]
             .problems
             .iter()
@@ -493,8 +496,8 @@ mod tests {
             Some("Play Books Note")
         );
         assert_eq!(
-            items[1].text.as_deref(),
-            Some("> Make it so.\n\nThe captain's motto.")
+            datalib_etl_render::blocks::draw(&items[1].text).trim_end(),
+            "> Make it so.\n\nThe captain's motto."
         );
         assert_eq!(
             items[2].kind_label.map(datalib_schema::kinds::Kind::label),

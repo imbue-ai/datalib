@@ -298,8 +298,8 @@ mod tests {
     #[test]
     fn a_tool_named_in_markup_renders_escaped() {
         assert_eq!(
-            details("Tool use: <script>x</script> & co", ""),
-            "<details><summary>Tool use: &lt;script&gt;x&lt;/script&gt; &amp; co</summary>\n\n</details>"
+            blocks::draw(&details("Tool use: <script>x</script> & co", Vec::new())).trim_end(),
+            "<details>\n\n<summary>Tool use: &lt;script&gt;x&lt;/script&gt; &amp; co</summary>\n\n</details>"
         );
     }
 
@@ -315,22 +315,15 @@ mod tests {
         assert!(clamp(&e, 3).starts_with("é\n"));
     }
 
-    #[test]
-    fn a_fence_outlasts_backticks_in_the_body() {
-        let f = fenced("a\n```\nb");
-        assert!(f.starts_with("````\n"), "{f}");
-        assert!(f.ends_with("\n````"), "{f}");
-    }
-
     /// A loaded skill's instructions showed in full, headings and all,
     /// in an opened tool group, where every tool step shows one line.
     #[test]
     fn a_harness_message_folds_under_what_it_is() {
         let summary = |t: &str| {
-            let out = harness_details(t);
-            assert!(out.starts_with("<details><summary>"), "{out}");
+            let out = blocks::draw(&harness_details(t));
+            assert!(out.starts_with("<details>\n\n<summary>"), "{out}");
             assert!(out.contains(t.trim()), "the whole text opens: {out}");
-            out.split("</summary>").next().unwrap()["<details><summary>".len()..].to_string()
+            out.split("</summary>").next().unwrap()["<details>\n\n<summary>".len()..].to_string()
         };
         assert_eq!(
             summary(

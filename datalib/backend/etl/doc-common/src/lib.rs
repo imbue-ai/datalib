@@ -269,6 +269,11 @@ fn inlines_text(content: &[Inline]) -> String {
 mod tests {
     use super::*;
 
+    fn md(blocks: &[Block]) -> String {
+        let md = datalib_etl_render::blocks::draw(&drawn(blocks));
+        md.trim_end().to_string()
+    }
+
     fn para(s: &str) -> Block {
         Block::Para(vec![Inline::plain(s)])
     }
@@ -283,7 +288,7 @@ mod tests {
             bold: true,
             ..Marks::default()
         };
-        let md = markdown(&[Block::Para(vec![
+        let md = md(&[Block::Para(vec![
             Inline::plain("Engage "),
             marked("ma", bold.clone()),
             marked("ke it so ", bold),
@@ -300,7 +305,7 @@ mod tests {
         ])]);
         assert_eq!(
             md,
-            "Engage **make it so** <ins>[*~~now~~*](<https://example.test/a b>)</ins>"
+            "Engage **make it so** <ins>[*<s>now</s>*](<https://example.test/a b>)</ins>"
         );
     }
 
@@ -313,13 +318,13 @@ mod tests {
                 ..Marks::default()
             },
         )]);
-        assert_eq!(b.markdown(), "**Riker**<br>\n**Worf**");
+        assert_eq!(md(&[b.clone()]), "**Riker**<br>**Worf**");
         assert_eq!(b.text(), "Riker Worf");
     }
 
     #[test]
     fn a_nested_list_sits_four_spaces_in_and_stays_tight() {
-        let md = markdown(&[Block::List {
+        let md = md(&[Block::List {
             ordered: false,
             items: vec![
                 vec![
@@ -331,16 +336,16 @@ mod tests {
                 ],
                 vec![
                     para("Data"),
-                    Block::Raw {
-                        md: "<details>\n\nx\n</details>".into(),
-                        text: String::new(),
+                    Block::Details {
+                        summary: Vec::new(),
+                        blocks: vec![para("x")],
                     },
                 ],
             ],
         }]);
         assert_eq!(
             md,
-            "- Worf\n    1. Phaser<br>\n       on stun\n- Data\n\n  <details>\n\n  x\n  </details>"
+            "- Worf\n    1. Phaser<br>on stun\n- Data\n\n  <details>\n\n  <summary></summary>\n\n  x\n\n  </details>"
         );
     }
 
@@ -361,8 +366,8 @@ mod tests {
             ]],
         });
         assert_eq!(
-            t.markdown(),
-            "| Officer | Post |  |\n| --- | --- | --- |\n| Data | Ops<br>• a \\| b | extra |"
+            md(&[t.clone()]),
+            "| Officer | Post | |\n| --- | --- | --- |\n| Data | Ops<br>• a \\| b | extra |"
         );
         assert_eq!(t.text(), "Officer Post Data Ops a | b extra");
     }
@@ -373,12 +378,15 @@ mod tests {
             header: None,
             rows: vec![vec![vec![para("Tea")], vec![para("Earl Grey")]]],
         });
-        assert_eq!(t.markdown(), "|  |  |\n| --- | --- |\n| Tea | Earl Grey |");
+        assert_eq!(
+            md(&[t.clone()]),
+            "| | |\n| --- | --- |\n| Tea | Earl Grey |"
+        );
     }
 
     #[test]
     fn a_heading_a_quote_code_and_a_rule() {
-        let md = markdown(&[
+        let md = md(&[
             Block::Heading {
                 level: 2,
                 content: vec![Inline::plain("Away\nteam")],
@@ -393,7 +401,7 @@ mod tests {
         ]);
         assert_eq!(
             md,
-            "## Away<br> team\n\n> Make it so.\n>\n> Engage.\n\n```\nwarp(9)\n```\n\n---"
+            "## Away<br>team\n\n> Make it so.\n>\n> Engage.\n\n```\nwarp(9)\n```\n\n---"
         );
     }
 
@@ -415,7 +423,7 @@ mod tests {
                 src: None,
             },
         ]);
-        let md = b.markdown();
+        let md = md(&[b.clone()]);
         assert!(
             md.starts_with("[William Riker](mailto:riker@enterprise.test"),
             "{md}"
@@ -463,7 +471,7 @@ mod tests {
                 items: vec![vec![para("Docked")]],
             }],
         };
-        let md = b.markdown();
+        let md = md(&[b.clone()]);
         assert!(
             md.starts_with("<details>\n\n<summary><time datetime=\"2369-04-15\">"),
             "{md}"
@@ -481,7 +489,7 @@ mod tests {
 
     #[test]
     fn code_keeps_its_bold_a_task_has_its_box_and_raw_html_passes() {
-        let md = markdown(&[Block::List {
+        let md = md(&[Block::List {
             ordered: false,
             items: vec![vec![Block::Para(vec![
                 Inline::Check(true),
@@ -495,16 +503,14 @@ mod tests {
                     },
                 ),
                 Inline::plain(" "),
-                Inline::Raw {
-                    md: "<video controls src=\"/v\"></video>".into(),
-                    text: String::new(),
-                },
+                Inline::Page(PageInline::Element {
+                    tag: "video".into(),
+                    attrs: page::attrs(&[("controls", ""), ("src", "/v")]),
+                    text: Vec::new(),
+                }),
             ])]],
         }]);
-        assert_eq!(
-            md,
-            "- [x] **`warp.db`** <video controls src=\"/v\"></video>"
-        );
+        assert_eq!(md, "- ☑ **`warp.db`** <video controls src=\"/v\"></video>");
     }
 
     #[test]
@@ -513,7 +519,7 @@ mod tests {
             header: None,
             rows: vec![vec![vec![para("Picard\nRiker")]]],
         });
-        assert_eq!(t.markdown(), "|  |\n| --- |\n| Picard<br>Riker |");
+        assert_eq!(md(&[t.clone()]), "| |\n| --- |\n| Picard<br>Riker |");
     }
 
     #[test]

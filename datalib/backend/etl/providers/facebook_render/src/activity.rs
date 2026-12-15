@@ -414,8 +414,8 @@ mod tests {
         assert_eq!(doc.document_uuid, chats[0].chat_uuid);
         let first = &doc.items[0];
         assert_eq!(
-            first.text.as_deref(),
-            Some("Enjoy the chair, Will.\n\n*Jean-Luc Picard commented on William Riker's post.*")
+            datalib_etl_render::blocks::draw(&first.text).trim_end(),
+            "Enjoy the chair, Will.\n\n*Jean-Luc Picard commented on William Riker's post.*"
         );
         assert_eq!(first.author_display, owner().name);
         let second = &doc.items[1];
@@ -462,15 +462,18 @@ mod tests {
             .collect();
         assert_eq!(items.len(), 2, "two events, not three rows");
         assert_eq!(
-            items[0].text.as_deref(),
-            Some("👍 Jean-Luc Picard liked William Riker's post.")
+            datalib_etl_render::blocks::draw(&items[0].text).trim_end(),
+            "👍 Jean-Luc Picard liked William Riker's post."
         );
         assert_eq!(
             items[0].source_url.as_deref(),
             Some("https://www.facebook.com/will.riker/posts/1")
         );
         // No title in either shape: the reaction and the owner's name.
-        assert_eq!(items[1].text.as_deref(), Some("❤️ Love: Guinan"));
+        assert_eq!(
+            datalib_etl_render::blocks::draw(&items[1].text).trim_end(),
+            "❤️ Love: Guinan"
+        );
         // Every row is declared, including the one that merged away.
         assert_eq!(chats[0].inputs.len(), 3);
     }

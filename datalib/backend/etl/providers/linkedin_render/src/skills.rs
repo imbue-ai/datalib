@@ -268,7 +268,7 @@ mod tests {
     fn a_skill_in_markup_renders_escaped() {
         let rows = skill_rows(&["<script>x</script> & co"]);
         let doc = build("li", &rows).unwrap().doc;
-        let md = &doc.sections[1].md;
+        let md = &doc.sections[1].md();
         assert!(
             md.contains("&lt;script&gt;x&lt;/script&gt; &amp; co"),
             "{md}"

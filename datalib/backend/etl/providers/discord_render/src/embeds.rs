@@ -197,7 +197,7 @@ mod tests {
     use serde_json::json;
     use std::collections::BTreeMap;
 
-    fn drawn(message: Value) -> Vec<String> {
+    fn drawn(message: Value) -> String {
         let inputs = Inputs::default();
         let none = BTreeMap::new();
         let lookup = inputs.lookup("users", &none);
@@ -206,7 +206,9 @@ mod tests {
             channels: lookup,
             roles: lookup,
         };
-        draw(&message, labels)
+        datalib_etl_render::blocks::draw(&draw(&message, labels))
+            .trim_end()
+            .to_string()
     }
 
     #[test]
@@ -217,7 +219,7 @@ mod tests {
             "thumbnail": {"url": "https://evil.test/track.png"}}]}));
         assert_eq!(
             got,
-            ["> Starfleet · **[Warp \\*theory\\*](https://a.test/warp)**\n>\n> Faster."]
+            "> Starfleet · **[Warp \\*theory\\*](https://a.test/warp)**\n>\n> Faster."
         );
     }
 
@@ -250,12 +252,12 @@ mod tests {
         };
         assert_eq!(
             result(&fields),
-            ["Poll closed: Where \\*to\\*?\n- Earth (5 of 8)"]
+            "Poll closed: Where \\*to\\*?\n\n- Earth (5 of 8)"
         );
         fields.truncate(3);
         assert_eq!(
             result(&fields),
-            ["Poll closed: Where \\*to\\*?\n- no answer won (8 votes)"]
+            "Poll closed: Where \\*to\\*?\n\n- no answer won (8 votes)"
         );
         let blocked = drawn(json!({"content": "", "embeds": [{
             "type": "auto_moderation_message", "description": "buy **latinum**",
@@ -263,7 +265,7 @@ mod tests {
                        field("keyword_matched_content", "latinum")]}]}));
         assert_eq!(
             blocked,
-            ["> AutoMod stopped this message (No commerce: latinum)\n>\n> buy **latinum**"]
+            "> AutoMod stopped this message (No commerce: latinum)\n>\n> buy **latinum**"
         );
     }
 
@@ -274,16 +276,16 @@ mod tests {
             "description": "x".repeat(400),
             "fields": [{"name": "Deck", "value": "**7**\nport side"}],
             "footer": {"text": "Ship's computer"}}]}));
-        assert!(got[0].starts_with("> **Red alert**\n"), "{got:?}");
-        assert!(got[0].contains("> - **Deck** **7**"), "{got:?}");
-        assert!(got[0].ends_with("> Ship's computer"), "{got:?}");
+        assert!(got.starts_with("> **Red alert**\n"), "{got:?}");
+        assert!(got.contains("> - **Deck** **7**"), "{got:?}");
+        assert!(got.ends_with("> Ship's computer"), "{got:?}");
     }
 
     #[test]
     fn a_forward_is_quoted_whole() {
         let got = drawn(json!({"content": "", "message_snapshots": [{"message": {
             "content": "Tea. Earl Grey.\nHot.", "embeds": [], "attachments": []}}]}));
-        assert_eq!(got, ["> Forwarded:\n>\n> Tea. Earl Grey.  \n> Hot."]);
+        assert_eq!(got, "> Forwarded:\n>\n> Tea. Earl Grey.<br>Hot.");
     }
 
     #[test]
@@ -297,11 +299,7 @@ mod tests {
                 "results": {"answer_counts": [{"id": 1, "count": 4}]}}}));
         assert_eq!(
             got,
-            [
-                "All hands.",
-                "Sticker: Salute",
-                "Poll: Poker?\n- Yes (4)\n- No"
-            ]
+            "All hands.\n\nSticker: Salute\n\nPoll: Poker?\n\n- Yes (4)\n- No"
         );
     }
 }

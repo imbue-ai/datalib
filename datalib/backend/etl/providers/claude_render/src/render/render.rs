@@ -1196,8 +1196,8 @@ mod project_doc_tests {
 
     #[test]
     fn short_docs_are_untouched() {
-        assert_eq!(clamp_doc_text("hello", Some(128)), "hello");
-        assert_eq!(clamp_doc_text("hello", None), "hello");
+        assert_eq!(clamped_doc("hello", Some(128)), blocks::markdown("hello"));
+        assert_eq!(clamped_doc("hello", None), blocks::markdown("hello"));
     }
 
     /// The whole point of the ceiling: a book-sized knowledge doc must
@@ -1205,7 +1205,7 @@ mod project_doc_tests {
     #[test]
     fn long_docs_are_cut_and_say_so() {
         let big = "x".repeat(10_000);
-        let out = clamp_doc_text(&big, Some(100));
+        let out = blocks::draw(&clamped_doc(&big, Some(100)));
         assert!(
             out.len() < 400,
             "expected a bounded result, got {}",
@@ -1225,7 +1225,7 @@ mod project_doc_tests {
     fn cuts_on_a_char_boundary() {
         let s = "ééé";
         assert_eq!(s.len(), 6);
-        let out = clamp_doc_text(s, Some(5));
+        let out = blocks::draw(&clamped_doc(s, Some(5)));
         assert!(out.starts_with("éé"), "got {out:?}");
         assert!(out.contains("showing 4 of 6 bytes"), "got {out:?}");
     }
@@ -1234,7 +1234,7 @@ mod project_doc_tests {
     /// section, so the doc still shows up as existing.
     #[test]
     fn zero_ceiling_still_names_the_document() {
-        let out = clamp_doc_text("anything", Some(0));
+        let out = blocks::draw(&clamped_doc("anything", Some(0)));
         assert!(out.contains("showing 0 of 8 bytes"), "got {out:?}");
     }
 }
@@ -1251,10 +1251,10 @@ mod escaping_tests {
     #[test]
     fn tool_traffic_in_markup_renders_escaped() {
         let used = json!({"name": MARKUP, "message": MARKUP, "input": {}});
-        let md = block_body_md("tool_use", None, used.as_object().unwrap());
+        let md = blocks::draw(&block_body("tool_use", None, used.as_object().unwrap()));
         assert!(
             md.starts_with(
-                "<details><summary>Tool use: &lt;script&gt;x&lt;/script&gt; &amp; co — \
+                "<details>\n\n<summary>Tool use: &lt;script&gt;x&lt;/script&gt; &amp; co — \
                  &lt;script&gt;x&lt;/script&gt; &amp; co</summary>"
             ),
             "{md}"
@@ -1264,18 +1264,22 @@ mod escaping_tests {
             "name": MARKUP,
             "content": [{"type": "text", "text": "```\n</details>\n```"}],
         });
-        let md = block_body_md("tool_result", None, result.as_object().unwrap());
+        let md = blocks::draw(&block_body(
+            "tool_result",
+            None,
+            result.as_object().unwrap(),
+        ));
         assert!(md.contains("Tool result: &lt;script&gt;"), "{md}");
         assert!(
             md.contains("````\n```\n</details>\n```\n````"),
             "the output stays inside its own fence: {md}"
         );
 
-        let md = render_extracted_attachment(MARKUP, Some(MARKUP));
+        let md = blocks::draw(&render_extracted_attachment(MARKUP, Some(MARKUP)));
         assert_eq!(
             md,
-            "**[attachment: &lt;script&gt;x&lt;/script&gt; &amp; co]**\n\
-             > &lt;script&gt;x&lt;/script&gt; &amp; co\n"
+            "**\\[attachment: &lt;script&gt;x&lt;/script&gt; &amp; co\\]**\n\n\
+             > &lt;script&gt;x&lt;/script&gt; &amp; co\n\n"
         );
     }
 }
@@ -1352,6 +1356,10 @@ mod readable_tool_tests {
     use super::*;
     use serde_json::json;
 
+    fn drawn(said: Vec<Block>) -> String {
+        blocks::draw(&said).trim_end().to_string()
+    }
+
     fn text_block(citations: Value) -> ContentBlockRow {
         ContentBlockRow {
             message_uuid: "m".into(),
@@ -1378,7 +1386,7 @@ mod readable_tool_tests {
             {"url": "https://ma.test/c (x)", "title": "C"},
             null,
         ]));
-        let md = sources_list(&[&one]).unwrap();
+        let md = drawn(sources_list(&[&one]));
         assert_eq!(
             md,
             "**Sources**\n\n\
@@ -1386,7 +1394,7 @@ mod readable_tool_tests {
              2. [B page](https://ma.test/b) — MB\n\
              3. [C](<https://ma.test/c (x)>)"
         );
-        assert!(sources_list(&[&text_block(json!([]))]).is_none());
+        assert!(sources_list(&[&text_block(json!([]))]).is_empty());
     }
 
     /// A file the tool wrote may hold backticks of its own; the fence has
@@ -1397,7 +1405,7 @@ mod readable_tool_tests {
             "command": "create", "title": "Warp <calc>", "type": "application/vnd.ant.code",
             "language": "python", "content": "doc = '''\n```\n'''",
         });
-        let md = tool_input_md("artifacts", &input).join("\n");
+        let md = drawn(tool_input("artifacts", &input));
         assert_eq!(
             md,
             "Create artifact: **Warp &lt;calc&gt;** (`application/vnd.ant.code`)\n\n\
@@ -1406,7 +1414,7 @@ mod readable_tool_tests {
         let update = json!({"command": "update", "id": "warp", "old_str": "9.2", "new_str": "9.6",
                             "type": "text/markdown"});
         assert_eq!(
-            tool_input_md("artifacts", &update).join("\n"),
+            drawn(tool_input("artifacts", &update)),
             "Update artifact: **warp** (`text/markdown`)\n\n\
              Replace:\n\n```markdown\n9.2\n```\n\nwith:\n\n```markdown\n9.6\n```"
         );
@@ -1418,21 +1426,24 @@ mod readable_tool_tests {
     fn the_sandbox_file_tools_read_as_code() {
         let write = json!({"file_path": "warp.py", "content": "print(9.6)\n"});
         assert_eq!(
-            tool_input_md("Write", &write).join("\n"),
+            drawn(tool_input("Write", &write)),
             "Create `warp.py`\n\n```python\nprint(9.6)\n```"
         );
         let edit = json!({"file_path": "/home/claude/coil.svg", "old_string": "red",
                           "new_string": "blue", "replace_all": false});
         assert_eq!(
-            tool_input_md("Edit", &edit).join("\n"),
+            drawn(tool_input("Edit", &edit)),
             "Edit `/home/claude/coil.svg`\n\nReplace:\n\n```svg\nred\n```\n\nwith:\n\n```svg\nblue\n```"
         );
         assert_eq!(
-            tool_input_md("Read", &json!({"file_path": "/home/claude/log.txt"})).join("\n"),
+            drawn(tool_input(
+                "Read",
+                &json!({"file_path": "/home/claude/log.txt"})
+            )),
             "Read `/home/claude/log.txt`"
         );
         assert_eq!(
-            tool_input_md("Bash", &json!({"command": "ls"})).join("\n"),
+            drawn(tool_input("Bash", &json!({"command": "ls"}))),
             "```bash\nls\n```"
         );
     }
@@ -1441,29 +1452,28 @@ mod readable_tool_tests {
     /// needs, keeps its JSON.
     #[test]
     fn anything_else_keeps_its_json() {
-        let md = tool_input_md("bash_tool", &json!({"description": "no command"})).join("\n");
+        let md = drawn(tool_input(
+            "bash_tool",
+            &json!({"description": "no command"}),
+        ));
         assert!(md.starts_with("```json\n"), "{md}");
-        let md = tool_input_md("replicator", &json!({"order": "tea"})).join("\n");
+        let md = drawn(tool_input("replicator", &json!({"order": "tea"})));
         assert!(md.starts_with("```json\n"), "{md}");
-        assert!(tool_input_md("replicator", &json!({})).is_empty());
+        assert!(tool_input("replicator", &json!({})).is_empty());
     }
 
     #[test]
     fn search_results_render_as_links() {
-        let mut out = Vec::new();
-        render_tool_result_content(
-            Some(&json!([
-                {"type": "knowledge", "title": "Warp <core>", "url": "https://ma.test/warp",
-                 "metadata": {"site_name": "Memory Alpha"}},
-                {"type": "knowledge", "title": "Dilithium", "url": "https://ma.test/d"},
-                {"type": "text", "text": "done"},
-            ])),
-            &mut out,
-        );
+        let out = drawn(tool_result(Some(&json!([
+            {"type": "knowledge", "title": "Warp <core>", "url": "https://ma.test/warp",
+             "metadata": {"site_name": "Memory Alpha"}},
+            {"type": "knowledge", "title": "Dilithium", "url": "https://ma.test/d"},
+            {"type": "text", "text": "done"},
+        ]))));
         assert_eq!(
-            out.join("\n"),
+            out,
             "- [Warp &lt;core&gt;](https://ma.test/warp) — Memory Alpha\n\
-             - [Dilithium](https://ma.test/d)\n\n```\ndone\n```\n"
+             - [Dilithium](https://ma.test/d)\n\n```\ndone\n```"
         );
     }
 }

@@ -768,14 +768,14 @@ mod tests {
         };
         let part = |name: &str| {
             let uuid = uuid(name);
-            sections
-                .iter()
-                .find(|s| s.uuid == uuid)
-                .map(|s| s.md.as_str())
+            sections.iter().find(|s| s.uuid == uuid).map(|s| s.md())
         };
-        assert_eq!(sections[0].md, "Captain's log.\n\n");
-        assert_eq!(part("Away team"), Some("# Away team\n\nPhaser on stun.\n"));
-        assert_eq!(part("Bridge"), Some("## Bridge\n\nEngage.\n"));
+        assert_eq!(sections[0].md(), "Captain's log.\n\n");
+        assert_eq!(
+            part("Away team"),
+            Some("# Away team\n\nPhaser on stun.\n\n".to_string())
+        );
+        assert_eq!(part("Bridge"), Some("## Bridge\n\nEngage.\n\n".to_string()));
         let md = join(&sections);
         let thread = md.find("<details").expect(&md);
         assert!(md[thread..].contains("</details>\n\nBeam down."), "{md}");

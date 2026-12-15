@@ -512,15 +512,11 @@ mod tests {
                 ("Guinan", None),
             ]
         );
-        assert!(invitation
-            .text
-            .as_deref()
-            .unwrap()
-            .contains("31 min recorded"));
+        assert!(datalib_etl_render::blocks::draw(&invitation.text).contains("31 min recorded"));
         assert_eq!(items[1].author_kind, AuthorKind::NoAuthor);
         assert_eq!(
-            items[1].text.as_deref(),
-            Some("### Farpoint\n\n- Investigate the station")
+            datalib_etl_render::blocks::draw(&items[1].text).trim_end(),
+            "### Farpoint\n\n- Investigate the station"
         );
     }
 
@@ -564,7 +560,10 @@ mod tests {
         let them = &items[4];
         assert_eq!(them.author_display, "System audio (spk1)");
         assert_eq!(them.author_kind, AuthorKind::Unknown);
-        assert_eq!(them.text.as_deref(), Some("\\# Very little, Captain."));
+        assert_eq!(
+            datalib_etl_render::blocks::draw(&them.text).trim_end(),
+            "\\# Very little, Captain."
+        );
         assert_eq!(
             them.date_offset_secs,
             Some(3600),

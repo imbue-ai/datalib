@@ -655,14 +655,14 @@ mod tests {
         .map(|(id, mark)| (id.to_string(), mark))
         .collect();
         let chats = build_chats("sms", &with_ids(&messages), &[], &marks);
-        let unread: Vec<&str> = chats[0]
+        let unread: Vec<String> = chats[0]
             .render_units
             .iter()
             .flat_map(|b| &b.items)
             .filter(|i| i.unread)
-            .map(|i| i.text.as_deref().unwrap())
+            .map(|i| datalib_etl_render::blocks::draw(&i.text))
             .collect();
-        assert_eq!(unread, vec!["unread"]);
+        assert_eq!(unread, vec!["unread\n\n"]);
     }
 
     /// An incoming text names its sender's number as a `tel:` handle, so
@@ -907,7 +907,7 @@ mod tests {
             .find(|i| i.source_ref.as_ref().unwrap().native_id == "x1")
             .unwrap();
         assert_eq!(it.kind, ItemKind::Attachment);
-        assert_eq!(it.text.as_deref(), Some("Happy Thurs"));
+        assert_eq!(it.text, datalib_etl_render::blocks::typed("Happy Thurs"));
         assert_eq!(it.attachments.len(), 1);
         assert_eq!(
             it.attachments[0].file_name.as_deref(),

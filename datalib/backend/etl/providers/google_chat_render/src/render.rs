@@ -743,10 +743,7 @@ mod tests {
         assert_eq!(c.display, "Bridge Officers");
         let items = &c.render_units[0].items;
         assert_eq!(items[1].reply_to.as_ref(), Some(&items[0].message_uuid));
-        assert!(items[1]
-            .text
-            .as_deref()
-            .unwrap()
+        assert!(datalib_etl_render::blocks::draw(&items[1].text)
             .starts_with("↪ *In the thread Jean-Luc Picard started*"));
         let riker = Handle::email("riker@enterprise.starfleet");
         assert_eq!(items[1].author_handle, riker);
@@ -848,11 +845,9 @@ mod tests {
         let guinan = Handle::google_id("1708").unwrap();
         assert_eq!(item.author_handle.as_ref(), Some(&guinan));
         assert_eq!(
-            item.text.as_deref(),
-            Some(
-                "[@Guinan](datalib:handle/google/id/1708 \"@Guinan (google:id/1708)\") \
+            datalib_etl_render::blocks::draw(&item.text).trim_end(),
+            "[@Guinan](datalib:handle/google/id/1708 \"@Guinan (google:id/1708)\") \
                  has a new vintage."
-            )
         );
         let (_, cards) = directory("src", &s);
         let card = cards.iter().find(|c| c.contact.key == guinan.as_str());
@@ -874,13 +869,11 @@ mod tests {
             json!("<users/1702>, *engage* ~the~ [plan](https://e.test/p) and <users/9>.\n");
         let c = chat(BRIDGE, vec![m]);
         assert_eq!(
-            c.render_units[0].items[0].text.as_deref(),
-            Some(
-                "[@William Riker](mailto:riker@enterprise.starfleet \
-                 \"@William Riker <riker@enterprise.starfleet>\"), **engage** ~~the~~ \
+            datalib_etl_render::blocks::draw(&c.render_units[0].items[0].text).trim_end(),
+            "[@William Riker](mailto:riker@enterprise.starfleet \
+                 \"@William Riker <riker@enterprise.starfleet>\"), **engage** <s>the</s> \
                  [plan](https://e.test/p) and \
                  [@users/9](datalib:handle/google/id/9 \"@users/9 (google:id/9)\")."
-            )
         );
     }
 

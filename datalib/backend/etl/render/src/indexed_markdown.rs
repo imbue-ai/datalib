@@ -3437,7 +3437,7 @@ mod tests {
             "a",
             vec![
                 item("a", "hi"),
-                Section::keyed("m2", "<div>Data: yes</div>\n".into()),
+                Section::says(Some("m2"), blocks::markdown("<div>Data: yes</div>\n")),
             ],
         ))
         .unwrap();
@@ -3481,7 +3481,12 @@ mod tests {
         use crate::section::Section;
         let sections = pieces
             .iter()
-            .map(|p| Section::keyed(p, format!("<div>{p} says {document_uuid}</div>\n")))
+            .map(|p| {
+                Section::says(
+                    Some(p),
+                    blocks::markdown(&format!("<div>{p} says {document_uuid}</div>\n")),
+                )
+            })
             .collect();
         RenderedDocument {
             sections,
@@ -3529,7 +3534,10 @@ mod tests {
         // rows left; one named twice; a new one; a node that was a document
         // and a document that was a node, between the documents.
         let mut a = paged_doc("md-a", &["a-1", "a-2"], &["p-a-kept", "p-a-new"]);
-        a.sections[0] = crate::section::Section::keyed("a-1", "<div>a-1 changed</div>\n".into());
+        a.sections[0] = crate::section::Section::says(
+            Some("a-1"),
+            blocks::markdown("<div>a-1 changed</div>\n"),
+        );
         let mut k = paged_doc("md-k", &[], &[]);
         k.text_hash_blake3 = Some("held".into());
         let mut g = paged_doc("md-g", &[], &["p-g-left"]);
@@ -3708,7 +3716,10 @@ mod tests {
                 .name(name.to_string());
             RenderedDocument {
                 rows: vec![row_of(row, id)],
-                sections: vec![Section::unkeyed("Tea, Earl Grey, hot.\n".into())],
+                sections: vec![Section::says(
+                    None,
+                    blocks::markdown("Tea, Earl Grey, hot.\n"),
+                )],
                 text_hash_blake3: Some(format!("hash-{id}")),
                 front,
                 ..doc(id, "fp")
@@ -3756,7 +3767,7 @@ mod tests {
         let st = store(td.path());
         for (id, text) in [("a", "Page text\n"), ("b", "Pagé\n")] {
             let d = RenderedDocument {
-                sections: vec![Section::unkeyed(text.into())],
+                sections: vec![Section::says(None, blocks::markdown(text))],
                 ..doc(id, "fp")
             };
             st.put_document(&d).unwrap();
@@ -3820,8 +3831,8 @@ mod tests {
             for (id, seq, text) in [("a", 0, "abc"), ("a", 1, "dé"), ("b", 0, "xy")] {
                 test_sql!(
                     "INSERT INTO sections \
-                     (document_uuid, seq, text, aside, unread, author_named) \
-                     VALUES (?, ?, ?, 0, 0, 0)"
+                     (document_uuid, seq, text, text_form, aside, unread, author_named) \
+                     VALUES (?, ?, ?, 'plain', 0, 0, 0)"
                 )
                 .query()
                 .bind(id)
@@ -3896,8 +3907,8 @@ mod tests {
             .unwrap();
             test_sql!(
                 "INSERT INTO sections \
-                 (document_uuid, seq, text, aside, unread, author_named) \
-                 VALUES ('a', 0, 'abc', 0, 0, 0)"
+                 (document_uuid, seq, text, text_form, aside, unread, author_named) \
+                 VALUES ('a', 0, 'abc', 'plain', 0, 0, 0)"
             )
             .query()
             .execute(&pool)
@@ -3961,7 +3972,7 @@ mod tests {
         for id in ["a", "b"] {
             let d = RenderedDocument {
                 sections: vec![
-                    Section::unkeyed("Page text\n".into()),
+                    Section::says(None, blocks::markdown("Page text\n")),
                     Section::item(
                         id,
                         "msg".into(),
@@ -4723,9 +4734,10 @@ mod tests {
         use crate::section::{join, Section};
         let td = tempfile::tempdir().unwrap();
         let st = store(td.path());
-        let boxed = |u: &str| Section::boxed(u, "msg".into(), &format!("{u} said\n"));
+        let boxed =
+            |u: &str| Section::in_box(u, "msg".into(), blocks::markdown(&format!("{u} said\n")));
         let sections = vec![
-            Section::unkeyed("# Ten Forward\n\n".into()),
+            Section::says(None, blocks::markdown("# Ten Forward\n\n")),
             boxed("a"),
             Section::fold_open("tool-group", "🛠 2 tool steps"),
             boxed("b"),

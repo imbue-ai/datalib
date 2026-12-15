@@ -645,7 +645,11 @@ mod tests {
         };
         assert_eq!(doc.document_uuid, chats[0].chat_uuid);
         assert!(doc.source_ref.is_none());
-        let texts: Vec<&str> = doc.items.iter().filter_map(|i| i.text.as_deref()).collect();
+        let texts: Vec<String> = doc
+            .items
+            .iter()
+            .map(|i| datalib_etl_render::blocks::words(&i.text).text)
+            .collect();
         assert_eq!(texts, ["Engage.", "Now.", "later"]);
     }
 
@@ -686,8 +690,8 @@ mod tests {
         );
         let items = &chats[0].render_units[0].items;
         assert_eq!(
-            items[0].text.as_deref(),
-            Some("Look\n\n🔗 [Risa](https://risa.example/)")
+            datalib_etl_render::blocks::draw(&items[0].text).trim_end(),
+            "Look\n\n🔗 [Risa](https://risa.example/)"
         );
         assert_eq!(items[1].kind, ItemKind::System);
         assert_eq!(items[1].system_note.as_deref(), Some("Unsent"));

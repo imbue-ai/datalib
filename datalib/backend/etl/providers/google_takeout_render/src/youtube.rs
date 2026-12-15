@@ -112,11 +112,8 @@ mod tests {
         let item = &chats[0].render_units[0].items[0];
         assert_eq!(chats[0].render_units[0].document_uuid, chats[0].chat_uuid);
         assert_eq!(
-            item.text.as_deref(),
-            Some(
-                "Watched [Captain's Log \\[Stardate 41153.7\\]](https://www.youtube.com/watch?v=trekS01E01) \
+            datalib_etl_render::blocks::draw(&item.text).trim_end(), "Watched [Captain's Log \\[Stardate 41153.7\\]](https://www.youtube.com/watch?v=trekS01E01) \
                  · [Starfleet Archives](https://www.youtube.com/channel/UCpicard001)"
-            )
         );
     }
 
@@ -132,7 +129,11 @@ mod tests {
             panic!("one document")
         };
         assert_eq!(doc.document_uuid, chats[0].chat_uuid);
-        let titles: Vec<_> = doc.items.iter().map(|i| i.text.as_deref()).collect();
-        assert_eq!(titles, [Some("Data"), Some("Riker")]);
+        let titles: Vec<_> = doc
+            .items
+            .iter()
+            .map(|i| datalib_etl_render::blocks::words(&i.text).text)
+            .collect();
+        assert_eq!(titles, ["Data", "Riker"]);
     }
 }

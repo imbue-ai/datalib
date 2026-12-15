@@ -7,7 +7,7 @@ fn page() -> Vec<Block> {
             Inline::Strong(vec![text("Where:")]),
             text(" Ten [Forward] & *aft*"),
         ]),
-        Block::List(vec![vec![Inline::Chip {
+        bullets(vec![vec![Inline::Chip {
             shown: "Data".into(),
             handle: "email:data@enterprise.starfleet".into(),
         }]]),

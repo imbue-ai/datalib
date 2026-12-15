@@ -865,8 +865,8 @@ mod tests {
         // Sorted oldest-first.
         assert_eq!(chats[0].render_units.len(), 1);
         assert_eq!(
-            chats[0].render_units[0].items[0].text.as_deref(),
-            Some("Set a course.")
+            datalib_etl_render::blocks::draw(&chats[0].render_units[0].items[0].text).trim_end(),
+            "Set a course."
         );
     }
 
@@ -888,8 +888,12 @@ mod tests {
         };
         assert_eq!(doc.document_uuid, chat.chat_uuid);
         assert!(doc.source_ref.is_none());
-        let texts: Vec<_> = doc.items.iter().map(|i| i.text.as_deref()).collect();
-        assert_eq!(texts, [Some("Feb."), Some("March.")]);
+        let texts: Vec<_> = doc
+            .items
+            .iter()
+            .map(|i| datalib_etl_render::blocks::words(&i.text).text)
+            .collect();
+        assert_eq!(texts, ["Feb.", "March."]);
         // Falls back to the bare space id when no group dir provided members.
         assert_eq!(chats[0].display, "BBB");
     }
@@ -1072,12 +1076,12 @@ mod tests {
         let chats = build_voice_chats("gt", &with_ids(&messages, "id"));
         let items = &chats[0].render_units[0].items;
         assert_eq!(
-            items[0].text.as_deref(),
-            Some("&lt;script&gt;x&lt;/script&gt; &amp; co")
+            datalib_etl_render::blocks::draw(&items[0].text).trim_end(),
+            "&lt;script&gt;x&lt;/script&gt; &amp; co"
         );
         assert_eq!(
-            items[1].text.as_deref(),
-            Some("**Voicemail:** &lt;script&gt;x&lt;/script&gt; &amp; co")
+            datalib_etl_render::blocks::draw(&items[1].text).trim_end(),
+            "**Voicemail:** &lt;script&gt;x&lt;/script&gt; &amp; co"
         );
     }
 
@@ -1091,7 +1095,10 @@ mod tests {
         let chats = build_voice_chats("gt", &with_ids(&messages, "id"));
         let item = &chats[0].render_units[0].items[0];
         assert_eq!(item.kind, ItemKind::Attachment);
-        assert_eq!(item.text.as_deref(), Some("**Voicemail:** Make it so."));
+        assert_eq!(
+            datalib_etl_render::blocks::draw(&item.text).trim_end(),
+            "**Voicemail:** Make it so."
+        );
         assert_eq!(item.attachments.len(), 1);
         assert_eq!(item.attachments[0].ref_id.as_deref(), Some("vm.mp3"));
         assert_eq!(item.attachments[0].mime_type.as_deref(), Some("audio/mpeg"));

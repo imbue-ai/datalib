@@ -4761,7 +4761,10 @@ mod source_cursor_tests {
         for (source, size) in [("a", 100), ("b", 300)] {
             let docs: Vec<_> = (0..3)
                 .map(|i| RenderedDocument {
-                    sections: vec![crate::section::Section::unkeyed("x".repeat(size))],
+                    sections: vec![crate::section::Section::says(
+                        None,
+                        crate::blocks::markdown(&"x".repeat(size)),
+                    )],
                     ..doc(source, &format!("{source}-{i}"), "body")
                 })
                 .collect();

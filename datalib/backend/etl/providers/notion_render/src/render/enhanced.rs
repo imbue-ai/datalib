@@ -820,15 +820,18 @@ mod tests {
         let emails: HashMap<String, String> =
             [("u-riker".to_string(), "riker@enterprise.test".to_string())].into();
         let inputs = Inputs::default();
+        let remote = datalib_etl_notion::ingest::schema_raw::remote_urls(src);
         let cx = Context {
             stanza: "notion",
             blob_step: "notion/ingest",
+            remote: &remote,
             tree: inputs.lookup("tree", &tree),
             users: inputs.lookup("users", &users),
             emails: inputs.lookup("users", &emails),
         };
-        let md = datalib_etl_doc_common::markdown(&to_blocks(src, &cx));
-        with_media_keys(src, &format!("{md}\n"), &cx)
+        let drawn = datalib_etl_doc_common::drawn(&to_blocks(src, &cx));
+        let md = datalib_etl_render::blocks::draw(&drawn);
+        format!("{}\n", md.trim_end())
     }
 
     /// A toggle heading's children are tab-indented, which markdown reads
@@ -1180,10 +1183,7 @@ mod tests {
     #[test]
     fn a_task_has_its_box_and_a_line_is_never_a_definition() {
         let md = render("1. [ ] Beam down\n2. [x] Report\n[Log]: 41153.7");
-        assert_eq!(
-            md,
-            "1. [ ] Beam down\n1. [x] Report\n\n\\[Log\\]: 41153.7\n"
-        );
+        assert_eq!(md, "1. ☐ Beam down\n2. ☑ Report\n\n\\[Log\\]: 41153.7\n");
     }
 
     /// A body already in CommonMark — blank lines between blocks, no

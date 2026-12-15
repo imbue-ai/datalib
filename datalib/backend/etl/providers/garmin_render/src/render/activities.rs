@@ -272,8 +272,7 @@ mod tests {
     #[test]
     fn text_from_garmin_is_escaped_in_the_table() {
         let a = activity(json!({"locationName": "<b>Ten</b> Forward | bar"}));
-        let mut out = String::new();
-        body(&mut out, &a, Some("<i>x</i>"));
+        let out = datalib_etl_render::blocks::draw(&[body(&a, Some("<i>x</i>"))]);
         assert!(!out.contains("<b>") && !out.contains("<i>"), "{out}");
         assert!(out.contains("\\|"), "{out}");
     }

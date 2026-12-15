@@ -514,6 +514,7 @@ fn tokens(s: &str) -> Vec<&str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::blocks::markdown;
     use crate::section::join;
     use datalib_schema::providers::Provider;
 
@@ -592,7 +593,7 @@ mod tests {
     /// box, the mark inside it.
     #[test]
     fn a_marked_message_keeps_its_box() {
-        let boxed = |said: &str| Section::boxed("m", "msg msg--slack".into(), said);
+        let boxed = |said: &str| Section::in_box("m", "msg msg--slack".into(), markdown(said));
         let changed = diff_sections(&[boxed("2 replies\n\n")], &[boxed("3 replies\n\n")]);
         let added = diff_sections(&[], &[boxed("hi\n\n")]);
         for s in changed.iter().chain(&added) {
@@ -607,7 +608,7 @@ mod tests {
     #[test]
     fn a_missing_side_is_all_added_or_all_removed() {
         let rows = vec![row("a", "x", "A")];
-        let sections = vec![Section::keyed("a", "<div>a</div>\n\n".into())];
+        let sections = vec![Section::says(Some("a"), markdown("<div>a</div>\n\n"))];
         let d = diff_document(None, Some((&rows, &sections)));
         assert_eq!(status(&d.rows[0]), "added");
         assert!(join(&d.sections).starts_with(ADDED_OPEN));
@@ -618,14 +619,23 @@ mod tests {
 
     #[test]
     fn sections_are_wrapped_by_fate_and_a_removed_one_keeps_its_place() {
-        let front = Section::unkeyed("---\nname: t\n---\n\n".into());
-        let a = Section::keyed("a", "<div id=\"m-a\">\n\nfirst\n\n</div>\n\n".into());
-        let b = Section::keyed("b", "<div id=\"m-b\">\n\nsecond\n\n</div>\n\n".into());
-        let b2 = Section::keyed(
-            "b",
-            "<div id=\"m-b\">\n\nsecond, edited\n\n</div>\n\n".into(),
+        let front = Section::says(None, markdown("---\nname: t\n---\n\n"));
+        let a = Section::says(
+            Some("a"),
+            markdown("<div id=\"m-a\">\n\nfirst\n\n</div>\n\n"),
         );
-        let c = Section::keyed("c", "<div id=\"m-c\">\n\nthird\n\n</div>\n\n".into());
+        let b = Section::says(
+            Some("b"),
+            markdown("<div id=\"m-b\">\n\nsecond\n\n</div>\n\n"),
+        );
+        let b2 = Section::says(
+            Some("b"),
+            markdown("<div id=\"m-b\">\n\nsecond, edited\n\n</div>\n\n"),
+        );
+        let c = Section::says(
+            Some("c"),
+            markdown("<div id=\"m-c\">\n\nthird\n\n</div>\n\n"),
+        );
         let from = vec![front.clone(), a.clone(), b, c.clone()];
         let to = vec![front.clone(), b2, c.clone()];
         let out = diff_sections(&from, &to);
@@ -646,12 +656,27 @@ mod tests {
 
     #[test]
     fn an_added_section_is_wrapped_and_changed_structure_is_the_to_sides() {
-        let open_2 = Section::unkeyed("<details>\n<summary>2 tool steps</summary>\n\n".into());
-        let open_3 = Section::unkeyed("<details>\n<summary>3 tool steps</summary>\n\n".into());
-        let close = Section::unkeyed("</details>\n\n".into());
-        let t1 = Section::keyed("t1", "<div id=\"m-t1\">\n\none\n\n</div>\n\n".into());
-        let t2 = Section::keyed("t2", "<div id=\"m-t2\">\n\ntwo\n\n</div>\n\n".into());
-        let t3 = Section::keyed("t3", "<div id=\"m-t3\">\n\nthree\n\n</div>\n\n".into());
+        let open_2 = Section::says(
+            None,
+            markdown("<details>\n<summary>2 tool steps</summary>\n\n"),
+        );
+        let open_3 = Section::says(
+            None,
+            markdown("<details>\n<summary>3 tool steps</summary>\n\n"),
+        );
+        let close = Section::says(None, markdown("</details>\n\n"));
+        let t1 = Section::says(
+            Some("t1"),
+            markdown("<div id=\"m-t1\">\n\none\n\n</div>\n\n"),
+        );
+        let t2 = Section::says(
+            Some("t2"),
+            markdown("<div id=\"m-t2\">\n\ntwo\n\n</div>\n\n"),
+        );
+        let t3 = Section::says(
+            Some("t3"),
+            markdown("<div id=\"m-t3\">\n\nthree\n\n</div>\n\n"),
+        );
         let from = vec![open_2, t1.clone(), t2.clone(), close.clone()];
         let to = vec![
             open_3.clone(),
@@ -743,8 +768,8 @@ mod tests {
 
     #[test]
     fn a_document_gone_keeps_its_frontmatter() {
-        let front = Section::unkeyed("---\nname: t\n---\n\n".into());
-        let a = Section::keyed("a", "<div>a</div>\n\n".into());
+        let front = Section::says(None, markdown("---\nname: t\n---\n\n"));
+        let a = Section::says(Some("a"), markdown("<div>a</div>\n\n"));
         let out = diff_sections(&[front.clone(), a.clone()], &[]);
         assert_eq!(out[0], front);
         assert_eq!(out[1].md(), format!("{REMOVED_OPEN}{}{WRAP_CLOSE}", a.md()));

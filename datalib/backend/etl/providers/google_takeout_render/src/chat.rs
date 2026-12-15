@@ -1022,12 +1022,12 @@ mod tests {
         let got = items(&chats);
         assert_eq!(got.len(), 2);
         assert_eq!(got[0].branch, ["versions:AAAA-BRIDGE/t1/m1"]);
-        assert_eq!(got[0].text.as_deref(), Some("Spot is well."));
+        assert_eq!(
+            datalib_etl_render::blocks::draw(&got[0].text).trim_end(),
+            "Spot is well."
+        );
         assert!(got[1].branch.is_empty());
-        assert!(got[1]
-            .text
-            .as_deref()
-            .unwrap()
+        assert!(datalib_etl_render::blocks::draw(&got[1].text)
             .contains("*Edited <time datetime=\"2364-02-11T"));
         assert!(got.iter().all(|i| i.problems.is_empty()), "{got:?}");
     }
@@ -1049,13 +1049,13 @@ mod tests {
             }),
         );
         let chats = build("src", &[first, reply], &[group()], &[]);
-        let text = items(&chats)[1].text.clone().unwrap();
+        let text = datalib_etl_render::blocks::draw(&items(&chats)[1].text);
         assert!(text.starts_with("↪ *In the thread Data started*"), "{text}");
         assert!(
             text.contains("> **Data**:\n>\n> Shall I feed Spot?"),
             "{text}"
         );
-        assert!(text.ends_with("Make it so."));
+        assert!(text.ends_with("Make it so.\n\n"));
     }
 
     #[test]
@@ -1092,7 +1092,7 @@ mod tests {
         );
         let chats = build("src", &[link, call], &[group()], &[]);
         let got = items(&chats);
-        let text = got[0].text.clone().unwrap();
+        let text = datalib_etl_render::blocks::draw(&got[0].text);
         assert!(
             text.contains("🔗 [Spot](https://memory-alpha.example/wiki/Spot)"),
             "{text}"
@@ -1118,8 +1118,7 @@ mod tests {
         let item = items(&chats)[0];
         assert_eq!(item.kind, ItemKind::Text);
         assert_eq!(
-            item.text.as_deref(),
-            Some("📹 [https://meet.google.com/tng-tenf-wrd](https://meet.google.com/tng-tenf-wrd)\n\n*Call ended*")
+            datalib_etl_render::blocks::draw(&item.text).trim_end(), "📹 [https://meet.google.com/tng-tenf-wrd](https://meet.google.com/tng-tenf-wrd)\n\n*Call ended*"
         );
     }
 

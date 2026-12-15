@@ -509,8 +509,8 @@ mod tests {
         let items = &chats[0].render_units[0].items;
         assert_eq!(items.len(), 2, "post + one comment");
         // Post opens the thread, oldest-first.
-        assert!(items[0].text.as_deref().unwrap().contains("My post body"));
-        assert!(items[1].text.as_deref().unwrap().contains("Following up"));
+        assert!(datalib_etl_render::blocks::draw(&items[0].text).contains("My post body"));
+        assert!(datalib_etl_render::blocks::draw(&items[1].text).contains("Following up"));
         // Every item carries the linkout in source_url.
         for it in items {
             assert_eq!(
@@ -519,7 +519,7 @@ mod tests {
                 "linkout on every item"
             );
             assert!(
-                it.text.as_deref().unwrap().contains("View on LinkedIn"),
+                datalib_etl_render::blocks::draw(&it.text).contains("View on LinkedIn"),
                 "inline linkout in body"
             );
         }
@@ -544,15 +544,10 @@ mod tests {
         );
         let items = &chats[0].render_units[0].items;
         assert_eq!(
-            items[0].text.as_deref(),
-            Some(&*format!(
-                "&lt;script&gt;x&lt;/script&gt; &amp; co\n\n[🔗 View on LinkedIn]({ugc})"
-            ))
+            datalib_etl_render::blocks::draw(&items[0].text).trim_end(),
+            format!("&lt;script&gt;x&lt;/script&gt; &amp; co\n\n[🔗 View on LinkedIn]({ugc})")
         );
-        assert!(items[1]
-            .text
-            .as_deref()
-            .unwrap()
+        assert!(datalib_etl_render::blocks::draw(&items[1].text)
             .starts_with("\\# &lt;b&gt;co&lt;/b&gt;\n"));
         assert_eq!(chats[0].display, "Post: <script>x</script> & co");
     }
@@ -599,7 +594,7 @@ mod tests {
             .unwrap()
             .contains("not included in the LinkedIn export"));
         assert_eq!(items[0].attachments[0].source_url.as_deref(), Some(act));
-        assert!(items[1].text.as_deref().unwrap().contains("Great point!"));
+        assert!(datalib_etl_render::blocks::draw(&items[1].text).contains("Great point!"));
         assert_eq!(chats[0].display, "Comment: Great point!");
         assert_eq!(chats[0].source_url.as_deref(), Some(act));
     }

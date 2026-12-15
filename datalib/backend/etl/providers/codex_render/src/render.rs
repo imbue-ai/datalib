@@ -785,28 +785,22 @@ mod tests {
             asides,
             [true, true, false, true, true, true, true, true, false]
         );
-        assert!(items[4]
-            .text
-            .as_deref()
-            .unwrap()
-            .contains("Tool call: shell"));
-        assert!(items[4].text.as_deref().unwrap().contains("diag emitter"));
+        assert!(datalib_etl_render::blocks::draw(&items[4].text).contains("Tool call: shell"));
+        assert!(datalib_etl_render::blocks::draw(&items[4].text).contains("diag emitter"));
         assert_eq!(
             items[5].author_display, "Codex",
             "a tool's result is the harness's, never the tool's name"
         );
-        let result = items[5].text.as_deref().unwrap();
+        let result = datalib_etl_render::blocks::draw(&items[5].text);
         assert!(result.contains("Tool result: shell"), "{result}");
         assert!(result.contains("emitter nominal"));
         assert!(
             !result.contains("exit_code"),
             "the wrapped output is unwrapped: {result}"
         );
-        assert!(items[7]
-            .text
-            .as_deref()
-            .unwrap()
-            .contains("Tool result: apply_patch"));
+        assert!(
+            datalib_etl_render::blocks::draw(&items[7].text).contains("Tool result: apply_patch")
+        );
         assert_eq!(items[8].author_display, "gpt-5.3-codex");
         // Stamps never run backwards, though most lines share a second.
         let stamps: Vec<i64> = items.iter().map(|i| i.date_ms.unwrap()).collect();
@@ -897,10 +891,10 @@ mod tests {
             .render_units
             .remove(0)
             .items;
-        let text = items[0].text.as_deref().unwrap();
+        let text = datalib_etl_render::blocks::draw(&items[0].text);
         assert!(
             text.starts_with(
-                "<details><summary>Tool call: &lt;script&gt;x&lt;/script&gt; &amp; co</summary>"
+                "<details>\n\n<summary>Tool call: &lt;script&gt;x&lt;/script&gt; &amp; co</summary>"
             ),
             "{text}"
         );
@@ -946,17 +940,11 @@ mod tests {
             .remove(0)
             .items;
         assert_eq!(items.len(), 3, "redacted reasoning adds no item");
-        assert!(items[0]
-            .text
-            .as_deref()
-            .unwrap()
-            .contains("Tool call: shell"));
-        assert!(items[0].text.as_deref().unwrap().contains("bash -lc false"));
-        assert!(items[1]
-            .text
-            .as_deref()
-            .unwrap()
-            .contains("Tool result: shell (error)"));
+        assert!(datalib_etl_render::blocks::draw(&items[0].text).contains("Tool call: shell"));
+        assert!(datalib_etl_render::blocks::draw(&items[0].text).contains("bash -lc false"));
+        assert!(
+            datalib_etl_render::blocks::draw(&items[1].text).contains("Tool result: shell (error)")
+        );
         assert_eq!(items[2].kind, ItemKind::System);
         assert!(items[2]
             .system_note
@@ -967,9 +955,17 @@ mod tests {
 
     #[test]
     fn arguments_that_are_not_json_are_shown_verbatim() {
-        assert!(fenced_json_or_text("{\"a\":1}", 1024).starts_with("```json"));
-        assert!(fenced_json_or_text("not json", 1024).starts_with("```\nnot json"));
-        assert_eq!(fenced_json_or_text("{}", 1024), "");
+        assert_eq!(
+            json_or_text("{\"a\":1}", 1024),
+            blocks::code(
+                "json",
+                "{
+  \"a\": 1
+}"
+            )
+        );
+        assert_eq!(json_or_text("not json", 1024), blocks::code("", "not json"));
+        assert_eq!(json_or_text("{}", 1024), Vec::new());
     }
 }
 

@@ -738,7 +738,10 @@ mod tests {
         };
         let sentences = [sentence(0, 14), sentence(15, 20)];
         assert_eq!(
-            wrap_sentences(text, &sentences, |i| format!("s{i}")),
+            datalib_etl_render::blocks::draw(&[wrap_sentences(text, &sentences, |i| format!(
+                "s{i}"
+            ))])
+            .trim_end(),
             "<span data-section-uuid=\"s0\">&lt;b&gt;x&lt;/b&gt; &amp; co.</span> \
              <span data-section-uuid=\"s1\">Next.</span>"
         );

@@ -127,12 +127,10 @@ mod tests {
             last_ts_ms: None,
             family_device_id: "secret".into(),
         };
+        let facts = datalib_etl_render::blocks::inline(&device(&dev).facts);
         assert!(
-            device(&dev)
-                .facts
-                .starts_with("&lt;script&gt;x&lt;/script&gt; &amp; co · "),
-            "{}",
-            device(&dev).facts
+            facts.starts_with("&lt;script&gt;x&lt;/script&gt; &amp; co · "),
+            "{facts}"
         );
     }
 

@@ -650,17 +650,15 @@ mod tests {
             devices: vec![Device {
                 key: "k1".into(),
                 name: "<script>x</script> & co".into(),
-                facts: "facts".into(),
+                facts: vec![plain("facts")],
                 grid_text: String::new(),
                 last_ts_ms: None,
             }],
             series: &series,
             sample_count: 0,
-            store_section: String::new(),
+            store_section: Vec::new(),
         };
-        let mut pieces = Pieces::new();
-        render_device_sections(&mut pieces, &PROFILE, &page, "s");
-        let sections = pieces.into_sections();
+        let sections = device_sections(&PROFILE, &page, "s");
         assert_eq!(
             sections[1].uuid.as_deref(),
             Some(PROFILE.device_uuid("s", "k1").as_str())
@@ -682,13 +680,13 @@ mod tests {
             devices: vec![Device {
                 key: "k1".into(),
                 name: "Engineering".into(),
-                facts: String::new(),
+                facts: Vec::new(),
                 grid_text: "Engineering".into(),
                 last_ts_ms: None,
             }],
             series: &[],
             sample_count: 0,
-            store_section: String::new(),
+            store_section: Vec::new(),
         };
         let m_uuid = PROFILE.document_uuid("s");
         let node = page_node(&PROFILE, "s", &m_uuid);

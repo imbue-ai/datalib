@@ -803,12 +803,8 @@ mod tests {
         let asides: Vec<bool> = items.iter().map(|i| i.is_aside).collect();
         assert_eq!(asides, [false, true, true, true, false]);
         let result = &items[3];
-        assert!(result
-            .text
-            .as_deref()
-            .unwrap()
-            .contains("Tool result: Bash"));
-        assert!(result.text.as_deref().unwrap().contains("emitter nominal"));
+        assert!(datalib_etl_render::blocks::draw(&result.text).contains("Tool result: Bash"));
+        assert!(datalib_etl_render::blocks::draw(&result.text).contains("emitter nominal"));
         assert_eq!(
             (
                 items[2].author_display.as_str(),
@@ -848,14 +844,15 @@ mod tests {
             ),
         ];
         let chats = build_chats("cc", &transcripts, &records, &titles(&transcripts), 1024);
-        let texts: Vec<&str> = chats[0].render_units[0]
+        let texts: Vec<String> = chats[0].render_units[0]
             .items
             .iter()
-            .filter_map(|i| i.text.as_deref())
+            .filter(|i| !i.text.is_empty())
+            .map(|i| datalib_etl_render::blocks::draw(&i.text))
             .collect();
         assert!(
             texts[0].starts_with(
-                "<details><summary>Tool use: &lt;script&gt;x&lt;/script&gt; &amp; co</summary>"
+                "<details>\n\n<summary>Tool use: &lt;script&gt;x&lt;/script&gt; &amp; co</summary>"
             ),
             "{texts:?}"
         );
@@ -1001,7 +998,7 @@ mod tests {
             user("old", 5, json!({"message": {"content": "Engage"}})),
         ];
         let chats = build_chats("cc", &transcripts, &records, &titles(&transcripts), 1024);
-        let said: Vec<(&str, &str, &str)> = chats[0].render_units[0]
+        let said: Vec<(&str, &str, String)> = chats[0].render_units[0]
             .items
             .iter()
             .map(|i| {
@@ -1010,36 +1007,45 @@ mod tests {
                         .map(datalib_schema::kinds::Kind::label)
                         .unwrap(),
                     i.author_display.as_str(),
-                    i.text.as_deref().unwrap_or(""),
+                    datalib_etl_render::blocks::draw(&i.text),
                 )
             })
             .collect();
-        assert_eq!(
-            said,
-            [
-                (
-                    "Harness Message",
-                    "Claude Code",
-                    "<details><summary>You are in a worktree.</summary>\n\n\
-                     You are in a worktree.\n\n</details>"
+        let wrote = [
+            (
+                "Harness Message",
+                "Claude Code",
+                "<details>\n\n<summary>You are in a worktree.</summary>\n\n\
+                     You are in a worktree.\n\n</details>",
+            ),
+            ("User Input", "Me", "Raise the shields"),
+            (
+                "Harness Message",
+                "Claude Code",
+                "<details>\n\n<summary>task-notification</summary>\n\n\
+                     <task-notification>scan done</task-notification>\n\n</details>",
+            ),
+            (
+                "Harness Message",
+                "Claude Code",
+                "<details>\n\n<summary>ci-monitor-event</summary>\n\n\
+                     <ci-monitor-event>checks green</ci-monitor-event>\n\n</details>",
+            ),
+            ("Agent Prompt", "Claude Code", "Survey the nebula"),
+            ("User Input", "Me", "Engage"),
+        ];
+        let wrote = wrote.map(|(kind, by, md)| {
+            (
+                kind,
+                by,
+                format!(
+                    "{md}
+
+"
                 ),
-                ("User Input", "Me", "Raise the shields"),
-                (
-                    "Harness Message",
-                    "Claude Code",
-                    "<details><summary>task-notification</summary>\n\n\
-                     <task-notification>scan done</task-notification>\n\n</details>"
-                ),
-                (
-                    "Harness Message",
-                    "Claude Code",
-                    "<details><summary>ci-monitor-event</summary>\n\n\
-                     <ci-monitor-event>checks green</ci-monitor-event>\n\n</details>"
-                ),
-                ("Agent Prompt", "Claude Code", "Survey the nebula"),
-                ("User Input", "Me", "Engage"),
-            ]
-        );
+            )
+        });
+        assert_eq!(said, wrote);
     }
 
     #[test]

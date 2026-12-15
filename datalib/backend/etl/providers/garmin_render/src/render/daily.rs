@@ -366,11 +366,8 @@ mod tests {
             "Resting HR 52 bpm"
         );
         assert_eq!(
-            phrase(
-                by("hrv_status"),
-                &DayValue::Text("<b>UN_BALANCED</b>".into())
-            ),
-            "HRV status &lt;b&gt;un balanced&lt;/b&gt;"
+            phrase(by("hrv_status"), &DayValue::Text("UN_BALANCED".into())),
+            "HRV status un balanced"
         );
     }
 
@@ -396,8 +393,7 @@ mod tests {
         );
         assert!(family_charts("g", Family::Breathing, &days).is_empty());
 
-        let mut out = String::new();
-        family_table(&mut out, Family::Sleep, &days);
+        let out = datalib_etl_render::blocks::draw(&[family_table(Family::Sleep, &days)]);
         assert!(
             out.starts_with("| Day | Sleep score | Asleep (h:mm) |\n"),
             "{out}"

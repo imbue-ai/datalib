@@ -320,6 +320,7 @@ pub(crate) fn rows_of(sections: &[Section]) -> HashMap<String, RowFacts> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::blocks::markdown;
     use crate::layout::Node;
 
     /// What the store keeps of a page spells it back byte for byte: an
@@ -339,7 +340,7 @@ mod tests {
                 "msg unread".into(),
                 Item::new(ItemForm::Event, vec![Block::Plain("Worf joined".into())]),
             ),
-            Section::keyed("p", "A page's own words.\n".into()),
+            Section::says(Some("p"), markdown("A page's own words.\n")),
         ];
         assert_eq!(stored("doc", &sections)[0].text, "Engage.");
         let nodes = kept(&sections);
@@ -357,11 +358,11 @@ mod tests {
     #[test]
     fn joined_sections_are_the_document() {
         let sections = vec![
-            Section::unkeyed("---\n---\n\n".into()),
-            Section::keyed("a", "<div>a</div>\n".into()),
-            Section::keyed("b", "<div>b</div>\n".into()),
+            Section::says(None, markdown("# Log")),
+            Section::says(Some("a"), markdown("<div>a</div>\n")),
+            Section::says(Some("b"), markdown("<div>b</div>\n")),
         ];
-        assert_eq!(join(&sections), "---\n---\n\n<div>a</div>\n<div>b</div>\n");
+        assert_eq!(join(&sections), "# Log\n\n<div>a</div>\n\n<div>b</div>\n\n");
         assert_eq!(sections[0].uuid, None);
         assert_eq!(sections[1].uuid.as_deref(), Some("a"));
     }
@@ -382,14 +383,15 @@ mod tests {
         };
         let sections = vec![
             Section::item("a", "msg".into(), item.clone()),
-            Section::keyed("b", "<div>Data: yes</div>\n".into()),
-            Section::unkeyed("Page 2 text\n".into()),
+            Section::says(Some("b"), markdown("<div>Data: yes</div>\n")),
+            Section::says(None, markdown("Page 2 text\n")),
         ];
         let whole = |seq: i64, uuid: Option<&str>, text: &str| SectionRow {
             document_uuid: "doc".into(),
             seq,
             uuid: uuid.map(String::from),
             text: text.into(),
+            text_form: "markdown".into(),
             ..SectionRow::default()
         };
         assert_eq!(
@@ -403,21 +405,6 @@ mod tests {
                 whole(2, None, "Page 2 text\n"),
             ]
         );
-    }
-
-    #[test]
-    fn keyed_pieces_split_the_text_around_them() {
-        use std::fmt::Write as _;
-        let mut p = Pieces::new();
-        p.push_str("head\n");
-        p.keyed("a", "<div>a</div>\n".into());
-        p.keyed("b", "<div>b</div>\n".into());
-        let _ = writeln!(p, "tail");
-        let sections = p.into_sections();
-        let uuids: Vec<_> = sections.iter().map(|s| s.uuid.as_deref()).collect();
-        assert_eq!(uuids, [None, Some("a"), Some("b"), None]);
-        assert_eq!(join(&sections), "head\n<div>a</div>\n<div>b</div>\ntail\n");
-        assert!(Pieces::new().into_sections().is_empty());
     }
 
     #[test]
@@ -440,14 +427,14 @@ mod tests {
     /// the document is read.
     #[test]
     fn a_box_is_kept_as_what_is_inside_it() {
-        let inside = "## Riker\n\n<div>Engage.</div>\n";
-        let s = Section::boxed("m1", msg_class(Provider::Slack, &[]), inside);
+        let inside = "## Riker\n\n<div>Engage.</div>\n\n";
+        let s = Section::in_box("m1", msg_class(Provider::Slack, &[]), markdown(inside));
         assert_eq!(s.md(), inside);
         assert_eq!(stored("doc", std::slice::from_ref(&s))[0].text, inside);
         assert_eq!(
             join(&[s]),
             "<div id=\"m-m1\" data-section-uuid=\"m1\" class=\"msg msg--slack\">\n\n\
-             ## Riker\n\n<div>Engage.</div>\n</div>\n\n"
+             ## Riker\n\n<div>Engage.</div>\n\n</div>\n\n"
         );
     }
 
@@ -456,13 +443,13 @@ mod tests {
     fn the_store_keeps_the_box() {
         use datalib_schema::sections::ItemForm;
         let sections = vec![
-            Section::unkeyed("# Title\n".into()),
+            Section::says(None, markdown("# Title\n")),
             Section::item(
                 "a",
                 "msg".into(),
                 Item::new(ItemForm::Message, vec![Block::Plain("hi".into())]),
             ),
-            Section::boxed("b", "msg".into(), "yes\n"),
+            Section::in_box("b", "msg".into(), markdown("yes\n")),
         ];
         let rows = stored("doc", &sections);
         assert_eq!(
@@ -488,8 +475,9 @@ mod tests {
     #[test]
     fn a_fold_is_kept_as_its_marks() {
         let sections = vec![
-            Section::fold_open("comment-thread", "💬 2 comments").then("> Captain&#39;s log\n\n"),
-            Section::boxed("a", "msg".into(), "Noted.\n"),
+            Section::fold_open("comment-thread", "💬 2 comments")
+                .then(markdown("> Captain&#39;s log\n\n")),
+            Section::in_box("a", "msg".into(), markdown("Noted.\n")),
             Section::fold_close(),
         ];
         let rows = stored("doc", &sections);

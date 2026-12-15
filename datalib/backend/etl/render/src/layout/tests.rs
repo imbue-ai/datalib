@@ -1,4 +1,5 @@
 use super::*;
+use crate::blocks::markdown;
 use crate::blocks::Block;
 use crate::section::Kept;
 
@@ -244,14 +245,15 @@ fn a_continued_message_reads_the_one_before() {
 #[test]
 fn a_pages_folds_are_nodes_around_their_pieces() {
     let sections = vec![
-        Section::unkeyed("# Bridge\n\n".into()),
-        Section::fold_open("comment-thread", "💬 2 comments").then("> Captain&#39;s log\n\n"),
-        Section::boxed("a", "msg".into(), "Engage.\n"),
+        Section::says(None, markdown("# Bridge\n\n")),
+        Section::fold_open("comment-thread", "💬 2 comments")
+            .then(markdown("> Captain&#39;s log\n\n")),
+        Section::in_box("a", "msg".into(), markdown("Engage.\n")),
         Section::fold_open("todoist-completed", "✓ 1 completed"),
-        Section::boxed("b", "msg".into(), "ls\n"),
+        Section::in_box("b", "msg".into(), markdown("ls\n")),
         Section::fold_close(),
         Section::fold_close(),
-        Section::boxed("c", "msg".into(), "Make it so.\n"),
+        Section::in_box("c", "msg".into(), markdown("Make it so.\n")),
     ];
     let nodes = lay_out("doc", None, &sections).unwrap();
     let box_of = |uuid: &str, md: &str| Node::Piece {
@@ -273,15 +275,15 @@ fn a_pages_folds_are_nodes_around_their_pieces() {
                 summary: "💬 2 comments".into(),
                 pieces: vec![
                     text("> Captain&#39;s log\n\n"),
-                    box_of("a", "Engage.\n"),
+                    box_of("a", "Engage.\n\n"),
                     Node::Fold {
                         fold: "todoist-completed".into(),
                         summary: "✓ 1 completed".into(),
-                        pieces: vec![box_of("b", "ls\n")],
+                        pieces: vec![box_of("b", "ls\n\n")],
                     },
                 ],
             },
-            box_of("c", "Make it so.\n"),
+            box_of("c", "Make it so.\n\n"),
         ]
     );
     assert_eq!(joined(&nodes), crate::section::join(&sections));
@@ -296,9 +298,9 @@ fn a_page_with_unmatched_marks_still_reads() {
         None,
         &[
             Section::fold_close(),
-            Section::unkeyed("# Log\n\n".into()),
+            Section::says(None, markdown("# Log\n\n")),
             Section::fold_open("comment-thread", "💬 1 comment"),
-            Section::boxed("a", "msg".into(), "Noted.\n"),
+            Section::in_box("a", "msg".into(), markdown("Noted.\n")),
         ],
     )
     .unwrap();
@@ -313,13 +315,13 @@ fn a_page_with_unmatched_marks_still_reads() {
 #[test]
 fn a_dash_rule_opening_the_document_is_kept() {
     let rule = "---\nnot: front\n---\nbody\n";
-    let nodes = lay_out("doc", None, &[Section::unkeyed(rule.into())]).unwrap();
+    let nodes = lay_out("doc", None, &[Section::says(None, markdown(rule))]).unwrap();
     assert_eq!(
         nodes,
         [Node::Piece {
             uuid: None,
             class: None,
-            md: rule.into()
+            md: format!("{rule}\n")
         }]
     );
 }
@@ -385,12 +387,12 @@ fn a_page_never_ends_inside_a_fold() {
     let outline = outline(
         false,
         &[
-            Section::unkeyed("a\n".into()),
+            Section::says(None, markdown("a\n")),
             Section::fold_open("comment-thread", "💬 2 comments"),
-            Section::boxed("b", "msg".into(), "b\n"),
-            Section::boxed("c", "msg".into(), "c\n"),
+            Section::in_box("b", "msg".into(), markdown("b\n")),
+            Section::in_box("c", "msg".into(), markdown("c\n")),
             Section::fold_close(),
-            Section::unkeyed("d\n".into()),
+            Section::says(None, markdown("d\n")),
         ],
     );
     assert_eq!(spans(&outline.page(Ask::Around(2), 1).unwrap()), [(1, 4)]);

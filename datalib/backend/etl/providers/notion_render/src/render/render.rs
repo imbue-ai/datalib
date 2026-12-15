@@ -680,13 +680,21 @@ mod tests {
 
     fn crumbs(page_id: &str, tree: Lookup<'_, HashMap<String, TreeRow>>) -> String {
         breadcrumb(page_id, tree, "notion")
-            .map(|b| b.markdown())
+            .map(|b| {
+                datalib_etl_render::blocks::draw(&drawn(&[b]))
+                    .trim_end()
+                    .to_string()
+            })
             .unwrap_or_default()
     }
 
     fn props(page: &Value) -> String {
         properties_table(page)
-            .map(|b| b.markdown())
+            .map(|b| {
+                datalib_etl_render::blocks::draw(&drawn(&[b]))
+                    .trim_end()
+                    .to_string()
+            })
             .unwrap_or_default()
     }
 
@@ -903,7 +911,7 @@ mod tests {
         );
         assert_eq!(row.document_uuid.as_deref(), Some(wiki.as_str()));
         assert_eq!(row.name.as_deref(), Some("Wiki"));
-        let md: String = doc.sections.iter().map(|s| s.md.as_str()).collect();
+        let md: String = doc.sections.iter().map(|s| s.md()).collect();
         assert!(md.contains(NOT_MIRRORED), "{md}");
         assert!(doc.problems.is_empty(), "{:?}", doc.problems);
     }
@@ -956,7 +964,10 @@ mod tests {
         let row = page.rows.iter().find(|r| r.is_document).expect("its row");
         let shape: Vec<Option<&str>> = page.sections.iter().map(|s| s.uuid.as_deref()).collect();
         assert_eq!(shape, [Some(row.uuid.as_str())]);
-        assert!(page.sections[0].md.contains("Bridge"), "the title and text");
+        assert!(
+            page.sections[0].md().contains("Bridge"),
+            "the title and text"
+        );
     }
 
     /// A heading is a row under the heading above it, and its part of the
@@ -987,10 +998,10 @@ mod tests {
         assert_eq!(day.parent_uuid, Some(mission.uuid.clone()));
         assert_eq!(crew.parent_uuid, Some(own.uuid.clone()));
         assert_eq!(day.document_uuid, Some(page.document_uuid.clone()));
-        let shape: Vec<(Option<&str>, &str)> = page
+        let shape: Vec<(Option<&str>, String)> = page
             .sections
             .iter()
-            .map(|s| (s.uuid.as_deref(), s.md.trim_end()))
+            .map(|s| (s.uuid.as_deref(), s.md().trim_end().to_string()))
             .collect();
         assert_eq!(shape[0].0, Some(own.uuid.as_str()));
         assert!(shape[0].1.ends_with("Intro"), "{shape:?}");
@@ -1001,6 +1012,7 @@ mod tests {
                 (Some(day.uuid.as_str()), "## Day 1\n\nArrival"),
                 (Some(crew.uuid.as_str()), "# Crew\n\nWorf"),
             ]
+            .map(|(uuid, md)| (uuid, md.to_string()))
         );
     }
 

@@ -187,11 +187,11 @@ mod tests {
             "linked by its key, its activity and its name"
         );
         assert_eq!(response.author_display, "Gemini");
-        let md = response.text.as_deref().unwrap();
+        let md = datalib_etl_render::blocks::draw(&response.text);
         assert!(md.starts_with("It is **General Order 1**."), "{md}");
         assert!(md.contains("No interference."), "{md}");
 
-        assert_eq!(drawn.text, None, "the image is the response");
+        assert_eq!(drawn.text, Vec::new(), "the image is the response");
         assert_eq!(drawn.kind, ItemKind::Attachment);
         assert_eq!(
             drawn.attachments[0].mime_type.as_deref(),
@@ -213,7 +213,7 @@ mod tests {
         let chats = build("gt", &rows);
         let items = &chats[0].render_units[0].items;
         assert_eq!(items.len(), 1, "no response, no response item");
-        let text = items[0].text.as_deref().unwrap();
+        let text = datalib_etl_render::blocks::draw(&items[0].text);
         assert!(!text.contains("<script>"), "{text}");
         assert!(text.contains(r"\[link\](javascript"), "not a link: {text}");
     }

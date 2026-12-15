@@ -324,25 +324,24 @@ mod tests {
             panic!("{:?}", doc.items)
         };
         assert_eq!(
-            review.text.as_deref(),
-            Some(
-                "**[Ten Forward](https://www.google.com/maps/place/Ten+Forward)** ★★★★☆\n\n\
+            datalib_etl_render::blocks::draw(&review.text).trim_end(),
+            "**[Ten Forward](https://www.google.com/maps/place/Ten+Forward)** ★★★★☆\n\n\
                  Deck 10, USS Enterprise-D\n\nSynthehol is *acceptable*."
-            )
         );
         assert!(
-            pin.text
-                .as_deref()
-                .unwrap()
+            datalib_etl_render::blocks::draw(&pin.text)
                 .starts_with("**[Quark's Bar, Deep Space Nine]("),
             "{pin:?}"
         );
         assert!(
-            !pin.text.as_deref().unwrap().contains("No location"),
+            !datalib_etl_render::blocks::draw(&pin.text).contains("No location"),
             "Google's sentence is a note, not text: {pin:?}"
         );
         assert_eq!(pin.problems.len(), 1, "{:?}", pin.problems);
-        assert_eq!(photo.text.as_deref(), Some("View from the bar"));
+        assert_eq!(
+            datalib_etl_render::blocks::draw(&photo.text).trim_end(),
+            "View from the bar"
+        );
         assert_eq!(
             photo.attachments[0].ref_id.as_deref(),
             Some("2364-06-04-tenfwd.jpg")
@@ -380,9 +379,9 @@ mod tests {
         )];
         let chats = build("gt", &reviews, &[], &[]);
         let item = &chats[0].render_units[0].items[0];
-        let text = item.text.as_deref().unwrap();
+        let text = datalib_etl_render::blocks::draw(&item.text);
         assert!(
-            text.ends_with(
+            text.trim_end().ends_with(
                 "- **Food:** ★★★★☆\n\
              - **Price per person:** Replicated, free\n\
              - **Recommended dishes:** Gagh; Tea, Earl Grey\n\

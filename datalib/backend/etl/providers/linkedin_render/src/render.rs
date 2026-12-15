@@ -390,7 +390,10 @@ mod tests {
         assert_eq!(chats.len(), 2);
         let c1 = chats.iter().find(|c| c.id == "messages:c1").unwrap();
         assert_eq!(c1.render_units[0].items.len(), 2);
-        assert_eq!(c1.render_units[0].items[0].text.as_deref(), Some("first"));
+        assert_eq!(
+            datalib_etl_render::blocks::draw(&c1.render_units[0].items[0].text).trim_end(),
+            "first"
+        );
         assert_eq!(c1.display, "A, B");
         let named: Vec<&str> = c1.named_after.iter().map(|p| p.shown.as_str()).collect();
         assert_eq!(

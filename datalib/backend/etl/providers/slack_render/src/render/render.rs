@@ -902,6 +902,31 @@ mod reaction_tests {
         assert_eq!(shown, ["👍🏻", "🤔", ":ferengi-dance:"]);
     }
 
+    /// A thread is named for the first line its root shows: a ``` fence
+    /// is no part of it, and a bot's blocks are, not their summary.
+    #[test]
+    fn a_thread_is_named_for_the_first_line_its_root_shows() {
+        let name = |text: &str, raw_json: Value| {
+            let root = Message {
+                text: text.into(),
+                raw_json,
+                ..reacted(json!([]))
+            };
+            let render_unit = SlackThreadRenderUnit {
+                thread_key: "T1#C1#12604000100.000100".to_string(),
+                messages: vec![root],
+                blobs: Default::default(),
+                inputs: Inputs::default(),
+            };
+            let shared = Shared::default();
+            build_chat(&Lookups::new(&shared), "slack/ingest", &render_unit, "src").display
+        };
+        assert_eq!(name("```Kitchen\nx = 1```", json!({})), "Kitchen");
+        let blocks = json!({"blocks": [{"type": "header", "text":
+            {"type": "plain_text", "text": "Warp core *report* :rocket:"}}]});
+        assert_eq!(name("Summary", blocks), "Warp core *report* 🚀");
+    }
+
     /// The regression (#2317): a workspace's own emoji showed as its
     /// `:name:`, in a message's text and on its reaction, where Slack
     /// shows its image.
@@ -942,13 +967,10 @@ mod reaction_tests {
             urlencoding::encode(url)
         );
         assert_eq!(
-            item.text.as_deref(),
-            Some(
-                format!(
-                    "Profit <img class=\"emoji\" src=\"{address}\" alt=\":ferengi-dance:\" \
-                     title=\":ferengi-dance:\"> and :tribble:"
-                )
-                .as_str()
+            datalib_etl_render::blocks::draw(&item.text),
+            format!(
+                "Profit <img class=\"emoji\" src=\"{address}\" alt=\":ferengi-dance:\" \
+                     title=\":ferengi-dance:\"> and :tribble:\n\n"
             )
         );
         let reactions: Vec<(&str, Option<&str>)> = item
@@ -1013,8 +1035,14 @@ mod reaction_tests {
             row.sample,
             "2 messages here hold what is not shown: call block, attachment with nothing to show"
         );
-        assert_eq!(items[2].text.as_deref(), Some("Engage.\n\n> Make it so."));
-        assert_eq!(items[3].text.as_deref(), Some("Red alert"));
+        assert_eq!(
+            datalib_etl_render::blocks::draw(&items[2].text),
+            "Engage.\n\n> Make it so.\n\n"
+        );
+        assert_eq!(
+            datalib_etl_render::blocks::draw(&items[3].text),
+            "Red alert\n\n"
+        );
     }
 
     /// A message was put on its author's profile clock, which is where
@@ -1379,20 +1407,6 @@ mod tests {
                 (workspace("T_ROMULAN"), Some("T_ROMULAN".to_string())),
             ])
         );
-    }
-
-    /// A root opening with a ``` block was titled "```Kitchen".
-    #[test]
-    fn a_title_leaves_out_a_code_fence() {
-        let inputs = Inputs::default();
-        let none = BTreeMap::new();
-        let labels = Labels {
-            users: inputs.lookup("users", &none),
-            channels: inputs.lookup("channels", &none),
-            team_id: "T01",
-            emoji: None,
-        };
-        assert_eq!(thread_title("```Kitchen\nx = 1```", labels), "Kitchen");
     }
 
     /// Everyone Slack listed gets a card under the login workspace's

@@ -288,6 +288,13 @@ mod tests {
         }
     }
 
+    /// What a message that also says `message` draws, and what of it is
+    /// not shown.
+    fn drawn(raw: &Value, message: &str) -> (String, Vec<String>) {
+        let (says, not_shown) = says(raw, message, labels());
+        (blocks::draw(&says).trim_end().to_string(), not_shown)
+    }
+
     fn data_chip() -> &'static str {
         "[@Lt. Cmdr. Data](slack://user?team=T01&id=U_DATA \"@Lt. Cmdr. Data (slack:T01/U_DATA)\")"
     }
@@ -296,7 +303,7 @@ mod tests {
     /// it, as a person, says what they wrote and links the original.
     #[test]
     fn a_forward_quotes_its_author_text_and_original() {
-        let drawn = draw(
+        let (drawn, not_shown) = drawn(
             &json!({"attachments": [{
                 "is_share": true,
                 "author_id": "U_WORF",
@@ -307,10 +314,10 @@ mod tests {
                 "from_url": "https://enterprise-d.slack.example/archives/C_BRIDGE/p1",
                 "files": [{"name": "shields.png", "title": "Shield grid"}],
             }]}),
-            labels(),
+            "",
         );
         assert_eq!(
-            drawn.attachments,
+            drawn,
             format!(
                 "> [Worf](slack://user?team=T01&id=U_WORF \"Worf (slack:T01/U_WORF)\") · \
                  [original message](https://enterprise-d.slack.example/archives/C_BRIDGE/p1)\n\
@@ -323,8 +330,7 @@ mod tests {
                 data_chip()
             )
         );
-        assert!(drawn.not_shown.is_empty());
-        assert!(!drawn.replaces_text);
+        assert!(not_shown.is_empty());
     }
 
     /// A link preview is the service and its linked title, and its
@@ -332,7 +338,7 @@ mod tests {
     #[test]
     fn a_link_preview_is_its_service_and_linked_title() {
         let preview = |text: &str| {
-            draw(
+            drawn(
                 &json!({"attachments": [{
                     "from_url": "https://memory-alpha.example/wiki/Romulan",
                     "service_name": "Memory Alpha",
@@ -341,9 +347,9 @@ mod tests {
                     "image_url": "https://memory-alpha.example/romulan.png",
                     "text": text,
                 }]}),
-                labels(),
+                "",
             )
-            .attachments
+            .0
         };
         assert_eq!(
             preview("An interstellar state."),
@@ -356,12 +362,12 @@ mod tests {
             "> Memory Alpha · **[Romulan Star Empire](https://memory-alpha.example/wiki/Romulan)**"
         );
         assert_eq!(
-            draw(
+            drawn(
                 &json!({"attachments": [{"from_url": "https://memory-alpha.example/a"}]}),
-                labels()
+                ""
             )
-            .attachments,
-            "> <https://memory-alpha.example/a>",
+            .0,
+            "> [https://memory-alpha.example/a](https://memory-alpha.example/a)",
             "a preview with no title is its address"
         );
     }
@@ -370,7 +376,7 @@ mod tests {
     /// the text and each field as `title: value`.
     #[test]
     fn a_card_draws_pretext_title_text_and_fields() {
-        let drawn = draw(
+        let (drawn, not_shown) = drawn(
             &json!({"attachments": [{
                 "pretext": "Sensor sweep complete",
                 "title": "Romulan signature",
@@ -383,10 +389,10 @@ mod tests {
                 "fallback": "Sensor sweep: Romulan signature",
                 "actions": [{"type": "button", "text": "Hail"}],
             }]}),
-            labels(),
+            "",
         );
         assert_eq!(
-            drawn.attachments,
+            drawn,
             format!(
                 "Sensor sweep complete\n\
                  \n\
@@ -395,27 +401,26 @@ mod tests {
                  > Bearing confirmed by {}.\n\
                  >\n\
                  > - **Bearing:** 271 mark 4\n\
-                 > - **Confidence:** **87%**\n\
-                 >   rising",
+                 > - **Confidence:** **87%**<br>rising",
                 data_chip()
             )
         );
-        assert!(drawn.not_shown.is_empty());
+        assert!(not_shown.is_empty());
     }
 
     /// Only an attachment that draws nothing falls back to its
     /// `fallback`, and one without that is still flagged.
     #[test]
     fn a_fallback_stands_in_only_for_an_empty_attachment() {
-        let drawn = draw(
+        let (drawn, not_shown) = drawn(
             &json!({"attachments": [
                 {"fallback": "Red alert", "actions": [{"type": "button"}]},
                 {"actions": [{"type": "button"}]},
             ]}),
-            labels(),
+            "",
         );
-        assert_eq!(drawn.attachments, "> Red alert");
-        assert_eq!(drawn.not_shown, ["attachment with nothing to show"]);
+        assert_eq!(drawn, "> Red alert");
+        assert_eq!(not_shown, ["attachment with nothing to show"]);
     }
 
     /// A bot's blocks are what Slack shows; its `text` is only the
@@ -423,7 +428,7 @@ mod tests {
     /// them become people, and plain text stays as typed.
     #[test]
     fn a_bots_blocks_replace_its_text() {
-        let drawn = draw(
+        let (drawn, _) = drawn(
             &json!({"blocks": [
                 {"type": "header", "text": {"type": "plain_text", "text": "Warp core *report* :rocket:"}},
                 {"type": "section", "text": {"type": "mrkdwn", "text": "Checked by <@U_DATA>"},
@@ -440,28 +445,21 @@ mod tests {
                 ]},
                 {"type": "actions", "elements": []},
             ]}),
-            labels(),
+            "Warp core report",
         );
         assert_eq!(
-            drawn.blocks,
+            drawn,
             format!(
                 "**Warp core \\*report\\* 🚀**\n\
                  \n\
                  Checked by {}\n\
                  \n\
-                 - **Efficiency**\n  99.7%\n\
+                 - **Efficiency**<br>99.7%\n\
                  - Dilithium: aligned\n\
                  \n\
                  Main Engineering · Stardate 47988",
                 data_chip()
             )
-        );
-        assert!(drawn.replaces_text);
-        assert_eq!(drawn.body("Warp core report".into()), drawn.blocks);
-        assert_eq!(
-            drawn.headline.as_deref(),
-            Some("Warp core *report* :rocket:"),
-            "a thread's title reads what the blocks show, not the summary"
         );
     }
 
@@ -471,37 +469,32 @@ mod tests {
     /// its kind.
     #[test]
     fn text_stays_beside_rich_text_or_a_block_not_drawn() {
-        let with_rich_text = draw(
+        let (with_rich_text, _) = drawn(
             &json!({"blocks": [
                 {"type": "rich_text", "elements": []},
                 {"type": "context", "elements": [{"type": "mrkdwn", "text": "edited"}]},
             ]}),
-            labels(),
+            "Engage.",
         );
-        assert!(!with_rich_text.replaces_text);
-        assert_eq!(with_rich_text.body("Engage.".into()), "Engage.\n\nedited");
+        assert_eq!(with_rich_text, "Engage.\n\nedited");
 
-        let with_call = draw(
+        let (with_call, not_shown) = drawn(
             &json!({"blocks": [
                 {"type": "call", "call_id": "R1"},
                 {"type": "section", "text": {"type": "mrkdwn", "text": "Passcode: 1701"}},
                 {"type": "table", "rows": []},
             ]}),
-            labels(),
+            "Picard started a call",
         );
-        assert!(!with_call.replaces_text);
-        assert_eq!(with_call.not_shown, ["call block", "table block"]);
-        assert_eq!(
-            with_call.body("Picard started a call".into()),
-            "Picard started a call\n\nPasscode: 1701"
-        );
+        assert_eq!(not_shown, ["call block", "table block"]);
+        assert_eq!(with_call, "Picard started a call\n\nPasscode: 1701");
     }
 
     /// An image or a video block is a link to it, never an image the
     /// page loads; a link that is not a web address stays text.
     #[test]
     fn an_image_or_video_block_is_a_link() {
-        let drawn = draw(
+        let (drawn, not_shown) = drawn(
             &json!({"blocks": [
                 {"type": "image", "image_url": "https://x.example/warp.png", "alt_text": "Warp [core]"},
                 {"type": "video", "title": {"type": "plain_text", "text": "Holodeck"},
@@ -510,10 +503,10 @@ mod tests {
                  "title_url": "javascript:alert(1)"},
                 {"type": "image", "image_url": "javascript:alert(1)", "alt_text": "Q again"},
             ]}),
-            labels(),
+            "",
         );
         assert_eq!(
-            drawn.blocks,
+            drawn,
             "Image: [Warp \\[core\\]](https://x.example/warp.png)\n\
              \n\
              Video: [Holodeck](https://video.example/1) (Holonet)\n\
@@ -522,14 +515,14 @@ mod tests {
              \n\
              Image: Q again"
         );
-        assert!(drawn.not_shown.is_empty());
+        assert!(not_shown.is_empty());
     }
 
     /// An app's unfurl carries blocks of its own, drawn as a message's
     /// would be, inside the quote.
     #[test]
     fn an_attachments_blocks_are_drawn_in_its_quote() {
-        let drawn = draw(
+        let (drawn, not_shown) = drawn(
             &json!({"attachments": [{
                 "is_app_unfurl": true,
                 "blocks": [
@@ -537,16 +530,18 @@ mod tests {
                     {"type": "input", "label": {"type": "plain_text", "text": "Reply"}},
                 ],
             }]}),
-            labels(),
+            "",
         );
-        assert_eq!(drawn.attachments, "> **Ticket 1701**\n> Shield grid");
-        assert_eq!(drawn.not_shown, ["input block"]);
+        assert_eq!(drawn, "> **Ticket 1701**<br>Shield grid");
+        assert_eq!(not_shown, ["input block"]);
     }
 
     #[test]
-    fn a_message_with_neither_draws_nothing() {
-        let drawn = draw(&json!({"text": "Engage."}), labels());
-        assert_eq!(drawn, Drawn::default());
-        assert_eq!(drawn.body("Engage.".into()), "Engage.");
+    fn a_message_with_neither_is_its_text() {
+        let engage = json!({"text": "Engage."});
+        assert_eq!(
+            drawn(&engage, "Engage."),
+            ("Engage.".to_string(), Vec::new())
+        );
     }
 }

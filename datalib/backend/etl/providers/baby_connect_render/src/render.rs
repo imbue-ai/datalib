@@ -351,7 +351,7 @@ mod tests {
 
     #[test]
     fn with_no_zone_a_time_says_its_clock_is_unknown() {
-        let (at, _) = entry_time(&json!({"Pdt": 140119, "Utm": 210}), None).unwrap();
+        let at = entry_time(&json!({"Pdt": 140119, "Utm": 210}), None).unwrap();
         assert_eq!(at, "2014-01-19T02:10:00Z");
         assert_eq!(wall_clock(&json!({"Pdt": 141319})), None);
     }

@@ -517,6 +517,10 @@ mod tests {
         }
     }
 
+    fn md(said: Vec<Block>) -> String {
+        blocks::draw(&said).trim_end().to_string()
+    }
+
     /// Code and its output are shown as they are, whatever they contain:
     /// a fence inside cannot close ours and let the rest out as markup.
     #[test]
@@ -527,7 +531,7 @@ mod tests {
             "print('```')\n<script>x</script>",
         );
         let output = part("execution_output", None, "```\n<script>x</script> & co");
-        let body = render_message_body(&[&code, &output]).unwrap();
+        let body = md(message_body(&[&code, &output]));
         assert_eq!(
             body,
             "````python\nprint('```')\n<script>x</script>\n````\n\n\
@@ -538,7 +542,7 @@ mod tests {
     #[test]
     fn code_labelled_unknown_gets_a_bare_fence() {
         let code = part("code", Some("unknown"), "print(1)");
-        assert_eq!(render_message_body(&[&code]).unwrap(), "```\nprint(1)\n```");
+        assert_eq!(md(message_body(&[&code])), "```\nprint(1)\n```");
     }
 
     #[test]
@@ -546,7 +550,7 @@ mod tests {
         let mut quote = part("tether_quote", None, "Stardate 41153.7\nAll is well.");
         quote.raw_json = serde_json::json!({"title": "Captains *Log*.pdf"});
         assert_eq!(
-            render_message_body(&[&quote]).unwrap(),
+            md(message_body(&[&quote])),
             "**Captains \\*Log\\*.pdf**\n\n> Stardate 41153.7\n> All is well."
         );
     }
@@ -576,15 +580,12 @@ mod tests {
             {"type": "entity", "name": "Risa"}
         ]}});
         assert_eq!(
-            with_sources(Some("Risa is warm.".into()), &message).unwrap(),
-            "Risa is warm.\n\n**Sources**\n\n\
+            md(cited(&message)),
+            "**Sources**\n\n\
              1. [Risa](https://memory-alpha.example/Risa) — Memory Alpha\n\
              2. [Visit Risa](https://example.com/risa)"
         );
-        assert_eq!(
-            with_sources(Some("x".into()), &serde_json::json!({})).unwrap(),
-            "x"
-        );
+        assert_eq!(cited(&serde_json::json!({})), Vec::new());
     }
 
     /// A content type parse cannot read is a problem on its message, not

@@ -178,26 +178,25 @@ mod tests {
     /// one that names no date stays as written.
     #[test]
     fn the_date_line_is_drawn_as_a_date_chip() {
-        let drawn = |text: &str| with_date_chip(text, &read(text));
+        let around = |text: &'static str| around_date(text, &read(text));
+        let time = |at: &str| Some(Inline::Time(at.to_string()));
         assert_eq!(
-            drawn("\n  date:: 1811-11-26\n[Netherfield](geo:51.8,-0.1)\n\nThe ball.\n"),
-            format!(
-                "\n{}\n[Netherfield](geo:51.8,-0.1)\n\nThe ball.\n",
-                stamp_text_html("1811-11-26")
+            around("\n  date:: 1811-11-26\n[Netherfield](geo:51.8,-0.1)\n\nThe ball.\n"),
+            (
+                "\n",
+                time("1811-11-26"),
+                "\n[Netherfield](geo:51.8,-0.1)\n\nThe ball.\n"
             )
         );
-        assert!(stamp_text_html("1811-11-26").starts_with("<time datetime=\"1811-11-26\""));
-        let moment = drawn("date:: 1811-11-26T20:00+00:00\nThe ball.");
-        assert!(
-            moment.starts_with("<time datetime=\"1811-11-26T20:00:00+00:00\""),
-            "{moment}"
+        assert_eq!(
+            around("date:: 1811-11-26T20:00+00:00\nThe ball."),
+            ("", time("1811-11-26T20:00:00+00:00"), "\nThe ball.")
         );
-        assert!(moment.ends_with("</time>\nThe ball."), "{moment}");
         for as_written in [
             "date:: the next day\nThe ball.",
             "The ball.\ndate:: 1811-11-26\n",
         ] {
-            assert_eq!(drawn(as_written), as_written);
+            assert_eq!(around(as_written), (as_written, None, ""));
         }
     }
 

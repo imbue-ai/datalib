@@ -142,7 +142,7 @@ mod tests {
             last_ts_ms: None,
         };
         assert_eq!(
-            device(&dev).facts,
+            datalib_etl_render::blocks::inline(&device(&dev).facts),
             "serial `` a`b `` · model &lt;script&gt;x&lt;/script&gt; &amp; co · \
              clock in &lt;i&gt;UTC&lt;/i&gt; · no samples yet"
         );

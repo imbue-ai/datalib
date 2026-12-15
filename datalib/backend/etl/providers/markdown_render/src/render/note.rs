@@ -427,7 +427,7 @@ mod tests {
             "{page}"
         );
         assert!(page.contains("```yaml\ntags: [engineering]\n```"), "{page}");
-        assert!(page.ends_with("Antimatter at 98%.\n"), "{page}");
+        assert!(page.ends_with("Antimatter at 98%.\n\n"), "{page}");
         assert!(!page.contains("file://"), "{page}");
         assert_eq!(md.rows.len(), 1);
         let row = &md.rows[0];
