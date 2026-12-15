@@ -9,11 +9,12 @@ use std::path::Path;
 use anyhow::{Context, Result};
 use datalib_etl::progress::Progress;
 use datalib_etl_chat_common::normalize::iso_to_ms;
-use datalib_etl_chat_common::render::{RenderProfile, TextFormat};
+use datalib_etl_chat_common::render::RenderProfile;
 use datalib_etl_chat_common::types::{
     AuthorKind, ItemKind, NormalizedChat, NormalizedChatItem, NormalizedDoc, UpstreamRef,
 };
 use datalib_etl_chat_common::RenderTarget;
+use datalib_etl_render::blocks::{self, Block};
 use datalib_etl_render::grid_index::RenderedDocument;
 use datalib_etl_render::indexed_markdown::join_key;
 use datalib_etl_render::inputs::{Inputs, RawRange, RenderUnit};
@@ -29,8 +30,8 @@ use datalib_schema::data_nodes::DataNodeRow;
 use datalib_schema::providers::Provider;
 
 use datalib_etl_agent_sessions_render::{
-    clamp, details, fenced, harness_details, item, json_block, parent_session_node, project_node,
-    render_paged, str_of, with_images as attach, PagedOutcome, ReadClock, SessionRender,
+    clamp, details, harness_details, item, json_block, parent_session_node, project_node,
+    render_paged, str_of, thinking, with_images as attach, PagedOutcome, ReadClock, SessionRender,
 };
 
 use datalib_etl_claude_code::ids;
@@ -74,7 +75,6 @@ pub fn profile() -> RenderProfile {
         reaction_kind: crate::kinds::CLAUDE_CODE_REACTION,
         chat_entity_kind: ids::KIND_SESSION,
         render_version: RENDER_VERSION,
-        text_format: TextFormat::Markdown,
         layout: datalib_etl_chat_common::Layout::Transcript,
         remote_media: Some(datalib_etl_claude_code::ingest::REMOTE_MEDIA),
     }
@@ -382,13 +382,13 @@ fn user_items(
         } else {
             format!("Tool result: {name}")
         };
-        let body = fenced(&clamp(&tool_result_text(b.get("content")), max_bytes));
+        let body = blocks::code("", &clamp(&tool_result_text(b.get("content")), max_bytes));
         out.push(with_images(
             item(
                 id,
                 HARNESS.to_string(),
                 ms.map(|m| m + n as i64),
-                details(&summary, &body),
+                details(&summary, body),
                 datalib_etl_chat_common::kinds::TOOL_RESULT,
                 true,
             ),
@@ -399,7 +399,7 @@ fn user_items(
     let Some(content) = content else {
         return;
     };
-    let (reminders, mut text) = split_reminders(&human_text(content).unwrap_or_default());
+    let (reminders, text) = split_reminders(&human_text(content).unwrap_or_default());
     if !reminders.is_empty() {
         out.push(NormalizedChatItem {
             author_kind: AuthorKind::Named,
@@ -407,22 +407,17 @@ fn user_items(
                 ids::reminder(source_id, uuid, ms.map(|m| m + n as i64)),
                 HARNESS.to_string(),
                 ms.map(|m| m + n as i64),
-                reminders
-                    .iter()
-                    .map(|r| harness_details(r))
-                    .collect::<Vec<_>>()
-                    .join("\n\n"),
+                reminders.iter().flat_map(|r| harness_details(r)).collect(),
                 datalib_etl_agent_sessions_render::kinds::HARNESS_MESSAGE,
                 true,
             )
         });
     }
     let undecoded = undecoded_images(Some(content));
-    if undecoded > 0 {
-        text = format!("{text}\n\n*[{undecoded} image(s) not shown: their base64 did not decode]*")
-            .trim()
-            .to_string();
-    }
+    let not_shown = (undecoded > 0).then(|| {
+        let note = format!("[{undecoded} image(s) not shown: their base64 did not decode]");
+        Block::Para(vec![blocks::em(note)])
+    });
     if text.trim().is_empty() && images_of(Some(content)).next().is_none() {
         return;
     }
@@ -454,9 +449,11 @@ fn user_items(
             false,
         )
     };
-    if label == datalib_etl_agent_sessions_render::kinds::HARNESS_MESSAGE {
-        text = harness_details(&text);
-    }
+    let mut said = match label == datalib_etl_agent_sessions_render::kinds::HARNESS_MESSAGE {
+        true => harness_details(&text),
+        false => blocks::markdown(&text),
+    };
+    said.extend(not_shown);
     out.push(with_images(
         NormalizedChatItem {
             author_kind,
@@ -464,7 +461,7 @@ fn user_items(
                 ids::record(source_id, uuid, ms.map(|m| m + n as i64)),
                 author.to_string(),
                 ms.map(|m| m + n as i64),
-                text,
+                said,
                 label,
                 aside,
             )
@@ -572,27 +569,26 @@ fn assistant_items(
         .filter(|s| !s.is_empty());
     let model_handle = named.and_then(Handle::ai_model);
     let model = named.unwrap_or("Assistant").to_string();
-    let mut text_parts: Vec<String> = Vec::new();
+    let mut said: Vec<Block> = Vec::new();
     for (i, b) in blocks_of(v).into_iter().enumerate() {
         let block_ms = ms.map(|m| m + i as i64);
         match b.get("type").and_then(Value::as_str) {
             Some("text") => {
                 if let Some(t) = str_of(b, "text") {
-                    text_parts.push(t.trim_end().to_string());
+                    said.extend(blocks::markdown(t));
                 }
             }
             Some("thinking") => {
                 let Some(thought) = str_of(b, "thinking").filter(|t| !t.trim().is_empty()) else {
                     continue;
                 };
-                let quoted = format!("> {}", thought.trim_end().replace('\n', "\n> "));
                 out.push(NormalizedChatItem {
                     author_handle: model_handle.clone(),
                     ..item(
                         ids::thinking_block(source_id, uuid, i, block_ms),
                         model.clone(),
                         block_ms,
-                        details("Thinking", &quoted),
+                        thinking(thought),
                         datalib_etl_chat_common::kinds::LLM_THINKING,
                         true,
                     )
@@ -612,7 +608,7 @@ fn assistant_items(
                     id,
                     model.clone(),
                     block_ms,
-                    details(&format!("Tool use: {name}"), &body),
+                    details(&format!("Tool use: {name}"), body),
                     datalib_etl_chat_common::kinds::TOOL_CALL,
                     true,
                 ));
@@ -620,8 +616,7 @@ fn assistant_items(
             _ => {}
         }
     }
-    let text = text_parts.join("\n\n");
-    if text.trim().is_empty() {
+    if said.is_empty() {
         return;
     }
     let ms = ms.map(|m| m + blocks_of(v).len() as i64);
@@ -631,7 +626,7 @@ fn assistant_items(
             ids::record(source_id, uuid, ms),
             model,
             ms,
-            text,
+            said,
             datalib_etl_chat_common::kinds::LLM_RESPONSE,
             false,
         )
@@ -669,12 +664,11 @@ fn system_item(
         ids::record(source_id, uuid, ms),
         HARNESS.to_string(),
         ms,
-        String::new(),
+        Vec::new(),
         datalib_etl_chat_common::kinds::SYSTEM,
         true,
     );
     it.kind = ItemKind::System;
-    it.text = None;
     it.system_note = Some(note);
     Some(it)
 }
@@ -809,12 +803,8 @@ mod tests {
         let asides: Vec<bool> = items.iter().map(|i| i.is_aside).collect();
         assert_eq!(asides, [false, true, true, true, false]);
         let result = &items[3];
-        assert!(result
-            .text
-            .as_deref()
-            .unwrap()
-            .contains("Tool result: Bash"));
-        assert!(result.text.as_deref().unwrap().contains("emitter nominal"));
+        assert!(datalib_etl_render::blocks::draw(&result.text).contains("Tool result: Bash"));
+        assert!(datalib_etl_render::blocks::draw(&result.text).contains("emitter nominal"));
         assert_eq!(
             (
                 items[2].author_display.as_str(),
@@ -854,14 +844,15 @@ mod tests {
             ),
         ];
         let chats = build_chats("cc", &transcripts, &records, &titles(&transcripts), 1024);
-        let texts: Vec<&str> = chats[0].render_units[0]
+        let texts: Vec<String> = chats[0].render_units[0]
             .items
             .iter()
-            .filter_map(|i| i.text.as_deref())
+            .filter(|i| !i.text.is_empty())
+            .map(|i| datalib_etl_render::blocks::draw(&i.text))
             .collect();
         assert!(
             texts[0].starts_with(
-                "<details><summary>Tool use: &lt;script&gt;x&lt;/script&gt; &amp; co</summary>"
+                "<details>\n\n<summary>Tool use: &lt;script&gt;x&lt;/script&gt; &amp; co</summary>"
             ),
             "{texts:?}"
         );
@@ -1007,7 +998,7 @@ mod tests {
             user("old", 5, json!({"message": {"content": "Engage"}})),
         ];
         let chats = build_chats("cc", &transcripts, &records, &titles(&transcripts), 1024);
-        let said: Vec<(&str, &str, &str)> = chats[0].render_units[0]
+        let said: Vec<(&str, &str, String)> = chats[0].render_units[0]
             .items
             .iter()
             .map(|i| {
@@ -1016,36 +1007,45 @@ mod tests {
                         .map(datalib_schema::kinds::Kind::label)
                         .unwrap(),
                     i.author_display.as_str(),
-                    i.text.as_deref().unwrap_or(""),
+                    datalib_etl_render::blocks::draw(&i.text),
                 )
             })
             .collect();
-        assert_eq!(
-            said,
-            [
-                (
-                    "Harness Message",
-                    "Claude Code",
-                    "<details><summary>You are in a worktree.</summary>\n\n\
-                     You are in a worktree.\n\n</details>"
+        let wrote = [
+            (
+                "Harness Message",
+                "Claude Code",
+                "<details>\n\n<summary>You are in a worktree.</summary>\n\n\
+                     You are in a worktree.\n\n</details>",
+            ),
+            ("User Input", "Me", "Raise the shields"),
+            (
+                "Harness Message",
+                "Claude Code",
+                "<details>\n\n<summary>task-notification</summary>\n\n\
+                     <task-notification>scan done</task-notification>\n\n</details>",
+            ),
+            (
+                "Harness Message",
+                "Claude Code",
+                "<details>\n\n<summary>ci-monitor-event</summary>\n\n\
+                     <ci-monitor-event>checks green</ci-monitor-event>\n\n</details>",
+            ),
+            ("Agent Prompt", "Claude Code", "Survey the nebula"),
+            ("User Input", "Me", "Engage"),
+        ];
+        let wrote = wrote.map(|(kind, by, md)| {
+            (
+                kind,
+                by,
+                format!(
+                    "{md}
+
+"
                 ),
-                ("User Input", "Me", "Raise the shields"),
-                (
-                    "Harness Message",
-                    "Claude Code",
-                    "<details><summary>task-notification</summary>\n\n\
-                     <task-notification>scan done</task-notification>\n\n</details>"
-                ),
-                (
-                    "Harness Message",
-                    "Claude Code",
-                    "<details><summary>ci-monitor-event</summary>\n\n\
-                     <ci-monitor-event>checks green</ci-monitor-event>\n\n</details>"
-                ),
-                ("Agent Prompt", "Claude Code", "Survey the nebula"),
-                ("User Input", "Me", "Engage"),
-            ]
-        );
+            )
+        });
+        assert_eq!(said, wrote);
     }
 
     #[test]

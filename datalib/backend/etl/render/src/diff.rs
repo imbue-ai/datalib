@@ -11,8 +11,9 @@ use datalib_schema::datalib_nodes::DatalibNode;
 use datalib_schema::diff_status::{DiffStatus, CHANGED_COLUMNS_SEPARATOR};
 use similar::{capture_diff_slices, Algorithm, DiffOp};
 
+use crate::blocks::Block;
 use crate::html::{closes_fence, opens_fence};
-use crate::section::Section;
+use crate::section::{Kept, Section};
 
 /// One document's two sides subtracted.
 #[derive(Debug, Clone, Default)]
@@ -149,8 +150,8 @@ pub fn diff_sections(from: &[Section], to: &[Section]) -> Vec<Section> {
             .map(|s| removed(s).unwrap_or_else(|| s.clone()))
             .collect();
     }
-    let from_keys: Vec<Key<'_>> = from.iter().map(Key::of).collect();
-    let to_keys: Vec<Key<'_>> = to.iter().map(Key::of).collect();
+    let from_keys: Vec<Key> = from.iter().map(Key::of).collect();
+    let to_keys: Vec<Key> = to.iter().map(Key::of).collect();
     let mut out = Vec::with_capacity(to.len() + from.len());
     for op in capture_diff_slices(Algorithm::Myers, &from_keys, &to_keys) {
         match op {
@@ -162,11 +163,11 @@ pub fn diff_sections(from: &[Section], to: &[Section]) -> Vec<Section> {
                 for i in 0..len {
                     let (before, after) = (&from[old_index + i], &to[new_index + i]);
                     out.push(match &after.uuid {
-                        Some(uuid) if before.md != after.md => mark_section(
+                        Some(uuid) if before.md() != after.md() => mark_section(
                             uuid,
                             after,
                             MODIFIED_OPEN,
-                            &inline_diff(&before.md, &after.md),
+                            inline_diff(&before.md(), &after.md()),
                         ),
                         _ => after.clone(),
                     });
@@ -209,33 +210,41 @@ pub fn diff_sections(from: &[Section], to: &[Section]) -> Vec<Section> {
 /// unkeyed one by its bytes, so an unchanged wrapper lines up and a
 /// changed one is replaced by `to`'s.
 #[derive(PartialEq, Eq, Hash, PartialOrd, Ord)]
-enum Key<'a> {
-    Uuid(&'a str),
-    Bytes(&'a str),
+enum Key {
+    Uuid(String),
+    Bytes(String),
 }
 
-impl<'a> Key<'a> {
-    fn of(s: &'a Section) -> Self {
+impl Key {
+    fn of(s: &Section) -> Self {
         match &s.uuid {
-            Some(uuid) => Key::Uuid(uuid),
-            None => Key::Bytes(&s.md),
+            Some(uuid) => Key::Uuid(uuid.clone()),
+            None => Key::Bytes(s.md()),
         }
     }
 }
 
-/// The section of `uuid` saying `said` inside the mark `open` starts, in
-/// the box `like` is drawn in, laid out as `like` is.
-fn mark_section(uuid: &str, like: &Section, open: &str, said: &str) -> Section {
+/// The section of `uuid` drawn as `drawn` inside the mark `open` starts,
+/// in the box `like` is drawn in, saying what `like` says, under its
+/// author where it is an item's, and laid out as it is.
+fn mark_section(uuid: &str, like: &Section, open: &str, drawn: String) -> Section {
+    let marked = Block::Marked {
+        md: format!("{open}{drawn}{WRAP_CLOSE}"),
+        draws: match &like.kept {
+            Kept::Item(item) => item.headed(),
+            Kept::Whole => like.says.clone(),
+        },
+    };
     Section {
         class: like.class.clone(),
-        ..Section::keyed(uuid, format!("{open}{said}{WRAP_CLOSE}"))
+        ..Section::says(Some(uuid), vec![marked])
     }
     .in_chat(like.chat.clone())
 }
 
 fn added(s: &Section) -> Section {
     match &s.uuid {
-        Some(uuid) => mark_section(uuid, s, ADDED_OPEN, &s.md),
+        Some(uuid) => mark_section(uuid, s, ADDED_OPEN, s.md()),
         None => s.clone(),
     }
 }
@@ -245,7 +254,7 @@ fn added(s: &Section) -> Section {
 fn removed(s: &Section) -> Option<Section> {
     s.uuid
         .as_ref()
-        .map(|uuid| mark_section(uuid, s, REMOVED_OPEN, &s.md))
+        .map(|uuid| mark_section(uuid, s, REMOVED_OPEN, s.md()))
 }
 
 /// `to` with what differs from `from` marked: lines first, then the
@@ -505,6 +514,7 @@ fn tokens(s: &str) -> Vec<&str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::blocks::markdown;
     use crate::section::join;
     use datalib_schema::providers::Provider;
 
@@ -514,7 +524,7 @@ mod tests {
             .provider(Provider::Test)
             .kind(datalib_schema::kinds::Kind::new("Message"))
             .source_label("Test")
-            .body(text)
+            .words(text)
             .author(Some(author.to_string()))
             .build()
             .unwrap()
@@ -583,7 +593,7 @@ mod tests {
     /// box, the mark inside it.
     #[test]
     fn a_marked_message_keeps_its_box() {
-        let boxed = |said: &str| Section::boxed("m", "msg msg--slack".into(), said);
+        let boxed = |said: &str| Section::in_box("m", "msg msg--slack".into(), markdown(said));
         let changed = diff_sections(&[boxed("2 replies\n\n")], &[boxed("3 replies\n\n")]);
         let added = diff_sections(&[], &[boxed("hi\n\n")]);
         for s in changed.iter().chain(&added) {
@@ -598,7 +608,7 @@ mod tests {
     #[test]
     fn a_missing_side_is_all_added_or_all_removed() {
         let rows = vec![row("a", "x", "A")];
-        let sections = vec![Section::keyed("a", "<div>a</div>\n\n".into())];
+        let sections = vec![Section::says(Some("a"), markdown("<div>a</div>\n\n"))];
         let d = diff_document(None, Some((&rows, &sections)));
         assert_eq!(status(&d.rows[0]), "added");
         assert!(join(&d.sections).starts_with(ADDED_OPEN));
@@ -609,40 +619,64 @@ mod tests {
 
     #[test]
     fn sections_are_wrapped_by_fate_and_a_removed_one_keeps_its_place() {
-        let front = Section::unkeyed("---\nname: t\n---\n\n".into());
-        let a = Section::keyed("a", "<div id=\"m-a\">\n\nfirst\n\n</div>\n\n".into());
-        let b = Section::keyed("b", "<div id=\"m-b\">\n\nsecond\n\n</div>\n\n".into());
-        let b2 = Section::keyed(
-            "b",
-            "<div id=\"m-b\">\n\nsecond, edited\n\n</div>\n\n".into(),
+        let front = Section::says(None, markdown("---\nname: t\n---\n\n"));
+        let a = Section::says(
+            Some("a"),
+            markdown("<div id=\"m-a\">\n\nfirst\n\n</div>\n\n"),
         );
-        let c = Section::keyed("c", "<div id=\"m-c\">\n\nthird\n\n</div>\n\n".into());
+        let b = Section::says(
+            Some("b"),
+            markdown("<div id=\"m-b\">\n\nsecond\n\n</div>\n\n"),
+        );
+        let b2 = Section::says(
+            Some("b"),
+            markdown("<div id=\"m-b\">\n\nsecond, edited\n\n</div>\n\n"),
+        );
+        let c = Section::says(
+            Some("c"),
+            markdown("<div id=\"m-c\">\n\nthird\n\n</div>\n\n"),
+        );
         let from = vec![front.clone(), a.clone(), b, c.clone()];
         let to = vec![front.clone(), b2, c.clone()];
         let out = diff_sections(&from, &to);
         let keys: Vec<Option<&str>> = out.iter().map(|s| s.uuid.as_deref()).collect();
         assert_eq!(keys, vec![None, Some("a"), Some("b"), Some("c")]);
         assert_eq!(out[0], front, "frontmatter passes through");
-        assert_eq!(out[1].md, format!("{REMOVED_OPEN}{}{WRAP_CLOSE}", a.md));
-        assert!(out[2].md.starts_with(MODIFIED_OPEN), "{}", out[2].md);
+        assert_eq!(out[1].md(), format!("{REMOVED_OPEN}{}{WRAP_CLOSE}", a.md()));
+        assert!(out[2].md().starts_with(MODIFIED_OPEN), "{}", out[2].md());
         assert!(
             out[2]
-                .md
+                .md()
                 .contains("<del>second</del><ins>second, edited</ins>"),
             "{}",
-            out[2].md
+            out[2].md()
         );
         assert_eq!(out[3], c, "an unchanged section is verbatim");
     }
 
     #[test]
     fn an_added_section_is_wrapped_and_changed_structure_is_the_to_sides() {
-        let open_2 = Section::unkeyed("<details>\n<summary>2 tool steps</summary>\n\n".into());
-        let open_3 = Section::unkeyed("<details>\n<summary>3 tool steps</summary>\n\n".into());
-        let close = Section::unkeyed("</details>\n\n".into());
-        let t1 = Section::keyed("t1", "<div id=\"m-t1\">\n\none\n\n</div>\n\n".into());
-        let t2 = Section::keyed("t2", "<div id=\"m-t2\">\n\ntwo\n\n</div>\n\n".into());
-        let t3 = Section::keyed("t3", "<div id=\"m-t3\">\n\nthree\n\n</div>\n\n".into());
+        let open_2 = Section::says(
+            None,
+            markdown("<details>\n<summary>2 tool steps</summary>\n\n"),
+        );
+        let open_3 = Section::says(
+            None,
+            markdown("<details>\n<summary>3 tool steps</summary>\n\n"),
+        );
+        let close = Section::says(None, markdown("</details>\n\n"));
+        let t1 = Section::says(
+            Some("t1"),
+            markdown("<div id=\"m-t1\">\n\none\n\n</div>\n\n"),
+        );
+        let t2 = Section::says(
+            Some("t2"),
+            markdown("<div id=\"m-t2\">\n\ntwo\n\n</div>\n\n"),
+        );
+        let t3 = Section::says(
+            Some("t3"),
+            markdown("<div id=\"m-t3\">\n\nthree\n\n</div>\n\n"),
+        );
         let from = vec![open_2, t1.clone(), t2.clone(), close.clone()];
         let to = vec![
             open_3.clone(),
@@ -658,7 +692,7 @@ mod tests {
         );
         assert_eq!(out[0], open_3, "the to side's wrapper, unmarked");
         assert_eq!(out[1], t1);
-        assert_eq!(out[3].md, format!("{ADDED_OPEN}{}{WRAP_CLOSE}", t3.md));
+        assert_eq!(out[3].md(), format!("{ADDED_OPEN}{}{WRAP_CLOSE}", t3.md()));
         assert_eq!(out[4], close);
     }
 
@@ -734,11 +768,11 @@ mod tests {
 
     #[test]
     fn a_document_gone_keeps_its_frontmatter() {
-        let front = Section::unkeyed("---\nname: t\n---\n\n".into());
-        let a = Section::keyed("a", "<div>a</div>\n\n".into());
+        let front = Section::says(None, markdown("---\nname: t\n---\n\n"));
+        let a = Section::says(Some("a"), markdown("<div>a</div>\n\n"));
         let out = diff_sections(&[front.clone(), a.clone()], &[]);
         assert_eq!(out[0], front);
-        assert_eq!(out[1].md, format!("{REMOVED_OPEN}{}{WRAP_CLOSE}", a.md));
+        assert_eq!(out[1].md(), format!("{REMOVED_OPEN}{}{WRAP_CLOSE}", a.md()));
     }
 
     #[test]

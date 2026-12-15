@@ -124,7 +124,7 @@ fn table(grid: Vec<Vec<Option<Inline>>>) -> Option<Block> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use datalib_etl_doc_common::markdown;
+    use crate::markdown;
     use serde_json::json;
 
     fn cell(shown: &str) -> Value {
@@ -166,7 +166,7 @@ mod tests {
             {"values": [empty.clone(), empty]},
             {}
         ]}]}]}));
-        assert_eq!(md, "| Officer | Post |\n| --- | --- |\n| Worf |  |");
+        assert_eq!(md, "| Officer | Post |\n| --- | --- |\n| Worf | |");
     }
 
     #[test]
@@ -181,8 +181,7 @@ mod tests {
         ]}));
         assert_eq!(
             md,
-            "# Alpha shift\n\n| Ops |\n| --- |\n| Data |\n\n# Chart\n\n# Beta shift\n\n\
-             |  |  |\n| --- | --- |\n|  | Ops |"
+            "# Alpha shift\n\n| Ops |\n| --- |\n| Data |\n\n# Chart\n\n# Beta shift\n\n| | |\n| --- | --- |\n| | Ops |"
         );
     }
 

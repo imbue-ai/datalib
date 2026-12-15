@@ -1,15 +1,13 @@
-//! A message's `formattedText`, Google's text with its formatting, as
-//! markdown. Google writes it in one of two syntaxes and the message's
+//! What a message's `formattedText`, Google's text with its formatting,
+//! says. Google writes it in one of two syntaxes and the message's
 //! `markupSyntax` says which: markdown, with a few tags of Google's own,
 //! or Chat's markup, which is Slack's but for what [`as_mrkdwn`] rewrites
 //! (`datalib_etl_chat_common::mrkdwn`).
 
 use std::sync::LazyLock;
 
-use datalib_etl_chat_common::mrkdwn::{
-    encode, is_link, replace_constructs, to_commonmark, Dialect,
-};
-use datalib_etl_render::html::escape_md_inline;
+use datalib_etl_chat_common::mrkdwn::{self, encode, is_link, replace_constructs, Dialect};
+use datalib_etl_render::blocks::{self, Block, Inline};
 use pulldown_cmark::{Event, Options, Parser};
 use regex::{Captures, Regex};
 
@@ -33,12 +31,12 @@ pub fn mentioned_user(inner: &str) -> Option<&str> {
     plain.then_some(inner)
 }
 
-/// `formatted`, in the syntax its message's `markupSyntax` names, as
-/// markdown.
-pub fn to_markdown(formatted: &str, syntax: Option<&str>, dialect: &dyn Dialect) -> String {
+/// What `formatted` says, in the syntax its message's `markupSyntax`
+/// names.
+pub fn read(formatted: &str, syntax: Option<&str>, dialect: &dyn Dialect) -> Vec<Block> {
     match syntax {
-        Some(MARKDOWN) => with_tags_drawn(formatted, dialect),
-        _ => to_commonmark(&as_mrkdwn(formatted), dialect),
+        Some(MARKDOWN) => blocks::markdown(&with_tags_drawn(formatted, dialect)),
+        _ => mrkdwn::read(&as_mrkdwn(formatted), dialect),
     }
 }
 
@@ -74,11 +72,17 @@ fn drawn(tag: &Captures<'_>, dialect: &dyn Dialect) -> Option<String> {
     match tag.get(1)?.as_str() {
         "u" if attrs.is_empty() => Some("<u>".to_string()),
         "/u" => Some("</u>".to_string()),
-        "chat-user" => Some(dialect.named(&attr("data-user")?)?.markdown),
-        "chat-emoji" => Some(escape_md_inline(&attr("data-emoji-name")?)),
+        "chat-user" => Some(markdown(dialect.named(&attr("data-user")?)?)),
+        "chat-emoji" => Some(markdown(Inline::Text(attr("data-emoji-name")?))),
         "chat-citation" | "/chat-user" | "/chat-emoji" | "/chat-citation" => Some(String::new()),
         _ => None,
     }
+}
+
+fn markdown(inline: Inline) -> String {
+    blocks::draw(&[Block::Para(vec![inline])])
+        .trim_end()
+        .to_string()
 }
 
 /// Chat's markup as Slack's:
@@ -111,29 +115,31 @@ fn bullets(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use datalib_etl_chat_common::mrkdwn::Named;
 
     /// Knows one person, Riker.
     struct Riker;
 
     impl Dialect for Riker {
-        fn named(&self, inner: &str) -> Option<Named> {
-            (mentioned_user(inner)? == "users/1702").then(|| Named {
-                markdown: "[@William Riker](chip)".to_string(),
-                text: "@William Riker".to_string(),
-            })
+        fn named(&self, inner: &str) -> Option<Inline> {
+            (mentioned_user(inner)? == "users/1702").then(|| Inline::Text("@William Riker".into()))
         }
-        fn emojize(&self, text: &str) -> String {
-            text.to_string()
+        fn text(&self, text: &str) -> Vec<Inline> {
+            vec![blocks::text(text)]
         }
+    }
+
+    fn drawn_in(formatted: &str, syntax: Option<&str>) -> String {
+        blocks::draw(&read(formatted, syntax, &Riker))
+            .trim_end()
+            .to_string()
     }
 
     fn md(formatted: &str) -> String {
-        to_markdown(formatted, Some(MARKDOWN), &Riker)
+        drawn_in(formatted, Some(MARKDOWN))
     }
 
     fn chat(formatted: &str) -> String {
-        to_markdown(formatted, Some("MARKUP_SYNTAX_CHAT"), &Riker)
+        drawn_in(formatted, Some("MARKUP_SYNTAX_CHAT"))
     }
 
     /// The same characters mean different things in the two: `*x*` is
@@ -141,8 +147,8 @@ mod tests {
     /// syntax is in Chat's.
     #[test]
     fn a_message_is_read_in_the_syntax_it_names() {
-        assert_eq!(chat("*a* _b_ ~c~"), "**a** _b_ ~~c~~");
-        assert_eq!(to_markdown("*a*", None, &Riker), "**a**");
+        assert_eq!(chat("*a* _b_ ~c~"), "**a** *b* <s>c</s>");
+        assert_eq!(drawn_in("*a*", None), "**a**");
         assert_eq!(md("*a* **b** ~~c~~"), "*a* **b** ~~c~~");
     }
 
@@ -173,7 +179,7 @@ mod tests {
     fn googles_own_tags_are_drawn() {
         assert_eq!(
             md("(<chat-user data-user=\"users/1702\"></chat-user>) engage"),
-            "([@William Riker](chip)) engage"
+            "(@William Riker) engage"
         );
         assert_eq!(
             md("<chat-emoji data-emoji-name=\":red_alert:\"></chat-emoji> <u>now</u>"),

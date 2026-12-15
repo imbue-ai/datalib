@@ -116,9 +116,12 @@ pub fn chunks(
     sections: &[crate::IndexSection],
     ends: TokenEnds,
 ) -> Result<Vec<Chunk>> {
-    let texts: Vec<&str> = sections.iter().map(|s| s.text.as_str()).collect();
+    let texts: Vec<(&str, &[usize])> = sections
+        .iter()
+        .map(|s| (s.text.as_str(), s.parts.as_slice()))
+        .collect();
     let items: Vec<bool> = sections.iter().map(|s| s.lead.is_some()).collect();
-    let whole = texts.concat();
+    let whole: String = texts.iter().map(|(t, _)| *t).collect();
     let head = frame.head.map(str::trim).filter(|h| !h.is_empty());
     let mut chunks = chunks_within(&texts, &items, MAX_TOKENS, OVERLAP_TOKENS, ends)?;
     if chunks.len() > 1 || frame.crowded {
@@ -176,9 +179,10 @@ pub fn prompts(
 }
 
 /// `items[i]`: section `i` starts an item, which breaks a chunk as a
-/// heading does. `max` and `overlap` are in tokens.
+/// heading does. Each section comes with where its parts start
+/// ([`crate::IndexSection::parts`]). `max` and `overlap` are in tokens.
 fn chunks_within(
-    sections: &[&str],
+    sections: &[(&str, &[usize])],
     items: &[bool],
     max: usize,
     overlap: usize,
@@ -188,11 +192,11 @@ fn chunks_within(
     // The chunk being packed, and its tokens so far.
     let mut open: Option<(Chunk, usize)> = None;
     let mut at = 0;
-    for (i, text) in sections.iter().enumerate() {
+    for (i, &(text, parts)) in sections.iter().enumerate() {
         let base = at;
         at += text.len();
         let mut item_start = items.get(i).copied().unwrap_or(false);
-        for (s, e, heading) in segments(text) {
+        for (s, e, heading) in segments(text, parts) {
             let piece = &text[s..e];
             let (start, end) = (base + s, base + e);
             if piece.trim().is_empty() {
@@ -241,36 +245,22 @@ fn chunks_within(
     Ok(out)
 }
 
-/// `text` split before each heading of level one or two outside a code
-/// fence: `(start, end, starts with a heading)`.
-fn segments(text: &str) -> Vec<(usize, usize, bool)> {
+/// `text` split where each of its parts starts: `(start, end, starts a
+/// part)`.
+fn segments(text: &str, parts: &[usize]) -> Vec<(usize, usize, bool)> {
+    let starts = |at: usize| parts.contains(&at);
     let mut out = Vec::new();
     let mut from = 0;
-    let mut from_heading = false;
-    let mut pos = 0;
-    let mut fenced = false;
-    for line in text.split_inclusive('\n') {
-        let trimmed = line.trim_start();
-        if trimmed.starts_with("```") || trimmed.starts_with("~~~") {
-            fenced = !fenced;
-        } else if !fenced && is_top_heading(line) {
-            if pos > from {
-                out.push((from, pos, from_heading));
-            }
-            from = pos;
-            from_heading = true;
+    for &p in parts.iter().filter(|&&p| p > 0 && p < text.len()) {
+        if p > from {
+            out.push((from, p, starts(from)));
+            from = p;
         }
-        pos += line.len();
     }
     if text.len() > from {
-        out.push((from, text.len(), from_heading));
+        out.push((from, text.len(), starts(from)));
     }
     out
-}
-
-fn is_top_heading(line: &str) -> bool {
-    let line = line.trim_end_matches(['\n', '\r']);
-    ["# ", "## "].iter().any(|h| line.starts_with(h)) || line == "#" || line == "##"
 }
 
 /// `text` in pieces of at most `max` of its tokens (`ends`, where each one
@@ -335,9 +325,34 @@ mod tests {
         Ok((1..=text.len()).collect())
     }
 
+    /// Where a test's text starts a part: each line opening a heading of
+    /// level one or two outside a code fence, as a renderer would say.
+    fn parts_of(text: &str) -> Vec<usize> {
+        let (mut at, mut fenced, mut parts) = (0, false, Vec::new());
+        for line in text.split_inclusive('\n') {
+            if line.starts_with("```") {
+                fenced = !fenced;
+            } else if !fenced && (line.starts_with("# ") || line.starts_with("## ")) {
+                parts.push(at);
+            }
+            at += line.len();
+        }
+        parts
+    }
+
+    fn parted<'a>(texts: &[&'a str]) -> Vec<(&'a str, Vec<usize>)> {
+        texts.iter().map(|t| (*t, parts_of(t))).collect()
+    }
+
+    fn within(texts: &[&str], items: &[bool], max: usize, overlap: usize) -> Vec<Chunk> {
+        let parted = parted(texts);
+        let sections: Vec<(&str, &[usize])> =
+            parted.iter().map(|(t, p)| (*t, p.as_slice())).collect();
+        chunks_within(&sections, items, max, overlap, &bytes).unwrap()
+    }
+
     fn spans(sections: &[&str], max: usize, overlap: usize) -> Vec<(usize, usize, usize, usize)> {
-        chunks_within(sections, &[], max, overlap, &bytes)
-            .unwrap()
+        within(sections, &[], max, overlap)
             .into_iter()
             .map(|c| (c.start, c.end, c.first_section, c.last_section))
             .collect()
@@ -350,6 +365,7 @@ mod tests {
         let lead = "Will Riker — Tue 3 Mar 2026 14:05".to_string();
         let body = "The away team reports all clear. ".repeat(300);
         let sections = vec![crate::IndexSection {
+            parts: Vec::new(),
             uuid: Some("m1".into()),
             text: format!("{lead}\n\n{body}\n\n"),
             lead: Some(lead.clone()),
@@ -378,11 +394,13 @@ mod tests {
         let lead = "Will Riker — Tue 3 Mar 2026 14:05".to_string();
         let sections = vec![
             crate::IndexSection {
+                parts: Vec::new(),
                 uuid: None,
                 text: format!("{head}\n\n"),
                 lead: None,
             },
             crate::IndexSection {
+                parts: Vec::new(),
                 uuid: Some("m1".into()),
                 text: format!(
                     "{lead}\n\n{}",
@@ -429,6 +447,7 @@ mod tests {
         let head = "Source: github\nRepository: ncc-1701/engineering";
         let body = "Recalibrate the warp coils before the next run.\n\n".repeat(200);
         let sections = vec![crate::IndexSection {
+            parts: Vec::new(),
             uuid: None,
             text: format!("{head}\n\n{body}"),
             lead: None,
@@ -457,13 +476,15 @@ mod tests {
         let table = "| Table | `ingest/entities.doltlite_db#crew` | 1701 rows |\n".repeat(120);
         let sections = vec![
             crate::IndexSection {
+                parts: Vec::new(),
                 uuid: None,
                 text: String::new(),
                 lead: None,
             },
             crate::IndexSection {
+                parts: vec![head.len() + 2],
                 uuid: None,
-                text: format!("{head}\n\n# enterprise — storage\n\n{table}"),
+                text: format!("{head}\n\nenterprise — storage\n\n{table}"),
                 lead: None,
             },
         ];
@@ -500,14 +521,12 @@ mod tests {
         let long = "a".repeat(400);
         let texts = [long.as_str(), long.as_str(), "b\n", "c\n"];
         let items = [true, true, true, true];
-        let got: Vec<(usize, usize)> = chunks_within(&texts, &items, 1000, 100, &bytes)
-            .unwrap()
+        let got: Vec<(usize, usize)> = within(&texts, &items, 1000, 100)
             .iter()
             .map(|c| (c.first_section, c.last_section))
             .collect();
         assert_eq!(got, [(0, 0), (1, 1), (2, 2), (3, 3)]);
-        let unbroken: Vec<(usize, usize)> = chunks_within(&texts, &[], 1000, 100, &bytes)
-            .unwrap()
+        let unbroken: Vec<(usize, usize)> = within(&texts, &[], 1000, 100)
             .iter()
             .map(|c| (c.first_section, c.last_section))
             .collect();
@@ -522,6 +541,7 @@ mod tests {
     fn dense_text_is_cut_by_its_tokens_not_its_bytes() {
         let dense = "x1f/".repeat(1000);
         let sections = [crate::IndexSection {
+            parts: Vec::new(),
             uuid: None,
             text: dense.clone(),
             lead: None,

@@ -679,10 +679,7 @@ impl Cx<'_> {
     /// reported.
     fn unsupported(&mut self, key: &str, pointer: &str, value: &Value) -> Block {
         let u = Unsupported::new(key, pointer, value);
-        let block = Block::Raw {
-            md: u.details(),
-            text: String::new(),
-        };
+        let block = Block::Page(u.details());
         self.out.unsupported.push(u);
         block
     }
@@ -863,7 +860,7 @@ pub(crate) fn style_marks(ts: Option<&Value>) -> Marks {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use datalib_etl_doc_common::markdown;
+    use crate::markdown;
     use serde_json::json;
 
     fn doc(content: Value) -> Value {
@@ -1154,6 +1151,6 @@ mod tests {
     #[test]
     fn a_soft_line_break_is_a_line_break() {
         let md = render(json!([styled_para("NORMAL_TEXT", "Picard\u{b}Riker\n")]));
-        assert_eq!(md, "Picard<br>\nRiker");
+        assert_eq!(md, "Picard<br>Riker");
     }
 }

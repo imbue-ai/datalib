@@ -14,3 +14,12 @@ pub mod slide;
 pub mod store;
 pub mod tree;
 pub mod unsupported;
+
+/// What `blocks` show, as the markdown their tests read.
+#[cfg(test)]
+fn markdown(blocks: &[datalib_etl_doc_common::Block]) -> String {
+    let drawn = datalib_etl_doc_common::drawn(blocks);
+    datalib_etl_render::blocks::draw(&drawn)
+        .trim_end()
+        .to_string()
+}

@@ -110,7 +110,7 @@ async fn search_places_a_row_under_its_database_and_the_pages_above() {
     let [database] = &containers("notion", &parsed.tree)[..] else {
         panic!("one node, the database")
     };
-    let text: String = bridge.sections.iter().map(|s| s.md.as_str()).collect();
+    let text: String = bridge.sections.iter().map(|s| s.md()).collect();
     assert!(
         text.contains("Bridge") && text.contains(NOT_MIRRORED),
         "{text}"

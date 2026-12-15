@@ -46,7 +46,7 @@ pub(crate) fn row(uuid: &str, parent: &str, markdown: &str, created_at: &str) ->
         .item_count(document.then_some(1))
         .created_at(Some(created_at.to_string()))
         .author(Some("Geordi La Forge".to_string()))
-        .body(format!("about {uuid}"))
+        .words(format!("about {uuid}"))
         .document_uuid(Some(markdown.to_string()))
         .parent_uuid(Some(parent.to_string()))
         .build()
@@ -115,7 +115,7 @@ pub(crate) fn node_document(node: DataNodeRow, minute: u32) -> RenderedDocument 
         .item_count(Some(1))
         .created_at(Some(stamp(minute)))
         .author(Some("Geordi La Forge".to_string()))
-        .body(format!("about {t}"))
+        .words(format!("about {t}"))
         .document_uuid(Some(t.clone()))
         .build()
         .expect("a valid row");

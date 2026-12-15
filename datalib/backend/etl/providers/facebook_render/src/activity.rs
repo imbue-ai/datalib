@@ -4,7 +4,7 @@
 
 use std::collections::BTreeMap;
 
-use datalib_etl_chat_common::render::{RenderProfile, TextFormat};
+use datalib_etl_chat_common::render::RenderProfile;
 use datalib_etl_chat_common::types::{
     AuthorKind, NormalizedChat, NormalizedChatItem, NormalizedDoc,
 };
@@ -14,7 +14,7 @@ use datalib_etl_facebook::ingest::schema_raw::{
 };
 
 use crate::edits::{histories, version_items, Target, Version};
-use datalib_etl_render::html::{escape_md_block, escape_md_inline, md_link_dest};
+use datalib_etl_render::blocks::{self, typed, Block};
 use datalib_schema::problems::Problem;
 
 use crate::ids;
@@ -33,7 +33,6 @@ pub fn comments_profile() -> RenderProfile {
         crate::kinds::FACEBOOK_COMMENTS,
         crate::kinds::FACEBOOK_COMMENT,
         ids::KIND_FEED,
-        TextFormat::Markdown,
     )
 }
 
@@ -42,7 +41,6 @@ pub fn reactions_profile() -> RenderProfile {
         crate::kinds::FACEBOOK_REACTIONS,
         crate::kinds::FACEBOOK_REACTION,
         ids::KIND_FEED,
-        TextFormat::Plain,
     )
 }
 
@@ -82,13 +80,10 @@ pub fn build_comments(
         };
         let mut text = comment
             .and_then(|c| str_field(c, "comment"))
-            .map(|c| escape_md_block(&strip_mentions(c)))
+            .map(|c| typed(&strip_mentions(c)))
             .unwrap_or_default();
         if let Some(title) = str_field(v, "title") {
-            if !text.is_empty() {
-                text.push_str("\n\n");
-            }
-            text.push_str(&format!("*{}*", escape_md_inline(title)));
+            text.push(Block::Para(vec![blocks::em(title)]));
         }
         let attachments: Vec<_> = attachment_entries(v)
             .filter_map(|e| e.get("media"))
@@ -98,20 +93,12 @@ pub fn build_comments(
             .filter_map(|e| e.get("external_context"))
             .filter_map(|c| str_field(c, "url"))
         {
-            if !text.is_empty() {
-                text.push_str("\n\n");
-            }
-            text.push_str(&format!("🔗 <{}>", md_link_dest(url)));
+            let link = vec![blocks::text("🔗 "), blocks::url(url)];
+            text.push(Block::Para(link));
         }
         let date_ms = ts_ms(v, "timestamp");
         let item_id = ids::comment(&owner.source_id, row_id, date_ms);
-        let mut item = chat_item(
-            item_id,
-            author,
-            date_ms,
-            (!text.is_empty()).then_some(text),
-            attachments,
-        );
+        let mut item = chat_item(item_id, author, date_ms, text, attachments);
         item.problems = comment_unread(v);
         groups.push(Group {
             at: date_ms,
@@ -169,11 +156,8 @@ pub fn build_comments(
                         "Text",
                         "an edit of a comment the export no longer has; rendered at its own time",
                     ));
-                    if let Some(text) = &mut item.text {
-                        text.push_str(
-                            "\n\n*The last saved version of a comment the export no longer has.*",
-                        );
-                    }
+                    let gone = "The last saved version of a comment the export no longer has.";
+                    item.text.push(Block::Para(vec![blocks::em(gone)]));
                 }
                 items.extend(last);
                 groups.push(Group {
@@ -274,7 +258,7 @@ pub fn build_reactions(reactions: &[(String, Value)], owner: &Owner) -> Vec<Norm
             let item_id = ids::reaction(&owner.source_id, &row_ids, Some(ms));
             NormalizedChatItem {
                 source_url: r.url.clone(),
-                ..chat_item(item_id, owner.author(), Some(ms), Some(text), Vec::new())
+                ..chat_item(item_id, owner.author(), Some(ms), typed(&text), Vec::new())
             }
         })
         .collect();
@@ -430,8 +414,8 @@ mod tests {
         assert_eq!(doc.document_uuid, chats[0].chat_uuid);
         let first = &doc.items[0];
         assert_eq!(
-            first.text.as_deref(),
-            Some("Enjoy the chair, Will.\n\n*Jean-Luc Picard commented on William Riker's post.*")
+            datalib_etl_render::blocks::draw(&first.text).trim_end(),
+            "Enjoy the chair, Will.\n\n*Jean-Luc Picard commented on William Riker's post.*"
         );
         assert_eq!(first.author_display, owner().name);
         let second = &doc.items[1];
@@ -478,15 +462,18 @@ mod tests {
             .collect();
         assert_eq!(items.len(), 2, "two events, not three rows");
         assert_eq!(
-            items[0].text.as_deref(),
-            Some("👍 Jean-Luc Picard liked William Riker's post.")
+            datalib_etl_render::blocks::draw(&items[0].text).trim_end(),
+            "👍 Jean-Luc Picard liked William Riker's post."
         );
         assert_eq!(
             items[0].source_url.as_deref(),
             Some("https://www.facebook.com/will.riker/posts/1")
         );
         // No title in either shape: the reaction and the owner's name.
-        assert_eq!(items[1].text.as_deref(), Some("❤️ Love: Guinan"));
+        assert_eq!(
+            datalib_etl_render::blocks::draw(&items[1].text).trim_end(),
+            "❤️ Love: Guinan"
+        );
         // Every row is declared, including the one that merged away.
         assert_eq!(chats[0].inputs.len(), 3);
     }

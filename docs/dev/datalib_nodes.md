@@ -605,23 +605,22 @@ copies them into the index. Its uuid opens a row like any other.
 
 ### `preview`, `body_hash_blake3`
 
-A producer hands the builder the row's whole text (`.body(…)`), and the
-builder keeps two things from it: `preview`, the first 240 characters
-of it as plain text on one line (`PREVIEW_CHARS`), which is the grid's
-Contents cell; and
+A producer hands the builder the row's whole text as plain words
+(`.words(…)`), and the builder keeps two things from it: `preview`, the
+first 240 characters of it on one line (`PREVIEW_CHARS`), which is the
+grid's Contents cell; and
 `body_hash_blake3`, blake3 of the whole body, so a change past the
 preview still changes the row. (A document's own text, its sections end
 to end, has a hash of its own: its `node_renders.text_hash_blake3`.) The body itself is not stored — the rendered
 markdown holds it, and the search index of that markdown is how free
 text finds it.
 
-The body is markdown, and `datalib_schema::plain_text` turns it into
-what a person reads: tags, images, link targets, heading and quote
-marks, emphasis and code fences go, and a `<details>` block reads as
-its summary unless it is all the body there is. Text inside a code
-fence or a code span is kept as written, backslashes and `*` included,
-since that is what the page shows. A search hit's snippet
-goes through the same pass. So what a producer puts in the body is
+The words come from the value the document keeps
+(`datalib_etl_render::blocks::words`), never from its markdown: a link
+says its text, an email or phone link the address too, and code is as
+written. A conversation's row leaves out what a message folds away, an
+assistant's thinking, unless the message says nothing else
+(`blocks::row_words`). A search hit quotes the words the same way. So what a producer hands over is
 what the row *says*, in the order that matters: a calendar event's
 description comes before its guest list, a chat's document row leaves
 out its asides, and an email's mailbox labels are not in it at all.
@@ -666,7 +665,7 @@ Two nullable measurements. What each one measures is decided per
 | markdown.Note | — | 1 |
 | markdown.Heading | — | — |
 | any chat-common conversation row | the sum of its items' `size_bytes` | its messages: what a person or an assistant said |
-| any chat-common message row | the body's UTF-8 length | 1; — for a tool call, a tool result or a system note |
+| any chat-common message row | its words' UTF-8 length | 1; — for a tool call, a tool result or a system note |
 | any chat-common reaction row | — | how many reacted, on a row that counts reactors without naming them ("3 people"); — on one person's |
 | a sensor or Garmin page | — | its readings: rows of the raw store, or for Garmin every day of a metric with data, every weigh-in and every activity |
 | garmin.Garmin Metrics, garmin.Garmin Daily Log | — | the days with a value on the page |
@@ -678,7 +677,7 @@ Two nullable measurements. What each one measures is decided per
 | a calendar event, a contact, a Notion page, a Perseus book or chapter | — | 1 |
 | lightroom.Photo, lightroom.Video | — | 1 |
 
-On a chat-common row, `size_bytes` is the message body and nothing else: not the
+On a chat-common row, `size_bytes` is the message's words and nothing else: not the
 attachments, whose sizes only some providers know, and not the raw
 payload. So a conversation's `size_bytes` is exactly the sum of its item
 rows', and its `item_count` is how many of them were said: a tool call,

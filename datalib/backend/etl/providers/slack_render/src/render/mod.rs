@@ -176,7 +176,7 @@ impl Message {
     }
 }
 
-pub use mrkdwn::{resolve_mentions, Labels};
+pub use mrkdwn::Labels;
 
 /// A Slack message permalink, in the shape `chat.getPermalink` returns:
 /// `<team_url>/archives/<channel>/p<ts without its dot>`, with

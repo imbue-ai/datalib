@@ -12,9 +12,8 @@ use datalib_etl_chat_common::types::{
     own_stamp_ms, AuthorKind, ItemKind, NormalizedAttachment, NormalizedChat, NormalizedChatItem,
     NormalizedDoc, UpstreamRef,
 };
-use datalib_etl_chat_common::TextFormat;
+use datalib_etl_render::blocks::{self, typed, Block};
 use datalib_etl_render::grid_index::RenderedDocument;
-use datalib_etl_render::html::{escape_md_block, md_link_dest};
 use datalib_etl_render::inputs::{changed_rows, Input, Inputs};
 use datalib_handle::Handle;
 use serde_json::Value;
@@ -41,7 +40,6 @@ fn profile() -> RenderProfile {
         reaction_kind: crate::kinds::LINKEDIN_POST_REACTION,
         chat_entity_kind: ids::KIND_POST,
         render_version: RENDER_VERSION,
-        text_format: TextFormat::Markdown,
         layout: datalib_etl_chat_common::Layout::Conversation,
         remote_media: None,
     }
@@ -189,16 +187,11 @@ fn build_post_chats(
         // isn't in the export when we only have comments on it.
         if let Some((row_id, s)) = thread.share {
             let date = field(s, "Date");
-            let mut body = share_commentary(s).unwrap_or_default();
-            // Append the shared link / media so a link-only repost still
-            // has a non-empty body.
+            let mut body = typed(&share_commentary(s).unwrap_or_default());
+            // The shared link and media too, so a link-only repost still
+            // says something.
             for k in ["SharedUrl", "MediaUrl"] {
-                if let Some(u) = nonempty(field(s, k)) {
-                    if !body.is_empty() {
-                        body.push_str("\n\n");
-                    }
-                    body.push_str(u);
-                }
+                body.extend(typed(field(s, k)));
             }
             items.push(me_item(
                 |at| ids::share(source_id, row_id, at),
@@ -224,7 +217,7 @@ fn build_post_chats(
         crows.sort_by_key(|(_, c)| parse_date_ms(field(c, "Date")));
         for (row_id, c) in crows {
             let date = field(c, "Date");
-            let body = nonempty(field(c, "Message")).unwrap_or("").to_string();
+            let body = typed(field(c, "Message"));
             items.push(me_item(
                 |at| ids::comment(source_id, row_id, at),
                 owner.handle,
@@ -269,15 +262,12 @@ fn me_item(
     mint: impl FnOnce(Option<i64>) -> datalib_id::Identity,
     author_handle: Option<&Handle>,
     date: &str,
-    body: String,
+    mut text: Vec<Block>,
     url: &str,
 ) -> NormalizedChatItem {
-    let mut text = escape_md_block(&body);
     if let Some(u) = nonempty(url) {
-        if !text.is_empty() {
-            text.push_str("\n\n");
-        }
-        text.push_str(&format!("[🔗 View on LinkedIn]({})", md_link_dest(u)));
+        let view = blocks::link(u, vec![blocks::text("🔗 View on LinkedIn")]);
+        text.push(Block::Para(vec![view]));
     }
     let mut problems = Vec::new();
     let date_ms = own_stamp_ms(Some(date), "Date", parse_date_ms, &mut problems);
@@ -291,7 +281,7 @@ fn me_item(
         author_display: ME.to_string(),
         date_ms,
         date_offset_secs: None,
-        text: nonempty(&text).map(str::to_string),
+        text,
         kind: ItemKind::Text,
         attachments: linkout(url),
         reactions: Vec::new(),
@@ -330,7 +320,7 @@ fn post_placeholder(
         author_display: "LinkedIn".to_string(),
         date_ms,
         date_offset_secs: None,
-        text: None,
+        text: Vec::new(),
         kind: ItemKind::System,
         attachments: linkout(url),
         reactions: Vec::new(),
@@ -519,8 +509,8 @@ mod tests {
         let items = &chats[0].render_units[0].items;
         assert_eq!(items.len(), 2, "post + one comment");
         // Post opens the thread, oldest-first.
-        assert!(items[0].text.as_deref().unwrap().contains("My post body"));
-        assert!(items[1].text.as_deref().unwrap().contains("Following up"));
+        assert!(datalib_etl_render::blocks::draw(&items[0].text).contains("My post body"));
+        assert!(datalib_etl_render::blocks::draw(&items[1].text).contains("Following up"));
         // Every item carries the linkout in source_url.
         for it in items {
             assert_eq!(
@@ -529,7 +519,7 @@ mod tests {
                 "linkout on every item"
             );
             assert!(
-                it.text.as_deref().unwrap().contains("View on LinkedIn"),
+                datalib_etl_render::blocks::draw(&it.text).contains("View on LinkedIn"),
                 "inline linkout in body"
             );
         }
@@ -554,15 +544,10 @@ mod tests {
         );
         let items = &chats[0].render_units[0].items;
         assert_eq!(
-            items[0].text.as_deref(),
-            Some(&*format!(
-                "&lt;script&gt;x&lt;/script&gt; &amp; co\n\n[🔗 View on LinkedIn]({ugc})"
-            ))
+            datalib_etl_render::blocks::draw(&items[0].text).trim_end(),
+            format!("&lt;script&gt;x&lt;/script&gt; &amp; co\n\n[🔗 View on LinkedIn]({ugc})")
         );
-        assert!(items[1]
-            .text
-            .as_deref()
-            .unwrap()
+        assert!(datalib_etl_render::blocks::draw(&items[1].text)
             .starts_with("\\# &lt;b&gt;co&lt;/b&gt;\n"));
         assert_eq!(chats[0].display, "Post: <script>x</script> & co");
     }
@@ -609,7 +594,7 @@ mod tests {
             .unwrap()
             .contains("not included in the LinkedIn export"));
         assert_eq!(items[0].attachments[0].source_url.as_deref(), Some(act));
-        assert!(items[1].text.as_deref().unwrap().contains("Great point!"));
+        assert!(datalib_etl_render::blocks::draw(&items[1].text).contains("Great point!"));
         assert_eq!(chats[0].display, "Comment: Great point!");
         assert_eq!(chats[0].source_url.as_deref(), Some(act));
     }

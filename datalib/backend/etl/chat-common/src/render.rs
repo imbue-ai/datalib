@@ -99,7 +99,6 @@ use datalib_etl::progress::Progress;
 use datalib_etl::remote_media::Text;
 use datalib_etl_render::grid_index::RenderedDocument;
 use datalib_etl_render::item::{self, Item};
-use datalib_etl_render::message::{chip_link, place_link, timestamp_html};
 use datalib_etl_render::section::{msg_class, ChatFacts, Section};
 use datalib_etl_render::title::{first_line, first_line_name};
 use datalib_schema::datalib_nodes::DatalibNode;
@@ -113,25 +112,9 @@ use crate::types::{
     AuthorKind, ItemKind, NamedPerson, NormalizedChat, NormalizedChatItem, NormalizedDoc,
     SharedPlace,
 };
+use datalib_etl_render::blocks::{self, Block, Inline};
 use datalib_etl_render::front_matter::Front;
-use datalib_etl_render::html::{
-    close_open_blocks, escape_attr, escape_md_block, escape_md_inline, md_code_span, md_link_dest,
-    missing_file, without_bidi_controls,
-};
-
-/// What a provider's [`NormalizedChatItem::text`] is: what a person
-/// typed, or markdown. The renderer escapes the first where it becomes
-/// markup, so a text message saying `<b>hi</b>` shows those characters;
-/// the second it writes as it is. Either way the grid's search text is
-/// the text as given.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum TextFormat {
-    /// A text message, a comment: nothing in it is markup.
-    Plain,
-    /// Markdown — an assistant's reply, or markdown the provider built
-    /// itself, having escaped the plain text it put inside.
-    Markdown,
-}
+use datalib_etl_render::html::without_bidi_controls;
 
 /// Per-provider knobs the renderer parameterizes on. Values that
 /// would otherwise be hard-coded as `"signal"` / `"Signal Chat"` /
@@ -167,8 +150,6 @@ pub struct RenderProfile {
     /// new field on datalib_nodes). The chat-common renderer stamps this
     /// into the store so a re-run knows to invalidate stale docs.
     pub render_version: u32,
-    /// What every item's `text` is.
-    pub text_format: TextFormat,
     /// How its documents are laid out for reading.
     pub layout: Layout,
     /// The edge of its remote media (`<source>_remote_media`), for a
@@ -436,8 +417,8 @@ fn render_one(
     let doc = &resolved_doc;
 
     let chat_title = chat_heading(chat);
-    let sections = match (profile.remote_media, profile.text_format) {
-        (Some(edge), TextFormat::Markdown) => {
+    let sections = match profile.remote_media {
+        Some(edge) => {
             let shown = with_remote_media_named(doc, files.step, edge);
             render_markdown(profile, &shown)
         }
@@ -455,7 +436,7 @@ fn render_one(
     let items_rendered = doc
         .items
         .iter()
-        .filter(|i| !matches!(i.kind, ItemKind::System) || i.text.is_some())
+        .filter(|i| !matches!(i.kind, ItemKind::System) || !i.text.is_empty())
         .count();
     let reactions_rendered = doc.items.iter().map(|i| i.reactions.len()).sum();
 
@@ -582,12 +563,11 @@ fn carried_images(doc: &NormalizedDoc, files: &Files<'_>, rows: &[DatalibNode]) 
 /// pointing at its key; its grid rows keep the text as written.
 fn with_remote_media_named(doc: &NormalizedDoc, step: &str, edge: &str) -> NormalizedDoc {
     let mut out = doc.clone();
-    for item in &mut out.items {
-        if let Some(text) = &item.text {
-            let named = datalib_etl::remote_media::rewrite(Text::Markdown, text, |url| {
+    for block in out.items.iter_mut().flat_map(|i| i.text.iter_mut()) {
+        if let Block::Markdown(text) = block {
+            *text = datalib_etl::remote_media::rewrite(Text::Markdown, text, |url| {
                 Some(datalib_blob_store::ref_address(step, edge, url))
             });
-            item.text = Some(named);
         }
     }
     out
@@ -642,46 +622,73 @@ fn render_markdown(profile: &RenderProfile, doc: &NormalizedDoc) -> Vec<Section>
         .map(|item| render_item(profile, item))
         .collect();
     if let Some(orphans) = render_orphan_reactions(doc) {
-        sections.push(Section::unkeyed(orphans));
+        sections.push(Section::says(None, orphans));
     }
     sections
 }
 
-/// Who reacted: a chip link where the provider has their handle, so the
-/// reactor resolves to a contact as an author does
-/// (docs/dev/chips.md); the name as shown otherwise.
-fn reactor(r: &crate::types::NormalizedReaction) -> String {
+/// Who reacted: a chip where the provider has their handle, so the
+/// reactor resolves to a contact as an author does (docs/dev/chips.md);
+/// the name as shown otherwise.
+fn reactor(r: &crate::types::NormalizedReaction) -> Inline {
     match &r.reactor_handle {
-        Some(h) => chip_link(&r.reactor_display, h),
-        None => escape_md_inline(&r.reactor_display),
+        Some(h) => Inline::Chip {
+            shown: r.reactor_display.clone(),
+            handle: h.as_str().to_string(),
+        },
+        None => blocks::text(r.reactor_display.clone()),
     }
 }
 
 /// Reactions the provider could not place on any message in this
-/// document, listed at the end under the upstream id they name.
-fn render_orphan_reactions(doc: &NormalizedDoc) -> Option<String> {
+/// document, listed at the end under the upstream id they name, each
+/// anchored by its own uuid so its grid row's click lands on it.
+fn render_orphan_reactions(doc: &NormalizedDoc) -> Option<Vec<Block>> {
     if doc.orphan_reactions.is_empty() {
         return None;
     }
-    let mut s = String::new();
-    s.push_str("---\n\n## Reactions to messages not in this mirror\n\n");
+    let mut out = vec![Block::Heading(
+        2,
+        vec![blocks::text("Reactions to messages not in this mirror")],
+    )];
     for group in &doc.orphan_reactions {
-        s.push_str(&format!(
-            "- target {}:\n",
-            md_code_span(&group.target_native_id)
+        out.push(Block::Para(vec![
+            blocks::text("target "),
+            Inline::Code(group.target_native_id.clone()),
+            blocks::text(":"),
+        ]));
+        out.push(blocks::bullets(
+            group
+                .reactions
+                .iter()
+                .map(|r| {
+                    let at = r.date_ms.map_or_else(
+                        || blocks::text("(no timestamp)"),
+                        |ms| {
+                            Inline::Time(
+                                record_stamp_from_unix_millis_at(
+                                    Some(ms),
+                                    None,
+                                    RecordStampPrecision::Seconds,
+                                )
+                                .unwrap_or_default(),
+                            )
+                        },
+                    );
+                    vec![
+                        blocks::anchor(
+                            &r.reaction_uuid,
+                            vec![blocks::text(format!("{} ", r.emoji)), reactor(r)],
+                        ),
+                        blocks::text(" ("),
+                        at,
+                        blocks::text(")"),
+                    ]
+                })
+                .collect(),
         ));
-        for r in &group.reactions {
-            s.push_str(&format!(
-                "  - <span id=\"m-{uuid}\" data-section-uuid=\"{uuid}\">{emoji} {who}</span> ({ts})\n",
-                uuid = r.reaction_uuid,
-                emoji = escape_md_inline(&r.emoji),
-                who = reactor(r),
-                ts = timestamp_html(r.date_ms, None),
-            ));
-        }
     }
-    s.push('\n');
-    Some(s)
+    Some(out)
 }
 
 /// One message, in its box: its class says what it is (a chat's message,
@@ -713,35 +720,31 @@ fn render_item(profile: &RenderProfile, item: &NormalizedChatItem) -> Section {
         // transcript; left out of the grid row's text (build_datalib_nodes).
         let summary = item
             .system_note
-            .as_deref()
-            .or(item.text.as_deref())
-            .unwrap_or("(system event)");
+            .clone()
+            .unwrap_or_else(|| blocks::words(&item.text).text);
+        let summary = Some(summary)
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| "(system event)".to_string());
         let event = Item {
             at,
-            ..Item::new(ItemForm::Event, escape_md_inline(summary))
+            ..Item::new(
+                ItemForm::Event,
+                vec![Block::Para(vec![blocks::text(summary)])],
+            )
         };
         return Section::item(&item.message_uuid, class, event).in_chat(facts);
     }
 
-    let said = match profile.text_format {
-        TextFormat::Plain => escape_md_block(item.text.as_deref().unwrap_or("")),
-        TextFormat::Markdown => close_open_blocks(item.text.as_deref().unwrap_or("")),
-    };
-    let mut attached = String::new();
+    let mut body = item.text.clone();
     if item.kind == ItemKind::Attachment {
         if item.attachments.is_empty() {
-            attached.push_str("*[attachment metadata missing]*\n");
+            body.push(Block::Para(vec![Inline::Em(vec![blocks::text(
+                "[attachment metadata missing]",
+            )])]));
         }
-        for att in &item.attachments {
-            render_attachment(&mut attached, att);
-        }
+        body.extend(item.attachments.iter().flat_map(attachment));
     }
-    let shared = item.place.as_ref().map(place_line).unwrap_or_default();
-    let body = [without_blank_edges(&said), attached.trim(), &shared]
-        .into_iter()
-        .filter(|part| !part.is_empty())
-        .collect::<Vec<_>>()
-        .join("\n\n");
+    body.extend(item.place.as_ref().map(place_line));
 
     let mut reactions: Vec<&crate::types::NormalizedReaction> = item.reactions.iter().collect();
     reactions.sort_by(|a, b| {
@@ -791,20 +794,16 @@ fn render_item(profile: &RenderProfile, item: &NormalizedChatItem) -> Section {
 }
 
 /// A shared place as its own line: `Live location: [name](geo:…)`.
-fn place_line(p: &SharedPlace) -> String {
-    let what = if p.live { "Live location" } else { "Location" };
-    format!("{what}: {}", place_link(p.name.as_deref(), p.lat, p.lon))
-}
-
-/// `s` without the blank lines before and after it, keeping the indent
-/// of its first line, which markdown reads (four spaces are code).
-fn without_blank_edges(s: &str) -> &str {
-    let s = s.trim_end();
-    let indent = s.len() - s.trim_start().len();
-    match s[..indent].rfind('\n') {
-        Some(nl) => &s[nl + 1..],
-        None => s,
-    }
+fn place_line(p: &SharedPlace) -> Block {
+    let what = if p.live {
+        "Live location: "
+    } else {
+        "Location: "
+    };
+    Block::Para(vec![
+        blocks::text(what),
+        blocks::place(p.name.as_deref(), p.lat, p.lon),
+    ])
 }
 
 /// Who an item says it was addressed to, by name, for the search's
@@ -826,7 +825,7 @@ fn addressed(recipients: &[crate::types::Recipient]) -> Vec<Addressee> {
         .collect()
 }
 
-fn render_attachment(s: &mut String, att: &crate::types::NormalizedAttachment) {
+fn attachment(att: &crate::types::NormalizedAttachment) -> Vec<Block> {
     let name = att
         .file_name
         .clone()
@@ -837,75 +836,65 @@ fn render_attachment(s: &mut String, att: &crate::types::NormalizedAttachment) {
                 .map(str::to_string)
         })
         .unwrap_or_else(|| "attachment".to_string());
-    let label = escape_md_inline(&name);
     let size = att
         .byte_len
         .map(human_bytes)
         .unwrap_or_else(|| "size unknown".to_string());
+    let mime = |kind: &str| {
+        att.mime_type
+            .as_deref()
+            .is_some_and(|m| m.starts_with(kind))
+    };
+    let (is_audio, is_video) = (mime("audio/"), mime("video/"));
     let kind_marker = if att.is_image() {
         "🖼"
-    } else if att
-        .mime_type
-        .as_deref()
-        .is_some_and(|m| m.starts_with("video/"))
-    {
+    } else if is_video {
         "🎞"
-    } else if att
-        .mime_type
-        .as_deref()
-        .is_some_and(|m| m.starts_with("audio/"))
-    {
+    } else if is_audio {
         "🔊"
     } else {
         "📎"
     };
-
-    let is_audio = att
-        .mime_type
-        .as_deref()
-        .is_some_and(|m| m.starts_with("audio/"));
-    let is_video = att
-        .mime_type
-        .as_deref()
-        .is_some_and(|m| m.starts_with("video/"));
-
-    s.push('\n');
-    match &att.href {
-        Some(rel) if att.is_image() => {
-            s.push_str(&format!("![{label}]({})\n", md_link_dest(rel)));
-        }
-        // Inline HTML5 players so audio/video attachments play straight
-        // from the markdown viewer (which already passes raw HTML through
-        // — see the `<div class="msg">` wrappers). The labelled link
-        // underneath is a fallback for renderers that strip media tags.
-        Some(rel) if is_audio => {
-            s.push_str(&format!(
-                "<audio controls src=\"{src}\"></audio>\n\n{kind_marker} [{label}]({dest}) — {size}\n",
-                src = escape_attr(rel),
-                dest = md_link_dest(rel),
-            ));
-        }
-        Some(rel) if is_video => {
-            s.push_str(&format!(
-                "<video controls src=\"{src}\"></video>\n\n{kind_marker} [{label}]({dest}) — {size}\n",
-                src = escape_attr(rel),
-                dest = md_link_dest(rel),
-            ));
-        }
-        Some(rel) => {
-            s.push_str(&format!(
-                "{kind_marker} [{label}]({dest}) — {size}\n",
-                dest = md_link_dest(rel)
-            ));
-        }
-        None => {
-            let missing = missing_file(&name, &format!("{size}, not downloaded"));
-            s.push_str(&format!("{kind_marker} {missing}\n"));
-            if let Some(url) = &att.source_url {
-                s.push_str(&format!("*(source: {})*\n", escape_md_inline(url)));
-            }
-        }
+    let line = |shown: Inline, after: String| {
+        Block::Para(vec![
+            blocks::text(format!("{kind_marker} ")),
+            shown,
+            blocks::text(after),
+        ])
+    };
+    let Some(rel) = &att.href else {
+        let missing = blocks::span(
+            "file-missing",
+            vec![blocks::name(format!("{name} — {size}, not downloaded"))],
+        );
+        let source = att.source_url.as_ref().map(|url| {
+            Block::Para(vec![Inline::Em(vec![blocks::text(format!(
+                "(source: {url})"
+            ))])])
+        });
+        return std::iter::once(line(missing, String::new()))
+            .chain(source)
+            .collect();
+    };
+    if att.is_image() {
+        return vec![Block::Para(vec![Inline::Image {
+            alt: name,
+            src: rel.clone(),
+        }])];
     }
+    // A player for audio or video, so it plays where it is read, with the
+    // link below it for a viewer that drops media tags.
+    let tag = if is_video { "video" } else { "audio" };
+    let player = (is_audio || is_video)
+        .then(|| blocks::element(tag, &[("controls", ""), ("src", rel)], Vec::new()));
+    let link = Inline::Link {
+        href: rel.clone(),
+        text: vec![blocks::name(name)],
+    };
+    player
+        .into_iter()
+        .chain([line(link, format!(" — {size}"))])
+        .collect()
 }
 
 // Grid rows
@@ -1112,14 +1101,18 @@ fn build_datalib_nodes(
             .author(chat.author.clone())
             .name(name.clone())
             // What was said: no system events, none of the asides — a
-            // tool call, a harness's injected preamble — and no version of
-            // the conversation the account left; the page folds those away.
-            .body(
+            // tool call, a harness's injected preamble — no thinking, and no
+            // version of the conversation the account left; the page folds
+            // those away.
+            .words(
                 doc.items
                     .iter()
                     .zip(&bodies)
                     .filter(|(i, _)| {
-                        !matches!(i.kind, ItemKind::System) && !i.is_aside && i.branch.is_empty()
+                        !matches!(i.kind, ItemKind::System)
+                            && !i.is_aside
+                            && !blocks::all_folded(&i.text)
+                            && i.branch.is_empty()
                     })
                     .map(|(_, body)| body.as_str())
                     .filter(|body| !body.is_empty())
@@ -1180,7 +1173,7 @@ fn build_datalib_nodes(
                 .author_handle(item.author_handle.as_ref().map(|h| h.as_str().to_string()))
                 .message_index(Some(idx as i64))
                 .geo(item.place.as_ref().map(|p| (p.lat, p.lon)))
-                .body(text)
+                .words(text)
                 // Per-message linkout wins; fall back to an attachment's URL.
                 .source_url(
                     item.source_url
@@ -1391,7 +1384,7 @@ fn reaction_row(
         .author(row_author(&r.reactor_display, r.reactor_kind))
         .author_handle(r.reactor_handle.as_ref().map(|h| h.as_str().to_string()))
         .item_count((r.reactor_kind == AuthorKind::NoAuthor).then_some(i64::from(r.count)))
-        .body(r.emoji.clone())
+        .words(r.emoji.clone())
         .document_uuid(Some(doc.document_uuid.clone()))
         .build_or_record(
             source_id,
@@ -1443,17 +1436,11 @@ fn message_body(item: &NormalizedChatItem) -> String {
 }
 
 fn said_text(item: &NormalizedChatItem) -> String {
+    let said = blocks::row_words(&item.text);
     match item.kind {
-        ItemKind::Text => item.text.clone().unwrap_or_default(),
-        ItemKind::Attachment => item
-            .text
-            .clone()
-            .unwrap_or_else(|| attachment_search_text(item)),
-        ItemKind::System => item
-            .system_note
-            .clone()
-            .or_else(|| item.text.clone())
-            .unwrap_or_default(),
+        ItemKind::Attachment if said.is_empty() => attachment_search_text(item),
+        ItemKind::System => item.system_note.clone().unwrap_or(said),
+        _ => said,
     }
 }
 
@@ -1551,6 +1538,7 @@ mod tests {
             Some(&heading),
             &render_markdown(profile, doc),
         )
+        .unwrap()
     }
 
     /// [`laid_out`], as the markdown it draws.
@@ -1592,7 +1580,7 @@ mod tests {
                     author_display: "Picard".to_string(),
                     date_ms: Some(12442118400000),
                     date_offset_secs: None,
-                    text: Some("Make it so.".to_string()),
+                    text: vec![Block::Markdown("Make it so.".to_string())],
                     kind: ItemKind::Text,
                     attachments: vec![],
                     reactions: vec![NormalizedReaction {
@@ -1823,7 +1811,7 @@ mod tests {
         let item = &mut chat.render_units[0].items[0];
         item.kind = ItemKind::Attachment;
         item.labels = vec!["Starred".to_string()];
-        item.text = Some("Spot's portrait".to_string());
+        item.text = vec![Block::Markdown("Spot's portrait".to_string())];
         item.attachments = vec![NormalizedAttachment {
             href: None,
             file_name: Some("spot.png".to_string()),
@@ -1851,7 +1839,7 @@ mod tests {
         let item = &mut chat.render_units[0].items[0];
         item.kind = ItemKind::Attachment;
         item.labels = vec!["Starred".to_string()];
-        item.text = Some("Spot's portrait".to_string());
+        item.text = vec![Block::Markdown("Spot's portrait".to_string())];
         item.attachments = vec![NormalizedAttachment {
             href: None,
             file_name: Some("spot.png".to_string()),
@@ -1883,7 +1871,11 @@ mod tests {
         let Kept::Item(kept) = &item.kept else {
             panic!("chat-common hands its items over as facts: {:?}", item.kept)
         };
-        let (body, addressed, labels) = (&kept.body, &kept.addressed, &kept.labels);
+        let (body, addressed, labels) = (
+            datalib_etl_render::blocks::draw(&kept.body),
+            &kept.addressed,
+            &kept.labels,
+        );
         assert_eq!(
             addressed,
             &vec![Addressee {
@@ -1902,9 +1894,13 @@ mod tests {
         assert!(body.contains("spot.png"), "{body}");
         for drawn in ["Picard", "Starred", "Riker", "🫡", "<time", "Troi"] {
             assert!(!body.contains(drawn), "{drawn} in {body}");
-            assert!(item.md.contains(drawn), "{drawn} not drawn in {}", item.md);
+            assert!(
+                item.md().contains(drawn),
+                "{drawn} not drawn in {}",
+                item.md()
+            );
         }
-        assert!(!item.md.contains("<div"), "the box is drawn at read");
+        assert!(!item.md().contains("<div"), "the box is drawn at read");
     }
 
     #[test]
@@ -2305,7 +2301,7 @@ mod tests {
             author_display: "Worf".to_string(),
             date_ms: Some(12442118420000),
             date_offset_secs: None,
-            text: None,
+            text: Vec::new(),
             kind: ItemKind::System,
             attachments: vec![],
             reactions: vec![],
@@ -2365,7 +2361,6 @@ mod tests {
             chat_entity_kind: ENTITY_KIND_CONVERSATION,
             stamp_precision: RecordStampPrecision::Seconds,
             render_version: 1,
-            text_format: TextFormat::Markdown,
             layout: Layout::Conversation,
             remote_media: None,
         };
@@ -2493,20 +2488,19 @@ mod tests {
     fn every_plain_field_renders_escaped() {
         const MARKUP: &str = "<script>x</script> & co";
         let profile = RenderProfile {
-            text_format: TextFormat::Plain,
             layout: Layout::Conversation,
             remote_media: None,
             ..test_profile()
         };
         let mut chat = mk_chat();
         let item = &mut chat.render_units[0].items[0];
-        item.text = Some(format!("{MARKUP}\n# not a heading"));
+        item.text = vec![Block::Plain(format!("{MARKUP}\n# not a heading"))];
         item.labels = vec![MARKUP.to_string()];
         item.reactions[0].reactor_display = MARKUP.to_string();
         let mut attachment = chat.render_units[0].items[0].clone();
         attachment.message_uuid = "66666666-6666-6666-6666-666666666666".to_string();
         attachment.kind = ItemKind::Attachment;
-        attachment.text = Some(MARKUP.to_string());
+        attachment.text = vec![Block::Plain(MARKUP.to_string())];
         attachment.reactions = Vec::new();
         attachment.attachments = vec![NormalizedAttachment {
             href: None,
@@ -2569,7 +2563,8 @@ mod tests {
     #[test]
     fn markdown_text_is_written_as_given() {
         let mut chat = mk_chat();
-        chat.render_units[0].items[0].text = Some("**Engage** `warp(9)`".to_string());
+        chat.render_units[0].items[0].text =
+            vec![Block::Markdown("**Engage** `warp(9)`".to_string())];
         let md = page(
             &test_profile(),
             &chat,
@@ -2586,7 +2581,7 @@ mod tests {
     fn a_remote_image_is_drawn_by_its_key_and_the_grid_keeps_the_text() {
         let typed = "Status: ![viewscreen](https://cdn.example/v.png) and [the log](https://example.com/log)";
         let mut chat = whole(mk_chat());
-        chat.render_units[0].items[0].text = Some(typed.to_string());
+        chat.render_units[0].items[0].text = vec![Block::Markdown(typed.to_string())];
         let profile = RenderProfile {
             remote_media: Some("test_remote_media"),
             ..test_profile()
@@ -2618,12 +2613,11 @@ mod tests {
             "{md}"
         );
         assert!(
-            docs[0]
-                .rows
-                .iter()
-                .any(|r| r.body_hash_blake3
-                    == datalib_schema::datalib_nodes::body_hash_blake3(typed)),
-            "the grid's text is the text as typed"
+            docs[0].rows.iter().any(|r| r.body_hash_blake3
+                == datalib_schema::datalib_nodes::body_hash_blake3(
+                    &datalib_etl_render::words::of_markdown(typed).text
+                )),
+            "the grid's words are the words of the text as typed"
         );
     }
 
@@ -2683,7 +2677,7 @@ mod tests {
             author_display: "tool".to_string(),
             date_ms: Some(12442118400000),
             date_offset_secs: None,
-            text: Some(text.to_string()),
+            text: vec![Block::Markdown(text.to_string())],
             kind: ItemKind::Text,
             attachments: vec![],
             reactions: vec![],
@@ -2700,6 +2694,31 @@ mod tests {
             mentions: Vec::new(),
             problems: Vec::new(),
         }
+    }
+
+    /// A message that is only an assistant's thinking has a row of its
+    /// own, and the conversation's Contents leaves it out.
+    #[test]
+    fn a_conversations_contents_leave_out_its_thinking() {
+        let mut chat = mk_chat();
+        let mut thinking = chat.render_units[0].items[0].clone();
+        thinking.message_uuid = "thinking-1".into();
+        thinking.text = vec![blocks::fold(
+            vec![blocks::text("Thinking")],
+            blocks::typed("Earl Grey?"),
+        )];
+        chat.render_units[0].items.insert(0, thinking);
+        let rows = rows_of(&test_profile(), &chat);
+        let preview = |document: bool| {
+            let row = rows.iter().find(|r| r.is_document == document).unwrap();
+            row.preview.clone()
+        };
+        assert_eq!(preview(false), "Thinking Earl Grey?");
+        assert!(
+            preview(true).starts_with("Make it so."),
+            "{}",
+            preview(true)
+        );
     }
 
     /// One `<details>` per *run*, not per aside — the whole point is
@@ -2943,7 +2962,7 @@ mod tests {
         let mut chat = mk_chat();
         chat.render_units[0].items[0] = NormalizedChatItem {
             kind: ItemKind::Attachment,
-            text: Some("Viewscreen capture".to_string()),
+            text: vec![Block::Markdown("Viewscreen capture".to_string())],
             attachments: vec![NormalizedAttachment {
                 href: None,
                 file_name: Some("bridge-viewscreen.jpg".to_string()),
@@ -2964,7 +2983,6 @@ mod tests {
             chat_entity_kind: ENTITY_KIND_CONVERSATION,
             stamp_precision: RecordStampPrecision::Seconds,
             render_version: 1,
-            text_format: TextFormat::Markdown,
             layout: Layout::Conversation,
             remote_media: None,
         };
@@ -3209,7 +3227,7 @@ mod tests {
         let item = |id: &str, branch: &[&str]| NormalizedChatItem {
             reply_to: None,
             message_uuid: id.to_string(),
-            text: Some(format!("text of {id}")),
+            text: vec![Block::Markdown(format!("text of {id}"))],
             branch: branch.iter().map(|b| b.to_string()).collect(),
             reactions: Vec::new(),
             ..base.clone()
@@ -3336,7 +3354,6 @@ mod tests {
             chat_entity_kind: ENTITY_KIND_CONVERSATION,
             stamp_precision: RecordStampPrecision::Seconds,
             render_version: 1,
-            text_format: TextFormat::Markdown,
             layout: Layout::Conversation,
             remote_media: None,
         };
@@ -3372,14 +3389,14 @@ mod tests {
             chat_entity_kind: ENTITY_KIND_CONVERSATION,
             stamp_precision: RecordStampPrecision::Seconds,
             render_version: 1,
-            text_format: TextFormat::Markdown,
             layout: Layout::Conversation,
             remote_media: None,
         };
         let mut chat = mk_chat();
         let mut next = chat.render_units[0].items[0].clone();
         next.message_uuid = "55555555-5555-5555-5555-555555555555".to_string();
-        chat.render_units[0].items[0].text = Some("```rust\nfn main() {".to_string());
+        chat.render_units[0].items[0].text =
+            vec![Block::Markdown("```rust\nfn main() {".to_string())];
         chat.render_units[0].items.push(next);
 
         let md = page(&profile, &chat, &chat.render_units[0], "Test");
@@ -3475,7 +3492,6 @@ mod tests {
             chat_entity_kind: ENTITY_KIND_CONVERSATION,
             stamp_precision: RecordStampPrecision::Seconds,
             render_version: 1,
-            text_format: TextFormat::Markdown,
             layout: Layout::Conversation,
             remote_media: None,
         };
@@ -3512,7 +3528,6 @@ mod tests {
             chat_entity_kind: ENTITY_KIND_CONVERSATION,
             stamp_precision: RecordStampPrecision::Seconds,
             render_version: 1,
-            text_format: TextFormat::Markdown,
             layout: Layout::Conversation,
             remote_media: None,
         };
@@ -3565,7 +3580,6 @@ mod tests {
             chat_entity_kind: ENTITY_KIND_CONVERSATION,
             stamp_precision: RecordStampPrecision::Seconds,
             render_version: 1,
-            text_format: TextFormat::Markdown,
             layout: Layout::Conversation,
             remote_media: None,
         }
@@ -3704,14 +3718,15 @@ mod tests {
             date_ms: None,
             source_ref: None,
         };
+        let drawn = |i: Inline| blocks::draw(&[Block::Para(vec![i])]).trim_end().to_string();
         assert_eq!(
-            reactor(&r(
+            drawn(reactor(&r(
                 datalib_handle::Handle::email("riker@enterprise.org"),
                 "Will Riker"
-            )),
+            ))),
             "[Will Riker](mailto:riker@enterprise.org \"Will Riker <riker@enterprise.org>\")"
         );
-        assert_eq!(reactor(&r(None, "[Me]")), "\\[Me\\]");
+        assert_eq!(drawn(reactor(&r(None, "[Me]"))), "\\[Me\\]");
     }
 
     #[test]

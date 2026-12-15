@@ -9,7 +9,7 @@
 use std::collections::BTreeMap;
 
 use datalib_etl_chat_common::types::NormalizedChatItem;
-use datalib_etl_render::html::escape_md_block;
+use datalib_etl_render::blocks::typed;
 use serde_json::Value;
 use similar::TextDiff;
 
@@ -138,12 +138,12 @@ pub fn version_items(
         .iter()
         .map(|v| {
             let id = ids::version(&owner.source_id, entity_kind, &v.row_id, v.date_ms);
-            let text = escape_md_block(&strip_mentions(&v.text));
+            let text = typed(&strip_mentions(&v.text));
             NormalizedChatItem {
                 kind_label: Some(kind_label),
                 branch: vec![branch.clone()],
                 problems: v.problems.clone(),
-                ..chat_item(id, owner.author(), v.date_ms, Some(text), Vec::new())
+                ..chat_item(id, owner.author(), v.date_ms, text, Vec::new())
             }
         })
         .collect()

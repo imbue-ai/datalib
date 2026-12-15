@@ -54,7 +54,7 @@ pub struct Converted {
 /// What we write in place of a page we could not read.
 pub fn note_for_page(number: u32) -> String {
     format!(
-        "*Page {number} — no extractable text (image-only or scanned; OCR is not available yet).*"
+        "Page {number} — no extractable text (image-only or scanned; OCR is not available yet)."
     )
 }
 
