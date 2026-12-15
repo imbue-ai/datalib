@@ -14,7 +14,7 @@ title: Klingon Diplomatic Greeting Drafting | text: claude-opus-4-7 — Mon 14 A
 
 Thinking
 
-> "nuqneH" literally means "what do you want" — it's blunt by Federation standards but standard among Klingons. I should fetch a phrasebook to confirm register before recommending an opening.
+"nuqneH" literally means "what do you want" — it's blunt by Federation standards but standard among Klingons. I should fetch a phrasebook to confirm register before recommending an opening.
 
 
 --- chunk 2
@@ -22,11 +22,9 @@ title: Klingon Diplomatic Greeting Drafting | text: claude-opus-4-7 — Mon 14 A
 
 Tool use: web_fetch — Fetching: Klingon language reference
 
-```json
 {
   "url": "https://memory-alpha.test/wiki/Klingon_language"
 }
-```
 
 
 --- chunk 3
@@ -40,7 +38,6 @@ title: Klingon Diplomatic Greeting Drafting | text: claude-opus-4-7 — Mon 14 A
 
 Tool result: web_fetch
 
-```json
 {
   "is_missing": false,
   "metadata": {
@@ -51,7 +48,6 @@ Tool result: web_fetch
   "type": "knowledge",
   "url": "https://memory-alpha.test/wiki/Klingon_language"
 }
-```
 
 
 --- chunk 5
@@ -72,11 +68,9 @@ title: Warp Field Recalibration | text: claude-opus-4-7 — Fri 18 Apr 2369 09:0
 
 Tool use: web_search — Searching the web
 
-```json
 {
   "query": "Galaxy class maximum sustainable warp"
 }
-```
 
 
 --- chunk 2
@@ -93,7 +87,7 @@ title: Warp Field Recalibration | text: claude-opus-4-7 — Fri 18 Apr 2369 09:0
 
 Sustained warp 9.2 is the rated ceiling; the nacelles tolerate 9.6 for about twelve hours before the coils need a full recalibration.
 
-**Sources**
+Sources
 
 1. Warp factor — Memory Alpha
 2. Galaxy class propulsion — Starfleet Technical Manual
@@ -117,9 +111,10 @@ title: Warp Field Recalibration | text: Me — Fri 18 Apr 2369 09:02
 
 Write me a script that checks these coil readings.
 
-**[attachment: Pasted text]**
-> Coil 1: 98.2%
-> Coil 2: 97.1%
+[attachment: Pasted text]
+
+Coil 1: 98.2%
+Coil 2: 97.1%
 
 
 --- chunk 7
@@ -127,9 +122,8 @@ title: Warp Field Recalibration | text: claude-opus-4-7 — Fri 18 Apr 2369 09:0
 
 Tool use: artifacts — Creating the coil check
 
-Create artifact: **Coil check** (`application/vnd.ant.code`)
+Create artifact: Coil check (application/vnd.ant.code)
 
-````python
 """Coil check for the Enterprise-D."""
 REPORT = """
 ```
@@ -139,7 +133,6 @@ warp 9.6 for 12h
 
 def ok(efficiency):
     return efficiency >= 97.5
-````
 
 
 --- chunk 8
@@ -147,9 +140,7 @@ title: Warp Field Recalibration | text: claude-opus-4-7 — Fri 18 Apr 2369 09:0
 
 Tool result: artifacts
 
-```
 OK
-```
 
 
 --- chunk 9
@@ -157,19 +148,15 @@ title: Warp Field Recalibration | text: claude-opus-4-7 — Fri 18 Apr 2369 09:0
 
 Tool use: artifacts — Raising the threshold
 
-Update artifact: **coil_check**
+Update artifact: coil_check
 
 Replace:
 
-```
 97.5
-```
 
 with:
 
-```
 98.0
-```
 
 
 --- chunk 10
@@ -177,13 +164,13 @@ title: Warp Field Recalibration | text: claude-opus-4-7 — Fri 18 Apr 2369 09:0
 
 Tool use: create_file — Writing the report
 
-Create `/mnt/user-data/outputs/coil_report.md` — Coil report for the chief engineer
+Create /mnt/user-data/outputs/coil_report.md
 
-```markdown
+Coil report for the chief engineer
+
 # Coil report
 
 Coil 2 is below threshold.
-```
 
 
 --- chunk 11
@@ -193,9 +180,7 @@ Tool use: bash_tool — Running the check
 
 Check coil 2 against the threshold
 
-```bash
 python3 coil_check.py --coil 2
-```
 
 
 --- chunk 12
@@ -203,9 +188,7 @@ title: Warp Field Recalibration | text: claude-opus-4-7 — Fri 18 Apr 2369 09:0
 
 Tool result: bash_tool
 
-```
 coil 2: 97.1% (below 98.0%)
-```
 
 
 --- chunk 13
@@ -226,12 +209,10 @@ title: Borg Encryption Signature Lookup | text: claude-opus-4-7 — Wed 16 Apr 2
 
 Tool use: starfleet_db_query — Querying Starfleet tactical DB
 
-```json
 {
   "signature": "7-of-9-alpha",
   "table": "borg_shield_signatures"
 }
-```
 
 
 --- chunk 2
@@ -239,13 +220,11 @@ title: Borg Encryption Signature Lookup | text: claude-opus-4-7 — Wed 16 Apr 2
 
 Tool use: starfleet_db_query — Retrying via backup relay
 
-```json
 {
   "relay": "backup-2",
   "signature": "7-of-9-alpha",
   "table": "borg_shield_signatures"
 }
-```
 
 
 --- chunk 3
@@ -259,9 +238,7 @@ title: Borg Encryption Signature Lookup | text: claude-opus-4-7 — Wed 16 Apr 2
 
 Tool result: starfleet_db_query (error)
 
-```
 ERROR: connection to tactical-db.sf.test refused (subspace relay 4 offline)
-```
 
 
 --- chunk 5
@@ -269,9 +246,7 @@ title: Borg Encryption Signature Lookup | text: claude-opus-4-7 — Wed 16 Apr 2
 
 Tool result: starfleet_db_query
 
-```
 Signature 7-of-9-alpha registered 2368-11-02. Counter: rotating phaser modulation 257.4 MHz ± 0.6. Effective rounds: 2 before re-adaptation.
-```
 
 
 === claude-api 00000000-0000-89b3-8bed-0eecc97d45ce Tricorder Image Diagnostic
@@ -305,7 +280,7 @@ Answer as a stellar cartographer. Give coordinates in standard galactic form and
 --- chunk 2
 title: Stellar Cartography | text: charting-conventions.md
 
-# Charting conventions
+Charting conventions
 
 Bearings are given from the ship's current heading, not from galactic north.
 
@@ -333,7 +308,7 @@ title: Senior staff roster | text: claude-opus-5-5 — Mon 14 Apr 2369 09:00
 
 Tool use: Read
 
-Read `/sessions/ready-room/crew.txt`
+Read /sessions/ready-room/crew.txt
 
 
 --- chunk 3
@@ -341,9 +316,7 @@ title: Senior staff roster | text: claude-opus-5-5 — Mon 14 Apr 2369 09:00
 
 Tool result: Read
 
-```
 Picard, Riker, Data, La Forge
-```
 
 
 --- chunk 4
@@ -351,16 +324,14 @@ title: Senior staff roster | text: claude-opus-5-5 — Mon 14 Apr 2369 09:00
 
 Tool use: Write
 
-Create `/sessions/ready-room/roster.md`
+Create /sessions/ready-room/roster.md
 
-```markdown
 # Senior staff
 
 - Captain Jean-Luc Picard: commanding officer
 - Commander William Riker: first officer
 - Lieutenant Commander Data: second officer and operations
 - Lieutenant Commander Geordi La Forge: chief engineer
-```
 
 
 --- chunk 5
@@ -368,9 +339,7 @@ title: Senior staff roster | text: claude-opus-5-5 — Mon 14 Apr 2369 09:00
 
 Tool result: Write
 
-```
 File written: roster.md
-```
 
 
 --- chunk 6
@@ -390,22 +359,16 @@ title: Senior staff roster | text: claude-opus-5-5 — Mon 14 Apr 2369 09:03
 
 Tool use: Edit
 
-Edit `/sessions/ready-room/roster.md`
+Edit /sessions/ready-room/roster.md
 
 Replace:
 
-```markdown
 - Lieutenant Commander Geordi La Forge: chief engineer
-
-```
 
 with:
 
-```markdown
 - Lieutenant Commander Geordi La Forge: chief engineer
 - Lieutenant Worf: chief of security
-
-```
 
 
 --- chunk 9
@@ -413,9 +376,7 @@ title: Senior staff roster | text: claude-opus-5-5 — Mon 14 Apr 2369 09:03
 
 Tool result: Edit
 
-```
 Edited roster.md
-```
 
 
 --- chunk 10
@@ -436,7 +397,7 @@ title: Holodeck Malfunction Report | text: claude-opus-4-7 — Fri 2 May 2369 10
 
 Thinking
 
-> Search the incident logs.
+Search the incident logs.
 
 
 --- chunk 2
@@ -444,11 +405,9 @@ title: Holodeck Malfunction Report | text: claude-opus-4-7 — Fri 2 May 2369 10
 
 Tool use: web_search — Searching the web
 
-```json
 {
   "query": "Enterprise holodeck malfunctions"
 }
-```
 
 
 --- chunk 3
@@ -465,7 +424,7 @@ title: Holodeck Malfunction Report | text: claude-opus-4-7 — Fri 2 May 2369 10
 
 The three most recent were the Moriarty incident, the Fistful of Datas program and the Robin Hood program.
 
-**Sources**
+Sources
 
 1. Holodeck malfunctions — Starfleet
 
@@ -481,7 +440,7 @@ title: Holodeck Malfunction Report | text: claude-opus-4-7 — Fri 2 May 2369 10
 
 Thinking
 
-> Search again for four.
+Search again for four.
 
 
 --- chunk 7
@@ -489,11 +448,9 @@ title: Holodeck Malfunction Report | text: claude-opus-4-7 — Fri 2 May 2369 10
 
 Tool use: web_search — Searching the web
 
-```json
 {
   "query": "Enterprise holodeck malfunctions four"
 }
-```
 
 
 --- chunk 8
@@ -510,7 +467,7 @@ title: Holodeck Malfunction Report | text: claude-opus-4-7 — Fri 2 May 2369 10
 
 Four are on record; the most recent was the Moriarty incident.
 
-**Sources**
+Sources
 
 1. Holodeck — Memory Alpha
 2. Holodeck malfunctions — Starfleet
@@ -527,7 +484,7 @@ title: Holodeck Malfunction Report | text: claude-opus-4-7 — Fri 2 May 2369 10
 
 Thinking
 
-> Write a script, run it, send the chart.
+Write a script, run it, send the chart.
 
 
 --- chunk 12
@@ -535,13 +492,11 @@ title: Holodeck Malfunction Report | text: claude-opus-4-7 — Fri 2 May 2369 10
 
 Tool use: Write — Created a file
 
-Create `holodeck_chart.py`
+Create holodeck_chart.py
 
-```python
 import matplotlib.pyplot as plt
 plt.bar(['Moriarty', 'Datas', 'Robin Hood', 'Fair Haven'], [3, 1, 1, 2])
 plt.savefig('holodeck_chart.png')
-```
 
 
 --- chunk 13
@@ -549,9 +504,7 @@ title: Holodeck Malfunction Report | text: claude-opus-4-7 — Fri 2 May 2369 10
 
 Tool result: Write
 
-```
 File created successfully at: holodeck_chart.py
-```
 
 
 --- chunk 14
@@ -561,9 +514,7 @@ Tool use: Bash — Ran a command
 
 Render the chart
 
-```bash
 python3 holodeck_chart.py
-```
 
 
 --- chunk 15
@@ -571,9 +522,7 @@ title: Holodeck Malfunction Report | text: claude-opus-4-7 — Fri 2 May 2369 10
 
 Tool result: Bash
 
-```
 (no output)
-```
 
 
 --- chunk 16
@@ -581,7 +530,6 @@ title: Holodeck Malfunction Report | text: claude-opus-4-7 — Fri 2 May 2369 10
 
 Tool use: SendUserFile — Shared files
 
-```json
 {
   "caption": "Malfunction durations",
   "files": [
@@ -589,7 +537,6 @@ Tool use: SendUserFile — Shared files
   ],
   "status": "normal"
 }
-```
 
 
 --- chunk 17
@@ -597,9 +544,7 @@ title: Holodeck Malfunction Report | text: claude-opus-4-7 — Fri 2 May 2369 10
 
 Tool result: SendUserFile
 
-```
 Sent 1 file.
-```
 
 
 --- chunk 18
@@ -627,7 +572,7 @@ title: Holodeck Malfunction Report | text: claude-opus-4-7 — Fri 2 May 2369 10
 
 Thinking
 
-> Read the report first.
+Read the report first.
 
 
 --- chunk 21
@@ -635,7 +580,7 @@ title: Holodeck Malfunction Report | text: claude-opus-4-7 — Fri 2 May 2369 10
 
 Tool use: Read — Read a file
 
-Read `/mnt/user-data/uploads/Away Team Report.pdf`
+Read /mnt/user-data/uploads/Away Team Report.pdf
 
 
 --- chunk 22
@@ -643,9 +588,7 @@ title: Holodeck Malfunction Report | text: claude-opus-4-7 — Fri 2 May 2369 10
 
 Tool result: Read
 
-```
 All crew accounted for.
-```
 
 
 --- chunk 23
@@ -676,7 +619,7 @@ Answer as a Starfleet operations officer. Cite the relevant General Order when o
 --- chunk 2
 title: Bridge Operations | text: hailing-frequencies.md — Sun 1 Mar 2364 09:05
 
-# Hailing frequencies
+Hailing frequencies
 
 Open on subspace band 3 unless the target is cloaked.
 

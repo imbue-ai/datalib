@@ -482,9 +482,9 @@ mod tests {
                 lead: None,
             },
             crate::IndexSection {
-                parts: Vec::new(),
+                parts: vec![head.len() + 2],
                 uuid: None,
-                text: format!("{head}\n\n# enterprise — storage\n\n{table}"),
+                text: format!("{head}\n\nenterprise — storage\n\n{table}"),
                 lead: None,
             },
         ];

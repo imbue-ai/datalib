@@ -225,13 +225,13 @@ impl Key {
 }
 
 /// The section of `uuid` drawn as `drawn` inside the mark `open` starts,
-/// in the box `like` is drawn in, saying what `like` says and laid out as
-/// it is.
+/// in the box `like` is drawn in, saying what `like` says, under its
+/// author where it is an item's, and laid out as it is.
 fn mark_section(uuid: &str, like: &Section, open: &str, drawn: String) -> Section {
     let marked = Block::Marked {
         md: format!("{open}{drawn}{WRAP_CLOSE}"),
         draws: match &like.kept {
-            Kept::Item(item) => item.body.clone(),
+            Kept::Item(item) => item.headed(),
             Kept::Whole => like.says.clone(),
         },
     };

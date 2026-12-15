@@ -105,6 +105,15 @@ impl Item {
         }
     }
 
+    /// What it says under who said it and when.
+    pub fn headed(&self) -> Vec<Block> {
+        let who = self.author.as_deref().or(self.heading.as_deref());
+        let who = blocks::name(who.unwrap_or_default());
+        let mut out = vec![Block::Para(vec![who, blocks::text(" "), self.stamp()])];
+        out.extend(self.body.iter().cloned());
+        out
+    }
+
     /// What a message that continues a run shows in place of its header:
     /// its time and its link, small, and no `##`, so the viewer finds no
     /// header in it.

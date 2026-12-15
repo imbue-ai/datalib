@@ -7,9 +7,9 @@ expression: text
 title: Dr. Beverly Crusher | text: Source: Beeper
 In: People
 
-# Dr. Beverly Crusher <+15551234002>
+Dr. Beverly Crusher <+15551234002>
 
-Phone:
+Phone
 
 +15551234002
 
@@ -18,9 +18,9 @@ Phone:
 title: William T. Riker | text: Source: Beeper
 In: People
 
-# William T. Riker <riker@enterprise.org>
+William T. Riker <riker@enterprise.org>
 
-Email:
+Email
 
 riker@enterprise.org
 
@@ -31,9 +31,9 @@ In: People
 
 Mr. Data
 
-# Mr. Data <+15551234001>
+Mr. Data <+15551234001>
 
-Phone:
+Phone
 
 +15551234001
 
@@ -44,7 +44,7 @@ In: People
 
 Worf
 
-# Worf
+Worf
 
 === beeper 00000000-0000-8594-aca2-4aa5aabd1723 Dr. Beverly Crusher
 --- chunk 0
@@ -95,7 +95,7 @@ title: William T. Riker | text: William T. Riker <riker@enterprise.org> — Wed 
 title: Jean-Luc Picard | text: Source: Beeper
 In: People
 
-# Jean-Luc Picard
+Jean-Luc Picard
 
 === beeper 00000000-0000-8b2d-bd38-e68431f325dd Bridge crew
 --- chunk 0
@@ -126,7 +126,7 @@ Mr. Data, regarding the Iconian artifact analysis...
 --- chunk 1
 title: Mr. Data | text: Mr. Data <+15551234001> — Fri 15 Mar 2024 09:05
 
-> ↪ in reply to `$tng-data-001:ba_TNG.local-signal.localhost`
+↪ in reply to $tng-data-001:ba_TNG.local-signal.localhost
 
 I have analyzed the artifact, Captain. It appears to be a quantum lattice.
 
@@ -159,6 +159,6 @@ Captain, a Romulan warbird is decloaking off the port bow.
 --- chunk 1
 title: bridge | text: Jean-Luc Picard — Thu 21 Mar 2024 17:01
 
-> ↪ in reply to `$tng-slack-001:beeper.com`
+↪ in reply to $tng-slack-001:beeper.com
 
 Shields up. Red alert.

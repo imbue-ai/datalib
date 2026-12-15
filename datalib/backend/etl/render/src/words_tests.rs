@@ -35,3 +35,23 @@ fn the_space_between_two_runs_is_kept() {
         "Tea Earl Grey hot"
     );
 }
+
+/// `<unnamed>` in a panic message was dropped as a tag. Only HTML's own
+/// elements are tags, and a comment over several lines says nothing.
+#[test]
+fn only_an_html_element_is_a_tag() {
+    for (md, said) in [
+        ("thread '<unnamed>' panicked", "thread '<unnamed>' panicked"),
+        ("<b>bold</b> and <T>", "bold and <T>"),
+        ("<containment> readings", "<containment> readings"),
+        (
+            "<details>\n<summary>S</summary>\n\ntext\n\n</details>",
+            "S\n\ntext",
+        ),
+        ("<!--\ntemplate > text\n-->\n\nthe change", "the change"),
+        ("<div\nclass=\"x\">a</div>", "a"),
+        ("[](mailto:data@e.test)", "data@e.test"),
+    ] {
+        assert_eq!(of_markdown(md).text, said, "{md}");
+    }
+}

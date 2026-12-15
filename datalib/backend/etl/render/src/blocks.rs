@@ -236,12 +236,14 @@ pub fn url(href: &str) -> Inline {
     link(href, vec![text(href)])
 }
 
+const SOURCE_LINK: &str = "source-link";
+
 /// The ↗ that opens the record where it came from.
 pub fn source_link(url: &str) -> Inline {
     Inline::Element {
         tag: "a".to_string(),
         attrs: attrs(&[
-            ("class", "source-link"),
+            ("class", SOURCE_LINK),
             ("href", url),
             ("target", "_blank"),
             ("rel", "noopener noreferrer"),
@@ -590,7 +592,8 @@ fn put_block(block: &Block, out: &mut Out) {
         Block::Rule => {}
         Block::Marked { draws, .. } => put_blocks(draws, out),
         Block::Table(rows) => {
-            for row in rows {
+            let said = |row: &&Vec<Vec<Inline>>| row.iter().any(|cell| !cell.is_empty());
+            for row in rows.iter().filter(said) {
                 out.line();
                 for (n, cell) in row.iter().enumerate() {
                     if n > 0 {
@@ -614,6 +617,8 @@ fn put_inline(runs: &[Inline], out: &mut Out) {
             | Inline::Emoji { name: s, .. }
             | Inline::Entity { text: s, .. } => out.text(s),
             Inline::Time(s) => out.text(&stamp_text(s)),
+            // The ↗ beside a heading says nothing.
+            Inline::Element { attrs, .. } if attrs.iter().any(|(_, v)| v == SOURCE_LINK) => {}
             Inline::Strong(r) | Inline::Em(r) | Inline::Element { text: r, .. } => {
                 put_inline(r, out)
             }

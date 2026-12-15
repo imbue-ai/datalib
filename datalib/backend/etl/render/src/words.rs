@@ -33,6 +33,7 @@ pub(crate) fn put_markdown(md: &str, out: &mut Out) {
     let mut lists: Vec<Option<u64>> = Vec::new();
     let mut links: Vec<(usize, String)> = Vec::new();
     let mut first_cell = true;
+    let mut html = String::new();
     for event in Parser::new_ext(md, options) {
         match event {
             Event::Start(tag) => match tag {
@@ -77,8 +78,11 @@ pub(crate) fn put_markdown(md: &str, out: &mut Out) {
                 | TagEnd::CodeBlock
                 | TagEnd::Table
                 | TagEnd::BlockQuote(_)
-                | TagEnd::HtmlBlock
                 | TagEnd::FootnoteDefinition => out.block(),
+                TagEnd::HtmlBlock => {
+                    put_tags(&std::mem::take(&mut html), out);
+                    out.block();
+                }
                 TagEnd::List(_) => {
                     lists.pop();
                     out.block();
@@ -92,7 +96,10 @@ pub(crate) fn put_markdown(md: &str, out: &mut Out) {
                 _ => {}
             },
             Event::Text(t) | Event::Code(t) => out.text(&t),
-            Event::Html(h) | Event::InlineHtml(h) => put_tags(&h, out),
+            // A block of HTML comes a line at a time, and a tag or a
+            // comment may span lines.
+            Event::Html(h) => html.push_str(&h),
+            Event::InlineHtml(h) => put_tags(&h, out),
             Event::SoftBreak | Event::HardBreak => out.line(),
             Event::TaskListMarker(done) => out.text(if done { "[x] " } else { "[ ] " }),
             Event::FootnoteReference(name) => out.text(&format!("[{name}]")),
@@ -102,23 +109,41 @@ pub(crate) fn put_markdown(md: &str, out: &mut Out) {
     }
 }
 
+/// HTML's elements, by name. A `<word>` that names none (`<unnamed>` in a
+/// panic message, `Vec<String>`) is text a person wrote, not a tag.
+const HTML_ELEMENTS: &str = "\
+    a abbr address area article aside audio b base bdi bdo blockquote body \
+    br button canvas caption center cite code col colgroup data datalist \
+    dd del details dfn dialog div dl dt em embed fieldset figcaption \
+    figure font footer form h1 h2 h3 h4 h5 h6 head header hgroup hr html i \
+    iframe img input ins kbd label legend li link main map mark menu meta \
+    meter nav noscript object ol optgroup option output p param picture \
+    pre progress q rp rt ruby s samp script search section select slot \
+    small source span strike strong style sub summary sup svg table tbody \
+    td template textarea tfoot th thead time title tr track tt u ul var \
+    video wbr";
+
 /// Raw HTML inside someone's markdown: the text between its tags, its
-/// references read, and a line break for a `<br>`.
+/// references read, and a line break where an element starts a line.
 fn put_tags(html: &str, out: &mut Out) {
     let mut rest = html;
     while let Some(lt) = rest.find('<') {
         out.text(&datalib_html_entities::decode(&rest[..lt]));
-        let Some(gt) = rest[lt..].find('>') else {
-            rest = &rest[lt..];
-            break;
-        };
-        let tag = rest[lt + 1..lt + gt]
-            .trim_start_matches('/')
-            .to_ascii_lowercase();
-        if tag.starts_with("br") || tag.starts_with('p') || tag.starts_with("div") {
+        rest = &rest[lt..];
+        if let Some(comment) = rest.strip_prefix("<!--") {
+            rest = comment.split_once("-->").map_or("", |(_, after)| after);
+            continue;
+        }
+        let name = rest[1..].trim_start_matches('/');
+        let name = name.split(|c: char| !c.is_ascii_alphanumeric()).next();
+        let name = name.unwrap_or_default().to_ascii_lowercase();
+        let end = rest.find('>').map_or(rest.len(), |gt| gt + 1);
+        if !HTML_ELEMENTS.split(' ').any(|e| e == name) {
+            out.text(&rest[..end]);
+        } else if matches!(name.as_str(), "br" | "p" | "div" | "li" | "tr" | "summary") {
             out.line();
         }
-        rest = &rest[lt + gt + 1..];
+        rest = &rest[end..];
     }
     out.text(&datalib_html_entities::decode(rest));
 }
@@ -204,10 +229,14 @@ impl Out {
     }
 
     /// After a link's text, written from `at`: the address it points at,
-    /// where it is one a person would type and the text does not say it.
+    /// where it is one a person would type and the text does not say it;
+    /// the address alone where the link has no text.
     pub(crate) fn address(&mut self, at: usize, href: &str) {
-        if let Some(address) = typed_address(href, &self.text[at.min(self.text.len())..]) {
-            self.text(&format!(" <{address}>"));
+        let said = &self.text[at.min(self.text.len())..];
+        match typed_address(href, said) {
+            Some(address) if said.trim().is_empty() => self.text(&address),
+            Some(address) => self.text(&format!(" <{address}>")),
+            None => {}
         }
     }
 
