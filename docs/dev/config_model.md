@@ -203,9 +203,10 @@ package's programs by its path under the data root, in its `command`;
   `docs/dev/time_series.md` is the design.
 - A `calendar` source may have a `render_occurrences` step beside its
   `render_markdown`, reading its ingest: every occurrence of every event
-  in a window of days around the run's now, one row each, the way
-  Google's `singleEvents=true` lists them. Its params are `days_back`
-  (30) and `days_ahead` (400). No index reads it. The rows and their
+  from the first to some days after the run's now, one row each, the
+  way Google's `singleEvents=true` lists them. Its params are
+  `days_ahead` (400) and `days_back`, which absent means the entire
+  past. No index reads it. The rows and their
   columns: [`raw_stores.md`](../user/raw_stores.md#a-calendars-occurrences).
 - An `embed` step takes one parameter, `embed_on_modal_from_n_chunks`,
   a whole number. Absent, the source's chunks are embedded on this

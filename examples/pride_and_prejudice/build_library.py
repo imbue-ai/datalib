@@ -49,10 +49,6 @@ from sync_drivers import PROGRAM_AND_LOCKS, CliDriver
 # public constant, as the TNG corpus's.
 WHATSAPP_KEY = "0" * 64
 
-# A calendar's occurrences are listed in a window counted back from the
-# library's clock, which is a year past the first ball.
-OCCURRENCE_PARAMS = {"days_back": 800}
-
 HEADER = """\
 # Pride and Prejudice, as Elizabeth Bennet's library: her letters, texts,
 # photographs, walks, calendar and address book, 1811-1813. Made up from
@@ -282,7 +278,7 @@ def main(
                 {**env, "DATALIB_DAG_DATA_ROOT": str(workspace)},
             )
         dag_text, library_text = config_texts(
-            PROGRAM_AND_LOCKS, built, (), OCCURRENCE_PARAMS, IMAGE_GROUPS
+            PROGRAM_AND_LOCKS, built, (), IMAGE_GROUPS
         )
         driver = CliDriver(
             Path(dag_bin), workspace, step_bindir(workspace, Path(step_bin)), now, env

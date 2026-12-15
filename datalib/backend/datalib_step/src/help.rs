@@ -275,8 +275,8 @@ fn examples_intro(t: SourceType) -> Vec<String> {
         " `render_time_series` does the same for its numbers over time, for the charts \
          and the time-series index."
     } else if t.renders_occurrences() {
-        " `render_occurrences` lists every occurrence of every event in a window of days \
-         around now, one row each, the way Google's `singleEvents=true` does: \
+        " `render_occurrences` lists every occurrence of every event, past and up to \
+         400 days ahead, one row each, the way Google's `singleEvents=true` does: \
          `<id>/render_occurrences/occurrences.doltlite_db`, table `occurrences`."
     } else {
         ""

@@ -252,7 +252,7 @@ pub struct CalendarSelection {
     /// calendar is listed whole every run rather than resumed, and an
     /// event the window no longer reaches is dropped.
     /// Leave it out to sync often: an unwindowed calendar is resumed,
-    /// and `render_occurrences` already lists the days around now.
+    /// and `render_occurrences` already lists every date.
     #[serde(default)]
     pub since: Option<String>,
     /// The last day to mirror, included, in the same forms (`+21d`).
@@ -289,7 +289,7 @@ pub struct CaldavSync {
     /// is listed whole every run rather than resumed, and an event the
     /// window no longer reaches is dropped.
     /// Leave it out to sync often: an unwindowed calendar is resumed,
-    /// and `render_occurrences` already lists the days around now.
+    /// and `render_occurrences` already lists every date.
     #[serde(default)]
     pub since: Option<String>,
     /// The last day to mirror, included, in the same forms (`+21d`).
@@ -321,16 +321,12 @@ pub type CalendarRenderConfig = datalib_source_common::BareRenderConfig;
 #[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct CalendarOccurrencesConfig {
-    /// Days before today to list.
-    #[serde(default = "default_days_back")]
-    pub days_back: u32,
+    /// Days before today to list. Absent, the entire past.
+    #[serde(default)]
+    pub days_back: Option<u32>,
     /// Days after today to list.
     #[serde(default = "default_days_ahead")]
     pub days_ahead: u32,
-}
-
-fn default_days_back() -> u32 {
-    30
 }
 
 fn default_days_ahead() -> u32 {
