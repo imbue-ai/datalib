@@ -1,14 +1,18 @@
-# `datalib_nodes` — the union table behind the grid
+# `datalib_nodes` — one table of every node
 
-The grid shows one row per displayable thing in the mirror: a
-conversation, a message, a reaction, a content block, a PR, a page, a
-channel. **Every row is a node**, a message and a reaction as much as a
-channel or a folder: "node" is not a word for the things above the
-messages (§"`parent_uuid`, `sort_key`, `document_uuid`, `place_uuid`:
-where a row sits"). Every source's render writes a denormalized
-projection of its records into one table, **`datalib_nodes`**, and the
+Every displayable thing in the mirror is a **node**: a conversation, a
+message, a reaction, a content block, a PR, a page, a channel, a folder.
+A message and a reaction are nodes as much as a channel is: "node" is
+not a word for the things above the messages. The nodes make one tree,
+the Library (§"`parent_uuid`, `sort_key`, `document_uuid`, `place_uuid`:
+where a row sits"), and each is one row of one table,
+**`datalib_nodes`**. Every source's render writes a denormalized
+projection of its records into it, and the
 `unified_grid_and_search_index` applet reads it with one query and no
-per-provider branches.
+per-provider branches. The Library's tree, a search's list and its
+table, the places map and a person's card are all ways to look at these
+rows; say "node", or "`datalib_nodes` row" where the table is the point,
+and "grid" only for the table a search draws.
 
 The same file, the grid index, also holds `problems`, the index step's
 own rows about a render store it could not read, and `step_problems`,
@@ -86,10 +90,10 @@ alone, its tables dropped and made again. So each part records how far
 it has read each render store in a table of its own, which is emptied
 with it:
 
-1. `source_cursors`, in the grid's part: the commit and the tree the
-   grid's rows are in line with, and when they were read.
+1. `source_cursors`, in the nodes' part: the commit and the tree the
+   nodes are in line with, and when they were read.
 2. `contact_cursors`, in the contacts' part: written in the same
-   transaction as the grid's, with the same commit. It is missing only
+   transaction as the nodes', with the same commit. It is missing only
    after the contacts' part alone was emptied, and that tells the next
    pass to fill the source's cards from its render store without
    reading its rows again (`contacts.md`).
@@ -707,7 +711,7 @@ under it was, `modified` otherwise. The search key
 `change:` reads `diff_status`, off `nodes_by_diff_status`, which covers
 only the rows that fill the column (`filled_index`), so a library with no
 diff group pays nothing for it. Its negation keeps NULL, so
-`-change:unchanged` over the whole grid keeps every real source's row,
+`-change:unchanged` over every source keeps every real source's row,
 and a diff group's Browse opens on `source:<group> -change:unchanged`
 (`ui/src/config/browsePresets.ts`). How the rows are made:
 [parse and render § "Rendering the delta itself"](data_architecture_parse_and_render.md#rendering-the-delta-itself).

@@ -4,7 +4,7 @@ The raw store keeps each Todoist object as the API sent it
 ([`../todoist/INGEST.md`](../todoist/INGEST.md)). This crate turns each
 **project** into one markdown document, kept by its id in the render
 store like every document, and gives the project, each task and each
-comment a grid row. Every table is read whole at the render's pin
+comment a node. Every table is read whole at the render's pin
 (`src/store.rs`); an account's tasks are few enough that reading them
 all costs less than working out which to read.
 
@@ -34,7 +34,7 @@ all costs less than working out which to read.
   `<details>` ("✓ 3 completed"), each `☑` with when it was done.
 
 Each task and comment is a section with its own
-`data-section-uuid`, so a grid row opens at its place in the page.
+`data-section-uuid`, so a node opens at its place in the page.
 
 Task text, descriptions and comments are Todoist markdown and go in as
 written, HTML included; each is a section of its own, and the app's
@@ -72,7 +72,7 @@ their own, titled `Project <id>`, saying the project was not sent. A
 project Todoist deleted (`is_deleted`) renders nothing, and its old
 document goes (`exclude_render_unit`).
 
-## Grid rows
+## Nodes
 
 | kind | one per | `created_at` | `modified_at` | `item_count` |
 |---|---|---|---|---|

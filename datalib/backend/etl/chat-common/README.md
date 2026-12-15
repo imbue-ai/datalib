@@ -7,7 +7,7 @@ the parts of that markdown you have to know about before changing it.
 
 Each message is handed over as an `Item` (`etl/render/src/item.rs`): its
 body and every fact its box shows. The render store keeps in `sections`
-the facts its grid row does not hold; who wrote it, when, and who
+the facts its node does not hold; who wrote it, when, and who
 reacted are read from its row and its reactions' rows.
 Whatever reads the document draws the message again from those facts
 with `Item::draw`, the function render drew it with, so the header, the
@@ -107,7 +107,7 @@ a version left inside another nested in it. A provider sets each item's
 `branch` from it; chat-common knows nothing of trees, and wraps each run
 of items on another branch in a collapsed `<details class="branch">`
 ("Another version · N messages"), nested as the branches nest. Like an
-aside, such an item keeps its anchor and its grid row, and its
+aside, such an item keeps its anchor and its node, and its
 document's row leaves it out. ChatGPT and Claude use it.
 
 ## Asides: runs of tool steps fold into one `<details>`
@@ -118,13 +118,13 @@ adjacent asides in one `<details class="tool-group">`, collapsed by
 default, so a turn with five tool steps costs the reader one line.
 
 The `<details>` goes *outside* the per-message `<div>`s, so every
-anchor, copy button and grid-row highlight inside it still works. The
+anchor, copy button and selected-row highlight inside it still works. The
 frontend opens every enclosing `<details>` before it scrolls to a
 selected section (`applySelection` in `ChatBody.ce.vue`) — without
 that, clicking a tool-call row in the grid would scroll to something
 invisible.
 
-An aside keeps its own grid row, but its document's row leaves it out:
+An aside keeps its own node, but its document's row leaves it out:
 that row's Contents is what was said, not the plumbing, and its
 `participant` terms are who said it, so a tool named as an aside's
 author is nobody `with:` finds.
@@ -278,7 +278,7 @@ Three constraints, each easy to undo by accident:
   short.
 - **Selecting into a clamped or collapsed section has to open it
   first.** `applySelection` removes the clamp and opens every enclosing
-  `<details>` before it scrolls, or a grid-row click highlights
+  `<details>` before it scrolls, or clicking a search result highlights
   something nobody can see. `ui/tests/e2e/row-click-scroll.spec.ts`
   asserts the selected message is actually on screen.
 - **A height measured before the pane has a width is nonsense.** In a

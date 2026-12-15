@@ -102,7 +102,7 @@ instant only when asked (`when.rs`):
   offset (`GMT-0700`, whose `VTIMEZONE` is that offset all year). Any
   other name — Outlook's `Customized Time Zone`, a typo — is not
   guessed, and the `VTIMEZONE` beside it is not read: the start is
-  nulled on the grid row and a `problems` row says why; the page still
+  nulled on the node and a `problems` row says why; the page still
   shows the wall-clock time and the name.
 - A floating time (no zone) is read in the calendar's own zone, else as
   UTC with a `problems` row recording the guess.

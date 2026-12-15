@@ -147,7 +147,7 @@ plain payload table rather than a CAS edge.
 One consequence worth knowing: Claude extracts text from *any* upload,
 so a project whose "knowledge document" is a 500-page EPUB stores half a
 megabyte of pandoc-flavored markup. The raw store keeps all of it; the
-**render** step clamps what reaches the page and the grid row at
+**render** step clamps what reaches the page and the node at
 `max_project_doc_bytes` (render-step param, default 128 KiB) and appends
 a visible truncation marker. Raising it and re-rendering backfills.
 

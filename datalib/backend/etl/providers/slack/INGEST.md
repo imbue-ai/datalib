@@ -718,7 +718,7 @@ and the sync goes on with the rest.
 - **A thread** whose `conversations.replies` fails is an attempt on the
   thread's own row (`threads:<team>#<channel>#<ts>`, the key its root
   message has), an error while its replies have never been read and a
-  warning once they have. Render names the root's grid row, so the
+  warning once they have. Render names the root's node, so the
   problem shows on the thread's document. The held version did not move,
   so the thread is still owed and the next run asks again; the read that
   succeeds clears the row. Storing the root again does not: the thread's

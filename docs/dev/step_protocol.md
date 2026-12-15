@@ -443,7 +443,7 @@ kinds of line and lets the runner write it:
   `listing:<name>` or `phase:<name>` for a part of your run. It is what
   `covered` matches.
 - **What it is about upstream** goes in `upstream_entity_kind`,
-  `upstream_id` and `upstream_account`, the names a grid row carries;
+  `upstream_id` and `upstream_account`, the names a node carries;
   never an id some other step mints.
 - **`covered`** says what this run checked again, so that a problem it
   covered and did not find again goes: `all`, `listings` (every
