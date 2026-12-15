@@ -35,7 +35,7 @@ expression: source.render()
   label: Important
   label: Sent
   bcc: email:troi@enterprise.starfleet
-  author: Jean-Luc Picard <picard@enterprise.starfleet>
+  author: Jean-Luc Picard
 00000000-0000-85ec-8481-370bffc3afe9  Email Thread
   title: You've won a holosuite upgrade!
   participant: email:picard@enterprise.starfleet
@@ -45,7 +45,7 @@ expression: source.render()
   to: email:picard@enterprise.starfleet
   label: Category Promotions
   label: Inbox
-  author: Quark's Bar <prizes@quarks.example>
+  author: Quark's Bar
 00000000-0000-89ac-8ef1-ba5e79d09b76  Email Thread
   title: Your bar tab
   participant: email:picard@enterprise.starfleet
@@ -54,7 +54,7 @@ expression: source.render()
   from: email:prizes@quarks.example
   to: email:picard@enterprise.starfleet
   label: Inbox
-  author: Quark's Bar <prizes@quarks.example>
+  author: Quark's Bar
 00000000-0000-8a58-a8a4-0d3e51a39a59  Email Thread
   title: Your shore leave awaits!
   participant: email:hello@risa.tourism
@@ -64,7 +64,7 @@ expression: source.render()
   to: email:picard@enterprise.starfleet
   label: Category Promotions
   label: Inbox
-  author: Risa Tourism Board <hello@risa.tourism>
+  author: Risa Tourism Board
 00000000-0000-8ce7-94d1-18948b029452  Email Thread
   title: Mission Briefing — Sector 001
   participant: email:command@starfleet.gov
@@ -79,19 +79,19 @@ expression: source.render()
   label: Inbox
   label: Missions/Sector 001
   label: Starred
-  author: Starfleet Command <command@starfleet.gov>
+  author: Starfleet Command
 019b8db4-e040-88dc-8f8b-9e73422dcff3  Email
   from: email:picard@enterprise.starfleet
   to: email:riker@enterprise.starfleet
   label: Inbox
   label: Sent
-  author: Jean-Luc Picard <picard@enterprise.starfleet>
+  author: Jean-Luc Picard
 019b8dde-1320-86d3-965a-083aad10c428  Email
   from: email:laforge@enterprise.starfleet
   to: email:picard@enterprise.starfleet
   cc: email:riker@enterprise.starfleet
   label: Inbox
-  author: Geordi La Forge <laforge@enterprise.starfleet>
+  author: Geordi La Forge
 00000000-0000-8e37-8bef-9f0edb66b8be  Email Thread
   title: Bridge status display
   participant: email:laforge@enterprise.starfleet
@@ -103,4 +103,4 @@ expression: source.render()
   label: Inbox
   label: Missions/Sector 001/Bridge
   mention: email:laforge@enterprise.starfleet
-  author: LCARS Status <lcars@enterprise.starfleet>
+  author: LCARS Status

@@ -199,7 +199,7 @@ for a person (`NormalizedChatItem::author_handle`, `Recipient::handle`,
 | Google Chat | the address of the sender's membership, in that space or another; else the account's id (`google:id/<number>`), for a guest, an app or a deleted account | a `<users/…>` mention, by the same |
 | WhatsApp | the sender's number, a linked id (`…@lid`) through `jid_map`, else the linked id itself | each reaction's sender |
 | Signal | the number, else the account id (ACI); a recipient known by PNI alone has none | a mention (a `mentionAci` body range), by number else ACI. An ACI that will not read is a problem on the recipient (`aci`, `CoercionFailed`) |
-| Messages | the number or Apple ID address | each tapback's |
+| Messages | the number or Apple ID address; the account's own messages by `me:self`, tied to the Apple ID or number the chat's `account_login` names | each tapback's |
 | Google Takeout's Chat and Voice | the address or number | |
 | SMS backup | the number; an MMS by the sender its `addrs` name (`type` 137); a call by the other side's number | the numbers a text the account sent went to; every number the account sent an MMS from, as the account, tied to `me:self` |
 | LinkedIn | a message's sender, by `SENDER PROFILE URL`; the account's owner, by their primary address, on every post and comment | a connection's profile and email address, on their card |

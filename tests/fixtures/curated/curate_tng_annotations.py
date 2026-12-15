@@ -12,23 +12,27 @@ import urllib.parse
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 
-def nth(a, q, n=0):
-    """The `datalib:node/` name of the `n`th row the search answers for
-    `q`, newest first, as the app's search box answers it."""
+def document(a, source, subject):
+    """The `datalib:node/` name of the one document of `source` named
+    `subject`, found as the app's search box finds it. By name, so a
+    document added to the corpus does not move an annotation."""
+    q = f'is:document source:{source} subject:"{subject}"'
     found = a.call(
         "unified_grid_and_search_index",
         "GET",
-        f"/search?q={urllib.parse.quote(q)}&limit={n + 1}",
-    )
-    return f"datalib:node/{found['rows'][n]['uuid']}"
+        f"/search?q={urllib.parse.quote(q)}&limit=2",
+    )["rows"]
+    if len(found) != 1:
+        raise SystemExit(f"{q}: wanted one document, found {len(found)}")
+    return f"datalib:node/{found[0]['uuid']}"
 
 
 def annotate(a):
-    thread = nth(a, "is:document source:tng_email")
-    reply_thread = nth(a, "is:document source:tng_email", 1)
-    slack_thread = nth(a, "is:document source:slack")
-    handbook = nth(a, "is:document source:notion")
-    issue = nth(a, "is:document source:github")
+    thread = document(a, "tng_email", "Mission Briefing — Sector 001")
+    reply_thread = document(a, "tng_email", "Captain's Log — Stardate 80124.1")
+    slack_thread = document(a, "slack", "Mr. Data, status report.")
+    handbook = document(a, "notion", "Bridge Operations Handbook")
+    pull = document(a, "github", "Add holodeck safety interlock for live phaser fire")
     missions = a.place("Data", "tng_email", "picard@enterprise.starfleet", "Missions")
     bridge = a.place("Data", "slack", "USS Enterprise NCC-1701-D", "bridge")
 
@@ -51,10 +55,10 @@ def annotate(a):
     )
     file([missions], {"label_uuid": orders["label_uuid"]}, "Missions")
     file([thread, reply_thread], {"label_uuid": first_contact["label_uuid"]})
-    file([handbook, issue], {"label": "Engineering (Datalib)"})
+    file([handbook, pull], {"label": "Engineering (Datalib)"})
 
     # Stars on four things, a thumbs up and a thumbs down.
-    for target, stars in [(thread, 5), (handbook, 4), (slack_thread, 3), (issue, 2)]:
+    for target, stars in [(thread, 5), (handbook, 4), (slack_thread, 3), (pull, 2)]:
         a.annotations("POST", "/rate", {"targets": [target], "stars": stars})
     a.annotations("POST", "/pick", {"targets": [thread], "pick": 1})
     a.annotations("POST", "/pick", {"targets": [slack_thread], "pick": -1})

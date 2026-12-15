@@ -1,8 +1,8 @@
 // How much text each rendered document holds, in bytes: what a reader of
 // the render store sums to say how much work is ahead of it before it
-// reads a document. Kept apart from `documents`, whose every row a
+// reads a document. Kept apart from `node_renders`, whose every row a
 // reader diffs to learn what changed: the render store's ladder filled
-// this table in stores rendered before it, and a column on `documents`
+// this table in stores rendered before it, and a column on `node_renders`
 // would have made every document look changed. Held by the render store
 // alone.
 

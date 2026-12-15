@@ -55,8 +55,8 @@ def jid(p: Person) -> str:
     return p.tel.lstrip("+") + "@s.whatsapp.net"
 
 
-def address(p: Person) -> str:
-    return email.utils.formataddr((p.name, p.first_email))
+def address(p: Person, at: datetime) -> str:
+    return email.utils.formataddr((p.name, p.email_on(at)))
 
 
 # ── Letters: a Google Takeout mbox ──────────────────────────────────
@@ -68,16 +68,20 @@ def gmail_id(text: str) -> str:
 
 def write_mbox(story: Story, out: Path) -> None:
     me = story.people[story.me]
-    threads: dict[str, list[str]] = {}
+    # Each thread's letters so far: its Message-ID, the chain it answers,
+    # and everyone it went between.
+    threads: dict[str, list[tuple[str, list[str], set[str]]]] = {}
     parts = []
     for b in story.of_kind("email"):
         sender = story.people[b.need("from")]
         msg = EmailMessage()
         thread = b.get("thread", re.sub(r"^((Re|Fw): )+", "", b.need("subject")))
         thread_id = gmail_id(thread)
-        mid = (
-            f"<{b.get('id', f'{b.file}-{b.index}')}@{sender.first_email.split('@')[1]}>"
-        )
+        slug = b.get("id") or re.sub(
+            r"[^a-z0-9]+", "-", b.need("subject").lower()
+        ).strip("-")
+        domain = sender.email_on(b.at).split("@")[1]
+        mid = f"<{b.at:%Y%m%d%H%M}.{slug}@{domain}>"
         sent = sender.id == me.id
         labels = ["Sent"] if sent else ["Inbox"]
         labels += b.get("labels", [])
@@ -85,15 +89,21 @@ def write_mbox(story: Story, out: Path) -> None:
         msg["X-Gmail-Labels"] = ",".join(labels)
         msg["Delivered-To"] = me.first_email
         msg["Message-Id"] = mid
+        # A letter answers the last one in its thread that its writer sent
+        # or received; Gmail's thread id groups the rest.
         earlier = threads.setdefault(thread_id, [])
-        if earlier:
-            msg["In-Reply-To"] = earlier[-1]
-            msg["References"] = " ".join(earlier)
-        earlier.append(mid)
-        msg["From"] = address(sender)
-        msg["To"] = ", ".join(address(story.people[p]) for p in b.need("to"))
+        answers = [e for e in earlier if sender.id in e[2]]
+        chain: list[str] = []
+        if answers:
+            parent, above, _ = answers[-1]
+            chain = [*above, parent]
+            msg["In-Reply-To"] = parent
+            msg["References"] = " ".join(chain)
+        earlier.append((mid, chain, {sender.id, *b.need("to"), *b.get("cc", [])}))
+        msg["From"] = address(sender, b.at)
+        msg["To"] = ", ".join(address(story.people[p], b.at) for p in b.need("to"))
         if b.get("cc"):
-            msg["Cc"] = ", ".join(address(story.people[p]) for p in b.get("cc"))
+            msg["Cc"] = ", ".join(address(story.people[p], b.at) for p in b.get("cc"))
         msg["Subject"] = b.need("subject")
         msg["Date"] = email.utils.format_datetime(b.at)
         msg.set_content(textwrap.dedent(b.need("body")).strip() + "\n")
@@ -133,6 +143,8 @@ def vcard_text(p: Person, photo: bytes | None) -> str:
         f"N:{p.family};{p.given};;;",
         f"FN:{p.name}",
     ]
+    if p.nickname:
+        lines.append(f"NICKNAME:{p.nickname}")
     for i, e in enumerate(p.emails):
         lines.append(f"EMAIL;TYPE=HOME{',PREF' if i == 0 else ''}:{e}")
     if p.tel:
@@ -218,11 +230,13 @@ def write_ics(story: Story, out: Path) -> None:
         if b.get("notes"):
             lines.append(f"DESCRIPTION:{ics_escape(b.get('notes'))}")
         organizer = story.people[b.get("organizer", me.id)]
-        lines.append(f"ORGANIZER;CN={organizer.name}:mailto:{organizer.first_email}")
-        for pid in b.get("attendees", []):
+        lines.append(f"ORGANIZER;CN={organizer.name}:mailto:{organizer.email_on(b.at)}")
+        answers = [(pid, "ACCEPTED") for pid in b.get("attendees", [])]
+        answers += [(pid, "DECLINED") for pid in b.get("declined", [])]
+        for pid, answer in answers:
             p = story.people[pid]
             lines.append(
-                f"ATTENDEE;CN={p.name};PARTSTAT=ACCEPTED:mailto:{p.first_email}"
+                f"ATTENDEE;CN={p.name};PARTSTAT={answer}:mailto:{p.email_on(b.at)}"
             )
         lines.append("END:VEVENT")
     lines.append("END:VCALENDAR")
@@ -351,7 +365,7 @@ def write_photos(story: Story, bundle: Path) -> None:
         people=[
             (
                 person_pk[pid],
-                story.people[pid].given,
+                story.people[pid].known_as,
                 story.people[pid].name,
                 made_uuid("person", pid),
             )
@@ -446,9 +460,25 @@ def whatsapp_spec(story: Story) -> tuple[dict, dict[str, Path]]:
                     "group_type": 0,
                 }
             )
-    messages, media_files, pictures = [], [], {}
-    for n, b in enumerate(story.of_kind("whatsapp"), start=1):
+    messages, reactions, media_files, pictures = [], [], [], {}
+    last_in: dict[str, int] = {}
+    for b in story.of_kind("whatsapp"):
         sender = b.need("from")
+        if b.get("reaction"):
+            # A reaction is on the chat's last message before it.
+            reactions.append(
+                {
+                    "parent_message_id": last_in[b.need("chat")],
+                    "from_me": 1 if sender == me.id else 0,
+                    "sender_jid_row_id": jid_rows[sender],
+                    "reaction": b.get("reaction"),
+                    "timestamp": ms(b.at),
+                    "key_id": f"PPR{len(reactions) + 1:04d}",
+                }
+            )
+            continue
+        n = len(messages) + 1
+        last_in[b.need("chat")] = n
         m = {
             "id": n,
             "chat_row_id": chat_id[b.need("chat")],
@@ -486,7 +516,7 @@ def whatsapp_spec(story: Story) -> tuple[dict, dict[str, Path]]:
         "lid_display_names": [],
         "chats": chat_rows,
         "messages": messages,
-        "reactions": [],
+        "reactions": reactions,
         "media_files": media_files,
         "wa_contacts": [
             {

@@ -37,7 +37,7 @@ use mail_parser::{AddressList, MessageParser, MessagePart, PartKind};
 
 /// Bump when what this crate writes for a document changes, so that the
 /// documents already stored are rendered again.
-pub const RENDER_VERSION: u32 = 29;
+pub const RENDER_VERSION: u32 = 30;
 
 /// Which webmail to build each email's `↗` outlink for. Mirrors
 /// `datalib_etl_email_config::EmailOutlink`; `outlink_format` in this
@@ -1234,6 +1234,8 @@ impl ParsedEml {
     }
 }
 
+/// Who sent an email as a person reads it: each sender's name, else their
+/// address. The address itself is the item's `author_handle`.
 fn format_address(addr: Option<AddressList<'_>>) -> String {
     let Some(addr) = addr else {
         return "(unknown sender)".to_string();
@@ -1243,7 +1245,7 @@ fn format_address(addr: Option<AddressList<'_>>) -> String {
         let email = a.address().unwrap_or_default();
         let name = a.name().unwrap_or_default();
         if !name.is_empty() {
-            parts.push(format!("{name} <{email}>"));
+            parts.push(name.to_string());
         } else if !email.is_empty() {
             parts.push(email.to_string());
         }
