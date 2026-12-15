@@ -758,6 +758,8 @@ own buttons. To show it inside another page (Imbue Studio does), set
 `http://localhost:* https://studio.example.com`. Behind a proxy that
 adds a `frame-ancestors` of its own to every response, `https:` is
 enough: the browser enforces both, so the proxy's list decides.
+[Building an app on Datalib](building_on_datalib.md#showing-datalib-inside-your-app)
+says how to sign the frame in.
 
 ## 6. Re-syncing
 

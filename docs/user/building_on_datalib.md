@@ -462,6 +462,50 @@ a document (an email thread, a Slack thread) as markdown. [Showing a
 rendered document in your app](rendered_documents.md) says how it writes
 a person, a time and an attachment, and what a viewer must sanitize.
 
+## Showing Datalib inside your app
+
+To show Datalib itself, its search and its cards, load the app in an
+iframe. It refuses to be framed until you say who may frame it, because
+a hostile page could otherwise lay an invisible copy of it under its own
+buttons and have a person click in their library without knowing.
+
+1. **Name your page.** Start `datalib-http` with `DATALIB_FRAME_ANCESTORS`
+   set to the origin your page is served from, or several separated by
+   spaces:
+
+   ```sh
+   DATALIB_FRAME_ANCESTORS="https://myapp.example" datalib-http <data_root>
+   ```
+
+   It takes the sources a CSP `frame-ancestors` takes, such as
+   `http://localhost:*` or `https://*.myapp.example`.
+2. **Sign the frame in.** Open it at `/?token=<token>`, with the token
+   from `<data_root>/system/api-token`. The server answers with its
+   session cookie and sends the frame on to the same address without the
+   token. The token is new each time the server starts, so read the file
+   when you make the frame. Whoever holds it can do anything the app can,
+   so give it only to a page you would trust with the whole library.
+3. **Serve both over `https:`**, or the browser drops the cookie and the
+   frame says a token is needed. While developing on `http:`, use the
+   same host name for both, `localhost` or `127.0.0.1`: Safari drops the
+   cookie when one page uses each.
+
+**Behind a proxy**, two things change:
+
+- **The name needs no setting.** A request that carries the token or the
+  cookie is answered whatever host name it was sent to.
+- **The proxy can decide who frames the app.** A browser enforces every
+  `frame-ancestors` it is sent, so if your proxy adds one of its own to
+  every response, `DATALIB_FRAME_ANCESTORS="https:"` is enough and the
+  proxy's list decides. Do this only when nobody can reach
+  `datalib-http` except through that proxy: `https:` alone lets any
+  `https:` page frame the app. The proxy has to add its header beside
+  Datalib's, not replace it, since Datalib's also limits what scripts
+  the page may run.
+
+If the frame stays blank, the browser's console names the
+`frame-ancestors` policy that refused it.
+
 ## Your app's derived data as a step
 
 If your app computes something from the mirror (a work list, a

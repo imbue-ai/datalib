@@ -164,16 +164,22 @@ uuid is the one exception: 32 hex digits, with or without the four
 dashes, match the same uuid however it is written and however its
 source stored it, dashed or not, in capitals or not.
 
-A problem, something Datalib could not fully fetch or show, is a row
+A problem, something Datalib could not fully fetch or show, is a node
 under what it is about, and three keys are its alone: `severity:`
 (`error`, when the thing is not in your library, or `warning`, when part
 of it is not or it was changed), `code:` (what went wrong in one word,
 `render_failed`) and `step:` (the step that found it,
-`slack/render_markdown`). `kind:Problem under:<uuid>` lists what went
-wrong with a thing and with everything under it, and `-kind:Problem`
-leaves problems out of a search. These are the problems found while
-making your data readable; what a download could not fetch is in the
-Manage screen's list of problems, and not among these rows yet.
+`slack/ingest` for the download, `slack/render_markdown` for making it
+readable). `kind:Problem under:<uuid>` lists what went wrong with a
+thing and with everything under it, and `-kind:Problem` leaves problems
+out of a search. What a download could not fetch is under the message,
+page or file it belongs to, or under the nearest thing that would hold
+it; what went wrong with the download as a whole, such as a channel your
+config names that is not there, is under its step. A download's problems
+show once the source's `render_markdown` has run after it. The problems
+of a source that is only downloaded (Linear, `media`, `file_inventory`),
+and of steps other than these two, are in the Manage screen's list of
+problems and not among the nodes yet.
 
 `under:` and `at:` also take a uuid at the end of a slug or a link,
 such as the one a chip copies. A link to a Notion page carries Notion's

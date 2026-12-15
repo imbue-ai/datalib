@@ -28,6 +28,7 @@ async fn rung_1_names_each_image_part_by_its_file() {
                 "CREATE TABLE capture_parts( id TEXT PRIMARY KEY, capture_id TEXT NOT NULL, \
                  part TEXT NOT NULL, blake3 TEXT NULL, \
                  CHECK(blake3 IS NULL OR length(blake3) = 64))",
+                &datalib_etl::doltlite_raw::bookkeeping_ddl_for("captures"),
                 &datalib_etl::doltlite_raw::bookkeeping_ddl_for("capture_parts"),
             ],
         )
@@ -226,6 +227,93 @@ async fn rung_3_names_each_native_and_export_part_by_its_file() {
             format!("revision_exports:{picard_41}"),
             "files:1Riker".to_string(),
         ]
+    );
+    db.close().await;
+}
+
+/// The revision a native file names was a column of `captures`, and
+/// Google can name an unedited Doc's two ways. Rung 4 moves it to the
+/// sidecar beside the image links, where the next capture still finds the
+/// images it holds.
+#[tokio::test(flavor = "multi_thread")]
+async fn rung_4_moves_the_revision_id_to_the_sidecar() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("entities.doltlite_db");
+    let image = image_part("1Riker", "/slides/0/contentUrl");
+    {
+        let ddl: Vec<String> = full_ddl()
+            .into_iter()
+            .map(|d| {
+                d.replace(
+                    "head_revision_id",
+                    "native_revision_id TEXT NULL, head_revision_id",
+                )
+            })
+            .collect();
+        let ddl: Vec<&str> = ddl.iter().map(String::as_str).collect();
+        let pool = datalib_etl::doltlite_raw::open(&path, &ddl).await.unwrap();
+        for query in [
+            test_sql!(
+                "INSERT INTO captures (id, file_id, version, native_revision_id) VALUES \
+                 ('1Picard#12', '1Picard', '12', 'ALm37-log'), \
+                 ('1Riker#30', '1Riker', '30', 'ALm37-deck'), \
+                 ('1LaForge#7', '1LaForge', '7', NULL)"
+            )
+            .query(),
+            test_sql!(
+                "INSERT INTO captures_bookkeeping (id, attempt_count, volatile_payload) VALUES \
+                 ('1Picard#12', 1, NULL), \
+                 ('1Riker#30', 1, jsonb('{\"image_links\":{\"/slides/0/contentUrl\":\"https://x\"}}')), \
+                 ('1LaForge#7', 1, NULL)"
+            )
+            .query(),
+            test_sql!("INSERT INTO capture_parts VALUES ('1Riker#30#' || ?1, '1Riker#30', ?1, ?2)")
+                .query()
+                .bind(&image)
+                .bind("a".repeat(64)),
+        ] {
+            query.execute(&pool).await.unwrap();
+        }
+        datalib_etl::doltlite_raw::commit_run(&pool, "rung 3's rows")
+            .await
+            .unwrap();
+        pool.close().await;
+    }
+
+    let db = RawDb::open(&path).await.expect("rung 4 carries it");
+    let sidecars: Vec<(String, Option<String>)> =
+        test_sql!("SELECT id, json(volatile_payload) FROM captures_bookkeeping ORDER BY id")
+            .query_as()
+            .fetch_all(db.pool())
+            .await
+            .unwrap();
+    assert_eq!(
+        sidecars,
+        [
+            ("1LaForge#7".to_string(), None),
+            (
+                "1Picard#12".to_string(),
+                Some(r#"{"revision_id":"ALm37-log"}"#.to_string())
+            ),
+            (
+                "1Riker#30".to_string(),
+                Some(
+                    r#"{"image_links":{"/slides/0/contentUrl":"https://x"},"revision_id":"ALm37-deck"}"#
+                        .to_string()
+                )
+            ),
+        ]
+    );
+    let captures: i64 = test_sql!("SELECT COUNT(*) FROM captures")
+        .query_scalar()
+        .fetch_one(db.pool())
+        .await
+        .unwrap();
+    assert_eq!(captures, 3);
+    let held = db.held_images(&["1Riker"]).await.unwrap();
+    assert_eq!(
+        held.get("1Riker", "ALm37-deck", &image),
+        Some("a".repeat(64).as_str())
     );
     db.close().await;
 }

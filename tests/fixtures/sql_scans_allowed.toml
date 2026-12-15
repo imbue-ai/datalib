@@ -118,11 +118,6 @@ why = "Suspect: no reader found in the tree. The calendar's occurrences are read
 
 [[index_unread]]
 store = "\\*/render_markdown/indexed_markdown\\.doltlite_db"
-index = "entity_items_by_item"
-why = "Suspect: its comment says a document's banner reads it, but no statement in the tree names it or reads entity_items by item_uuid."
-
-[[index_unread]]
-store = "\\*/render_markdown/indexed_markdown\\.doltlite_db"
 index = "source_photos_by_photo"
 why = "Suspect: the photos applet reads source_photos by photo_uuid in the grid index, not in a render store; nothing found reads it here."
 
@@ -401,6 +396,21 @@ why = "Once per open of a store by its owner, and only while it has no problem f
 statement = "/* sql:etl.render.store.list_problem_nodes */ SELECT uuid FROM problem_nodes"
 files = ["*/render_markdown/indexed_markdown.doltlite_db"]
 why = "Once at the sweep after a full walk, which reads every node the store holds: the problems are the store's own and no walk produces them, so the sweep passes them over."
+
+[[scan]]
+statement = "/* sql:etl.render.store.read_problem_nodes_of_step */ SELECT * FROM problem_nodes WHERE step_id = ?"
+files = ["*/render_markdown/indexed_markdown.doltlite_db"]
+why = "Once per render pass: what the download's problems were filed as, compared whole with what they are now so that only what differs is written. The rest of the table is the render's own problems, so an index would save little."
+
+[[scan]]
+statement = "/* sql:datalib_step.render.read_download_problems */ SELECT * FROM problems ORDER BY problem_uuid"
+files = ["*/ingest/entities.doltlite_db"]
+why = "Once per render pass, to file each as a node. Every one is asked again: what would hold a record may have rendered, or gone, since the last pass, which no change to the problem itself shows."
+
+[[scan]]
+statement = "/* sql:etl.render.store.read_entity_items */ SELECT entity_key, item_uuid FROM entity_items"
+files = ["*/render_markdown/indexed_markdown.doltlite_db"]
+why = "Once per render pass: which node each of the download's problems was linked to, compared whole with what they are now so that only what differs is written."
 
 [[scan]]
 statement = "/* sql:etl.render.store.read_problem_nodes */ SELECT * FROM problem_nodes ORDER BY uuid"

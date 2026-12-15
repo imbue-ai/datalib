@@ -83,12 +83,15 @@ loops run at the same time.
    - the revision list, paged, unless the account may only comment
      (`capabilities.canReadRevisions = false`), when Drive lists none.
      It is listed twice, and every revision either listing named is
-     kept: Drive's first listing after a quiet spell can leave out the
-     oldest revision. A file whose two listings disagreed is logged and
-     counted in `revision_listings_disagreed`;
+     kept: Drive leaves a file's first revision out of some listings.
+     Both can miss it, and a later capture then adds it. A file whose
+     two listings disagreed is logged and counted in
+     `revision_listings_disagreed`;
    - the comments, paged, with `includeDeleted=true`;
-   - the native JSON, gzipped, as Google sent it less its image links,
-     which go in the capture's sidecar (`volatile_payload`). A Doc comes
+   - the native JSON, gzipped, as Google sent it less its image links
+     and its `revisionId`, which go in the capture's sidecar
+     (`volatile_payload`): both can differ between two reads of an
+     unedited file. A Doc comes
      with its suggestions inline, unless the account may only view it
      (`capabilities.canComment = false`): the Docs API refuses a
      viewer's suggestions with a 403, so that Doc is asked for in
@@ -101,7 +104,8 @@ loops run at the same time.
      JSON naming the same `revisionId`, is not fetched again: the new capture's
      part names the held blob, and the run counts it in `images_held`.
      Google signs each link afresh on every read, so only the revision
-     can say the image is unchanged. It matters because Drive often
+     can say the image is unchanged; when Google names the same revision
+     another way, the images are fetched again. Drive often
      moves a file's `version` with nothing in it edited, above all for
      files shared with the account. Sheets have no `revisionId`, so a
      Sheet's images are always fetched;
@@ -170,7 +174,7 @@ Drive's:
 | `files` | file id | the listing entry, as of the newest capture. `permissionIds`, `permissions`, `owners`, `parents` and `spaces` are sorted (`shape::order_file_entry`); `thumbnailLink`, `isAppAuthorized` and every `photoLink` go to the sidecar's `volatile_payload` |
 | `revisions` | `{file}#{revision}` | each revision Drive listed: number, time, author, its `exportLinks` |
 | `comments` | `{file}#{comment}` | each thread with its replies inline, deleted ones marked `deleted` |
-| `captures` | `{file}#{version}` | one row per version captured: the listing's `modifiedTime`, the native JSON's own `revisionId` (Docs and Slides), and the newest Drive revision listed |
+| `captures` | `{file}#{version}` | one row per version captured: the listing's `modifiedTime` and the newest Drive revision listed. The native JSON's own `revisionId` (Docs and Slides) and its image links are in the sidecar's `volatile_payload` |
 | `capture_parts` | `{capture}#{part}` | a CAS edge per part: `native:<file id>`, `export:<file id>.<ext>`, `image:<file id><JSON pointer>`. A part is also its key in the blob store (`…/ref/capture_parts/<part>`), so each names its file. Two captures of one file share each key, which a sync points at the newer capture's bytes |
 | `revision_exports` | `{file}#{revision}#export:{file}:{revision}.<ext>` | a CAS edge per old revision's export, NULL `blake3` for one Drive no longer has. The part, `export:<file id>:<revision>.<ext>`, is its key in the blob store |
 | `folders` | folder id | `{id, name, parents, driveId}` as listed, `parents` sorted; My Drive's root among them |

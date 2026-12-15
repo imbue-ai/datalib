@@ -1,6 +1,6 @@
 # A problem is a node
 
-*Proposal (2026-12-10); steps 1 to 5 of §"Order of work" built, the
+*Proposal (2026-12-10); steps 1 to 6 of §"Order of work" built, the
 rest not. Decided 2026-12-14: everything is a `datalib_node`, the
 config's groups and steps included, indexed and kept current in the
 grid index (§"The config's entries are rows"); Manage keeps reading the
@@ -247,7 +247,7 @@ running step's `problems{severity=…}` metric go.
   them like any other raw rows and writes each as a problem node,
   placed by §"Which node": it mints the record's or container's uuid
   with the recipe it uses for the node itself, which is why
-  `link`, `entity_items` and `item_of_entity` go. A fetch that later
+  `link` and `entity_items` go. A fetch that later
   succeeds clears its `last_error` in the same transaction that stores
   the record, and the next render drops the node.
 
@@ -283,7 +283,7 @@ changes.
   and occurrences store, and the grid index's `step_problems` copy.
 - `Covered`, `ScopeKind`, `Stage`, `Outcome` and most of `Reason` in
   `step_protocol`.
-- `link`, `entity_items`, `item_of_entity` and `upstream_of_entity`.
+- `link` and `entity_items`.
 - The applet's `problems.rs` and `mutes.rs`, `http/src/manage/problems.rs`
   but the counts it asks the applet for, and the UI's problem grid,
   vocabularies and mute calls.
@@ -333,15 +333,25 @@ changes.
    problem to a render store files the problems of what it wrote
    (`IndexedMarkdownStore::file_problems`), so no renderer changed. The
    `problems` rows stay beside the nodes until step 8 stops reading them.
-6. **Render writes a download's problems as nodes**, and each raw store
-   gets its rung. The shared download helpers (`record_object_error`,
-   `RunProblems`) change once; which container each source names comes
-   per source, starting with the 11 that have `item_of_entity`.
+6. **Render writes a download's problems as nodes.** Built
+   (`IndexedMarkdownStore::file_download_problems`): a record's problem
+   goes under the nearest node its source names for it
+   (`RenderProcessor::nodes_of_record`, one method in place of
+   `item_of_entity` and `upstream_of_entity`), and a run's under its
+   step. The raw stores keep their `problems` table until step 9: the
+   Manage counts, the problems list and the banner read it until step 8,
+   so dropping it here would have emptied them. A library upgraded to
+   this sees a source's download problems as nodes the next time that
+   source syncs.
 7. **The other steps and the runner** send the new `problem` line, kept
-   in `system/problems.sqlite`.
+   in `system/problems.sqlite`. So does the download of a source that
+   renders nothing (`linear`, `media`, `file_inventory`), whose problems
+   no render files.
 8. **The Manage counts, "Needs you", the banner and the grid** read the
    nodes; mutes become annotations.
-9. **Delete** what §"What goes" lists, and rewrite
+9. **Delete** what §"What goes" lists, with the rung that takes
+   `problems` out of each raw store (§"Forward path for existing data"),
+   and rewrite
    `etl/README.md` §"Problems stay in the step that found them",
    `docs/dev/step_protocol.md` §"Problems: what you could not do" and
    `problem_mutes/README.md` to match.

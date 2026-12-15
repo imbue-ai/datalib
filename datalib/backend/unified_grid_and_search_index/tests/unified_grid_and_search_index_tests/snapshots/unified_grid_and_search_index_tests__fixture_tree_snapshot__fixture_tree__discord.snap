@@ -2,6 +2,8 @@
 source: datalib/backend/unified_grid_and_search_index/tests/unified_grid_and_search_index_tests/fixture_tree_snapshot.rs
 expression: text
 ---
+under 00000000-0000-8658-b22d-b509d4a28748 (discord)
+Problem "The setting servers: Deep Space Nine is not there upstream: the account is in no such server; it is in: USS Enterprise, Starfleet Academy, Ferengi Commerce Authority"  00000000-0000-864b-afa0-1220e46ed378
 Discord Chat "William T. Riker"  00000000-0000-82dc-95aa-b8d918b45636 [document] [place]
   Discord Message  018f332a-e400-8572-846f-003fe4ba7fc8
   Discord Message  018f332b-ce60-85cf-83b8-864bb6e5c0fa
@@ -176,7 +178,9 @@ Discord Server "USS Enterprise"  00000000-0000-8f36-b9e1-cbb51e2df421 [place]
       Discord Message  018f33cf-af80-843c-88c4-179d8eaf74aa
       Discord Message  018f33d4-4360-8495-9268-a64b9c8e0215
       Discord Message  018f33d8-d740-8ed1-8e31-2f810f5c8a20
+        Problem "A record of discord_attachments is over the size limit the config sets, so it was not fetched: size 48000000 > limit 1000000 (1224633672007681701#01235186456985601702#1235186456985601701)"  00000000-0000-8850-a18a-01ce31276434
       Discord Message  018f33da-ac00-8cd8-95e0-e67cf1265158
+        Problem "A record of discord_attachments could not be fetched from the source: HTTP 404 (1224633672007681701#01235186960302081702#1235186960302081701)"  00000000-0000-855b-a3f0-6d8865876427
       Discord Message  018f33e1-ff00-858b-81b7-7c704b4900b2
       Discord Message  018f33e6-92e0-84cb-922f-d2aa02894600
     Discord Chat "Barclay's project"  00000000-0000-8387-a510-ccc8e6476ff4 [document]
