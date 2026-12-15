@@ -129,6 +129,11 @@ is also the way to notice what Google has deleted since the last one.
   is not noticed, and the records only it held are deleted. Cause: the
   export format (the parts do not say how many there are). Keep every
   part in the folder (or, unpacking by hand, unpack every part).
+- **A Gemini or YouTube watch history that Google emptied is never
+  seen as emptied.** A page with no activity on it is refused as a
+  layout this reader does not know (`phase:<feed>`), and nothing of
+  that feed is deleted. Cause: Datalib's implementation; no emptied
+  export has been seen to tell the two apart.
 - **One folder holds one export.** A folder holding the parts of two
   exports is refused and the sync fails; so is one in which a part
   cannot be read. Cause: Datalib's implementation, on purpose (two

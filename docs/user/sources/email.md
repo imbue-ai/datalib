@@ -270,6 +270,7 @@ Contacts](contacts.md#fastmail-contacts) and [Fastmail Calendar](calendar.md#fas
   `jmap.blob_download_concurrency`.
 - **A message larger than `blob_size_limit_bytes` is kept without its
   body and attachments**, with a warning. Cause: Datalib's setting.
+  Raising the limit has the next sync download what now fits.
 - **No ↗ link to Fastmail's web app unless the render step sets
   `outlink_format = "fastmail"`.** Cause: Datalib's implementation (the
   render step does not know the server).

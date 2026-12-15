@@ -98,7 +98,10 @@ is no limit.
 - **Nothing older than `since` is read.** Cause: Datalib's
   implementation. Unset, `since` is the whole history, read 100 messages
   a request, one request at a time, so a big server takes a long time;
-  set `since` on one.
+  set `since` on one. Moving `since` earlier, or naming another server
+  or channel, has the next sync read only what the copy lacks; turning
+  `media` on has it fetch the files left out without reading any
+  conversation again.
 - **Some content is not captured.** Who reacted (only how many, and
   whether the account did: naming them is a request per emoji per
   message); how far the account has read (Discord tells only its own
