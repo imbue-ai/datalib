@@ -4,12 +4,11 @@
 //! an author and a time says so the same way wherever it came from — a
 //! Slack message, a Signal SMS, a PR review comment. This is that line.
 
+use crate::blocks::{self, inline, span, Block, Inline};
 use datalib_handle::Handle;
 use datalib_time::IsoOffsetTimestamp;
 
-use crate::html::{
-    escape_attr, escape_md_inline, escape_name_inline, md_link_dest, without_bidi_controls,
-};
+use crate::html::{escape_name_inline, md_link_dest, without_bidi_controls};
 
 /// A chip: a markdown link naming a person, which datalib draws as a
 /// chip and every other viewer shows as a link with a tooltip
@@ -31,19 +30,6 @@ pub fn chip_link(shown: &str, handle: &Handle) -> String {
 /// the text is the name to show until it resolves, the title the hover.
 pub fn entity_link(text: &str, uri: &str, title: &str) -> String {
     link_with_title(text, uri, title)
-}
-
-/// A place: a link to its `geo:` URI (RFC 5870), named where the source
-/// names it and by its coordinates otherwise, with the coordinates as its
-/// title (`docs/user/rendered_documents.md` § "A place").
-pub fn place_link(name: Option<&str>, lat: f64, lon: f64) -> String {
-    let coordinates = format!("{lat}, {lon}");
-    let name = name.map(str::trim).filter(|n| !n.is_empty());
-    link_with_title(
-        name.unwrap_or(&coordinates),
-        &format!("geo:{lat},{lon}"),
-        &coordinates,
-    )
 }
 
 fn link_with_title(text: &str, href: &str, title: &str) -> String {
@@ -87,8 +73,7 @@ pub struct MessageHeader<'a> {
     /// offset unknown (`Z`), for a viewer to show on its reader's clock.
     pub offset_secs: Option<i32>,
     /// When, as text, for a source that keeps its stamps as RFC 3339 text
-    /// rather than Unix time: drawn by [`message_stamp_text_html`], and in
-    /// place of `date_ms`.
+    /// rather than Unix time: drawn in place of `date_ms`.
     pub stamp: Option<&'a str>,
     /// Words the source says about the message beside who wrote it, as it
     /// wrote them: a review's `APPROVED`, `reply`. Each a `msg-tag` after
@@ -104,151 +89,138 @@ pub struct MessageHeader<'a> {
 }
 
 impl MessageHeader<'_> {
-    /// The header line, without a trailing newline.
-    ///
-    /// It is a real `##` heading in the file. The frontend styles it down
-    /// to a one-line
-    /// "name, then a small grey time"; it is not a heading on screen.
+    /// The header line as markdown, without a trailing newline.
     pub fn render(&self) -> String {
-        let mut s = String::with_capacity(160);
-        s.push_str("## ");
+        format!("## {}", inline(&self.line()))
+    }
+
+    /// A real `##` heading in the file, which the frontend styles down to
+    /// a one-line "name, then a small grey time"; it is not a heading on
+    /// screen.
+    pub fn block(&self) -> Block {
+        Block::Heading(2, self.line())
+    }
+
+    fn line(&self) -> Vec<Inline> {
         // An empty author is an event upstream attributed to nobody (a
         // room-creation notice, say). Say nothing rather than drawing an
         // empty name.
-        if !self.author.is_empty() {
-            match self.handle {
-                Some(h) => s.push_str(&chip_link(self.author, h)),
-                None => s.push_str(&format!(
-                    "<span class=\"msg-author\">{}</span>",
-                    escape_name_inline(self.author),
-                )),
-            }
-            s.push(' ');
-        }
-        for tag in self.tags {
-            s.push_str(&format!(
-                "<span class=\"msg-tag\">{}</span> ",
-                escape_md_inline(tag)
-            ));
-        }
-        match self.stamp {
-            Some(stamp) => s.push_str(&message_stamp_text_html(stamp)),
-            None => s.push_str(&timestamp_html(self.date_ms, self.offset_secs)),
-        }
-        if let Some(labels) = labels_html(self.labels) {
-            s.push(' ');
-            s.push_str(&labels);
-        }
-        if let Some(url) = self.source_url {
-            s.push(' ');
-            s.push_str(&source_link(url));
-        }
-        s
+        let author = match self.handle {
+            _ if self.author.is_empty() => None,
+            Some(h) => Some(blocks::chip(self.author, h)),
+            None => Some(span("msg-author", vec![blocks::name(self.author)])),
+        };
+        let tags = self.tags.iter();
+        let tags = tags.map(|t| span("msg-tag", vec![blocks::text(*t)]));
+        let at = match self.stamp {
+            Some(stamp) => message_stamp(stamp),
+            None => timestamp(self.date_ms, self.offset_secs),
+        };
+        let parts = author
+            .into_iter()
+            .chain(tags)
+            .chain([at])
+            .chain(labels_run(self.labels))
+            .chain(self.source_url.map(blocks::source_link));
+        blocks::joined(parts.map(|run| vec![run]), blocks::text(" "))
     }
 }
 
 /// Where a message is filed, one `msg-label` each; `None` for nowhere.
-pub fn labels_html(labels: &[&str]) -> Option<String> {
-    let spans: Vec<String> = labels
+pub fn labels_run(labels: &[&str]) -> Option<Inline> {
+    let each = labels
         .iter()
-        .map(|l| format!("<span class=\"msg-label\">{}</span>", escape_md_inline(l)))
-        .collect();
-    (!spans.is_empty()).then(|| format!("<span class=\"msg-labels\">{}</span>", spans.join(" ")))
+        .map(|l| vec![span("msg-label", vec![blocks::text(*l)])]);
+    let all = blocks::joined(each, blocks::text(" "));
+    (!all.is_empty()).then(|| span("msg-labels", all))
 }
 
-/// The `↗` that opens a message, comment or page at its source.
-pub fn source_link(url: &str) -> String {
-    format!(
-        "<a class=\"source-link\" href=\"{}\" target=\"_blank\" rel=\"noopener noreferrer\">↗</a>",
-        escape_attr(url)
-    )
-}
-
-/// A timestamp a reader can hover for the full instant, or a plain span
-/// when there is no instant to state.
+/// A message's time, which a reader can hover for the full instant, or
+/// words in its place when there is no instant to state.
 ///
 /// The short form on screen is deliberately absolute rather than
 /// relative ("Today at 11:02"): the document is written once and read
 /// for years. `datetime` carries the machine-readable value, so a UI
 /// that grows a per-user format setting can restyle every stamp without
 /// re-rendering anything.
-pub fn timestamp_html(date_ms: Option<i64>, offset_secs: Option<i32>) -> String {
+pub fn timestamp(date_ms: Option<i64>, offset_secs: Option<i32>) -> Inline {
     match date_ms.and_then(|ms| IsoOffsetTimestamp::from_unix_millis_at(ms, offset_secs)) {
-        Some(t) => time_element(" class=\"msg-ts\"", &t),
-        // Either no stamp at all or a number that is not an instant.
-        // `display_ts` spells those two apart, and neither has an ISO
-        // form to hang a `<time>` on.
-        None => format!("<span class=\"msg-ts\">{}</span>", display_ts(date_ms)),
+        Some(t) => message_stamp(&t.to_rfc9557_secs()),
+        // Either no stamp at all or a number that is not an instant,
+        // which this spells apart.
+        None => {
+            let said = datalib_time::display_ts_from_unix_millis(date_ms);
+            span("msg-ts", vec![blocks::text(said)])
+        }
     }
 }
 
-/// A stamp anywhere else in a document — "Added", "Edited", a review's
-/// time — in the message header's form, so every stamp on a page reads
-/// alike and the viewer finds each one by its `datetime`.
-pub fn stamp_html(t: &IsoOffsetTimestamp) -> String {
-    time_element("", t)
+/// A message's time kept as text, always marked `msg-ts`, which is how
+/// the viewer knows a header.
+pub fn message_stamp(s: &str) -> Inline {
+    const CLASS: &str = "msg-ts";
+    time_run(Some(CLASS), s).unwrap_or_else(|| span(CLASS, vec![blocks::text(s)]))
 }
 
 /// A stamp a record keeps as text: an RFC 3339 instant, or a
 /// `YYYY-MM-DD` day. Text that is neither is shown as written, since
 /// it is the only lead a reader has.
 pub fn stamp_text_html(s: &str) -> String {
-    if let Ok(t) = datalib_time::parse_strict(s) {
-        return stamp_html(&t);
-    }
-    match datalib_time::short_day(s) {
-        Some(short) => format!("<time datetime=\"{s}\">{short}</time>"),
-        None => escape_md_inline(s),
-    }
+    inline(&[time_run(None, s).unwrap_or_else(|| blocks::text(s))])
 }
 
-/// A message's time kept as text, in a message header's form, always
-/// marked `msg-ts`, which is how the viewer knows a header. A day is a
-/// day, and text that is neither an instant nor a day is shown as
-/// written.
-pub fn message_stamp_text_html(s: &str) -> String {
-    let Ok(t) = datalib_time::parse_strict(s) else {
-        return match datalib_time::short_day(s) {
-            Some(short) => format!("<time class=\"msg-ts\" datetime=\"{s}\">{short}</time>"),
-            None => format!("<span class=\"msg-ts\">{}</span>", escape_md_inline(s)),
-        };
-    };
-    time_element(" class=\"msg-ts\"", &t)
-}
-
-/// Every `<time>` a page writes for an instant: `datetime` ends in `Z`
+/// Every `<time>` a page writes: an instant's `datetime` ends in `Z`
 /// where the source named no clock, in its offset otherwise (RFC 9557).
-fn time_element(class: &str, t: &IsoOffsetTimestamp) -> String {
-    format!(
-        "<time{class} datetime=\"{iso}\" title=\"{full}\">{short}</time>",
-        iso = t.to_rfc9557_secs(),
-        full = datalib_time::full_ts(t),
-        short = datalib_time::short_ts(t),
-    )
+fn time_run(class: Option<&str>, s: &str) -> Option<Inline> {
+    let (datetime, full, short) = match datalib_time::parse_strict(s) {
+        Ok(t) => (
+            t.to_rfc9557_secs(),
+            Some(datalib_time::full_ts(&t)),
+            datalib_time::short_ts(&t),
+        ),
+        Err(_) => (s.to_string(), None, datalib_time::short_day(s)?),
+    };
+    let attrs = [
+        ("class", class),
+        ("datetime", Some(&datetime)),
+        ("title", full.as_deref()),
+    ];
+    Some(Inline::Element {
+        tag: "time".to_string(),
+        attrs: attrs
+            .iter()
+            .filter_map(|(k, v)| Some((k.to_string(), (*v)?.to_string())))
+            .collect(),
+        text: vec![blocks::text(short)],
+    })
 }
 
-/// The long form, shown on hover.
-pub fn display_ts(date_ms: Option<i64>) -> String {
-    datalib_time::display_ts_from_unix_millis(date_ms)
+/// What [`stamp_text_html`] shows of `s`.
+pub fn stamp_text(s: &str) -> String {
+    match datalib_time::parse_strict(s) {
+        Ok(t) => datalib_time::short_ts(&t),
+        Err(_) => datalib_time::short_day(s).unwrap_or_else(|| s.to_string()),
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::blocks::place;
 
     /// A place is named where the source names it and by its coordinates
     /// otherwise; a name cannot break out of its link.
     #[test]
     fn a_place_is_a_geo_link() {
         assert_eq!(
-            place_link(Some("Longbourn House"), 51.82, -0.09),
+            inline(&[place(Some("Longbourn House"), 51.82, -0.09)]),
             "[Longbourn House](geo:51.82,-0.09 \"51.82, -0.09\")"
         );
         assert_eq!(
-            place_link(Some("  "), 51.4618, -0.1384),
+            inline(&[place(Some("  "), 51.4618, -0.1384)]),
             "[51.4618, -0.1384](geo:51.4618,-0.1384 \"51.4618, -0.1384\")"
         );
-        assert!(place_link(Some("a](https://e.test)"), 0.0, 0.0).starts_with("[a\\]"));
+        assert!(inline(&[place(Some("a](https://e.test)"), 0.0, 0.0)]).starts_with("[a\\]"));
     }
 
     /// A header with no clock wrote `+00:00`, which a viewer read as the
@@ -311,52 +283,42 @@ mod tests {
                        title=\"2369-04-15 10:05:00 UTC\">Tue Apr 15th, 2369 at 10:05</time>";
         assert_eq!(stamp_text_html("2369-04-15T10:05:00.000Z"), unknown);
         assert_eq!(stamp_text_html("2369-04-15T10:05:00-00:00"), unknown);
-        let unix = datalib_time::parse_strict("2369-04-15T10:05:00Z")
-            .unwrap()
-            .to_unix_millis();
-        assert_eq!(
-            stamp_html(&IsoOffsetTimestamp::from_unix_millis(unix).unwrap()),
-            unknown
-        );
         let utc_clock = "<time datetime=\"2369-04-15T10:05:00+00:00\" \
                          title=\"2369-04-15 10:05:00 UTC\">Tue Apr 15th, 2369 at 10:05</time>";
         assert_eq!(stamp_text_html("2369-04-15T10:05:00+00:00"), utc_clock);
-        assert_eq!(
-            stamp_html(&datalib_time::parse_strict("2369-04-15T10:05:00+00:00").unwrap()),
-            utc_clock
-        );
     }
 
     /// A forge comment's `…Z` came out `+00:00`, claiming a UTC clock
     /// the source never named.
     #[test]
     fn a_message_stamp_kept_as_text_keeps_an_unknown_clock() {
+        let drawn_stamp = |s: &str| inline(&[message_stamp(s)]);
         assert_eq!(
-            message_stamp_text_html("2369-04-15T10:05:00.000Z"),
+            drawn_stamp("2369-04-15T10:05:00.000Z"),
             "<time class=\"msg-ts\" datetime=\"2369-04-15T10:05:00Z\" \
              title=\"2369-04-15 10:05:00 UTC\">Tue Apr 15th, 2369 at 10:05</time>",
         );
         assert_eq!(
-            message_stamp_text_html("2369-04-15T10:05:00-00:00"),
+            drawn_stamp("2369-04-15T10:05:00-00:00"),
             "<time class=\"msg-ts\" datetime=\"2369-04-15T10:05:00Z\" \
              title=\"2369-04-15 10:05:00 UTC\">Tue Apr 15th, 2369 at 10:05</time>",
         );
         assert_eq!(
-            message_stamp_text_html("2369-04-15T10:05:00+00:00"),
+            drawn_stamp("2369-04-15T10:05:00+00:00"),
             "<time class=\"msg-ts\" datetime=\"2369-04-15T10:05:00+00:00\" \
              title=\"2369-04-15 10:05:00 UTC\">Tue Apr 15th, 2369 at 10:05</time>",
         );
         assert_eq!(
-            message_stamp_text_html("2369-04-15T10:05:00-07:00"),
+            drawn_stamp("2369-04-15T10:05:00-07:00"),
             "<time class=\"msg-ts\" datetime=\"2369-04-15T10:05:00-07:00\" \
              title=\"2369-04-15 10:05:00 -07:00\">Tue Apr 15th, 2369 at 10:05</time>",
         );
         assert_eq!(
-            message_stamp_text_html("2369-03-18"),
+            drawn_stamp("2369-03-18"),
             "<time class=\"msg-ts\" datetime=\"2369-03-18\">Tue Mar 18th, 2369</time>",
         );
         assert_eq!(
-            message_stamp_text_html("<b>soon</b>"),
+            drawn_stamp("<b>soon</b>"),
             "<span class=\"msg-ts\">&lt;b&gt;soon&lt;/b&gt;</span>",
             "text that is no time is shown as written, still a header's time"
         );

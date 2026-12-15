@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 pub struct SourcePhotoRow {
     #[col(sql = "TEXT")]
     pub document_uuid: String,
-    /// `NormalizedPhoto::uuid`: the photo's grid row.
+    /// `NormalizedPhoto::uuid`: the photo's node.
     #[col(sql = "TEXT")]
     pub photo_uuid: String,
     #[col(sql = "TEXT")]

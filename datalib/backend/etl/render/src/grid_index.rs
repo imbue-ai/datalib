@@ -107,7 +107,7 @@ pub(crate) enum Store {
 
 #[derive(Debug, Default)]
 struct Changed {
-    /// The grid rows written or deleted since the search terms last
+    /// The nodes written or deleted since the search terms last
     /// followed them.
     rows: Vec<String>,
     /// The documents whose filings were written, or that lost a row to
@@ -176,7 +176,7 @@ impl WriteLock {
         }
     }
 
-    /// Grid rows that are gone from their document, or from the index.
+    /// Nodes that are gone from their document, or from the index.
     fn note_gone(&self, rows: Vec<String>) {
         self.note_changed(rows);
     }
@@ -1577,6 +1577,7 @@ impl RenderedDocument {
                 .and_then(|r| r.source_url.clone()),
         });
         crate::layout::lay_out(&self.document_uuid, heading.as_ref(), &self.sections)
+            .expect("the pieces a renderer handed read back")
     }
 
     /// Each row of the document as the node it is.
@@ -1715,7 +1716,7 @@ pub async fn apply_one(write_lock: &WriteLock, md: &RenderedDocument) -> Result<
 
 /// [`apply_one`] for a page of documents, each table's rows in a few
 /// statements: what it writes is what applying them one after another, in
-/// order, would. Returns how many grid rows the page holds.
+/// order, would. Returns how many nodes the page holds.
 pub async fn apply_page<D: std::borrow::Borrow<RenderedDocument>>(
     write_lock: &WriteLock,
     page: &[D],
@@ -3063,7 +3064,7 @@ pub(crate) const DELETE_DOCUMENTS: &[Sql] = &[
 
 /// What removes what the render knew of a node, a document or a node in no
 /// document, which only a render store keeps: the index keeps a node as its
-/// grid row alone.
+/// node alone.
 const RENDER_NODE_DELETES: &[Sql] = &[sql!(
     "etl.render.store.delete_node_renders",
     "DELETE FROM node_renders WHERE uuid IN (SELECT value FROM json_each(?))"
@@ -3104,7 +3105,7 @@ pub(crate) enum NodeRows {
     Keep,
 }
 
-/// The grid rows removing documents took with it, which the search terms
+/// The nodes removing documents took with it, which the search terms
 /// follow.
 #[derive(Debug, Default)]
 pub(crate) struct Removed {
@@ -3117,7 +3118,7 @@ impl Removed {
     }
 }
 
-/// The rows the documents own: their grid rows and their outgoing edges;
+/// The rows the documents own: their nodes and their outgoing edges;
 /// and the nodes they hold: as `node_rows` says, the rows of those that are
 /// no row of a document; and in a render store each uuid's `node_renders`
 /// row, a document's or a node's. Not
@@ -3898,6 +3899,7 @@ mod shape_tests {
             title: "Ten Forward".into(),
             head: None,
             sections: vec![datalib_search_index::IndexSection {
+                parts: Vec::new(),
                 uuid: Some("m1".into()),
                 text: "the warp core is stable".into(),
                 lead: None,
@@ -4127,7 +4129,7 @@ mod shape_tests {
     }
 
     /// A build that changes only the keyword index's tables empties them
-    /// and keeps every grid row, in the same file: the grid stays whole
+    /// and keeps every node, in the same file: the grid stays whole
     /// while every source's keyword pass fills them again. Its generation
     /// moves, since what a keyword filter in the grid reads went.
     #[tokio::test]
@@ -4518,7 +4520,7 @@ mod source_cursor_tests {
         let row = row
             .provider(Provider::Test)
             .source_label("Test")
-            .body(text)
+            .words(text)
             .document_uuid(Some(uuid.to_string()))
             .created_at(Some("2026-01-01T00:00:00+00:00".to_string()))
             .is_document(true)
@@ -4672,19 +4674,18 @@ mod source_cursor_tests {
     ///
     /// The fan-out is the reason the store answers "which documents are
     /// under this render unit" rather than the renderer naming the document it
-    /// wants dropped: slack, signal and beeper split one conversation
-    /// across periods, and once the conversation is gone from the raw
-    /// store nothing but this store still knows how many periods it had.
+    /// wants dropped: a source rendered as one unit may write several, and
+    /// once its rows are gone nothing but this store knows which.
     #[tokio::test(flavor = "multi_thread")]
-    async fn removing_a_render_unit_takes_every_period_it_rendered_into() {
+    async fn removing_a_render_unit_takes_every_document_it_rendered() {
         let td = tempdir().unwrap();
         let root = td.path();
         let pool = index_pool(root).await;
         let conv = "conv-1";
-        let jan = doc_in_render_unit("src", "md-jan", conv);
-        let feb = doc_in_render_unit("src", "md-feb", conv);
+        let one = doc_in_render_unit("src", "md-one", conv);
+        let two = doc_in_render_unit("src", "md-two", conv);
         let other = doc_in_render_unit("src", "md-other", "conv-2");
-        render(root, "src", &[jan, feb, other]);
+        render(root, "src", &[one, two, other]);
         build_grid_index(&pool, root, |_: &str| {}, None)
             .await
             .unwrap();
@@ -4704,8 +4705,8 @@ mod source_cursor_tests {
         gone.sort();
         assert_eq!(
             gone,
-            vec!["md-feb".to_string(), "md-jan".to_string()],
-            "both of the render unit's periods, and only those"
+            vec!["md-one".to_string(), "md-two".to_string()],
+            "both of the render unit's documents, and only those"
         );
         store.remove_documents(&gone).unwrap();
         store.commit("test: conversation gone upstream").unwrap();
@@ -4811,7 +4812,10 @@ mod source_cursor_tests {
         for (source, size) in [("a", 100), ("b", 300)] {
             let docs: Vec<_> = (0..3)
                 .map(|i| RenderedDocument {
-                    sections: vec![crate::section::Section::unkeyed("x".repeat(size))],
+                    sections: vec![crate::section::Section::says(
+                        None,
+                        crate::blocks::markdown(&"x".repeat(size)),
+                    )],
                     ..doc(source, &format!("{source}-{i}"), "body")
                 })
                 .collect();

@@ -9,26 +9,32 @@ use crate::problems::{Outcome, Problem, ProblemRow, Reason, Scope, Stage};
 use crate::providers::Provider;
 use crate::search_terms::SearchTerm;
 
-/// How many characters of a body the `preview` column keeps.
+/// How many characters of a row's words the `preview` column keeps.
 pub const PREVIEW_CHARS: usize = 240;
 
-/// The first [`PREVIEW_CHARS`] characters of `body` as plain text on one
-/// line (`crate::plain_text`), and `…` when there was more.
-pub fn preview(body: &str) -> String {
-    let text = crate::plain_text::plain_text(body, PREVIEW_CHARS);
-    let end = text
-        .char_indices()
-        .nth(PREVIEW_CHARS)
-        .map_or(text.len(), |(i, _)| i);
-    let mut out = text[..end].to_string();
-    if end < text.len() {
+/// The first [`PREVIEW_CHARS`] characters of `words` on one line, every
+/// run of whitespace one space, and `…` when there was more. Reading stops
+/// once the preview is in hand, so a long text costs only its start.
+pub fn preview(words: &str) -> String {
+    let mut out = String::new();
+    for word in words.split_whitespace() {
+        if out.chars().count() > PREVIEW_CHARS {
+            break;
+        }
+        if !out.is_empty() {
+            out.push(' ');
+        }
+        out.push_str(word);
+    }
+    if let Some((end, _)) = out.char_indices().nth(PREVIEW_CHARS) {
+        out.truncate(end);
         out.push('…');
     }
     out
 }
 
-pub fn body_hash_blake3(body: &str) -> String {
-    blake3::hash(body.as_bytes()).to_hex().to_string()
+pub fn body_hash_blake3(words: &str) -> String {
+    blake3::hash(words.as_bytes()).to_hex().to_string()
 }
 
 /// Why a [`DatalibNodeBuilder::build`] call was rejected.
@@ -177,7 +183,7 @@ pub struct DatalibNodeBuilder {
     phone: Option<String>,
     name: Option<String>,
     message_index: Option<i64>,
-    body: String,
+    words: String,
     source_url: Option<String>,
     upstream_id: Option<String>,
     upstream_entity_kind: Option<String>,
@@ -234,8 +240,11 @@ impl DatalibNodeBuilder {
         self
     }
     req_setter!(source_label);
-    // The row's whole text. Not stored: `build` keeps its preview and hash.
-    req_setter!(body);
+    // The row's whole text as the plain words a person reads, made from
+    // what the renderer handed (`datalib_etl_render::blocks::words`), never
+    // read back out of markup. Not stored: `build` keeps its preview and
+    // hash.
+    req_setter!(words);
 
     /// Set the required `provider` column. Typed, unlike its
     /// neighbours: the tag is a closed set, and it is on disk in the
@@ -444,8 +453,8 @@ impl DatalibNodeBuilder {
             sort_key,
             place_uuid: self.place_uuid,
             message_index: self.message_index,
-            preview: preview(&self.body),
-            body_hash_blake3: body_hash_blake3(&self.body),
+            preview: preview(&self.words),
+            body_hash_blake3: body_hash_blake3(&self.words),
             source_id: None,
             source_url: self.source_url,
             upstream_id: self.upstream_id,
@@ -480,7 +489,7 @@ mod builder_tests {
             .provider(Provider::Linkedin)
             .kind(crate::kinds::Kind::new("Contact"))
             .source_label("LinkedIn")
-            .body("Jean-Luc Picard")
+            .words("Jean-Luc Picard")
     }
 
     /// Newest-first sorts on `touched_at`, so a row with no stamp of its
@@ -547,8 +556,8 @@ mod builder_tests {
     #[test]
     fn a_change_past_the_preview_changes_the_hash() {
         let head = "a".repeat(PREVIEW_CHARS);
-        let a = ok_builder().body(format!("{head} one")).build().unwrap();
-        let b = ok_builder().body(format!("{head} two")).build().unwrap();
+        let a = ok_builder().words(format!("{head} one")).build().unwrap();
+        let b = ok_builder().words(format!("{head} two")).build().unwrap();
         assert_eq!(a.preview, b.preview);
         assert_ne!(a.body_hash_blake3, b.body_hash_blake3);
     }

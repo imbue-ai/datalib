@@ -5,7 +5,7 @@ One answer, for every test that asks:
 | test | compares |
 |---|---|
 | `//datalib/backend/dag:manual_e2e_live_sync_golden` (the live bake) | each raw store before a reset and after the re-download; its `problems` across an unchanged second sync |
-| `//datalib/backend/dag:sample_upgrade_test` | a sample library a release published, synced by this build, with the same library this build makes from nothing (`docs/dev/plans/sample_library.md`) |
+| `//datalib/backend/dag:sample_upgrade_test` | a sample library a release published, synced by this build, with the same library this build makes from nothing ([`sample_library.md`](../../../docs/user/sample_library.md)) |
 
 ## A doltlite store: `content`
 

@@ -15,7 +15,7 @@ use datalib_etl_chat_common::render::RenderProfile;
 use datalib_etl_chat_common::types::{
     AuthorKind, FileKey, ItemKind, NormalizedAttachment, NormalizedChatItem, UpstreamRef,
 };
-use datalib_etl_render::html::{escape_text, md_code_block};
+use datalib_etl_render::blocks::{self, Block};
 use datalib_etl_render::processor::{Containers, RenderCtx};
 use datalib_id::Identity;
 use datalib_schema::data_nodes::{DataNodeRow, Lineage};
@@ -80,7 +80,7 @@ pub fn item(
     id: Identity,
     author_display: String,
     date_ms: Option<i64>,
-    text: String,
+    text: Vec<Block>,
     kind_label: Kind,
     is_aside: bool,
 ) -> NormalizedChatItem {
@@ -93,7 +93,7 @@ pub fn item(
         author_display,
         date_ms,
         date_offset_secs: None,
-        text: (!text.trim().is_empty()).then_some(text),
+        text,
         kind: ItemKind::Text,
         attachments: Vec::new(),
         reactions: Vec::new(),
@@ -112,22 +112,21 @@ pub fn item(
     }
 }
 
-/// A collapsed block: `summary`, plain text, shows; `body`, markdown,
-/// opens.
-pub fn details(summary: &str, body: &str) -> String {
-    let summary = escape_text(summary);
-    if body.trim().is_empty() {
-        format!("<details><summary>{summary}</summary>\n\n</details>")
-    } else {
-        format!("<details><summary>{summary}</summary>\n\n{body}\n\n</details>")
-    }
+/// Blocks folded under `summary`.
+pub fn details(summary: &str, body: Vec<Block>) -> Vec<Block> {
+    vec![blocks::fold(vec![blocks::text(summary)], body)]
+}
+
+/// A model's reasoning, folded.
+pub fn thinking(thought: &str) -> Vec<Block> {
+    details("Thinking", vec![Block::Quote(blocks::markdown(thought))])
 }
 
 /// Text the harness put into a session in the person's place (a
 /// skill's instructions, a hook's note, a reminder), folded like a tool
 /// step so its own headings stay shut until someone opens it.
-pub fn harness_details(text: &str) -> String {
-    details(&harness_summary(text), text)
+pub fn harness_details(text: &str) -> Vec<Block> {
+    details(&harness_summary(text), blocks::markdown(text))
 }
 
 /// What a harness message's fold says: the tag it opens with, the skill
@@ -165,13 +164,6 @@ fn harness_summary(text: &str) -> String {
         Some((at, _)) => format!("{}…", &line[..at]),
         None => line.to_string(),
     }
-}
-
-pub fn fenced(s: &str) -> String {
-    if s.trim().is_empty() {
-        return String::new();
-    }
-    md_code_block("", s.trim_end())
 }
 
 /// At most `max_bytes` of `s`, cut on a char boundary, with a line
@@ -278,13 +270,13 @@ pub fn str_of<'a>(v: &'a Value, key: &str) -> Option<&'a str> {
     v.get(key).and_then(Value::as_str).filter(|s| !s.is_empty())
 }
 
-/// A tool's JSON input or arguments as a fenced block, keys sorted;
+/// A tool's JSON input or arguments as a code block, keys sorted;
 /// empty when there is nothing in it to show.
-pub fn json_block(v: &Value, max_bytes: usize) -> String {
+pub fn json_block(v: &Value, max_bytes: usize) -> Vec<Block> {
     if json_is_empty(v) {
-        return String::new();
+        return Vec::new();
     }
-    md_code_block("json", &clamp(&json_pretty_sorted(v), max_bytes))
+    blocks::code("json", &clamp(&json_pretty_sorted(v), max_bytes))
 }
 
 fn json_is_empty(v: &Value) -> bool {
@@ -306,8 +298,8 @@ mod tests {
     #[test]
     fn a_tool_named_in_markup_renders_escaped() {
         assert_eq!(
-            details("Tool use: <script>x</script> & co", ""),
-            "<details><summary>Tool use: &lt;script&gt;x&lt;/script&gt; &amp; co</summary>\n\n</details>"
+            blocks::draw(&details("Tool use: <script>x</script> & co", Vec::new())).trim_end(),
+            "<details>\n\n<summary>Tool use: &lt;script&gt;x&lt;/script&gt; &amp; co</summary>\n\n</details>"
         );
     }
 
@@ -323,22 +315,15 @@ mod tests {
         assert!(clamp(&e, 3).starts_with("é\n"));
     }
 
-    #[test]
-    fn a_fence_outlasts_backticks_in_the_body() {
-        let f = fenced("a\n```\nb");
-        assert!(f.starts_with("````\n"), "{f}");
-        assert!(f.ends_with("\n````"), "{f}");
-    }
-
     /// A loaded skill's instructions showed in full, headings and all,
     /// in an opened tool group, where every tool step shows one line.
     #[test]
     fn a_harness_message_folds_under_what_it_is() {
         let summary = |t: &str| {
-            let out = harness_details(t);
-            assert!(out.starts_with("<details><summary>"), "{out}");
+            let out = blocks::draw(&harness_details(t));
+            assert!(out.starts_with("<details>\n\n<summary>"), "{out}");
             assert!(out.contains(t.trim()), "the whole text opens: {out}");
-            out.split("</summary>").next().unwrap()["<details><summary>".len()..].to_string()
+            out.split("</summary>").next().unwrap()["<details>\n\n<summary>".len()..].to_string()
         };
         assert_eq!(
             summary(

@@ -5,7 +5,7 @@
 
 use std::ops::Range;
 
-use datalib_etl_render::message::{stamp_html, stamp_text_html};
+use datalib_etl_render::blocks::Inline;
 
 /// What the lines directly under a heading say. `date` is the stamp as
 /// a row stores it, or the text as written when it is no date
@@ -47,30 +47,30 @@ pub fn read(text: &str) -> Markers {
     found
 }
 
-/// `text` with the `date::` line [`read`] found in it drawn as the date
-/// every page writes, a `<time>` chip; as written when it names no date.
-pub fn with_date_chip(text: &str, found: &Markers) -> String {
-    let Some(range) = found.date_line.clone() else {
-        return text.to_string();
-    };
-    let value = text[range.clone()]
-        .trim()
-        .strip_prefix("date::")
-        .map_or("", str::trim);
-    match chip(value) {
-        Some(chip) => format!("{}{chip}{}", &text[..range.start], &text[range.end..]),
-        None => text.to_string(),
-    }
+/// `text` cut around the `date::` line [`read`] found in it: the date it
+/// names, as every page writes one, and the text before and after it. All
+/// of it before where there is no such line, or it names no date.
+pub fn around_date<'t>(text: &'t str, found: &Markers) -> (&'t str, Option<Inline>, &'t str) {
+    let cut = found.date_line.clone().and_then(|at| {
+        let value = text[at.clone()].trim().strip_prefix("date::")?;
+        Some((
+            &text[..at.start],
+            Some(shown(value.trim())?),
+            &text[at.end..],
+        ))
+    });
+    cut.unwrap_or((text, None, ""))
 }
 
-/// The `<time>` a `date::` value is drawn as: a day as a day, a moment
-/// with its clock. `None` for a value that is no date.
-fn chip(value: &str) -> Option<String> {
+/// A `date::` value as a page shows it: a day as a day, a moment with its
+/// clock. `None` for a value that is no date.
+fn shown(value: &str) -> Option<Inline> {
     if datalib_time::short_day(value).is_some() {
-        return Some(stamp_text_html(value));
+        return Some(Inline::Time(value.to_string()));
     }
-    let t = datalib_time::parse_strict(&stamp(value)).ok()?;
-    Some(stamp_html(&t))
+    let t = stamp(value);
+    datalib_time::parse_strict(&t).ok()?;
+    Some(Inline::Time(t))
 }
 
 /// A date as Dataview reads one, made RFC 3339: `1811-11-26`,
@@ -178,26 +178,25 @@ mod tests {
     /// one that names no date stays as written.
     #[test]
     fn the_date_line_is_drawn_as_a_date_chip() {
-        let drawn = |text: &str| with_date_chip(text, &read(text));
+        let around = |text: &'static str| around_date(text, &read(text));
+        let time = |at: &str| Some(Inline::Time(at.to_string()));
         assert_eq!(
-            drawn("\n  date:: 1811-11-26\n[Netherfield](geo:51.8,-0.1)\n\nThe ball.\n"),
-            format!(
-                "\n{}\n[Netherfield](geo:51.8,-0.1)\n\nThe ball.\n",
-                stamp_text_html("1811-11-26")
+            around("\n  date:: 1811-11-26\n[Netherfield](geo:51.8,-0.1)\n\nThe ball.\n"),
+            (
+                "\n",
+                time("1811-11-26"),
+                "\n[Netherfield](geo:51.8,-0.1)\n\nThe ball.\n"
             )
         );
-        assert!(stamp_text_html("1811-11-26").starts_with("<time datetime=\"1811-11-26\""));
-        let moment = drawn("date:: 1811-11-26T20:00+00:00\nThe ball.");
-        assert!(
-            moment.starts_with("<time datetime=\"1811-11-26T20:00:00+00:00\""),
-            "{moment}"
+        assert_eq!(
+            around("date:: 1811-11-26T20:00+00:00\nThe ball."),
+            ("", time("1811-11-26T20:00:00+00:00"), "\nThe ball.")
         );
-        assert!(moment.ends_with("</time>\nThe ball."), "{moment}");
         for as_written in [
             "date:: the next day\nThe ball.",
             "The ball.\ndate:: 1811-11-26\n",
         ] {
-            assert_eq!(drawn(as_written), as_written);
+            assert_eq!(around(as_written), (as_written, None, ""));
         }
     }
 

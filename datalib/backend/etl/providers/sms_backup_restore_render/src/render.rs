@@ -1,6 +1,7 @@
 //! Render the SMS/MMS texts and calls into markdown via the shared chat
 //! renderer.
 
+use datalib_etl_render::blocks::typed;
 use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
 
@@ -8,7 +9,7 @@ use anyhow::Result;
 use datalib_etl::blob_cas::CasEdgeRow;
 use datalib_etl::progress::Progress;
 use datalib_etl::read_marks;
-use datalib_etl_chat_common::render::{RenderProfile, TextFormat};
+use datalib_etl_chat_common::render::RenderProfile;
 use datalib_etl_chat_common::types::{
     AuthorKind, ItemKind, NamedPerson, NormalizedAttachment, NormalizedChat, NormalizedChatItem,
     NormalizedDoc, Recipient, RecipientRole, UpstreamRef,
@@ -26,25 +27,8 @@ use datalib_etl_sms_backup_restore::ingest::{db_path_for, RawDb};
 use datalib_handle::Handle;
 use datalib_schema::providers::Provider;
 
-/// v2: a row whose `date` field is missing or non-numeric gets a null
-///     `created_at` instead of a real-looking `1970-01-01T00:00:00`. See
-///     `docs/dev/data_architecture_parse_and_render.md` §6.
-/// v3: ids are minted through `datalib_id`, every row carries its
-///     backpointer, and a message's id carries its stamp in its leading
-///     bits (`datalib_id`'s v8 layout). Every uuid moved, `chat_uuid`
-///     among them.
-/// v5: an incoming message's author carries the sender's `tel:` handle.
-/// v6: a `+1` number without ten digits after the 1 has no handle.
-/// v7: a call carries the other side's `tel:` handle, and a text the
-///     account sent names whom it went to, so both reach `with:`.
-/// v8: a message someone else sent is to the account (`to:me`).
-/// v9: an MMS is by the number its `addrs` name as its sender, a group
-///     MMS's included, and one the account sent still shows as "Me"; the
-///     numbers the account sent from are its own, so search reads them as
-///     `me`.
-/// v10: a conversation is one document, keyed on the conversation's own
-///     uuid, rather than one per month.
-/// v11: each chat's render unit is its raw key, not its document uuid.
+/// Bump when what this crate writes for a document changes, so that the
+/// documents already stored are rendered again.
 pub const RENDER_VERSION: u32 = 11;
 
 fn profile() -> RenderProfile {
@@ -59,7 +43,6 @@ fn profile() -> RenderProfile {
         reaction_kind: crate::kinds::SMS_REACTION,
         chat_entity_kind: ids::KIND_CONVERSATION,
         render_version: RENDER_VERSION,
-        text_format: TextFormat::Plain,
         layout: datalib_etl_chat_common::Layout::Chat,
         remote_media: None,
     }
@@ -370,7 +353,7 @@ fn item(source_id: &str, v: &Value, marks: &BTreeMap<String, ReadMark>) -> Norma
                 author_display: display.to_string(),
                 date_ms,
                 date_offset_secs: None,
-                text: None,
+                text: Vec::new(),
                 kind: ItemKind::System,
                 attachments: Vec::new(),
                 reactions: Vec::new(),
@@ -415,8 +398,8 @@ fn item(source_id: &str, v: &Value, marks: &BTreeMap<String, ReadMark>) -> Norma
                 .get("body")
                 .and_then(Value::as_str)
                 .or_else(|| v.get("text").and_then(Value::as_str))
-                .filter(|s| !s.is_empty())
-                .map(str::to_string);
+                .map(typed)
+                .unwrap_or_default();
 
             let attachments: Vec<NormalizedAttachment> = attachment_refs(v)
                 .into_iter()
@@ -655,14 +638,14 @@ mod tests {
         .map(|(id, mark)| (id.to_string(), mark))
         .collect();
         let chats = build_chats("sms", &with_ids(&messages), &[], &marks);
-        let unread: Vec<&str> = chats[0]
+        let unread: Vec<String> = chats[0]
             .render_units
             .iter()
             .flat_map(|b| &b.items)
             .filter(|i| i.unread)
-            .map(|i| i.text.as_deref().unwrap())
+            .map(|i| datalib_etl_render::blocks::draw(&i.text))
             .collect();
-        assert_eq!(unread, vec!["unread"]);
+        assert_eq!(unread, vec!["unread\n\n"]);
     }
 
     /// An incoming text names its sender's number as a `tel:` handle, so
@@ -907,7 +890,7 @@ mod tests {
             .find(|i| i.source_ref.as_ref().unwrap().native_id == "x1")
             .unwrap();
         assert_eq!(it.kind, ItemKind::Attachment);
-        assert_eq!(it.text.as_deref(), Some("Happy Thurs"));
+        assert_eq!(it.text, datalib_etl_render::blocks::typed("Happy Thurs"));
         assert_eq!(it.attachments.len(), 1);
         assert_eq!(
             it.attachments[0].file_name.as_deref(),

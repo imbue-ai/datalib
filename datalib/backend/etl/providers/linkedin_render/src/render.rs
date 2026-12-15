@@ -1,6 +1,7 @@
 //! Render LinkedIn's message-shaped feeds into markdown via the shared
 //! chat renderer.
 
+use datalib_etl_render::blocks::typed;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use anyhow::{Context, Result};
@@ -11,7 +12,6 @@ use datalib_etl_chat_common::types::{
     own_stamp_ms, AuthorKind, ItemKind, NamedPerson, NormalizedChat, NormalizedChatItem,
     NormalizedDoc, UpstreamRef,
 };
-use datalib_etl_chat_common::TextFormat;
 use datalib_etl_render::grid_index::RenderedDocument;
 use datalib_etl_render::inputs::{changed_rows, keys_reading, Input, Inputs, RawRange, RenderUnit};
 use datalib_handle::Handle;
@@ -24,39 +24,8 @@ use datalib_etl_linkedin::ingest::{db_path_for, RawDb};
 use crate::processor::{FeedOutcome, Source};
 use datalib_schema::providers::Provider;
 
-/// Bump when the item-shape / column mapping changes meaningfully.
-/// v3: `account` is the export owner's primary email (else profile
-/// name) on every row, in place of the source name on connections.
-/// v4: ids are minted through `datalib_id`, every row carries its
-///     backpointer, and a message's id carries its stamp in its leading
-///     bits (`datalib_id`'s v8 layout). The raw `connections` key is the
-///     profile URL now, so an existing root resets and downloads again;
-///     every uuid moved.
-/// v6: a connection's page uses the shared contact labels — Org, Title,
-///     Email — rather than the export's column names.
-/// v7: a post of several lines loses the quotes the export puts around
-///     each line.
-/// v8: a connection's photo reaches the index as the URL the app serves
-///     it at.
-/// v9: a photo no browser draws (the SVG ghost avatar) has no URL.
-/// v10: a connection is its own conversation, the connections list is
-///     the channel alone, and its email address has a column.
-/// v11: a connection's page leads with its chip, and lists every handle
-///     as one.
-/// v12: a connection and a message's sender carry a `linkedin:` handle,
-///     and the owner's posts and comments their primary address.
-/// v13: a connection's photo is linked where the blob store holds it,
-///     and one the store lacks is a `blob_missing` problem.
-/// v14: the owner's address is marked as the account's own on their
-///     posts, so search reads it as `me`.
-/// v15: the tables no feed reads are counted on record.
-/// v16: the profile's skills render, one page with a row per skill.
-/// v17: the tables no feed reads are a note, not a warning.
-/// v18: a connection has no photo: the ones earlier builds fetched are
-///      no longer read.
-/// v19: the connections sit under one People place.
-/// v20: the skills page's row is its node, which names no account.
-/// v21: each chat's render unit is its raw key, not its document uuid.
+/// Bump when what this crate writes for a document changes, so that the
+/// documents already stored are rendered again.
 pub const RENDER_VERSION: u32 = 21;
 
 fn profile() -> RenderProfile {
@@ -69,7 +38,6 @@ fn profile() -> RenderProfile {
         reaction_kind: crate::kinds::LINKEDIN_REACTION,
         chat_entity_kind: ids::KIND_CONVERSATION,
         render_version: RENDER_VERSION,
-        text_format: TextFormat::Plain,
         layout: datalib_etl_chat_common::Layout::Chat,
         remote_media: None,
     }
@@ -229,7 +197,7 @@ fn build_chats(
                     author_display: nonempty(from).unwrap_or("Unknown").to_string(),
                     date_ms,
                     date_offset_secs: None,
-                    text: nonempty(content).map(str::to_string),
+                    text: typed(content),
                     kind: ItemKind::Text,
                     attachments: Vec::new(),
                     reactions: Vec::new(),
@@ -391,7 +359,10 @@ mod tests {
         assert_eq!(chats.len(), 2);
         let c1 = chats.iter().find(|c| c.id == "messages:c1").unwrap();
         assert_eq!(c1.render_units[0].items.len(), 2);
-        assert_eq!(c1.render_units[0].items[0].text.as_deref(), Some("first"));
+        assert_eq!(
+            datalib_etl_render::blocks::draw(&c1.render_units[0].items[0].text).trim_end(),
+            "first"
+        );
         assert_eq!(c1.display, "A, B");
         let named: Vec<&str> = c1.named_after.iter().map(|p| p.shown.as_str()).collect();
         assert_eq!(

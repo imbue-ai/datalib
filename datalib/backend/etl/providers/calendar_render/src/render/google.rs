@@ -430,4 +430,32 @@ mod tests {
             "2026-03-12T11:00:00-07:00"
         );
     }
+
+    /// Google can cancel a series and leave an occurrence of it
+    /// confirmed, so the store holds the occurrence alone.
+    #[test]
+    fn an_occurrence_whose_series_is_not_stored_is_a_page_of_its_own() {
+        let rows = staff_series();
+        let events = normalize("tng_google", &[&rows[1]], &cal());
+        assert_eq!(events.len(), 1);
+        let alone = &events[0];
+        let EventShape::Occurrence {
+            series,
+            original_start,
+        } = &alone.shape
+        else {
+            panic!("occurrence");
+        };
+        assert!(series.is_none());
+        assert_eq!(
+            original_start.instant(None).unwrap().at.to_rfc3339(),
+            "2026-03-12T10:00:00-07:00"
+        );
+        assert_eq!(
+            alone.title.as_deref(),
+            Some("Senior staff briefing — Borg incursion")
+        );
+        assert_eq!(alone.inputs.len(), 2, "its row and its calendar");
+        assert!(alone.problems.is_empty());
+    }
 }

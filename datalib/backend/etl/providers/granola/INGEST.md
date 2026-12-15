@@ -6,15 +6,13 @@ through the MCP server Granola runs for AI clients
 (`public-api.granola.ai`), better documented, but it signs in with a key
 made in the desktop app and latchkey has no service for it; latchkey's
 built-in `granola-mcp` reaches the MCP server, so that is the way in.
-The render half, `granola_render`, turns each meeting into one document
-(`../granola_render/TRANSLATE.md`).
+What becomes of a meeting is in
+[`../granola_render/TRANSLATE.md`](../granola_render/TRANSLATE.md).
 
 **Granola documents none of what its tools answer.** Everything below
-about their shapes was seen on one real account on 2026-12-01: a
-Business workspace, one meeting of the account's own with a transcript
-of about 39,000 characters. The playback tapes copy those shapes with
-made-up TNG values. What that account could not show is listed under
-"Not seen live".
+about their shapes was seen on one real account with one meeting. The
+playback tapes copy those shapes with made-up TNG values. What that
+account could not show is listed under "Not seen live".
 
 ## Signing in
 
@@ -97,8 +95,7 @@ playback tape, is the same every time) and reads every answer;
    then held at its listed version.
 
 A second run with nothing new costs the account, one listing page per
-hundred meetings, and nothing else: on the live account it was two
-requests.
+hundred meetings, and nothing else.
 
 **What makes a meeting look changed** is only its `updated_at`, which
 Granola describes as when "the summary or content changed". Whether
@@ -119,14 +116,9 @@ came before it.
 One `(id, payload)` table per kind, each keyed by Granola's own id; no
 promoted columns. Each has a `_bookkeeping` sidecar.
 
-**A meeting's id changed shape on 2026-12-01.** Before, the MCP server
-named a meeting by a UUID; that afternoon it began naming the same
-meeting `not_` and fourteen lowercase letters and digits, which the
-note's link (`notes.granola.ai/d/<id>`) uses too. A store that synced
-before then holds such a meeting twice, under each id, and renders it
-twice: nothing is deleted, and nothing ties the two ids together. The
-source was not released before the change, so no store outside
-development has the old ids.
+**A meeting's id** is `not_` and fourteen lowercase letters and digits,
+which the note's link (`notes.granola.ai/d/<id>`) uses too. Granola has
+changed that shape once, and nothing tied the old ids to the new.
 
 | table | keyed by | payload |
 |---|---|---|

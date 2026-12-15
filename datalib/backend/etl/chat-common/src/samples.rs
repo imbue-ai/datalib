@@ -17,11 +17,12 @@ use datalib_etl::progress::Progress;
 use datalib_schema::providers::Provider;
 use datalib_time::RecordStampPrecision;
 
-use crate::render::{render_all, RenderProfile, TextFormat, ENTITY_KIND_CONVERSATION};
+use crate::render::{render_all, RenderProfile, ENTITY_KIND_CONVERSATION};
 use crate::types::{
     AuthorKind, ItemKind, NormalizedAttachment, NormalizedChat, NormalizedChatItem, NormalizedDoc,
     NormalizedReaction, Recipient, RecipientRole, Replies,
 };
+use datalib_etl_render::blocks::Block;
 
 /// 2369-04-15 08:30:00 UTC, the fixture corpus's era.
 const T0: i64 = 12602794200000;
@@ -36,7 +37,6 @@ pub fn sample_profile() -> RenderProfile {
         chat_entity_kind: ENTITY_KIND_CONVERSATION,
         stamp_precision: RecordStampPrecision::Seconds,
         render_version: 1,
-        text_format: TextFormat::Markdown,
         layout: crate::render::Layout::Conversation,
         remote_media: None,
     }
@@ -83,7 +83,7 @@ fn text(uuid: &str, author: &str, at: i64, body: &str) -> NormalizedChatItem {
         author_display: author.to_string(),
         date_ms: Some(at),
         date_offset_secs: None,
-        text: Some(body.to_string()),
+        text: vec![Block::Markdown(body.to_string())],
         kind: ItemKind::Text,
         attachments: vec![],
         reactions: vec![],
@@ -244,7 +244,7 @@ fn group_chat() -> NormalizedChat {
 
     let mut data = NormalizedChatItem {
         kind: ItemKind::Attachment,
-        text: Some("The readout, as promised.".to_string()),
+        text: vec![Block::Plain("The readout, as promised.".to_string())],
         attachments: vec![NormalizedAttachment {
             href: None,
             file_name: Some("tricorder-readout.png".to_string()),
@@ -256,13 +256,12 @@ fn group_chat() -> NormalizedChat {
         }],
         ..text("s2-data", "Data", T0 + 3_600_000, "")
     };
-    data.text = Some("The readout, as promised.".to_string());
     // Read up to Riker; the rest arrived since.
     data.unread = true;
 
     let mut joined = text("s2-system", "", T0 + 7_200_000, "");
     joined.kind = ItemKind::System;
-    joined.text = None;
+    joined.text = Vec::new();
     joined.system_note = Some("Worf joined the channel".to_string());
     joined.unread = true;
 
@@ -486,19 +485,19 @@ mod tests {
         assert!(
             items
                 .iter()
-                .any(|i| i.text.as_deref().is_some_and(|t| t.contains("```"))),
+                .any(|i| datalib_etl_render::blocks::draw(&i.text).contains("```")),
             "a fenced code block",
         );
         assert!(
             items
                 .iter()
-                .any(|i| i.text.as_deref().is_some_and(|t| t.contains("|---"))),
+                .any(|i| datalib_etl_render::blocks::draw(&i.text).contains("|---")),
             "a table",
         );
         assert!(
             items
                 .iter()
-                .any(|i| i.text.as_deref().is_some_and(|t| t.lines().count() > 100)),
+                .any(|i| datalib_etl_render::blocks::draw(&i.text).lines().count() > 100),
             "a message too tall for the pane",
         );
         assert!(

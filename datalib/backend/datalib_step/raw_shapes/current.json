@@ -71,7 +71,7 @@
   },
   "calendar": {
     "schema_hash": "b80f71d6baa0781f1fd6450559ec67fff65cfcbf172ae633a8c1f6d484bdbf87",
-    "schema_version": 3,
+    "schema_version": 4,
     "shared_schema_version": 6,
     "sql": [
       "CREATE TABLE accounts( id TEXT PRIMARY KEY, method TEXT NOT NULL, server_url TEXT NULL, principal_href TEXT NULL, login TEXT NULL)",

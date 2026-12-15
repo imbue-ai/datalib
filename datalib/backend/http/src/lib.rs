@@ -1,10 +1,7 @@
 //! axum router for the Datalib HTTP API.
 //!
-//! Dolt is the source of truth. **Rendered markdown is write-only output**: the
-//! applet's `/chat` serves it verbatim, as the render store spells it
-//! (no front matter, which the store keeps as facts), and the UI renders it. We
-//! never parse rendered markdown back into structured data — structured fields come from
-//! `datalib_nodes`.
+//! It serves the app, the config, the syncs and the stores' histories,
+//! and passes everything about the data itself on to the applets.
 //!
 //! `config.toml` is the only config this side reads, in the shape the
 //! loader in `datalib_config` accepts today; a root written in an
@@ -102,10 +99,11 @@ pub struct AppState {
     /// [`crate::auth`] for the scheme and why it exists.
     pub api_token: ApiToken,
     /// Who may frame the app page (`$DATALIB_FRAME_ANCESTORS`); nobody,
-    /// unless Imbue Studio's launcher names its frames.
+    /// unless whoever started the server says so.
     pub frame_ancestors: FrameAncestors,
     /// The `Host` names the server answers to besides the loopback ones
-    /// (`$DATALIB_ALLOWED_HOSTS`); see [`crate::allowed_hosts`].
+    /// when a request carries no token (`$DATALIB_ALLOWED_HOSTS`); see
+    /// [`crate::allowed_hosts`].
     pub allowed_hosts: AllowedHosts,
     /// Bytes on disk, over time. A background task folds what it finds in
     /// here so `GET /api/pipeline/storage` reads a snapshot rather than
@@ -352,11 +350,11 @@ fn routes(state: AppState) -> Router {
         // the token gate in front a cross-origin page cannot get a usable
         // response anyway, and nothing in-tree needs cross-origin access.
         .layer(axum::middleware::from_fn_with_state(
-            gate,
+            gate.clone(),
             auth::require_token,
         ))
         .layer(axum::middleware::from_fn_with_state(
-            allowed_hosts,
+            (allowed_hosts, gate),
             allowed_hosts::only_allowed_hosts,
         ))
         // Outside both gates, so a refused request is logged too.

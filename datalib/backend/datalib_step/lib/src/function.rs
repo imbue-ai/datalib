@@ -112,10 +112,11 @@ impl Function {
                  reads every source's time series."
             }
             Function::RenderOccurrences => {
-                "List every occurrence of a calendar's events in a window of days around \
-                 now, one row each with Google's instance ids, moved and cancelled dates \
+                "List every occurrence of a calendar's events, past and up to some days \
+                 ahead, one row each with Google's instance ids, moved and cancelled dates \
                  applied, in <group>/render_occurrences/occurrences.doltlite_db. For a \
-                 `calendar` source; params `days_back` (30) and `days_ahead` (400)."
+                 `calendar` source; params `days_back` (absent: the \
+                 entire past) and `days_ahead` (400)."
             }
         }
     }

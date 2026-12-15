@@ -504,7 +504,7 @@ pub fn render_source(
     store.commit_batch()?;
     let raw_commit = one_consumed_commit(&name, &consumed);
     // The records the download could not fetch, at the commit this run
-    // rendered from, whose grid rows are looked up after the sweep.
+    // rendered from, whose nodes are looked up after the sweep.
     let fetch_entities = raw_db
         .as_deref()
         .map(|raw_db| fetch_problem_entities(raw_db, raw_commit.as_deref()))
@@ -617,7 +617,7 @@ pub fn render_source(
         );
     }
     // The download's problems are read in its own store; a copy an
-    // older build carried in here goes. After the sweep, the grid row
+    // older build carried in here goes. After the sweep, the node
     // each of them is about, where this store still holds it, so a
     // reader can link a problem the download could only name by its raw
     // record.
@@ -1171,7 +1171,7 @@ fn emptied_table_evidence(
 }
 
 /// `(entity_key, item_uuid)` for each of `entities` (a download's
-/// problem scopes, `<table>:<id>`) whose grid row this store holds: the
+/// problem scopes, `<table>:<id>`) whose node this store holds: the
 /// uuid the first processor that knows the raw table mints for it
 /// (`item_of_entity`), else the row whose upstream key the processor
 /// names (`upstream_of_entity`).
@@ -1558,7 +1558,7 @@ mod plan_tests {
             .provider(datalib_schema::providers::Provider::Test)
             .kind(datalib_schema::kinds::Kind::new("Test"))
             .source_label("Test")
-            .body("body")
+            .words("body")
             .document_uuid(Some(uuid.to_string()))
             .is_document(true)
             .item_count(Some(1))
@@ -1603,7 +1603,7 @@ mod plan_tests {
         }
     }
 
-    /// A download's problem is linked to the grid row its raw record
+    /// A download's problem is linked to the node its raw record
     /// belongs to only when the store holds that row after the sweep, so
     /// a link always opens something; a record no processor knows, a
     /// listing, and a row swept away are left unlinked.
@@ -1905,7 +1905,7 @@ mod stale_tree_tests {
             .provider(Provider::Test)
             .kind(datalib_schema::kinds::Kind::new("Test"))
             .source_label("Test")
-            .body("body")
+            .words("body")
             .document_uuid(Some(chat_uuid.to_string()))
             .is_document(true)
             .item_count(Some(1))

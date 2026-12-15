@@ -15,10 +15,9 @@ use datalib_etl_chat_common::types::{
     own_stamp_ms, AuthorKind, ItemKind, NamedPerson, NormalizedAttachment, NormalizedChat,
     NormalizedChatItem, NormalizedDoc, Recipient, UpstreamRef,
 };
-use datalib_etl_chat_common::TextFormat;
 use datalib_etl_chat_common::{render_batched, ChatBlobs};
+use datalib_etl_render::blocks::{self, strong, text, Block};
 use datalib_etl_render::grid_index::RenderedDocument;
-use datalib_etl_render::html::escape_md_block;
 use datalib_etl_render::inputs::{Inputs, RawRange};
 use datalib_handle::Handle;
 use datalib_schema::data_nodes::DataNodeRow;
@@ -33,35 +32,8 @@ use datalib_etl_google_takeout::ingest::{db_path_for, RawDb};
 use datalib_schema::providers::Provider;
 use datalib_sql::{sql_id, Sql};
 
-/// v2: a `created_date` / `when` we cannot parse gets a null `created_at`
-///     instead of a real-looking `1970-01-01T00:00:00`. See
-///     `docs/dev/data_architecture_parse_and_render.md` §6.
-/// v3: ids are minted through `datalib_id`, every row carries its
-///     backpointer, and a message's id carries its stamp in its leading
-///     bits (`datalib_id`'s v8 layout). Every uuid moved, `chat_uuid`
-///     among them.
-/// v5: the author span carries the author's handle as `data-handle`.
-/// v6: a `+1` number without ten digits after the 1 has no handle.
-/// v7: Gemini, YouTube and Google Maps render, a document per year.
-/// v9: Maps reviews draw their follow-up answers, and Google's
-///     no-location sentence is a note; Saved lists, My Maps maps and
-///     Play Books books render, a page each.
-/// v8: a Chat message draws its attachments, earlier versions, quote,
-///     thread, previews, reactions and labels, and a space its name; a
-///     problem row for every field render leaves unread.
-/// v10: a Chat message's "Edited" is a `<time>` stamp.
-/// v11: Chat marks the account's address as its own, so search reads it
-///     as `me`; a Voice text someone else sent, and a voicemail, is to the
-///     account (`to:me`).
-/// v12: a Chat message's stamps keep the zone its date was written in.
-/// v13: a Chat space, a Voice conversation and a feed are one document
-///     each, under the chat's own uuid, rather than one per month or year.
-/// v14: a Chat message's "Edited" whose date names no zone is written `Z`.
-/// v15: a Chat, Gemini or Maps photo's file is linked by its key, held or
-///      not.
-/// v16: a Chat message's `secondary_message_key` is read, not reported.
-/// v17: each chat's render unit is its raw key, not its document uuid.
-/// v18: a named Chat space is a `Google Chat Space`, which `channel:` finds.
+/// Bump when what this crate writes for a document changes, so that the
+/// documents already stored are rendered again.
 pub const RENDER_VERSION: u32 = 18;
 
 fn profile() -> RenderProfile {
@@ -74,7 +46,6 @@ fn profile() -> RenderProfile {
         reaction_kind: crate::kinds::GOOGLE_CHAT_REACTION,
         chat_entity_kind: ids::KIND_SPACE,
         render_version: RENDER_VERSION,
-        text_format: TextFormat::Markdown,
         layout: datalib_etl_chat_common::Layout::Chat,
         remote_media: None,
     }
@@ -90,7 +61,6 @@ fn voice_profile() -> RenderProfile {
         reaction_kind: crate::kinds::GOOGLE_VOICE_REACTION,
         chat_entity_kind: ids::KIND_VOICE_CONVERSATION,
         render_version: RENDER_VERSION,
-        text_format: TextFormat::Markdown,
         layout: datalib_etl_chat_common::Layout::Chat,
         remote_media: None,
     }
@@ -610,11 +580,7 @@ fn voice_item(source_id: &str, m: &Value) -> NormalizedChatItem {
                 .and_then(|s| s.get("tel").and_then(Value::as_str))
                 .filter(|_| !is_me)
                 .and_then(Handle::tel);
-            let body = m
-                .get("body")
-                .and_then(Value::as_str)
-                .filter(|s| !s.is_empty())
-                .map(escape_md_block);
+            let body = crate::feeds::words(m.get("body").and_then(Value::as_str));
             NormalizedChatItem {
                 place: None,
                 reply_to: None,
@@ -656,8 +622,12 @@ fn voice_item(source_id: &str, m: &Value) -> NormalizedChatItem {
                 "Recorded call"
             };
             let caption = match transcript {
-                Some(t) if !t.is_empty() => format!("**{label}:** {}", escape_md_block(t)),
-                _ => format!("**{label}**"),
+                Some(t) if !t.trim().is_empty() => {
+                    let mut said = vec![strong(format!("{label}:")), text(" ")];
+                    said.extend(blocks::lines(t));
+                    said
+                }
+                _ => vec![strong(label)],
             };
             NormalizedChatItem {
                 place: None,
@@ -668,7 +638,7 @@ fn voice_item(source_id: &str, m: &Value) -> NormalizedChatItem {
                 author_display,
                 date_ms,
                 date_offset_secs: None,
-                text: Some(caption),
+                text: vec![Block::Para(caption)],
                 // Attachment so the audio blob renders an inline player.
                 kind: ItemKind::Attachment,
                 attachments,
@@ -710,7 +680,7 @@ fn voice_item(source_id: &str, m: &Value) -> NormalizedChatItem {
                 author_display,
                 date_ms,
                 date_offset_secs: None,
-                text: None,
+                text: Vec::new(),
                 kind: ItemKind::System,
                 attachments: Vec::new(),
                 reactions: Vec::new(),
@@ -868,8 +838,8 @@ mod tests {
         // Sorted oldest-first.
         assert_eq!(chats[0].render_units.len(), 1);
         assert_eq!(
-            chats[0].render_units[0].items[0].text.as_deref(),
-            Some("Set a course.")
+            datalib_etl_render::blocks::draw(&chats[0].render_units[0].items[0].text).trim_end(),
+            "Set a course."
         );
     }
 
@@ -891,8 +861,12 @@ mod tests {
         };
         assert_eq!(doc.document_uuid, chat.chat_uuid);
         assert!(doc.source_ref.is_none());
-        let texts: Vec<_> = doc.items.iter().map(|i| i.text.as_deref()).collect();
-        assert_eq!(texts, [Some("Feb."), Some("March.")]);
+        let texts: Vec<_> = doc
+            .items
+            .iter()
+            .map(|i| datalib_etl_render::blocks::words(&i.text).text)
+            .collect();
+        assert_eq!(texts, ["Feb.", "March."]);
         // Falls back to the bare space id when no group dir provided members.
         assert_eq!(chats[0].display, "BBB");
     }
@@ -1075,12 +1049,12 @@ mod tests {
         let chats = build_voice_chats("gt", &with_ids(&messages, "id"));
         let items = &chats[0].render_units[0].items;
         assert_eq!(
-            items[0].text.as_deref(),
-            Some("&lt;script&gt;x&lt;/script&gt; &amp; co")
+            datalib_etl_render::blocks::draw(&items[0].text).trim_end(),
+            "&lt;script&gt;x&lt;/script&gt; &amp; co"
         );
         assert_eq!(
-            items[1].text.as_deref(),
-            Some("**Voicemail:** &lt;script&gt;x&lt;/script&gt; &amp; co")
+            datalib_etl_render::blocks::draw(&items[1].text).trim_end(),
+            "**Voicemail:** &lt;script&gt;x&lt;/script&gt; &amp; co"
         );
     }
 
@@ -1094,7 +1068,10 @@ mod tests {
         let chats = build_voice_chats("gt", &with_ids(&messages, "id"));
         let item = &chats[0].render_units[0].items[0];
         assert_eq!(item.kind, ItemKind::Attachment);
-        assert_eq!(item.text.as_deref(), Some("**Voicemail:** Make it so."));
+        assert_eq!(
+            datalib_etl_render::blocks::draw(&item.text).trim_end(),
+            "**Voicemail:** Make it so."
+        );
         assert_eq!(item.attachments.len(), 1);
         assert_eq!(item.attachments[0].ref_id.as_deref(), Some("vm.mp3"));
         assert_eq!(item.attachments[0].mime_type.as_deref(), Some("audio/mpeg"));

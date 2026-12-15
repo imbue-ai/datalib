@@ -19,7 +19,7 @@ use datalib_handle::Handle;
 /// A name read back, or one to write.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Name {
-    /// A photo or video, by its grid row's uuid; whichever applet says it
+    /// A photo or video, by its node's uuid; whichever applet says it
     /// serves `photo` draws it and hands out its pictures
     /// (docs/dev/applets.md).
     Photo { id: String },

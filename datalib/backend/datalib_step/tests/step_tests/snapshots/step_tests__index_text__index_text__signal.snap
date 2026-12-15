@@ -28,13 +28,13 @@ delta-shield.png
 title: Beverly Crusher | text: Source: Signal
 In: People
 
-# Beverly Crusher <+17015550106>
+Beverly Crusher <+17015550106>
 
-Phone:
+Phone
 
 +17015550106
 
-signal_aci:
+signal_aci
 
 0195683a-d140-87f9-bdf6-234da6d68815
 
@@ -43,13 +43,13 @@ signal_aci:
 title: Worf Rozhenko | text: Source: Signal
 In: People
 
-# Worf Rozhenko <+17015550104>
+Worf Rozhenko <+17015550104>
 
-Phone:
+Phone
 
 +17015550104
 
-signal_aci:
+signal_aci
 
 0195683a-d140-87f9-bdf6-234da6d68813
 
@@ -58,13 +58,13 @@ signal_aci:
 title: Deanna Troi | text: Source: Signal
 In: People
 
-# Deanna Troi <+17015550105>
+Deanna Troi <+17015550105>
 
-Phone:
+Phone
 
 +17015550105
 
-signal_aci:
+signal_aci
 
 0195683a-d140-87f9-bdf6-234da6d68814
 
@@ -73,13 +73,13 @@ signal_aci:
 title: Geordi La Forge | text: Source: Signal
 In: People
 
-# Geordi La Forge <+17015550103>
+Geordi La Forge <+17015550103>
 
-Phone:
+Phone
 
 +17015550103
 
-signal_aci:
+signal_aci
 
 0195683a-d140-87f9-bdf6-234da6d68812
 
@@ -88,13 +88,13 @@ signal_aci:
 title: Data Soong | text: Source: Signal
 In: People
 
-# Data Soong <+17015550102>
+Data Soong <+17015550102>
 
-Phone:
+Phone
 
 +17015550102
 
-signal_aci:
+signal_aci
 
 0195683a-d140-87f9-bdf6-234da6d68811
 
@@ -103,9 +103,9 @@ signal_aci:
 title: Reginald Barclay | text: Source: Signal
 In: People
 
-# Reginald Barclay <+17015550107>
+Reginald Barclay <+17015550107>
 
-Phone:
+Phone
 
 +17015550107
 
@@ -175,19 +175,19 @@ Captain, the new console is online.
 title: Q | text: Source: Signal
 In: People
 
-# Q
+Q
 
 === signal 00000000-0000-8f41-bbe5-5d4b70abca8b Will Riker
 --- chunk 0
 title: Will Riker | text: Source: Signal
 In: People
 
-# Will Riker <+17015550101>
+Will Riker <+17015550101>
 
-Phone:
+Phone
 
 +17015550101
 
-signal_aci:
+signal_aci
 
 0195683a-d140-87f9-bdf6-234da6d6880c

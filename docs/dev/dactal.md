@@ -1,13 +1,11 @@
 # DACTAL view
 
-`dactalView()` is a card view that queries your `datalib_nodes` with
+`dactalView()` is a card view that queries the nodes a search finds with
 [DACTAL](https://dactal.org)'s query language and renders the results in
-DACTAL's tabular UI. It sits in the card registry alongside
-`gridView`/`documentView` and does **not** replace the grid — open it
-in any card, e.g. in an empty card's header type:
+DACTAL's tabular UI. To open it, type in the address bar:
 
 ```
-dactalView()                                      # load recent rows, list the datasets
+dactalView()                                      # load recent nodes, list the datasets
 dactalView({ load: "source:slack", q: "rows/conversation" })
 ```
 
@@ -25,8 +23,7 @@ one of the engine's, the bare name.
 It is **data-agnostic**: there is no per-provider code. The page takes
 whatever `/applet/unified_grid_and_search_index/search` returns — fetched by the host card,
 handed over by message — and converts it to DACTAL datasets on the fly
-(`bridge.js`), so it works over any corpus — Slack, GitHub, Notion,
-Perseus, all of it.
+(`bridge.js`).
 
 ## What DACTAL is
 
@@ -172,7 +169,7 @@ fallback, which serves the main app instead.
 4. **Drill-down stays inside DACTAL** — clicking a row re-runs a DACTAL query, it
    does not open a Datalib document card. Wiring "open the chat" would be
    one more message shape on the bridge (`dactal:open` with a uuid →
-   `ctx.host.openCards(...)`) plus a click affordance in the rendered
+   `ctx.host.open(...)`) plus a click affordance in the rendered
    table.
 5. **The vendored snapshot phones home — and is pinned shut by a CSP.**
    Three functions in `vendor/dactal_utils.js` load code from `dactal.org`

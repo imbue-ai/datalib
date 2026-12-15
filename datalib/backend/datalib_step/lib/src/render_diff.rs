@@ -773,7 +773,10 @@ mod tests {
                         render_unit_key: None,
                         render_version: 1,
                         rows: vec![],
-                        sections: vec![Section::keyed(&format!("d{i}"), "x\n".into())],
+                        sections: vec![Section::says(
+                            Some(&format!("d{i}")),
+                            datalib_etl_render::blocks::markdown("x"),
+                        )],
                         front: Default::default(),
                         heading: None,
                         edges: vec![],

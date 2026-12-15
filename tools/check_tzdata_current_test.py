@@ -13,7 +13,7 @@ def crate_with(tzname_rs: str) -> bytes:
     out = io.BytesIO()
     with tarfile.open(fileobj=out, mode="w:gz") as tar:
         data = tzname_rs.encode()
-        info = tarfile.TarInfo("jiff-tzdb-0.1.9/tzname.rs")
+        info = tarfile.TarInfo("jiff-tzdb-1.0.0/tzname.rs")
         info.size = len(data)
         tar.addfile(info, io.BytesIO(data))
     return out.getvalue()
@@ -28,9 +28,9 @@ class TzdataTest(unittest.TestCase):
             release_key("v0.1.9")
 
     def test_the_locked_crate_and_its_release_are_read(self) -> None:
-        lock = '[[package]]\nname = "jiff-tzdb"\nversion = "0.1.9"\nsource = "x"\n'
-        self.assertEqual(locked_crate_version(lock), "0.1.9")
-        tzname = 'pub(super) static VERSION: Option<&str> = Some(r"2026e");\n'
+        lock = '[[package]]\nname = "jiff-tzdb"\nversion = "1.0.0"\nsource = "x"\n'
+        self.assertEqual(locked_crate_version(lock), "1.0.0")
+        tzname = 'pub(super) static VERSION: &str = "2026e";\n'
         self.assertEqual(bundled_release(crate_with(tzname)), "2026e")
 
 

@@ -286,7 +286,7 @@ mod tests {
 
     /// A review its author has not submitted yet is `PENDING`, and
     /// GitHub sends it with `submitted_at: null`. It renders with no time
-    /// rather than as an empty stamp, which the grid row refused as a
+    /// rather than as an empty stamp, which the node refused as a
     /// `created_at` that would not parse.
     #[test]
     fn a_pending_review_has_no_time_and_no_problem() {
@@ -342,7 +342,7 @@ mod tests {
             .find(|r| r.upstream_entity_kind.as_deref() == Some("pr_review"))
             .expect("the review has a row");
         assert_eq!(review.created_at, None);
-        let markdown: String = doc.sections.iter().map(|s| s.md.as_str()).collect();
+        let markdown: String = doc.sections.iter().map(|s| s.md()).collect();
         assert!(
             markdown.contains("PENDING</span> <span class=\"msg-ts\">(no timestamp)</span>"),
             "{markdown}"

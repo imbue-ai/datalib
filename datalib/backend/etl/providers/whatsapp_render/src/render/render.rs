@@ -11,7 +11,6 @@ use datalib_etl::blob_cas::{self, BlobCas};
 use datalib_etl::doltlite_raw::{self, changed_column};
 use datalib_etl::pin::Pin;
 use datalib_etl::progress::Progress;
-use datalib_etl_chat_common::TextFormat;
 use datalib_etl_chat_common::{
     render::{ChatRenderer, RenderProfile, RenderUnit, RenderUnits},
     render_batched, ChatBlobs, NormalizedChat,
@@ -25,36 +24,8 @@ use sqlx::SqlitePool;
 
 use super::parse::{ChatRow, Dropped, Msgstore};
 
-/// Bump when the rendered markdown / datalib_nodes layout changes enough
-/// that we need every existing WhatsApp doc rebuilt. v6: the raw store
-/// is msgstore mirrored table for table, and the render cursor of a
-/// store written the old way (`wa_*` tables) names a commit nothing can
-/// diff against. v7: ids are minted through `datalib_id` under
-/// the configured source, every row carries its backpointer, and a message's
-/// id carries its stamp in its leading bits (`datalib_id`'s v8 layout).
-/// Every uuid moved, `chat_uuid` among them.
-/// v11: the author span carries the author's handle as `data-handle`.
-/// v12: a `+1` number without ten digits after the 1 has no handle.
-/// v13: each chat carries its authors' address-book entries as contacts.
-/// v14: a reaction follows the author's rule (the account's own names
-///      nobody; an empty sender is the chat's person), and a reactor gets
-///      their address-book account.
-/// v15: a message someone else sent is to the account (`to:me`).
-/// v16: a chat is one document, keyed on the chat's own uuid, rather
-///      than one per month.
-/// v17: WhatsApp's own account (`0@s.whatsapp.net`) is called "WhatsApp",
-///      not `+0`.
-/// v18: a media file is linked by its key, its path in the backup.
-/// v19: everyone in the address book is a card under `People`, and a
-///      chat carries no copy of who wrote in it.
-/// v20: a system notice (`message_type` 7) is a system item, not an empty
-///      message from the account.
-/// v21: a call, a deleted message and a location draw as what they are,
-///      and a type render does not know is a system line and a problem,
-///      never an empty message.
-/// v22: each chat's render unit is its raw key, not its document uuid.
-/// v23: a location is a `geo:` link, and its message's row is placed
-///      there.
+/// Bump when what this crate writes for a document changes, so that the
+/// documents already stored are rendered again.
 pub const RENDER_VERSION: u32 = 23;
 
 pub(crate) const SOURCE_LABEL: &str = "WhatsApp";
@@ -69,7 +40,6 @@ fn profile() -> RenderProfile {
         reaction_kind: crate::kinds::WHATSAPP_REACTION,
         chat_entity_kind: super::ids::KIND_CHAT,
         render_version: RENDER_VERSION,
-        text_format: TextFormat::Plain,
         layout: datalib_etl_chat_common::Layout::Chat,
         remote_media: None,
     }
@@ -821,6 +791,7 @@ mod tests {
 
         let parsed = parsed(&raw_dir).await;
 
+        use datalib_etl_render::blocks::typed;
         let kinds: Vec<_> = parsed.chats[0].render_units[0]
             .items
             .iter()
@@ -829,9 +800,9 @@ mod tests {
         assert_eq!(
             kinds,
             [
-                (Some("Engage.".to_string()), ItemKind::Text),
-                (None, ItemKind::System),
-                (Some("Ten Forward".to_string()), ItemKind::System),
+                (typed("Engage."), ItemKind::Text),
+                (Vec::new(), ItemKind::System),
+                (typed("Ten Forward"), ItemKind::System),
             ]
         );
         let dropped: Vec<(String, Reason, Option<Severity>)> = parsed
@@ -1011,39 +982,57 @@ mod tests {
         let parsed = parsed(&raw_dir).await;
 
         let items = &parsed.chats[0].render_units[0].items;
-        let drawn: Vec<(ItemKind, Option<&str>, Option<&str>)> = items
+        let drawn: Vec<(ItemKind, String, Option<&str>)> = items
             .iter()
-            .map(|i| (i.kind, i.text.as_deref(), i.system_note.as_deref()))
+            .map(|i| {
+                (
+                    i.kind,
+                    datalib_etl_render::blocks::draw(&i.text),
+                    i.system_note.as_deref(),
+                )
+            })
             .collect();
         assert_eq!(
             drawn,
             [
-                (ItemKind::Text, Some("Number One."), None),
+                (ItemKind::Text, "Number One.\n\n".to_string(), None),
                 (
                     ItemKind::System,
-                    None,
+                    String::new(),
                     Some("Missed voice call from +17015550101")
                 ),
                 (
                     ItemKind::System,
-                    None,
+                    String::new(),
                     Some("Video call to +17015550101, 4:12")
                 ),
                 (
                     ItemKind::System,
-                    None,
+                    String::new(),
                     Some("+17015550101 deleted a message")
                 ),
-                (ItemKind::System, None, Some("You deleted a message")),
-                (ItemKind::Text, None, None),
-                (ItemKind::Text, None, None),
                 (
                     ItemKind::System,
-                    None,
+                    String::new(),
+                    Some("You deleted a message")
+                ),
+                (ItemKind::Text, String::new(), None),
+                (ItemKind::Text, String::new(), None),
+                (
+                    ItemKind::System,
+                    String::new(),
                     Some("A WhatsApp message of a kind Datalib cannot show yet (type 87)")
                 ),
-                (ItemKind::Text, Some("Photo, not in this backup"), None),
-                (ItemKind::System, None, Some("+17015550101 sent an album")),
+                (
+                    ItemKind::Text,
+                    "Photo, not in this backup\n\n".to_string(),
+                    None
+                ),
+                (
+                    ItemKind::System,
+                    String::new(),
+                    Some("+17015550101 sent an album")
+                ),
             ]
         );
         let places: Vec<Option<SharedPlace>> = items.iter().map(|i| i.place.clone()).collect();

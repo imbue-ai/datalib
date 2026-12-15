@@ -1,6 +1,6 @@
 load("@rules_rust//rust:defs.bzl", "rust_library", "rust_test")
 
-# The one place a `NormalizedPhoto` becomes a document: its grid row,
+# The one place a `NormalizedPhoto` becomes a document: its node,
 # search terms and text, and the places of a photo library it sits in.
 # Every photo source's render crate calls it (README.md).
 rust_library(

@@ -1,16 +1,17 @@
 //! One document per Google Doc, Sheet or Slides deck: its newest capture as markdown,
 //! each comment thread folded in after the text it was made on, and a
-//! grid row for the file and for every comment and reply.
+//! node for the file and for every comment and reply.
 
 use std::collections::{BTreeMap, HashMap};
 use std::ops::Range;
 
 use datalib_blob_store::ref_address;
 use datalib_etl_doc_common::outline::{outline_of, Heading, HeadingNodes};
-use datalib_etl_doc_common::{markdown, Block};
+use datalib_etl_doc_common::{drawn, Block};
 use datalib_etl_google_drive::ingest::api::kind_of_mime;
 use datalib_etl_google_drive::ingest::schema_raw::{image_pointer, CAPTURE_PARTS};
 use datalib_etl_google_drive_config::FileKind;
+use datalib_etl_render::blocks::{self, note};
 use datalib_etl_render::front_matter::Front;
 use datalib_etl_render::grid_index::RenderedDocument;
 use datalib_etl_render::inputs::Inputs;
@@ -34,39 +35,8 @@ use crate::tree::{self, Places};
 use crate::unsupported;
 use crate::{doc, sheet, slide};
 
-/// v1: Docs only, with their comment threads.
-/// v2: a Doc's images link the blob store rather than a copy beside it.
-/// v3: the account's own comments mark its address as the account's, so
-///     search reads it as `me`.
-/// v4: the files that are not Docs are counted on record.
-/// v5: a comment's time, which Drive stamps in its own UTC, says it
-///     names no one's clock (`Z`).
-/// v6: the files that are not Docs are a note, not a warning.
-/// v7: a Doc sits under its folders, named, top first from My Drive or a
-///     shared drive, and is filed under every other folder that holds it.
-/// v8: every folder and drive a Doc is in is emitted once
-///     (tree.rs, `Places::containers`).
-/// v9: a comment thread's node is of the kind its first comment's row is,
-///     `Google Doc Comment`.
-/// v10: an image is linked by its key, held or not.
-/// v11: a Doc carries no record of its commenters; its own row names the
-///     account's address.
-/// v12: the account is one card under the source's `People`, and a Doc's
-///     row no longer names it.
-/// v13: a comment thread with no quote is named for its first comment.
-/// v14: a comment thread's first row is its node: named as the thread is;
-///      no node names the account.
-/// v15: a Doc's comments are numbered in the order the page shows them.
-/// v16: kinds in Title Case (`Shared Drive`).
-/// v17: Sheets render; a Doc's list is one block, and a comment thread on
-///      one of its items follows that list rather than the next.
-/// v18: Slides decks render.
-/// v19: a Doc's heading is a row under the heading above it, its part of
-///      the Doc a box under it, and a comment thread sits in the heading
-///      whose part it was made on.
-/// v20: an image the download kept no bytes of says so.
-/// v21: a slide is a row in its deck, its part of the deck a box under
-///      it, and each image not downloaded is a problem of its own.
+/// Bump when what this crate writes for a document changes, so that the
+/// documents already stored are rendered again.
 pub const RENDER_VERSION: u32 = 21;
 
 pub const SOURCE_LABEL: &str = "Google Drive";
@@ -131,13 +101,9 @@ pub fn render_file(
         (Err(_), _) => doc::DocBody::default(),
     };
     if native.is_err() {
-        body.blocks.push(Block::Raw {
-            md: format!(
-                "*The text of this {} is not in the mirror.*",
-                file.kind.noun()
-            ),
-            text: String::new(),
-        });
+        let what = file.kind.noun();
+        let missing = note(format!("The text of this {what} is not in the mirror."));
+        body.blocks.push(Block::Page(missing));
     }
     let threads = comments::threads(source_id, comment_rows, file.me.as_ref());
     let placed = comments::place(&threads, &body.blocks);
@@ -150,7 +116,7 @@ pub fn render_file(
     };
 
     let front = file.front();
-    let mut sections = vec![Section::unkeyed(file.head())];
+    let mut sections = vec![Section::says(None, vec![file.head()])];
     sections.extend(interleave(&body.blocks, &threads, &placed, &headings));
 
     let mut problems: Vec<ProblemRow> = Vec::new();
@@ -329,39 +295,38 @@ fn interleave(
         }
     }
     let class = msg_class(Provider::GoogleDrive, &[PAGE_PART]);
-    let piece = |part: Range<usize>, tail: &str| match headings.starting_at(part.start) {
-        Some(node) => Section::boxed(
-            &node.uuid,
-            class.clone(),
-            &format!("{}\n", markdown(&blocks[part])),
-        ),
-        None => Section::unkeyed(format!("{}{tail}", markdown(&blocks[part]))),
+    let piece = |part: Range<usize>| {
+        let node = headings.starting_at(part.start);
+        let says = drawn(&blocks[part]);
+        match node {
+            Some(node) => Section::in_box(&node.uuid, class.clone(), says),
+            None => Section::says(None, says),
+        }
     };
     let mut out = Vec::new();
     let mut pending: Vec<&Thread> = Vec::new();
     let mut start = 0;
     for i in 0..blocks.len() {
         if i > start && headings.starting_at(i).is_some() {
-            out.push(piece(start..i, "\n\n"));
+            out.push(piece(start..i));
             start = i;
         }
         pending.extend(after.remove(&i).unwrap_or_default());
         if pending.is_empty() {
             continue;
         }
-        out.push(piece(start..i + 1, "\n\n"));
+        out.push(piece(start..i + 1));
         for t in pending.drain(..) {
             out.extend(comments::sections(t));
         }
         start = i + 1;
     }
     if start < blocks.len() {
-        out.push(piece(start..blocks.len(), "\n"));
+        out.push(piece(start..blocks.len()));
     }
     if !unplaced.is_empty() {
-        out.push(Section::unkeyed(
-            "\n## Comments not tied to the text\n\n".to_string(),
-        ));
+        let title = blocks::heading(2, "Comments not tied to the text");
+        out.push(Section::says(None, vec![title]));
         for t in unplaced {
             out.extend(comments::sections(t));
         }
@@ -518,7 +483,7 @@ impl FileFacts {
             .node(node)
             .provider(Provider::GoogleDrive)
             .source_label(SOURCE_LABEL)
-            .body(text.to_string())
+            .words(text.to_string())
             .document_uuid(Some(self.id.uuid.clone()))
             .build_or_record(&self.source_id, &self.file_id, RENDER_VERSION, problems)
     }
@@ -551,14 +516,14 @@ impl FileFacts {
             .text_if("source_url", self.url.as_deref())
     }
 
-    fn head(&self) -> String {
+    fn head(&self) -> blocks::Block {
         Title {
             text: &self.title,
             suffix: None,
             document_uuid: Some(&self.id.uuid),
             source_url: self.url.as_deref(),
         }
-        .render()
+        .block()
     }
 
     fn row(
@@ -584,7 +549,7 @@ impl FileFacts {
             .modified_at(self.modified.clone())
             .author(author)
             .author_handle(handle)
-            .body(format!("{}\n{text}", self.title))
+            .words(format!("{}\n{text}", self.title))
             .source_url(self.url.clone())
             .document_uuid(Some(self.id.uuid.clone()))
             .build_or_record(&self.source_id, &self.file_id, RENDER_VERSION, problems)
@@ -633,7 +598,7 @@ fn comment_rows_of(
                 .author(Some(m.author.clone()))
                 .author_handle(m.handle.as_ref().map(|h| h.as_str().to_string()))
                 .message_index(Some(first + i as i64))
-                .body(body)
+                .words(body)
                 .source_url(url.clone())
                 .document_uuid(Some(file.id.uuid.clone()))
                 .build_or_record(&file.source_id, &t.key, RENDER_VERSION, problems)
@@ -772,14 +737,14 @@ mod tests {
         };
         let part = |name: &str| {
             let uuid = uuid(name);
-            sections
-                .iter()
-                .find(|s| s.uuid == uuid)
-                .map(|s| s.md.as_str())
+            sections.iter().find(|s| s.uuid == uuid).map(|s| s.md())
         };
-        assert_eq!(sections[0].md, "Captain's log.\n\n");
-        assert_eq!(part("Away team"), Some("# Away team\n\nPhaser on stun.\n"));
-        assert_eq!(part("Bridge"), Some("## Bridge\n\nEngage.\n"));
+        assert_eq!(sections[0].md(), "Captain's log.\n\n");
+        assert_eq!(
+            part("Away team"),
+            Some("# Away team\n\nPhaser on stun.\n\n".to_string())
+        );
+        assert_eq!(part("Bridge"), Some("## Bridge\n\nEngage.\n\n".to_string()));
         let md = join(&sections);
         let thread = md.find("<details").expect(&md);
         assert!(md[thread..].contains("</details>\n\nBeam down."), "{md}");

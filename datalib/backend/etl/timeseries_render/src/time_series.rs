@@ -4,6 +4,7 @@
 //! its parse and its metric table.
 
 use anyhow::{Context, Result};
+use datalib_etl_render::blocks::{element, Block};
 use datalib_id::composite_key;
 use datalib_time_series_schema::{Points, TimeKind, TimeSeries};
 
@@ -39,16 +40,17 @@ pub fn time_series_id(
 /// there from the time-series store (`docs/dev/time_series.md`
 /// §"Charts in documents"). An id is minted hex and dashes; anything
 /// else is left out rather than written into an attribute.
-pub fn time_series_chart(ids: &[String]) -> String {
+pub fn time_series_chart(ids: &[String]) -> Block {
     let ids: Vec<&str> = ids
         .iter()
         .map(String::as_str)
         .filter(|id| !id.is_empty() && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-'))
         .collect();
-    format!(
-        "<div class=\"time-series-chart\" data-time-series=\"{}\"></div>",
-        ids.join(" ")
-    )
+    let attrs = [
+        ("class", "time-series-chart"),
+        ("data-time-series", &ids.join(" ")),
+    ];
+    element("div", &attrs, Vec::new())
 }
 
 /// One time series per series in `series`. A metric the profile's table
@@ -95,6 +97,7 @@ pub fn time_series(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use datalib_etl_render::blocks::draw;
 
     #[test]
     fn a_chart_names_its_ids_and_nothing_that_could_leave_the_attribute() {
@@ -104,7 +107,7 @@ mod tests {
             "c3".into(),
         ];
         assert_eq!(
-            time_series_chart(&ids),
+            draw(&[time_series_chart(&ids)]).trim_end(),
             "<div class=\"time-series-chart\" data-time-series=\"0190-ab c3\"></div>"
         );
     }

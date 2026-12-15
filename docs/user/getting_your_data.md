@@ -221,9 +221,9 @@ Every chat renders as one page, however long it runs.
 ### Reading the copy
 
 Each chat is one rendered document, however long it runs. Its nodes
-are one `Messages Chat` row for the chat, one `Messages Message` row per
+are one `Messages Chat` for the chat, one `Messages Message` per
 message (a group event, such as someone added or the group renamed, is a
-message row too, drawn as a note), and one `Messages Tapback` row per
+message too, drawn as a note), and one `Messages Tapback` per
 tapback. Nothing is rendered as time series or occurrences.
 
 The raw store, `<data_root>/<source id>/ingest/entities.doltlite_db`, is
@@ -437,7 +437,7 @@ was read stays in the copy.
 ### Reading the copy
 
 - One rendered document per child, titled with the child's name, holding every entry for that child: a heading per day, then each entry in clock order with its time, its kind, who logged it, Baby Connect's sentence for it (`Txt`) and the note typed with it (`n`). A child with no entry has no document.
-- Nodes: the child's document has kind `Child`; each entry has the kind's name (`Nursing`, `Diaper`, `Sleep`, `Diary`, `Bottle`, …, or `Entry (<code>)`). Each entry is a row of its child's document, so the grid's In column ends at the child's name; `author` is who logged it, with an `email:` handle when Baby Connect gave that person's address.
+- Nodes: the child's document has kind `Child`; each entry has the kind's name (`Nursing`, `Diaper`, `Sleep`, `Diary`, `Bottle`, …, or `Entry (<code>)`). Each entry sits under its child's document, so the grid's In column ends at the child's name; `author` is who logged it, with an `email:` handle when Baby Connect gave that person's address.
 - No time series and no occurrences are rendered: a weight or a temperature is an entry with text, not a number over time.
 - The raw store is `<data_root>/<group id>/ingest/entities.doltlite_db`. `entries` holds the entries, `kids` the children, `users` the people who logged them.
 - An entry's child is `payload.Kid`, and who logged it is `payload.By`; both are Baby Connect ids that join `kids.id` and `users.id` once cast to text. The ids are numbers larger than 2^53, so compare them as text, never as floating-point numbers.
@@ -541,7 +541,7 @@ mirroring it, so nothing is ever deleted from the copy.
 - **One document per chat** (a Beeper "room"). Nodes are labelled
   by network: `source_label` is `Beeper:<Network>` (`Beeper:Signal`,
   `Beeper:Google Chat`), so `source_label LIKE 'Beeper:%'` is everything
-  from Beeper. The chat's row has kind `<Network> Chat`; a message's
+  from Beeper. The chat has kind `<Network> Chat`; a message's
   kind follows Beeper's message type: `<Network> Message` (text and
   notices), `<Network> Image`, `<Network> Video`, `<Network> File`,
   `<Network> Audio`, `<Network> Membership`, `<Network> Hidden` (events
@@ -584,9 +584,10 @@ its own, linked both ways with the series. The dates a series simply
 repeats on are not pages: there can be infinitely many of them, and
 the rule on the series page is what they are. To ask what is on the
 calendar on given days, the `render_occurrences` step lists every
-occurrence of every event in a window of days around its last run
-(30 back and 400 ahead unless its `days_back` and `days_ahead` say
-otherwise), one row each, the way Google's own calendar lists them.
+occurrence of every event, from the first to 400 days after its last
+run (its `days_ahead`), one row each, the way Google's own calendar
+lists them. Give it a `days_back` to list only that many days of the
+past.
 
 - **A CalDAV server.** Put it in `caldav.server_url` — the host alone
   is usually enough, since discovery tries `/.well-known/caldav`. The
@@ -611,15 +612,16 @@ CalDAV can pick a listing up where the last one stopped once it is
 bounded by dates, so a window costs the whole listing every run; a
 busy calendar takes seconds and several requests each time. Without
 `since` and `until`, a run after the first asks only for what changed.
-To see just the days around now, read the `render_occurrences` step's
-table, which is windowed already, rather than windowing the download.
+To see just the days around now, select them from the
+`render_occurrences` step's table by `start_utc` and `end_utc`, rather
+than windowing the download.
 
 ### Limitations
 
 Every way in (CalDAV, `.ics`, Fastmail, Google, Calendly):
 
-- **A date a series simply repeats on has no page and no node of its own.** Only one-off events, series and moved or edited dates are documents; a cancelled date is a line on its series' page. This is Datalib's design, so a series with no end does not produce infinitely many pages. To ask what is on given days, read the `render_occurrences` step's `occurrences` table, which covers 30 days back and 400 ahead of its last run unless `days_back` and `days_ahead` say otherwise.
-- **The occurrences table can be days or weeks old.** The `render_occurrences` step only runs when the download stored something new, so on a calendar where nothing changed its window stays where the last change left it. This is how Datalib's step runner decides what to run. Nothing changes it except a change upstream or a reset of the step; read `occurrences_window` before trusting a missing date.
+- **A date a series simply repeats on has no page and no node of its own.** Only one-off events, series and moved or edited dates are documents; a cancelled date is a line on its series' page. This is Datalib's design, so a series with no end does not produce infinitely many pages. To ask what is on given days, read the `render_occurrences` step's `occurrences` table, which covers the entire past, unless its `days_back` says otherwise, and 400 days after its last run, unless its `days_ahead` does.
+- **The occurrences table can be days or weeks old.** The `render_occurrences` step only runs when the download stored something new, so on a calendar where nothing changed its last day stays where the last change left it. This is how Datalib's step runner decides what to run. Nothing changes it except a change upstream or a reset of the step; read `occurrences_window` before trusting a missing date.
 - **Some repeat rules are not expanded into dates.** A rule that repeats hourly, by the minute or by the second, or uses `BYWEEKNO`, is refused by Datalib's own rule reader; so is an event whose time zone name is not in the IANA database, a Windows name or a bare offset (Outlook's `Customized Time Zone`, for example). Such an event is in the `unlisted` table of the occurrences store and in its `problems`, and nothing is guessed. Its page still shows the rule and the wall-clock time, but its node has no start. This is a limitation of Datalib's implementation; nothing in the config changes it.
 - **A deleted event leaves the copy at the next run.** There is no `when_deleted_upstream` for calendars; the old version stays only in the store's history. Nothing changes this.
 - **`since` and `until` are whole days in UTC, not in your own zone.** `since = "2026-09-01"` starts at `2026-09-01T00:00:00Z`, and `until` ends at midnight UTC after the day named. This is Datalib's implementation. An event late in the evening in a zone west of UTC can fall on the other side of the line.
@@ -653,7 +655,7 @@ One rendered document per event: a one-off event (grid `kind`
 `Event`), a recurring series (`Recurring Event`, its page saying how it
 repeats and which dates were cancelled), or one moved or edited date of
 a series (`Changed Occurrence`, linked both ways with its series).
-Unchanged dates of a series are never documents. A row's `created_at`
+Unchanged dates of a series are never documents. An event's `created_at`
 and `touched_at` are when the event happens (its start), not when it
 was added or edited; `modified_at` is always empty.
 
@@ -899,11 +901,11 @@ conversation it predates.
 ### Reading the copy
 
 Each conversation is one document, grid `kind` `Chat`. Each message is a
-row: `User Input` (what the account typed), `LLM Response` (by the
+node: `User Input` (what the account typed), `LLM Response` (by the
 message's model), `LLM Thinking` (reasoning shown as a summary) and
 `Tool Result` (what a tool gave back) and `System` (a system message,
 such as the custom instructions). A conversation held in a ChatGPT
-Project or custom GPT sits in a container row of kind `ChatGPT Project`
+Project or custom GPT sits in a place of kind `ChatGPT Project`
 or `Custom GPT`, which has no name. Nothing is rendered as a time
 series or occurrences.
 
@@ -1081,7 +1083,7 @@ Each conversation is one document, grid `kind` `Chat`; each Cowork task
 stored as a task is one `Chat` document too; each Project is one
 document of kind `Project`, with a `Project Knowledge` section per
 knowledge document. Inside a conversation, each message and each
-thinking or tool step is a row: `User Input` (what the account typed),
+thinking or tool step is a node: `User Input` (what the account typed),
 `LLM Response` (by the conversation's model), `LLM Thinking`, `Tool
 Call` and `Tool Result`. A conversation in a Project sits inside that Project, which
 `project:` finds by name. A conversation or a Project the API
@@ -1199,7 +1201,7 @@ Each session file is one document, grid `kind` `Claude Code Session`: a
 session, or one subagent's transcript, which sits inside its session
 and is titled `<its title> — subagent of <session title>`. Sessions sit
 in a `Claude Code Project` named after the last part of their working
-directory, which `project:` finds by that name. Each line is a row:
+directory, which `project:` finds by that name. Each line is a node:
 `User Input` (what the person typed, by "Me"), `LLM Response` (by the
 model), `LLM Thinking`, `Tool Call`, `Tool Result`, `Harness Message`
 (what Claude Code wrote in the person's place), `Agent Prompt` (a subagent's brief) and `System`. Nothing is
@@ -1596,9 +1598,9 @@ closed, until it opens again.
 
 One rendered document is one conversation: a channel, a thread, a forum
 post, or a direct message, read as one transcript. Its nodes are one
-`Discord Chat` row per document, one `Discord Message` row per message
-and `Discord Reaction` rows (the account's own reaction, and one row for
-everyone else's together). A server and a channel are places the rows
+`Discord Chat` per document, one `Discord Message` per message
+and `Discord Reaction`s (the account's own reaction, and one for
+everyone else's together). A server and a channel are places the chats
 sit in (`Discord Server`, `Discord Channel`); a DM sits in neither.
 Every user the store holds has a `Contact` card, with their names, their
 avatar's address and, for you, your email, under the source's one
@@ -2209,7 +2211,7 @@ latchkey auth set github -H "Authorization: Bearer $(pbpaste)"
 
 ### Reading the copy
 
-One rendered document per pull request, holding its description, reviews, general comments and inline review comments. In the grid, the pull request's own row has `kind = "GitHub PR"` and carries the description, so the description has no row of its own. Each comment gets a row of its own: `"GitHub Review"` for a review, `"GitHub PR Comment"` for a comment in the pull request's conversation, and `"GitHub Review Comment"` for an inline comment on the diff. Every row of one pull request shares its `document_uuid`, and the pull request sits under its repository, a node of kind `GitHub Repository` that `project:` finds by its full name. Nothing is rendered as a time series or as occurrences.
+One rendered document per pull request, holding its description, reviews, general comments and inline review comments. The pull request's own node has `kind = "GitHub PR"` and carries the description. Each comment is a node of its own: `"GitHub Review"` for a review, `"GitHub PR Comment"` for a comment in the pull request's conversation, and `"GitHub Review Comment"` for an inline comment on the diff. Every node of one pull request shares its `document_uuid`, and the pull request sits under its repository, a node of kind `GitHub Repository` that `project:` finds by its full name. Nothing is rendered as a time series or as occurrences.
 
 The raw store is `<data_root>/<source id>/ingest/entities.doltlite_db`. `pull_requests` holds one row per pull request. Its comments are in `issue_comments`, `pr_reviews` and `pr_review_comments`, each joined to it on `(repo_full_name, pr_number)`.
 
@@ -2243,7 +2245,7 @@ latchkey auth set gitlab -H "PRIVATE-TOKEN: $(pbpaste)"
 
 ### Reading the copy
 
-One rendered document per merge request, with its description and its discussions unrolled into separate notes. In the grid, the merge request's own row has `kind = "GitLab MR"` and carries the description. Each note a person wrote gets a row of its own: `"GitLab Inline Note"` for a note on the diff, and `"GitLab Discussion Note"` for any other note. Every note after the first in a discussion is a reply to that first note. Every row of one merge request shares its `document_uuid`, and the merge request sits under its project, a node of kind `GitLab Project` that `project:` finds by its full path. Nothing is rendered as a time series or as occurrences.
+One rendered document per merge request, with its description and its discussions unrolled into separate notes. The merge request's own node has `kind = "GitLab MR"` and carries the description. Each note a person wrote is a node of its own: `"GitLab Inline Note"` for a note on the diff, and `"GitLab Discussion Note"` for any other note. Every note after the first in a discussion is a reply to that first note. Every node of one merge request shares its `document_uuid`, and the merge request sits under its project, a node of kind `GitLab Project` that `project:` finds by its full path. Nothing is rendered as a time series or as occurrences.
 
 The raw store is `<data_root>/<source id>/ingest/entities.doltlite_db`. `merge_requests` holds one row per merge request. Its notes are not in a table of their own. Each `discussions` row is one thread, and the thread's notes are in the row's `payload` under `notes`, joined to the merge request on `(project_full_path, mr_iid)`. Use `json_each(payload, '$.notes')` to read them one by one, and skip notes whose `system` is true to get what a person wrote.
 
@@ -2472,7 +2474,7 @@ Everything under [Calendar (CalDAV)](#calendar-caldav) that applies to every way
 
 - **By default every calendar on the account's calendar list is mirrored**, including subscribed ones and ones you hid in Google Calendar. Datalib asks for `/users/me/calendarList?showHidden=true`. `calendars` narrows it.
 - **A calendar you remove from your Google calendar list is deleted from the copy** at the next run, with all its events. Datalib reads the calendar list every run, and treats a calendar that is no longer on it as gone.
-- **A cancelled one-off event or a deleted series leaves the copy**, with every moved or edited date of it. A cancelled single date of a series is kept, marked `cancelled`, since that is how the series says the date is off. This follows Google's `showDeleted=true` listing.
+- **A cancelled one-off event or a deleted series leaves the copy.** A moved or edited date of a deleted series stays if Google still lists it as confirmed, as it then still shows on your calendar. A cancelled single date of a series is kept, marked `cancelled`, since that is how the series says the date is off. This follows Google's `showDeleted=true` listing.
 - **A series that never ends lists at most 730 dates in the occurrences table.** Google's own expanded listing stops there, and Datalib does the same, so a daily meeting begun in 2020 has no dates after mid-2022 in `occurrences`. A CalDAV or `.ics` series has no such limit.
 - **Attachments are links, not files.** An event's attached Drive files are recorded as Google sends them (title and link); the files themselves are not downloaded. This is Google's event resource.
 - **When Google expires the sync token, that run lists the calendar whole** (a `410`), and anything the new listing does not name is deleted.
@@ -2560,10 +2562,10 @@ listed every 6 hours (`list_every_hours`).
 One rendered document is one space, group chat or direct message, its
 messages in time order. A reply in a thread says whose thread it is in
 and points at the thread's first message. Its nodes are one
-`Google Chat Space` row per named space, which `channel:` finds by
-its name, one `Google Chat` row per group chat or direct message, one
-`Google Chat Message` row per
-message and one `Google Chat Reaction` row per emoji on a message, for
+`Google Chat Space` per named space, which `channel:` finds by
+its name, one `Google Chat` per group chat or direct message, one
+`Google Chat Message` per message
+and one `Google Chat Reaction` per emoji on a message, for
 everyone who chose it together. A space with no name is named after its
 members, or where it lists none, after who wrote in it. Every member
 with an address has a `Contact` card, with the name and address their
@@ -2771,9 +2773,9 @@ file with a long history then fetches every revision.
 ### Reading the copy
 
 - One rendered document per Google Doc, from its newest stored version: the text as markdown (headings, lists, tables, images linked to the stored bytes, suggestions as `<ins>`/`<del>`), with each comment thread folded in after the paragraph it was made on. One per Google Sheet: each tab a table of what its cells show, the first row as the header. One per Google Slides deck: each slide a heading, what is on it from top to bottom, then its speaker notes.
-- Each heading in a Doc is a row of its own, kind `Heading`, named by its text. Its row is under the nearest heading above it with a lower level (`HEADING_2` under `HEADING_1`; `TITLE` counts as level 1), or under the Doc when there is none, so `under:` on a heading finds it and the headings below it. A heading's row holds its text up to the next heading, whatever that heading's level, and a link to it opens the Doc there. A heading is known by the id Google Docs gives it, so renaming it keeps its row and the links to it. A comment thread made on text in a heading's part is under that heading. A heading has no date or place of its own. A Sheet's tabs are not rows.
-- Each slide of a deck is a row of its own, kind `Slide`, directly under the deck. It is named by its title, or `Slide 3` by where it is when it has none. Its row holds the slide's text and speaker notes, a link to it opens the deck there, and a comment made on its text is under it. A slide is known by the id Google Slides gives it, so adding, moving or editing slides keeps its row and the links to it.
-- Nodes: a Doc has kind `Google Doc`, a Sheet `Google Sheet`, a deck `Google Slides`; each comment and each reply has kind `Google Doc Comment`, `Google Sheet Comment` or `Google Slides Comment`. Each row's `source_url` opens the file in Google Docs, Sheets or Slides; a comment's opens that comment.
+- Each heading in a Doc is a node of its own, kind `Heading`, named by its text. It sits under the nearest heading above it with a lower level (`HEADING_2` under `HEADING_1`; `TITLE` counts as level 1), or under the Doc when there is none, so `under:` on a heading finds it and the headings below it. A heading's node holds its text up to the next heading, whatever that heading's level, and a link to it opens the Doc there. A heading is known by the id Google Docs gives it, so renaming it keeps its node and the links to it. A comment thread made on text in a heading's part is under that heading. A heading has no date or place of its own. A Sheet's tabs are not nodes.
+- Each slide of a deck is a node of its own, kind `Slide`, directly under the deck. It is named by its title, or `Slide 3` by where it is when it has none. Its node holds the slide's text and speaker notes, a link to it opens the deck there, and a comment made on its text is under it. A slide is known by the id Google Slides gives it, so adding, moving or editing slides keeps its node and the links to it.
+- Nodes: a Doc has kind `Google Doc`, a Sheet `Google Sheet`, a deck `Google Slides`; each comment and each reply has kind `Google Doc Comment`, `Google Sheet Comment` or `Google Slides Comment`. Each node's `source_url` opens the file in Google Docs, Sheets or Slides; a comment's opens that comment.
 - Each Doc, Sheet and deck sits under its folders, named, from `My Drive` or its shared drive down. A Doc in several folders sits in the one with the lowest folder id and is filed under the others, and under each folder a shortcut to it is in. A Doc in no folder the account can see (most Docs shared with it) sits in the folder its shortcut is in.
 - No time series and no occurrences.
 - The raw store is `<data_root>/<group id>/ingest/entities.doltlite_db`, beside `blobs.sqlite`. `files` holds each file's Drive listing entry; `captures` one row per stored version; `capture_parts` points at the bytes (the native JSON, gzipped, the images, the exports) in `blobs.sqlite`; `comments` and `revisions` hang off a file by `file_id`.
@@ -3228,7 +3230,7 @@ then mirrors the catalog on top.
   Library › Previews › Build Standard-Sized Previews, with the standard
   preview size at least 1,024 px. `catalog_path` on the render step tells it where the
   catalog is now when Lightroom's own record of it is out of date.
-- **A photo removed from the catalog leaves the grid at the next sync;
+- **A photo removed from the catalog leaves the library at the next sync;
   only the store's history keeps it.** Cause: Datalib's implementation.
   Each sync empties the mirror and fills it again from the catalog, so
   the current tables, and the grid rendered from them, are the catalog
@@ -3641,7 +3643,7 @@ file has changed or gone.
 
 ### When and where a heading is about
 
-Each heading in a note is a row of its own, and a link to it opens the
+Each heading in a note is a node of its own, and a link to it opens the
 note there. A heading can say when and where it is about, in lines
 written directly under it, before any other text:
 
@@ -3664,17 +3666,17 @@ The ball was a great success…
   reads such links only in a note whose properties have a `locations:`
   key.
 
-The row then sorts by that date in the grid and search, beside messages
+The heading then sorts by that date in a search, beside messages
 and photos from the same moment, and a search for its place by H3 cell
 (`place:` or `near:`, see [searching](searching.md)) finds it as it
 finds a photo. A heading with no `date::` has no date of its own, not
 even the file's: when the file was last written says nothing about when
-the heading is about. The note's own row keeps no date: a note is dated by
+the heading is about. The note itself keeps no date: a note is dated by
 its headings. The page shows the date as a date, which you can hover
 for the exact time or drag into the search bar, and the place as a
 place you can right-click to open on the map or to search what is near
 it. A `date::` that is no date, or a
-`geo:` link that is not a latitude and a longitude, leaves the row
+`geo:` link that is not a latitude and a longitude, leaves the heading
 undated or unplaced and is reported as a problem on the note.
 
 ### Ids that keep a link working
@@ -3711,7 +3713,7 @@ or two notes with the same `id:` (the first by path keeps it), leave
 the later one known by its text or its path, and a problem on its note
 says which already has it.
 
-Adding an id to a note or a heading changes its row's uuid once, so a
+Adding an id to a note or a heading changes its uuid once, so a
 link made before then stops working; one made after keeps working.
 
 ### Limitations
@@ -3785,16 +3787,16 @@ link made before then stops working; one made after keeps working.
   when `fswalk.path` names the folder relative to the library, and its
   `modified_at` is the
   file's mtime; it has no `created_at`. No time series, no occurrences.
-- **Each heading starts a section of the page and is a row of its
+- **Each heading starts a section of the page and is a node of its
   own**, kind `Heading`, named by its text, with a 🔗 that copies a
   link to it. Only `#` headings do; text underlined with `===` or `---`
-  starts none. A heading's row is under the nearest heading above it
+  starts none. A heading sits under the nearest heading above it
   with fewer `#`s, or under the note when there is none, so `under:` on a
   `##` heading finds it and every `###` heading under it. A heading's
-  row holds its text up to the next heading, whatever that heading's
+  node holds its text up to the next heading, whatever that heading's
   level.
 - **A link in a note** to another note is `datalib:node/<uuid>`, that
-  note's page, or for a heading the heading's own row; to an image,
+  note's page, or for a heading the heading's own node; to an image,
   its key in the blob store,
   `/data/<group>/ingest/ref/markdown_attachments/<path>`. Both name
   paths under the folder, so moving the folder or the library changes
@@ -3934,7 +3936,7 @@ rows.
 ### Reading the copy
 
 - One rendered document per page: its title, the path of pages and databases it sits under, then its body; a page with no body (most database rows) shows its properties as a table instead. A page in Notion's trash says so under its title. Grid kind `Notion Page`.
-- Each heading in a page body is a row of its own, kind `Heading`, named by its text. Its row is under the nearest heading above it with fewer `#`s, or under the page when there is none, so `under:` on a heading finds it and the headings below it. A heading's row holds its text up to the next heading, whatever that heading's level, and a link to it opens the page there. A heading has no date or place of its own. A heading is known by its text, so renaming it makes a new row, and a link to the old one finds nothing. Cause: Datalib's implementation (the store keeps a page's body as Notion's markdown, which names no block).
+- Each heading in a page body is a node of its own, kind `Heading`, named by its text. It sits under the nearest heading above it with fewer `#`s, or under the page when there is none, so `under:` on a heading finds it and the headings below it. A heading's node holds its text up to the next heading, whatever that heading's level, and a link to it opens the page there. A heading has no date or place of its own. A heading is known by its text, so renaming it makes a new node, and a link to the old one finds nothing. Cause: Datalib's implementation (the store keeps a page's body as Notion's markdown, which names no block).
 - One rendered document per comment discussion, separate from its page: the quoted text it was made on, then each comment. Grid kind `Notion Comment Thread` for the thread and `Notion Comment` for each comment.
 - The Library tree holds every page under the pages and databases above it. A database, or a page roots mode places and does not mirror, is a place there with no document of its own, shown when a mirrored page is under it.
 - No time series and no occurrences.
@@ -3979,7 +3981,7 @@ scanned, image-only PDF is recorded (`needs_ocr = 1` in the source's
 
 ### Reading the copy
 
-One rendered document per distinct PDF (by its bytes), titled with the PDF's own title, else its file name. The grid has one row of kind `PDF Document` for it and one row of kind `PDF Page` for each page that has text; a page without text is a note in the document and has no row. A document all of whose pages lack text, or with an undecodable font (`has_encoding_issues = 1`), is not rendered at all. No time series, no occurrences.
+One rendered document per distinct PDF (by its bytes), titled with the PDF's own title, else its file name. It is a node of kind `PDF Document`, with one of kind `PDF Page` under it for each page that has text; a page without text is a note in the document and has no node. A document all of whose pages lack text, or with an undecodable font (`has_encoding_issues = 1`), is not rendered at all. No time series, no occurrences.
 
 The raw store is `<data_root>/<group id>/ingest/entities.doltlite_db`. `pdf_documents` has one row per distinct PDF, keyed by `blake3` (the lowercase hex hash of the file's bytes); `pdf_paths` has one row per file, its `id` the path under the scan root and its `blake3` the document it holds. Join them on `blake3`. A file's path is `pdf_scan_meta.root || '/' || pdf_paths.id`; `root` is the folder as the config names it, so it is relative to the library when the config names it so. A PDF that would not classify is in neither table; it is a row in `problems`.
 
@@ -4059,11 +4061,11 @@ checked against its pinned sha256 on every load.
   the chapters sit under in the source's tree) and one per chapter per edition (`kind`
   `Chapter (<edition id>)`, such as `Chapter (perseus-grc2)`). Each
   section of a chapter is a node of its own, `kind`
-  `Section (<edition id>)`. Every row has `source_label` `Perseus`, and
+  `Section (<edition id>)`. Every node has `source_label` `Perseus`, and
   every document sits under the work, a node of kind `Work` named
   `Thucydides, Histories`; a chapter sits in its edition (kind
   `Edition`) inside the work. No time series, no occurrences.
-- **A chapter or section row links to the same passage on
+- **A chapter or section links to the same passage on
   scaife.perseus.org** (`source_url`).
 - **Editions are linked to one another only for the pairs in
   `alignment_pairs`**: one edge from a chapter to the same chapter in
@@ -4366,9 +4368,9 @@ new unless Slack unarchives it.
 
 One rendered document is one thread: a top-level message and all its
 replies; a message no one replied to is a thread of one. Its nodes
-are one `Slack Thread` row per document, one `Slack Message` row per
-message and one `Slack Reaction` row per reaction; the workspace, and the
-channel or DM, are places the rows sit in (`Slack Workspace`,
+are one `Slack Thread` per document, one `Slack Message` per
+message and one `Slack Reaction` per reaction; the workspace, and the
+channel or DM, are places the threads sit in (`Slack Workspace`,
 `Slack Channel`, `Slack DM`). Every DM and group DM of a workspace sits
 under one place of its own, `DMs` (`Slack DMs`), which has no record in
 Slack. Everyone Slack lists in the workspace has a `Contact` card, with
@@ -4488,7 +4490,7 @@ Nothing is deleted from the copy: a task, project or comment you delete
 is kept, marked deleted, and left out of the documents. Not copied: the
 files attached to comments (their links are kept), comments on tasks
 completed before the first sync, and filters, reminders and the
-activity log. An archived project's own row may be missing; its
+activity log. An archived project's own node may be missing; its
 completed tasks still come, in a document titled by the project's id.
 
 ### Limitations

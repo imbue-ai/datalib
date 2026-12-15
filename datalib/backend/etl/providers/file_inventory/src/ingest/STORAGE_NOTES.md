@@ -17,8 +17,7 @@ keeps only what file_inventory decided from it.
    a secondary index. Every analysis query (duplicate clusters by
    `GROUP BY blake3`, fork and move detection, the cross-branch compare)
    is a whole-corpus scan, so the intended workflow streams the table
-   into RAM once and indexes it there. Re-adding one is a one-line
-   `CREATE INDEX` if a too-big-for-RAM workload ever appears.
+   into RAM once and indexes it there.
 3. **The rescan cursor lives outside the store** (§3).
 4. **Writes go in batches, sealed by one `dolt_commit`**, and the
    standalone binary then runs `dolt_gc` best-effort: a failed gc warns

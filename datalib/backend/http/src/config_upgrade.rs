@@ -32,6 +32,7 @@ pub fn save(root: &Path, text: &str) -> std::io::Result<()> {
     let path = datalib_config::root_config_path(root);
     datalib_runtime::atomic::write_owner_only(&path, text.as_bytes())?;
     upgrade_in_turn(root);
+    crate::watch::announce_config(root);
     Ok(())
 }
 
@@ -47,7 +48,11 @@ pub fn upgraded(text: &str) -> Option<String> {
 /// log. Returns where the old text went, when it did.
 pub fn upgrade(root: &Path) -> Option<PathBuf> {
     let _turn = writing();
-    upgrade_in_turn(root)
+    let replaced = upgrade_in_turn(root);
+    if replaced.is_some() {
+        crate::watch::announce_config(root);
+    }
+    replaced
 }
 
 fn upgrade_in_turn(root: &Path) -> Option<PathBuf> {

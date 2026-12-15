@@ -230,12 +230,12 @@ async fn each_project_renders_its_sections_tasks_and_comments() {
     // A description is markdown its author wrote and goes in as written,
     // in its task's own section, which the page renders alone.
     let inbox = build("todoist", &s, INBOX, &Inputs::default());
-    let md: String = inbox.sections.iter().map(|x| x.md.as_str()).collect();
+    let md: String = inbox.sections.iter().map(|x| x.md()).collect();
     assert!(
         inbox
             .sections
             .iter()
-            .any(|x| x.uuid.is_some() && x.md.contains("Steep <b>three</b> minutes & serve.")),
+            .any(|x| x.uuid.is_some() && x.md().contains("Steep <b>three</b> minutes & serve.")),
         "{md}"
     );
     assert!(
@@ -245,13 +245,13 @@ async fn each_project_renders_its_sections_tasks_and_comments() {
 
     // A deleted task is gone; the project stays.
     let away = build("todoist", &s, AWAY, &Inputs::default());
-    let md: String = away.sections.iter().map(|x| x.md.as_str()).collect();
+    let md: String = away.sections.iter().map(|x| x.md()).collect();
     assert!(!md.contains("Farpoint"), "{md}");
     assert_eq!(away.rows.len(), 1);
 
     // A project only a completed task names still gets its tasks a home.
     let gone = build("todoist", &s, GONE, &Inputs::default());
-    let md: String = gone.sections.iter().map(|x| x.md.as_str()).collect();
+    let md: String = gone.sections.iter().map(|x| x.md()).collect();
     assert!(md.contains("Decommission the Stargazer"), "{md}");
     assert!(md.contains("did not send this project"), "{md}");
 }

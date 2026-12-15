@@ -7,11 +7,11 @@ expression: text
 title: Recommend we lower sensor gain to avoid tipping off the Romulans. | text: Source: Notion
 In: Bridge Operations Handbook (Notion Page)
 
-> The USS Enterprise-D is on a deep-space survey near the Romulan Neutral Zone. Coordinate any sensor sweeps with Data before adjusting sensor gain.
-## Geordi La Forge <geordi.laforge@enterprise.starfleet.invalid> Tue Apr 15th, 2369 at 01:00
+The USS Enterprise-D is on a deep-space survey near the Romulan Neutral Zone. Coordinate any sensor sweeps with Data before adjusting sensor gain.
+Geordi La Forge <geordi.laforge@enterprise.starfleet.invalid> Tue Apr 15th, 2369 at 01:00
 
-Recommend we **lower sensor gain** to avoid tipping off the Romulans.
-## Data <data@enterprise.starfleet.invalid> Tue Apr 15th, 2369 at 01:05
+Recommend we lower sensor gain to avoid tipping off the Romulans.
+Data <data@enterprise.starfleet.invalid> Tue Apr 15th, 2369 at 01:05
 
 Concur, Commander. Reducing gain by 30%.
 
@@ -20,7 +20,7 @@ Concur, Commander. Reducing gain by 30%.
 title: Make it so. | text: Source: Notion
 In: Bridge Operations Handbook (Notion Page)
 
-## Beverly Crusher <beverly.crusher@enterprise.starfleet.invalid> Tue Apr 15th, 2369 at 01:10
+Beverly Crusher <beverly.crusher@enterprise.starfleet.invalid> Tue Apr 15th, 2369 at 01:10
 
 Make it so.
 
@@ -29,9 +29,9 @@ Make it so.
 title: Jean-Luc Picard | text: Source: Notion
 In: People
 
-# Jean-Luc Picard <jean-luc.picard@enterprise.starfleet.invalid>
+Jean-Luc Picard <jean-luc.picard@enterprise.starfleet.invalid>
 
-Email:
+Email
 
 jean-luc.picard@enterprise.starfleet.invalid
 
@@ -56,74 +56,70 @@ In: Bridge Operations Handbook (Notion Page)
 Incident Log: Stardate 47988.1
 
 Bridge Operations Handbook
-## Audit
+Audit
 
 Reviewing tickets logged against the warp coil since Tue Apr 8th, 2369. Geordi La Forge <geordi.laforge@enterprise.starfleet.invalid> owns the audit; Data cross-checks the plasma readings.
 
 - Plasma flow irregularity, see https://incident-tracker.starfleet.invalid/issue/NCC-1701-D-17 — closed.
-    - Root cause: a misaligned injector on the third nacelle coil.
+- Root cause: a misaligned injector on the third nacelle coil.
 - Holodeck safety override, see incident-tracker.starfleet.invalid/issue/NCC-1701-D-23 — in progress.
-    - Barclay's program bypassed the safeties twice; both times nobody was hurt.
-## Planning
+- Barclay's program bypassed the safeties twice; both times nobody was hurt.
+Planning
 
 1. Schedule diagnostic with Geordi La Forge <geordi.laforge@enterprise.starfleet.invalid> by 0900 hours.
-1. Brief Jean-Luc Picard <jean-luc.picard@enterprise.starfleet.invalid> before alpha shift.
-    1. Bring the injector trace.
-    1. Bring the holodeck override log.
+2. Brief Jean-Luc Picard <jean-luc.picard@enterprise.starfleet.invalid> before alpha shift.
+1. Bring the injector trace.
+2. Bring the holodeck override log.
 
 --- chunk 1
 title: Incident Log: Stardate 47988.1 | text: Source: Notion
 In: Bridge Operations Handbook (Notion Page)
 
-## Reflection
+Reflection
 
-> There are four lights.
+There are four lights.
 
 Reminder of yesterday's tactical drill — see Bridge Operations Handbook for standing orders.
 
----
-
-End of log. Signed: **William T. Riker, First Officer.**
+End of log. Signed: William T. Riker, First Officer.
 
 === notion 0b75b842-ba60-8131-881b-f4b981d5c44a Bridge Operations Handbook
 --- chunk 0
 title: Bridge Operations Handbook | text: Source: Notion
 
 Bridge Operations Handbook
-# Mission Overview
+Mission Overview
 
 The USS Enterprise-D is on a deep-space survey near the Romulan Neutral Zone. Coordinate any sensor sweeps with Data before adjusting sensor gain.
 
-> 🖖 Captain on the bridge: Jean-Luc Picard <jean-luc.picard@enterprise.starfleet.invalid> presides over all standing orders below.
->
-> These orders hold until the ship leaves the Neutral Zone or the captain rescinds them in writing.
-## Crew Roster
+🖖 Captain on the bridge: Jean-Luc Picard <jean-luc.picard@enterprise.starfleet.invalid> presides over all standing orders below.
+
+These orders hold until the ship leaves the Neutral Zone or the captain rescinds them in writing.
+Crew Roster
 
 - Duty roster lives at Shift Roster — refer to it before bridge handoff.
 - Senior staff:
-    - **Command:** Jean-Luc Picard, William T. Riker
-    - **Operations:** Data <data@enterprise.starfleet.invalid>, Geordi La Forge <geordi.laforge@enterprise.starfleet.invalid>
-    - **Medical:** Beverly Crusher <beverly.crusher@enterprise.starfleet.invalid>
+- Command: Jean-Luc Picard, William T. Riker
+- Operations: Data <data@enterprise.starfleet.invalid>, Geordi La Forge <geordi.laforge@enterprise.starfleet.invalid>
+- Medical: Beverly Crusher <beverly.crusher@enterprise.starfleet.invalid>
 
 1. Confirm shift assignments at start of duty.
-1. File anomalies in the Incident Log: Stardate 47988.1.
-    1. Note the stardate and the station that saw it.
-    1. Attach a sensor trace when there is one.
+2. File anomalies in the Incident Log: Stardate 47988.1.
+1. Note the stardate and the station that saw it.
+2. Attach a sensor trace when there is one.
 
-| Station | Relieved by |
-| Conn | Ensign Ro Laren |
-| Ops | Lieutenant Commander Data |
-
----
+Station · Relieved by
+Conn · Ensign Ro Laren
+Ops · Lieutenant Commander Data
 
 --- chunk 1
 title: Bridge Operations Handbook | text: Source: Notion
 
-## Standing Orders
+Standing Orders
 
-- [x] Maintain Yellow Alert posture in the Neutral Zone
-- [ ] Run weekly warp-core diagnostic with Geordi La Forge <geordi.laforge@enterprise.starfleet.invalid>
-- [ ] Medical readiness drill on Sun Apr 20th, 2369
+- ☑ Maintain Yellow Alert posture in the Neutral Zone
+- ☐ Run weekly warp-core diagnostic with Geordi La Forge <geordi.laforge@enterprise.starfleet.invalid>
+- ☐ Medical readiness drill on Sun Apr 20th, 2369
 
 Engagement protocols
 
@@ -132,13 +128,11 @@ Hail before firing. Shields raised only after a second sensor confirmation.
 - Tactical leads: Worf
 - Weapons lock needs the captain's or first officer's word.
 
-> Make it so.
+Make it so.
 
-```python
 def hail(frequency):
     return f"Open channel {frequency}."
-```
-## Reference Material
+Reference Material
 
 https://memory-alpha.starfleet.invalid/wiki/Romulan_Neutral_Zone
 
@@ -157,10 +151,10 @@ Data
 
 Bridge Operations Handbook › Crew Manifest
 
-| Property | Value |
-| Name | Data |
-| Post | Operations |
-| Rank | Lieutenant Commander |
+Property · Value
+Name · Data
+Post · Operations
+Rank · Lieutenant Commander
 
 === notion 0b75b842-ba60-88dd-b090-baf44d88db59 Shift Roster
 --- chunk 0
@@ -172,24 +166,24 @@ Shift Roster
 Bridge Operations Handbook
 
 Alpha shift staffing for Tue Apr 15th, 2369, posted by Jean-Luc Picard <jean-luc.picard@enterprise.starfleet.invalid>.
-### Alpha shift
+Alpha shift
 
-- **Bridge:** Jean-Luc Picard, William T. Riker
-    - Riker takes the conn while the captain meets the Cardassian envoy.
-- **Engineering:** Geordi La Forge <geordi.laforge@enterprise.starfleet.invalid>
-    - Two junior engineers on the plasma conduits until the coil audit closes.
-- **Tactical:** Worf
-- **Sickbay:** Beverly Crusher <beverly.crusher@enterprise.starfleet.invalid>, with Nurse Ogawa on call.
-### Beta shift
+- Bridge: Jean-Luc Picard, William T. Riker
+- Riker takes the conn while the captain meets the Cardassian envoy.
+- Engineering: Geordi La Forge <geordi.laforge@enterprise.starfleet.invalid>
+- Two junior engineers on the plasma conduits until the coil audit closes.
+- Tactical: Worf
+- Sickbay: Beverly Crusher <beverly.crusher@enterprise.starfleet.invalid>, with Nurse Ogawa on call.
+Beta shift
 
-- **Bridge:** Data <data@enterprise.starfleet.invalid> in command, Ensign Ro at conn.
-- **Engineering:** Lieutenant Barclay, on light duty.
-### Swaps
+- Bridge: Data <data@enterprise.starfleet.invalid> in command, Ensign Ro at conn.
+- Engineering: Lieutenant Barclay, on light duty.
+Swaps
 
 Cross-reference with Bridge Operations Handbook before swapping stations. A swap the duty officer has not countersigned does not stand.
 
-- [ ] Barclay to beta shift once Counselor Troi signs off
-- [x] Ro Laren to conn from Wed Apr 16th, 2369 → Fri Apr 18th, 2369
+- ☐ Barclay to beta shift once Counselor Troi signs off
+- ☑ Ro Laren to conn from Wed Apr 16th, 2369 → Fri Apr 18th, 2369
 
 === notion 0b75b842-ba60-8e12-a1f2-ba266bb62c1b Starfleet Command
 --- chunk 0
@@ -197,4 +191,4 @@ title: Starfleet Command | text: Source: Notion
 
 Starfleet Command
 
-*This page is outside what this source mirrors, so its content is not here.*
+This page is outside what this source mirrors, so its content is not here.
