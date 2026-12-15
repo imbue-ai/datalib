@@ -114,8 +114,9 @@ later one with that id is keyed by its text, and a problem on its row
 says which heading has it (`Reason::Ignored`, `Outcome::Nulled`, field
 `id`). The first note by path that gives an `id:` has it; a later one is
 keyed by its path, with a problem on its row naming the first. A
-problem the download keeps on a file names the path's uuid
-(`item_of_entity`), so on a note known by its `id:` it reaches no row.
+problem the download keeps on a file names the path's uuid, then the
+folders it is in (`nodes_of_record`), so on a note known by its `id:` it
+is under the note's folder.
 
 ## Links
 

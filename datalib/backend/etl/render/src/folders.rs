@@ -8,6 +8,8 @@
 use datalib_id::Identity;
 use datalib_schema::data_nodes::{DataNodeRow, Lineage};
 
+use crate::problem::NodeName;
+
 fn in_folder(dir: Option<&str>, id: &impl Fn(&str) -> Identity) -> Lineage {
     let uuid = dir.map(|d| id(d).uuid);
     Lineage {
@@ -20,6 +22,14 @@ fn in_folder(dir: Option<&str>, id: &impl Fn(&str) -> Identity) -> Lineage {
 /// is at the root.
 pub fn of_file(path: &str, id: &impl Fn(&str) -> Identity) -> Lineage {
     in_folder(path.rsplit_once('/').map(|(dir, _file)| dir), id)
+}
+
+/// The folders the file at `path` is in, nearest first, for a file that
+/// may have no node of its own.
+pub fn above_file(path: &str, id: &impl Fn(&str) -> Identity) -> Vec<NodeName> {
+    std::iter::successors(path.rsplit_once('/'), |(dir, _)| dir.rsplit_once('/'))
+        .map(|(dir, _)| id(dir).into())
+        .collect()
 }
 
 /// The node of each of `paths`, which hold their parents

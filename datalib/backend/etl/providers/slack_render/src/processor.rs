@@ -5,7 +5,7 @@ use anyhow::{Context, Result};
 use async_trait::async_trait;
 use datalib_etl::processor::PlanContext;
 use datalib_etl_render::processor::{
-    plan_source_render, Containers, ReadScope, RenderCtx, RenderProcessor, SourceRender,
+    plan_source_render, Containers, NodeName, ReadScope, RenderCtx, RenderProcessor, SourceRender,
 };
 use datalib_schema::providers::Provider;
 use std::collections::BTreeSet;
@@ -46,24 +46,27 @@ impl SourceRender for SlackRender {
         datalib_etl_chat_common::render::layout_params()
     }
 
-    /// A message is its own row; an attachment is its message's; a
-    /// thread's replies are its root's, whose key the thread's own row
-    /// shares.
-    fn item_of_entity(&self, source_id: &str, table: &str, id: &str) -> Option<String> {
+    fn nodes_of_record(&self, source_id: &str, table: &str, id: &str) -> Vec<NodeName> {
+        use crate::render::ids;
         use datalib_etl::blob_cas::CasEdgeRow;
         use datalib_etl::bulk::BulkUpsertable;
         use datalib_etl_slack::ingest::schema_raw::{
             split_key, MessageRow, SlackAttachmentRow, THREADS,
         };
-        let message_key = if table == MessageRow::TABLE || table == THREADS {
-            id
-        } else if table == SlackAttachmentRow::TABLE {
-            SlackAttachmentRow::owner_id_of(id)?
-        } else {
-            return None;
+        let key = match table {
+            t if t == MessageRow::TABLE || t == THREADS => Some(id),
+            t if t == SlackAttachmentRow::TABLE => SlackAttachmentRow::owner_id_of(id),
+            _ => None,
         };
-        let (team, channel, ts) = split_key(message_key)?;
-        Some(crate::render::ids::message(source_id, team, channel, ts).uuid)
+        let Some((team, channel, ts)) = key.and_then(split_key) else {
+            return Vec::new();
+        };
+        vec![
+            ids::message(source_id, team, channel, ts).into(),
+            ids::thread(source_id, team, channel, ts).into(),
+            ids::channel(source_id, team, channel).into(),
+            ids::workspace(source_id, team).into(),
+        ]
     }
 
     async fn run(&self, raw_path: &Path, ctx: &RenderCtx<'_>) -> Result<String> {
@@ -160,8 +163,13 @@ mod tests {
         let ts = "1700000000.000100";
         let message_key = slack_message_key("T1", "C1", ts);
         let attachment = SlackAttachmentRow::pk_recipe(&message_key, "F1");
-        let message = crate::render::ids::message("src", "T1", "C1", ts).uuid;
-        let item = |table, id| SlackRender.item_of_entity("src", table, id);
+        let message = NodeName::from(crate::render::ids::message("src", "T1", "C1", ts));
+        let item = |table, id| {
+            SlackRender
+                .nodes_of_record("src", table, id)
+                .into_iter()
+                .next()
+        };
         assert_eq!(
             item("slack_attachments", &attachment),
             Some(message.clone())

@@ -115,7 +115,8 @@ impl ProblemView {
         let about = match row.scope_kind {
             ScopeKind::Markdown => None,
             ScopeKind::Entity => Some(
-                datalib_etl::download_problems::about(&row.scope_key)
+                datalib_etl::download_problems::Subject::parse(&row.scope_key)
+                    .map(|s| s.to_string())
                     .or_else(|| datalib_etl_render::grid_index::about(&row.scope_key))
                     .unwrap_or_else(|| row.scope_key.clone()),
             ),

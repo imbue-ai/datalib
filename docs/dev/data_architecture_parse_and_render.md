@@ -188,7 +188,10 @@ database per source, at
     has"). The store files them itself, in the write that stores a
     document or a problem, for what that write was about
     (`IndexedMarkdownStore::file_problems`), so a renderer only hands
-    over `RenderedDocument::problems`.
+    over `RenderedDocument::problems`. A download's problems are filed
+    here too, once the run has swept, under the nodes a processor names
+    for a raw record (`RenderProcessor::nodes_of_record`;
+    [`etl/README.md` §"Problems stay in the step that found them"](/datalib/backend/etl/README.md#problems-stay-in-the-step-that-found-them)).
   - `kept_documents` — the documents a run could not render again and
     kept as they were.
   - `render_inputs` and `render_cursor` — what each render unit was rendered

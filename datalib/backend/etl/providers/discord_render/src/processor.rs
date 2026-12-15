@@ -12,7 +12,7 @@ use datalib_etl_discord::ingest::schema_raw::{
 };
 use datalib_etl_discord_config::DiscordRenderConfig;
 use datalib_etl_render::processor::{
-    plan_source_render, Containers, ReadScope, RenderCtx, RenderProcessor, SourceRender,
+    plan_source_render, Containers, NodeName, ReadScope, RenderCtx, RenderProcessor, SourceRender,
 };
 use datalib_schema::providers::Provider;
 
@@ -50,15 +50,20 @@ impl SourceRender for DiscordRender {
         datalib_etl_chat_common::render::layout_params()
     }
 
-    /// A message is its own row; a file is its message's.
-    fn item_of_entity(&self, source_id: &str, table: &str, id: &str) -> Option<String> {
+    fn nodes_of_record(&self, source_id: &str, table: &str, id: &str) -> Vec<NodeName> {
         let key = match table {
-            MESSAGES => id,
-            ATTACHMENTS => DiscordAttachmentRow::owner_id_of(id)?,
-            _ => return None,
+            MESSAGES => Some(id),
+            ATTACHMENTS => DiscordAttachmentRow::owner_id_of(id),
+            _ => None,
         };
-        let (_, message) = split_message_key(key)?;
-        Some(ids::message(source_id, &message).uuid)
+        let Some((channel, message)) = key.and_then(split_message_key) else {
+            return Vec::new();
+        };
+        vec![
+            ids::message(source_id, &message).into(),
+            ids::conversation(source_id, channel).into(),
+            ids::channel(source_id, channel).into(),
+        ]
     }
 
     async fn run(&self, raw_path: &Path, ctx: &RenderCtx<'_>) -> Result<String> {
@@ -131,8 +136,13 @@ mod tests {
     #[test]
     fn a_file_is_its_messages_row() {
         let key = message_key("71", 175_928_847_299_117_063);
-        let message = ids::message("src", "175928847299117063").uuid;
-        let item = |table, id: &str| DiscordRender.item_of_entity("src", table, id);
+        let message = NodeName::from(ids::message("src", "175928847299117063"));
+        let item = |table, id: &str| {
+            DiscordRender
+                .nodes_of_record("src", table, id)
+                .into_iter()
+                .next()
+        };
         assert_eq!(item(MESSAGES, &key), Some(message.clone()));
         let edge = DiscordAttachmentRow::pk_recipe(&key, "5");
         assert_eq!(item(ATTACHMENTS, &edge), Some(message));

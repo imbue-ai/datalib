@@ -9,7 +9,7 @@ use datalib_etl_email::ingest;
 use datalib_etl_email_config::EmailOutlink;
 use datalib_etl_email_config::EmailRenderConfig;
 use datalib_etl_render::processor::{
-    plan_source_render, Containers, ReadScope, RenderCtx, RenderProcessor, SourceRender,
+    plan_source_render, Containers, NodeName, ReadScope, RenderCtx, RenderProcessor, SourceRender,
 };
 use datalib_schema::providers::Provider;
 use std::path::Path;
@@ -55,6 +55,23 @@ impl SourceRender for EmailRender {
             self.outlink,
             &self.only_render_labels,
         ))
+    }
+
+    fn nodes_of_record(&self, _source_id: &str, table: &str, id: &str) -> Vec<NodeName> {
+        use datalib_etl::blob_cas::CasEdgeRow;
+        use datalib_etl::bulk::BulkUpsertable;
+        use datalib_etl_email::ingest::ids::KIND_EMAIL;
+        use datalib_etl_email::ingest::listed::LISTED;
+        use datalib_etl_email::ingest::schema_raw::{EmlBlobRow, REMOTE_MEDIA};
+        let email = match table {
+            "emails" | LISTED => Some(id),
+            t if t == EmlBlobRow::TABLE || t == REMOTE_MEDIA => EmlBlobRow::owner_id_of(id),
+            _ => None,
+        };
+        email
+            .map(|id| NodeName::Upstream(KIND_EMAIL, id.to_string()))
+            .into_iter()
+            .collect()
     }
 
     async fn run(&self, raw_path: &Path, ctx: &RenderCtx<'_>) -> Result<String> {

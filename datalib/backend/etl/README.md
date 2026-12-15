@@ -149,15 +149,29 @@ table needs a reason"). A download's problem names
 only its raw entity (`<table>:<id>`, `ProblemKey::record`) and, where it knows them, the
 upstream record (`upstream_entity_kind`, `upstream_id`,
 `upstream_account`); the node it is about is not stored on it.
-Render knows that row: for each record the download's problems name,
-it asks its processors which row the record is or belongs to
-(`RenderProcessor::item_of_entity`, else `upstream_of_entity` and the
-row with that upstream key) and, where its store holds that row, keeps
-the pair in its store's `entity_items`. The grid index's copy fills in
-a download problem's `item_uuid` from its source's `entity_items`
-(`datalib_step_problems::link`), so the problem opens the row's
-document and that document's banner lists it. Until render has run,
-the problem shows unlinked.
+
+Render files each as a node (`IndexedMarkdownStore::file_download_problems`),
+at the raw commit it rendered from. What the key is about
+(`download_problems::Subject`) says where:
+
+- **A record** goes under the first node its processors name for it that
+  the store holds. `RenderProcessor::nodes_of_record` names them nearest
+  first: the node the record is, then what holds it or would, such as a
+  message, its channel, its workspace. None held, and it goes under the
+  source's data.
+- **A listing, a phase, a config entry upstream lacks, a source gone
+  silent** go under the download's step: they are about a run.
+- **Something skipped for having no identity** goes under the source's
+  data.
+
+The whole set is compared with what was filed before and only what
+differs is written, so a library with thousands of files over a size
+limit pays for them once. An `info` row makes no node. Where a record was
+filed under a node, the pair is also in the store's `entity_items`, from
+which the grid index's copy of the `problems` rows fills in `item_uuid`
+(`datalib_step_problems::link`): the problem opens that node's document,
+and its banner lists it. Until render has run, a download's problem is no
+node and its row shows unlinked.
 
 Two steps besides the render keep problems of their own, each under a
 stage no other step writes (`datalib_problems::OWN_STORE_STAGES`):
