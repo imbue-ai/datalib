@@ -17,3 +17,11 @@ exports_files([
     "sample_library.md",
     "searching.md",
 ])
+
+# Every source's page, one per source type, compiled into `datalib-step
+# help <type>`; `datalib_agent_docs::sources` holds each to one shape.
+filegroup(
+    name = "source_pages",
+    srcs = glob(["sources/*.md"]),
+    visibility = ["//datalib:__subpackages__"],
+)

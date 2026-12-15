@@ -313,7 +313,7 @@ are the signals, from cheapest to most exact:
 
 The `_bookkeeping` and listing tables are the download's own records.
 Their shape can change with a migration, and the test that keeps
-[raw_stores.md](raw_stores.md) honest will say so when it does.
+each source's page honest about its tables will say so when it does.
 
 **As of when does it know?** "There is nothing newer" needs a time, and
 the data does not hold one. The newest row says what the newest thing
@@ -341,7 +341,7 @@ a day. Ask the record of when the download looked instead:
 
 - **One Slack conversation:** `checked_at_utc` in `coverage_checked`,
   since a conversation can fall behind the rest of its source. The rule
-  for one message is in [raw_stores.md](raw_stores.md) § "Slack".
+  for one message is on [Slack's page](sources/slack.md#the-raw-store).
 
 ## Usable in minutes, complete later: a staged `since`
 
@@ -419,16 +419,16 @@ A few things to keep in mind:
 - **A kept message brings its whole thread** with `only_extract_labels`
   and `whole_threads`, so a short window can still bring in older mail.
 - **Not everything needs the same depth.** On Gmail, `fetch` sections give
-  each label its own `since`: all of the Inbox and 90 days of Sent, say
-  ([getting_your_data.md](getting_your_data.md) § "Different labels to
-  different depths"). They are written in the config; the Add source form
-  does not support them.
+  each label its own `since`: all of the Inbox and 90 days of Sent, say.
+  They are written in the config, as [Gmail's
+  page](sources/email.md#different-labels-to-different-depths) shows; the
+  Add source form does not support them.
 - **Fastmail and other JMAP mail has no `since`,** though the Gmail table
   of the same source does. It needs no stages for this: a run writes every
   message's envelope and preview before it downloads any `.eml`.
 - **A Takeout does the most**, if you have one: it supplies the old mail
-  and leaves only the labels to ask for
-  ([getting_your_data.md](getting_your_data.md) § "Gmail").
+  and leaves only the labels to ask for, as [Gmail's
+  page](sources/email.md#gmail) says.
 
 ## Reading from your program
 
@@ -570,7 +570,7 @@ recipe and its edge cases are in [raw_stores.md](raw_stores.md)
 The mirror answers for what it has fetched. Ask the service when a
 question reaches outside that:
 
-- **Slack**: what [raw_stores.md](raw_stores.md) § "Slack" lists as
+- **Slack**: what [Slack's page](sources/slack.md#the-raw-store) lists as
   not mirrored (anything before `since`, DMs unless `dms = true`,
   channels the account is not in, …), a `ts` its `coverage` rule there
   does not vouch for, and a thread whose
