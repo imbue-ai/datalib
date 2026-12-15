@@ -109,7 +109,10 @@ through Mail and through [Gmail](#gmail) is two separate copies.
 
 One rendered document is one email conversation (thread) in one
 account. Its grid rows are `kind = "Email Thread"` for the document
-and `kind = "Email"` for each message. Each account and each label is
+and `kind = "Email"` for each message. A Google Talk chat Gmail kept
+as an email (label `Chat`, from before 2013) also has a
+`kind = "Google Talk Message"` row for each line said, after its
+email's row. Each account and each label is
 also a place in the containers tree (`Email Account`, `Email Label`).
 The render step's `only_render_labels` (unset: every thread) limits
 which threads render; it does not limit the download. No time series or

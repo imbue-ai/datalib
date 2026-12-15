@@ -17,8 +17,8 @@ the oldest message the API or Takeout's Google Chat gives is from
 then. Chats from before it, in Google Talk, were kept by Gmail, as one
 message per conversation under the label `Chat`. A Takeout of Mail
 has them in its mbox (`X-Gmail-Labels: Chat`, each with a
-`Message-ID`), and the `email` source has nothing that tells them
-apart from mail.
+`Message-ID`), and an `email` source draws each as the chat it holds,
+one message per line (`email/INGEST.md` §"Google Talk chats").
 
 ## Signing in
 
