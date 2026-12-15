@@ -2,7 +2,7 @@
 source: datalib/backend/unified_grid_and_search_index/tests/unified_grid_and_search_index_tests/fixture_db_snapshot.rs
 expression: store_as_jsonl(&snapshot)
 ---
-# datalib_nodes: 1197 rows
+# datalib_nodes: 1198 rows
 {"body_hash_blake3": "af1349b9f5f9a1a6", "is_document": 0, "is_place": 0, "kind": "Step", "name": "granola/render_markdown", "parent_uuid": "00000000-0000-8fb7-b502-f4940a1fe294", "place_uuid": "00000000-0000-8fb7-b502-f4940a1fe294", "provider": "datalib", "sort_key": "", "source_id": "granola", "source_label": "Datalib", "uuid": "00000000-0000-8000-b0ed-f3b95eb75769"}
 {"body_hash_blake3": "af1349b9f5f9a1a6", "is_document": 0, "is_place": 1, "kind": "Apple Photos Folder", "name": "Away missions", "parent_uuid": "00000000-0000-8d59-aaaf-2db6d9f512ab", "place_uuid": "00000000-0000-8d59-aaaf-2db6d9f512ab", "provider": "apple_photos", "sort_key": "", "source_id": "tng_photos", "source_label": "Apple Photos", "upstream_entity_kind": "ZGENERICALBUM", "upstream_id": "A1B2C3D4-0054-4000-8000-000000000054", "uuid": "00000000-0000-8001-8f70-ccb7d5bf2bde"}
 {"body_hash_blake3": "af1349b9f5f9a1a6", "is_document": 0, "is_place": 1, "kind": "Source", "name": "beeper", "parent_uuid": "00000000-0000-8c04-acc1-f902c45270fc", "place_uuid": "00000000-0000-8c04-acc1-f902c45270fc", "provider": "datalib", "sort_key": "", "source_id": "beeper", "source_label": "Datalib", "uuid": "00000000-0000-800d-835d-9673266386ed"}
