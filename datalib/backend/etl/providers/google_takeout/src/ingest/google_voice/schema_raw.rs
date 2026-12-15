@@ -31,7 +31,7 @@ pub struct VoiceMessageRow {
     /// `label:<name>` when the file names no number, `group:<hash>` for
     /// several numbers, or `unknown`.
     pub conversation_key: Option<String>,
-    /// RFC3339 (millis) event time, for sorting + month bucketing.
+    /// RFC3339 (millis) event time, for sorting.
     pub occurred_at: Option<String>,
     /// `text|voicemail|missed|placed|received|recorded`.
     pub kind: Option<String>,

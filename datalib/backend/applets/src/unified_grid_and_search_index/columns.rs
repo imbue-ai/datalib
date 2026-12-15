@@ -428,7 +428,7 @@ pub const UNTITLED_DOCUMENT: &str = "Untitled document";
 
 /// A document as its chip: its title, led by the mark of the source it
 /// came from, named by its `datalib:node` URI (docs/dev/chips.md §"A
-/// document").
+/// node").
 pub fn document_identity(document_uuid: &str, title: Option<&str>, source: &Identity) -> Identity {
     Identity {
         id: document_uuid.to_string(),

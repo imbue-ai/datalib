@@ -4,7 +4,6 @@
 // browser mounts only once the app has read its config, behind a
 // first-run screen not at all, so what is asked for sooner waits for it.
 import { ref } from "vue";
-import { searchSource } from "@/cards/cardSources";
 import { SOURCES_CARD } from "@/cards/sourcesAsk";
 
 export { SOURCES_CARD };
@@ -43,11 +42,6 @@ export function showDataSources() {
 /// the chrome double-clicked, or one of its menu's entries.
 export function showCard(source: string) {
   ask((s) => s.showCard(source));
-}
-
-/// A search on `q`, in a tab of its own.
-export function searchFor(q: string) {
-  showCard(searchSource(q));
 }
 
 /// "Show in canonical location".

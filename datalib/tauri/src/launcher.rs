@@ -126,7 +126,7 @@ fn create_owner_only_dir(dir: &Path) -> std::io::Result<()> {
 
 /// The claims a process working on a library holds for its life, relative
 /// to the library: the app server's and the runner's
-/// (`datalib/backend/dag/README.md`, "Locks").
+/// (`datalib/backend/dag/README.md`, "Two locks, two files").
 const HELD_WHILE_OPEN: [&str; 2] = ["system/lock", "system/runner-lock"];
 
 /// Whether some process has `root` open: a server or a sync run started

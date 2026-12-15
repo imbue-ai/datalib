@@ -156,7 +156,7 @@ pub struct Batching {
 }
 
 impl Batching {
-    /// One prompt per call, as qmd embedded.
+    /// One prompt per call.
     pub const ONE: Batching = Batching {
         prompts: 1,
         tokens: CONTEXT_TOKENS as usize,
@@ -410,7 +410,7 @@ impl Embedder {
     }
 
     /// [`Self::embed`], with a text longer than the context cut to fit
-    /// first, as qmd did; and whether it was cut.
+    /// first; and whether it was cut.
     pub fn embed_fitted(&mut self, text: &str) -> Result<(Vec<f32>, bool)> {
         let tokens = self.tokenize(text)?;
         let (tokens, cut) = fit(tokens, self.context);

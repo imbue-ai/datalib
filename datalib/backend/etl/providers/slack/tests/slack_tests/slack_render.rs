@@ -73,7 +73,7 @@ async fn renders_tng_fixture() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn renders_tng_fixture_datalib_nodes() {
     let (docs, _) = render_first_capture().await;
-    // Every grid row the chat-common renderer emits.
+    // Every node the chat-common renderer emits.
     let mut rows: Vec<serde_json::Value> = docs
         .iter()
         .flat_map(|d| &d.rows)

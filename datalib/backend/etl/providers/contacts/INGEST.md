@@ -113,24 +113,22 @@ address book, and a changed photo is one more.
 asks for `=s512`. A `default` photo is a letter Google drew, and is not
 fetched. The link needs no sign-in and goes out plain, only to an https
 `googleusercontent.com` address. A photo that will not come, or is not an
-image, is a problem on its row, shown in the banner above the contact's
-page, and is requested again on the next run.
+image, is a problem on its row, and is requested again on the next run.
 
 **A link is not a photo's name.** Most stay the same from one listing to
 the next, but Google signs some afresh every time (*measured*: 2 of 33,
-1,100 characters against 100, both `PROFILE` photos, the same bytes). So a
-photo is keyed by where Google has it from, its link is volatile, and a
-link that is not the one held is fetched again: the bytes say whether the
-photo changed, and one that did not renders nothing again. Only a listing
-that names the contact does this, so a run with nothing new still fetches
-none.
+1,100 characters against 100, both `PROFILE` photos, the same bytes). So
+a photo is keyed by where Google has it from, its link is volatile, and
+a link that is not the one held is fetched again: the bytes say whether
+the photo changed. Only a listing that names the contact does this, so a
+run with nothing new still fetches none.
 
 ### What a contact carries (*measured*)
 
 - Every contact had a `CONTACT` source; most also had `PROFILE` and
   `DOMAIN_PROFILE` ones, Google's own account and the Workspace
   directory's entry for the same person. Both give the same names,
-  addresses and numbers again, so the page shows one of each.
+  addresses and numbers again.
 - Every contact had photos, but two in three had only letters Google
   drew.
 - `canonicalForm` comes with some numbers: one written with its `+` and

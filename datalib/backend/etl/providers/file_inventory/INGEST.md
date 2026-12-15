@@ -1,4 +1,4 @@
-# file_inventory — extract
+# file_inventory: download
 
 A directory-tree scanner. Given a local root, walks the tree and
 records every visible entry in a doltlite raw store: files and
@@ -29,27 +29,14 @@ covers the whole subtree and survives a move intact. Both tables are
 keyed by root-relative path, so renaming a directory rewrites the key
 of every descendant — a 50 000-file subtree move is 100 000 rows in
 `dolt_diff_files`. In `dolt_diff_dirs` it is one row per directory
-under it, and those rows already tell the whole story: `top3` gone,
-`renamed3` arrived with the same digest, 50 010 entries and 438 900
-bytes inside. Measured on a 500 000-file scan (doltlite 0.50.3):
+under it, and those rows already tell the whole story: the old path
+gone, the new one arrived with the same digest, entry count and size.
 
-| | rows | wall |
-|---|---|---|
-| `dolt_diff_dirs` | 23 | 0.00 s |
-| `dolt_diff_files` | 100 000 | 0.22 s to walk, 0.38 s to materialize |
-
-There is no cheaper way to get that summary out of a single table: a
-`WHERE kind = 'dir'` on `dolt_diff_files` costs the whole walk, because
-no column predicate reaches the diff
-([doltlite.md § Diffs](/docs/dev/doltlite.md#diffs)). A secondary index
-on `kind` would not help the diff either, and would re-store the full
-path per row (`STORAGE_NOTES.md` §2). A separate table is the one
-arrangement in which "just the directories" is a small walk.
-
-A consumer that wants the subtree story therefore diffs `dirs` first
-and reaches into `files` only for paths the directory rows do not
-already explain. `datalib-dirtree-diff` does exactly that
-([its README](/datalib/backend/dirtree_diff/README.md)).
+One table would not give that summary as cheaply: a `WHERE kind = 'dir'`
+on `dolt_diff_files` costs the whole walk, because no column predicate
+reaches the diff ([doltlite.md § Diffs](/docs/dev/doltlite.md#diffs)).
+So diff `dirs` first and reach into `files` only for paths the directory
+rows do not already explain.
 
 The two tables stay consistent by construction rather than by
 foreign key: the walker emits a directory's row only after every
@@ -79,9 +66,7 @@ JSONB envelope adds ~20 B/row of key/quote overhead plus a
 `jsonb_extract` per virtual-column read plus a JSON encode per
 write — about a gigabyte of bloat at 50M rows, on top of measurable
 CPU. Typed columns directly are smaller, faster, and equally
-expressive for this schema. Schema additions become
-`ALTER TABLE ADD COLUMN`, which is fine for a schema this small
-and stable.
+expressive for this schema.
 
 ### Every scan rewrites the tree, and prunes what it did not write
 
@@ -125,7 +110,7 @@ happened is its commit's date.
 
 ## The fast-rescan trick
 
-Cribbed from Unison's `src/fpcache.ml:243` (`dataClearlyUnchanged`).
+The rule is Unison's (`dataClearlyUnchanged` in its `src/fpcache.ml`).
 For each known path, before opening the file:
 
 1. Stat the path. Cheap on macOS/Linux — one syscall, no I/O.
@@ -216,19 +201,15 @@ A `cp -r` of a stamped directory copies the breadcrumb too, so two
 directories end up claiming the same identity UUID. That is a real
 and expected case, **not a bug to suppress**. The UUID is therefore
 not a primary key anywhere — it's an indexed secondary identity
-hint, surfaced by these queries:
+hint. The copies within a scan:
 
-- **Fork detection** within a scan:
-  ```sql
-  SELECT identity_uuid, COUNT(*), GROUP_CONCAT(id)
-  FROM dirs
-  WHERE identity_uuid IS NOT NULL
-  GROUP BY identity_uuid
-  HAVING COUNT(*) > 1;
-  ```
-- **Move detection** between two scans: `datalib-dirtree-diff`
-  ([its README](/datalib/backend/dirtree_diff/README.md)) reports a
-  moved subtree as one move.
+```sql
+SELECT identity_uuid, COUNT(*), GROUP_CONCAT(id)
+FROM dirs
+WHERE identity_uuid IS NOT NULL
+GROUP BY identity_uuid
+HAVING COUNT(*) > 1;
+```
 
 ## `scan_meta.id` is the source id
 
@@ -239,14 +220,14 @@ change between scans without disturbing the key.
 
 ## Several roots in one file: branches
 
-The standalone CLI (`datalib-file-inventory`, the `file_inventory` Bazel target) takes
-`--db <file> --branch <name>`, so two roots can be scanned into two
-branches of one file and share every identical subtree's chunks. That
-is how [`datalib-dirtree-diff`](/datalib/backend/dirtree_diff/README.md)
-compares two trees; its README has a worked recipe for two folders on a
-Mac. A config-driven scan has no branch knob: each `file_inventory` group gets
-its own store under `<group>/ingest/`, and the step publishes each scan
-to `main`.
+The standalone CLI (`datalib-file-inventory`, the `file_inventory` Bazel
+target) takes `--db <file> --branch <name>`, so two roots can be scanned
+into two branches of one file and share every identical subtree's
+chunks;
+[`datalib-dirtree-diff`](/datalib/backend/dirtree_diff/README.md)
+compares the two. A config-driven scan has no branch knob: each
+`file_inventory` group gets its own store under `<group>/ingest/`, and
+the step publishes each scan to `main`.
 
 Without `--branch`, a standalone scan is sealed the way the step's is
 and published to `main`. With it, the scan is committed on that branch
@@ -262,8 +243,7 @@ diff between the last two commits. Query `dolt_diff_dirs` first: it is a
 few percent of the rows and names every directory anything changed
 under, with the subtree's size and entry count on the row. Then
 `dolt_diff_files` for the file-level detail; a diff costs what changed,
-not the tree's size (one changed file in a 1M-row `files` diffs in
-under 0.01 s on doltlite 0.50.13):
+not the tree's size:
 
 ```sh
 db=<data_root>/<group>/ingest/entities.doltlite_db
@@ -283,14 +263,11 @@ Per-table counts, the commit log and the other ref spellings are in
 
 ## Options file
 
-Per-directory `.file_inventory.toml`, in TOML. A `.file_inventory.yaml` from an
-earlier build is not read: it is an ordinary file to the scan, so its
-options no longer apply until it is rewritten as `.file_inventory.toml`.
-Options cascade root → leaf; a child
-file overrides the inherited value for its subtree. The file is
-gitignore-friendly to commit (it's how the data owner expresses
-"these ignore rules travel with this tree") but the indexer does
-not require it to be committed.
+Per-directory `.file_inventory.toml`, in TOML. Options cascade root →
+leaf; a child file overrides the inherited value for its subtree. The
+file is gitignore-friendly to commit (it's how the data owner expresses
+"these ignore rules travel with this tree") but the indexer does not
+require it to be committed.
 
 Recognized keys:
 
@@ -305,7 +282,7 @@ part of any tree-hash; see §"Stamping policy".
 
 ## What `file_inventory` does not do
 
-- No render side. Filesystem entries do not project to `DatalibNode`.
+- It makes no nodes.
 - No CAS, no `blobs.sqlite`. We hash bytes; we don't store
   them.
 - No JSONL log of wire events. There is no upstream wire to record;
@@ -321,10 +298,3 @@ part of any tree-hash; see §"Stamping policy".
   the last scan's and an entry that reads cleanly drops off. The
   `file_inventory_phase_breakdown` event still counts them (`stat_errors`,
   `read_errors`, `non_utf8_paths`).
-
-## Open follow-ups
-
-- **The row impls are hand-rolled.** Every `BulkUpsertable` impl in
-  `schema_raw.rs` is written out by hand; `#[derive(RawTable)]`
-  ([`etl/macros/README.md`](/datalib/backend/etl/macros/README.md))
-  covers payload-less tables, so they could collapse to it.

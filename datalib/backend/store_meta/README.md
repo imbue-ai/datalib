@@ -5,14 +5,11 @@ that says which build wrote it and what shape it is in. This crate
 writes it, reads it, and holds the one check every reader makes before
 it reads a row.
 
-**A store is read in this build's shape, or it is refused.** Nothing
-reads around a table, a column or an index an older build left out.
-Before anything reads, the launch's prepare pass brings each store to
-this build's shape, or marks its step as needing a rerun, which the
-loop then runs while the app's pill says the upgrade is on. AGENTS.md
-§"No fallbacks, no workarounds: one way to do it" is the rule this
-serves, and §"While an upgrade runs, the app may show less" is what it
-costs.
+**A store is read in this build's shape, or it is refused.** Nothing reads
+around a table, a column or an index an older build left out. The prepare
+pass at each start brings a store to this build's shape, or marks its step
+as needing a rerun
+([the runner](../dag/README.md#upgrading-a-root)).
 
 ## What a store records
 
@@ -33,28 +30,23 @@ in that transaction get their shape with them (the inference cache's
 `keep_in_shape`). Another process reading the store, which several
 processes open at once for a plain-SQLite store such as
 `system/supervisor.sqlite`, finds either no `_datalib_meta` or all of
-it. Written a row at a time, a store being made could be read with its
-build but no `schema_version`, which reads as 0, and its ladder ran again
-over tables already in this build's shape.
+it. Otherwise a store being made could be read with its build but no
+`schema_version`, which reads as 0, and its ladder would run again over
+tables already in this build's shape.
 
-The last five make a store's **shape** (`Shape`: its tables, its
-indexes and its two ladder positions). A file has one shape, and its
-`schema_hash` covers every table in it. The grid index's tables also fall
-into parts (`grid_index::Part`): the grid's own, the contacts', the
-keyword index's `search_*` tables, and the copy of every step's
-problems. Its writer empties only the parts
-whose hash moved (the contacts with the grid's), and keyword search
-requires only its part's, so it reads while the grid's tables are
-rebuilt. The inference cache's chunk tables are part
-of the cache's `index_hash`, so a change to them drops the chunks, which
-are cut again, and keeps the vectors.
+The last five make a store's **shape** (`Shape`: its tables, its indexes and
+its two ladder positions). A file has one shape, and its `schema_hash`
+covers every table in it. The grid index's tables also fall into parts
+(`grid_index::Part`). Its writer empties only the parts whose hash moved,
+and a reader of one part requires only that part's, so keyword search reads
+while the nodes' tables are rebuilt. The inference cache's chunk tables are
+part of the cache's `index_hash`, so a change to them drops the chunks,
+which are cut again, and keeps the vectors.
 
 The inference cache's shape has one part `_datalib_meta` does not hold:
 its page size, which the file's own header records
 (`search_index::cache::PAGE_SIZE`). Its readers refuse any other size as
 an `OtherShape`, and prepare rewrites the file in it, keeping every row.
-Prepare also moves a cache from before the vectors file into one,
-keeping every vector (`search_index/README.md` §"Meaning").
 Refusing is what lets prepare rewrite it: SQLite changes a page size only
 when no other connection has the file open, and the search applet opens
 the cache as soon as the app starts.

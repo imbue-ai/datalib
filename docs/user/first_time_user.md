@@ -443,7 +443,7 @@ The config lives at `config.toml` in your data root. Each source is a
 **group** with an `ingest` step (bring the data in) and a
 `render_markdown` step (turn it into readable markdown), plus a shared
 index step that fans in over everything rendered. Every step names the
-program it runs in `command`; datalib's own steps run
+program it runs in `command`; Datalib's own steps run
 `datalib-step run <function> <type>`, the type being the group's. A
 one-source config looks like this:
 
@@ -640,8 +640,9 @@ faster.
   first.
 - A `render_markdown` step per source: each conversation or document
   rendered into readable markdown, attachments included.
-- The `unified_grid_and_search_index` step: one row per message or document written into
-  the SQL store at `<data_root>/unified_grid_and_search_index/unified_grid_and_search_index/db.sqlite`,
+- The `unified_grid_and_search_index` step: one node per message or
+  document, written into the SQL store at
+  `<data_root>/unified_grid_and_search_index/unified_grid_and_search_index/db.sqlite`,
   then each source's words into the keyword search beside them.
 - An `embed` step per source: the embeddings of that source's part of
   search, which let a search match on meaning. Before the first

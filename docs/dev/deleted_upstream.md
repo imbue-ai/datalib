@@ -1,9 +1,8 @@
 # Keeping what you deleted upstream
 
 By default a sync copies deletions: a conversation you delete on
-claude.ai disappears from your Datalib copy on the next sync (it stays
-in the store's doltlite history, but no longer renders or shows in
-search). A source that offers `when_deleted_upstream` lets you choose
+claude.ai disappears from your Datalib copy on the next sync, and
+stays only in the store's doltlite history. A source that offers `when_deleted_upstream` lets you choose
 the other way:
 
 ```toml
@@ -12,8 +11,7 @@ when_deleted_upstream = "keep_local_copy"   # default: "delete_local_copy"
 ```
 
 With `"keep_local_copy"` the copy here stays as it was last fetched,
-and keeps rendering and showing in search, after the record is deleted
-upstream.
+like any other record, after the original is deleted upstream.
 
 ## Why someone wants this
 
@@ -66,8 +64,9 @@ would be silently ignored.
 2. Where the download deletes what upstream stopped listing, call
    `datalib_etl::prune::follow_deletions_in_tx` instead of
    `prune_scope_in_tx`. It returns what it `deleted` (delete those
-   records' edges, as after `prune_scope_in_tx`) and what it `kept` (count them in the run
-   summary and pass the count to `prune::record_kept`).
+   records' edges, as after `prune_scope_in_tx`) and what it `kept`
+   (count them in the run summary and pass the count to
+   `prune::record_kept`).
 3. Add a test that a record upstream drops is kept, and that switching
    back deletes it.
 4. Name the source in the list above, and offer the choice in its

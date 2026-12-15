@@ -3,8 +3,8 @@
 // the draft winning only the cells it changed, and makes each address or
 // number typed into it one of the contact's handles. The mechanism is
 // `datalib_etl::draft`; why it is shaped this way is
-// docs/dev/plans/contact_editing.md and docs/dev/plans/completed/people.md
-// § "Editing a contact".
+// docs/dev/contacts.md § "Fields, and editing a contact through a
+// draft".
 
 use std::collections::BTreeMap;
 

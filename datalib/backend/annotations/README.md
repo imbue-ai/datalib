@@ -70,18 +70,12 @@ kind (`rules.rs`, pure functions over values):
 
 Search reads this store when it runs, so nothing is indexed again when a
 person annotates something. `Said::terms` turns what a person said into
-search terms of the shape the index keeps for a source's own labels and
-ratings: what it is about, the kind, and the value a key matches (a
-filing by its label's name and every label above it, a rating by its
-stars, a pick by `up` or `down`, a comment by its text). The grid applet
-matches them by the same rules as the index's terms
-(`terms_keys::TermsValue::matches`) and gives each term the rows of what
-matched (`query::SaidRows`), one more arm of the term's SQL
-(`db.rs::said_clause`): for a node, the row itself, every row of it
-when it is a document, and what is in it when it is a place; for a
-contact or a handle, every row it took part in.
+terms of the shape the index keeps for a source's own labels and ratings:
+what it is about, the kind, and the value a key matches (a filing by its
+label's name and every label above it, a rating by its stars, a pick by
+`up` or `down`, a comment by its text). What each reaches, and how the
+keys match, is
+[`docs/user/searching.md`](../../../docs/user/searching.md).
 
-A source's own labels, keywords, stars and pick stay in the grid index,
-where its render put them; the grid applet's `POST /said_by_sources`
-reads them for the Annotations card, which draws them without the ✊ it
-draws a person's with.
+A source's own labels, keywords, stars and pick stay in the grid index;
+the search applet's `POST /said_by_sources` reads them.

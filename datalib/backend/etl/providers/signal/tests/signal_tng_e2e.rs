@@ -246,7 +246,7 @@ async fn extract_then_translate_against_tng_fixture() -> Result<()> {
         "the store holds the plaintext we encrypted in"
     );
 
-    // 1 chat-level row + 4 message-level rows = 5 grid rows.
+    // 1 chat-level row + 4 message-level rows = 5 nodes.
     assert_eq!(doc.rows.len(), 5, "1 chat row + 4 message rows");
 
     // The chat's row carries the bare chat name (the recipient

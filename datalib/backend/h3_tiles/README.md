@@ -5,7 +5,7 @@ The places map (`ui/src/cards/PlacesCard.ce.vue`) is drawn by
 square tiles named `z/x/y`: zoom `z` cuts the Web Mercator square into
 `2^z × 2^z` tiles, numbered from the north-west corner. This crate
 answers one such tile with the H3 cells (`datalib/backend/h3/README.md`)
-that reach into it and how many of a search's rows each holds, as a
+that reach into it and how many of a search's nodes each holds, as a
 [Mapbox Vector Tile](https://github.com/mapbox/vector-tile-spec) (MVT),
 the format MapLibre reads. The index applet serves it at
 
@@ -51,7 +51,7 @@ cell edge across the box, and at the drawn resolution a tile would take
 some 50,000, past the 20,000 it allows. A finer cell reaching into the
 box has its parent among the covered cells or the ring around them, so
 the covered cells' `finest_range`s, merged, hold every drawn cell whole.
-The applet counts the search's rows per cell with the bitwise parent
+The applet counts the search's nodes per cell with the bitwise parent
 (`datalib_h3::parent_bits`) in one `GROUP BY`, walking the `h3` column's
 index over those ranges only.
 

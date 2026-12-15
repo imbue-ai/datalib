@@ -174,8 +174,7 @@ pub struct DatalibNode {
     /// The start of the row's body as plain text on one line: what the grid's
     /// Contents column shows when there is no search term. Cut from the
     /// body the producer hands the builder (`DatalibNodeBuilder::body`); the
-    /// body itself is not stored here — the rendered markdown holds it,
-    /// and free-text search goes through the search index of that markdown.
+    /// body itself is not stored here: the document's sections hold it.
     #[col(sql = "TEXT")]
     pub preview: String,
     /// blake3 of the whole body, hex. A change past the preview still
@@ -195,9 +194,8 @@ pub struct DatalibNode {
     pub source_url: Option<String>,
     /// The key `uuid` was minted from: the upstream's own id for the
     /// record, verbatim, where it has one (a Slack `ts`, a Message-ID, a
-    /// CTS URN); the key datalib chose where it composes the row (a period
-    /// render unit's period). `uuid` is a one-way
-    /// hash, so this is what lets a row be taken back to the provider.
+    /// CTS URN); the key Datalib chose where it composes the row. `uuid` is
+    /// a one-way hash, so this is what lets a row be taken back to the provider.
     ///
     /// With `upstream_entity_kind`, `upstream_account`, `created_at_utc`
     /// and the row's `source_id` this is the whole
@@ -233,7 +231,7 @@ pub struct DatalibNode {
     pub upstream_account: Option<String>,
     /// The document this node is read in: itself on a document's own
     /// row, the document on every row inside one, NULL on a node in no
-    /// document (a channel, a label, a folder). FK into `documents`. What
+    /// document (a channel, a label, a folder). What
     /// a document is served by
     /// (`/applet/unified_grid_and_search_index/doc/{document_uuid}`), what
     /// a search groups its rows under, and what the index replaces and

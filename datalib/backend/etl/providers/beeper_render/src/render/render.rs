@@ -21,32 +21,8 @@ use datalib_etl_render::pages::batches;
 use super::normalize::{bundle_key, to_networks, Unrendered};
 use super::parse::{DocRenderUnit, ParsedBeeper};
 
-/// Bump when Beeper's own contribution to the rendered output changes.
-/// The shared layout has its own number — see
-/// `datalib_etl_chat_common::LAYOUT_VERSION`.
-/// v3: ids are minted through `datalib_id` under the configured source,
-///     every row carries its backpointer, and an event's id carries its
-///     `timestamp_ms` in its leading bits (`datalib_id`'s v8 layout).
-///     The raw store keys rooms, users and events by their Matrix ids,
-///     so an existing root resets and downloads again; every uuid
-///     moved, `chat_uuid` among them.
-/// v5: rendered from the mirrored `index.db` tables; a Slack room links
-///     to its channel.
-/// v6: people are written by their handles and are source contacts,
-///     with their avatars; a chat with no name is called by its people.
-/// v7: an avatar is linked where the blob store holds it.
-/// v8: the account's own person is marked as the account, so search
-///     reads their handles as `me`.
-/// v9: chats on an account no bridge here reads get a `problems` row.
-/// v10: a room is one document, under the room's own uuid; a reply is a
-///      reply edge to the message it answers.
-/// v11: an attachment is linked by its key, its path under `media/`.
-/// v12: so is an avatar.
-/// v13: everyone in a room this source renders is a card under
-///      `People`, with their avatar, and a chat carries no copy of who
-///      is in it.
-/// v14: each chat's render unit is its raw key, not its document uuid.
-/// v15: each bridged account is a place, and a chat sits in its account.
+/// Bump when what this crate writes for a document changes, so that the
+/// documents already stored are rendered again.
 pub const RENDER_VERSION: u32 = 15;
 
 #[derive(Debug, Default, Clone)]

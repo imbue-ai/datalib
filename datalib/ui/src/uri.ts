@@ -71,7 +71,7 @@ export function titleSlug(title: string): string {
 
 const PHOTO = "datalib:photo/";
 
-/** A photo or video, by its grid row's uuid. */
+/** A photo or video, by its node's uuid. */
 export function writePhoto(id: string): string {
   return PHOTO + id;
 }

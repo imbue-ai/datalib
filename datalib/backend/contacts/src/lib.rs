@@ -1298,7 +1298,7 @@ impl Store {
 /// The contacts `h` is on, by name: each a person linked it to, or
 /// confirmed an agent's link to. An agent's link nobody has confirmed is
 /// a suggestion, and holds nothing (docs/dev/contacts.md §"Agents
-/// suggest").
+/// propose, a person decides").
 async fn holders<'e>(
     conn: impl sqlx::Executor<'e, Database = sqlx::Sqlite>,
     h: &Handle,

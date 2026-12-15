@@ -186,11 +186,6 @@ prune_stale() { # kind, live version
 }
 prune_stale latchkey "$latchkey_version"
 prune_stale modal "$modal_version"
-# A tree staged by a build that still bundled qmd.
-if [[ -d "$runtime_dir/qmd" ]]; then
-    log "pruning qmd, which the runtime no longer carries"
-    rm -rf "$runtime_dir/qmd"
-fi
 
 # After every prune, so a dropped package is not carried into the flat
 # tree. The smoke test below then runs against the tree that ships.

@@ -1,10 +1,7 @@
 //! axum router for the Datalib HTTP API.
 //!
-//! Dolt is the source of truth. **Rendered markdown is write-only output**: the
-//! applet's `/chat` serves it verbatim, as the render store spells it
-//! (no front matter, which the store keeps as facts), and the UI renders it. We
-//! never parse rendered markdown back into structured data — structured fields come from
-//! `datalib_nodes`.
+//! It serves the app, the config, the syncs and the stores' histories,
+//! and passes everything about the data itself on to the applets.
 //!
 //! `config.toml` is the only config this side reads, in the shape the
 //! loader in `datalib_config` accepts today; a root written in an

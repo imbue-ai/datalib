@@ -1,7 +1,7 @@
 //! A document's references to media on another host: what its body loads
 //! from there when it is shown. Each is an edge of its source's blob
 //! store, `<source>_remote_media`, keyed by its URL, and a page names it by
-//! that key (`datalib/backend/blob_store/README.md` §"Keys"). One reader,
+//! that key (`datalib/backend/blob_store/README.md` §"The contract"). One reader,
 //! so what a download lists ([`urls`], [`list`]) and what a render points
 //! at its key ([`rewrite`]) are the same references:
 //!

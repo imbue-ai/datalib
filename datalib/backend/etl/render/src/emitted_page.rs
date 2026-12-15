@@ -17,7 +17,7 @@ use crate::processor::Emitted;
 
 /// What a page holds before it is written: the grid index's page.
 pub const PAGE_EMITTED: usize = 500;
-/// Grid rows a page holds before it is written, so a page of long
+/// Nodes a page holds before it is written, so a page of long
 /// conversations holds fewer of them in memory.
 pub const PAGE_ROWS: usize = 20_000;
 

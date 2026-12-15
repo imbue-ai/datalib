@@ -197,7 +197,7 @@ pub fn body(a: &Activity, device: Option<&str>) -> Block {
     blocks::facts(summary.chain(rest))
 }
 
-/// The grid row's text: the name, then the facts on one line.
+/// The node's text: the name, then the facts on one line.
 pub fn row_text(a: &Activity) -> String {
     let facts: Vec<String> = a
         .facts()
