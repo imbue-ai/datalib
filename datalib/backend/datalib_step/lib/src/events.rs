@@ -33,8 +33,12 @@ pub struct Emitter {
 
 impl Emitter {
     pub fn new(step: String) -> Self {
+        Self::to_writer(step, std::io::stdout())
+    }
+
+    pub(crate) fn to_writer(step: String, out: impl std::io::Write + Send + 'static) -> Self {
         Self {
-            out: datalib_step_protocol::Emitter::stdout(step),
+            out: datalib_step_protocol::Emitter::to_writer(step, out),
             needs_rerun: Arc::default(),
             store_bytes: Arc::default(),
             warnings: Arc::default(),
