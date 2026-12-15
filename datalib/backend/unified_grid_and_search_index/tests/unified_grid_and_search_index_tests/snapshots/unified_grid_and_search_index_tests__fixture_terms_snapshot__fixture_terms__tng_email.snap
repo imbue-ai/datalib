@@ -24,6 +24,8 @@ expression: source.render()
   title: Bridge
 00000000-0000-8c34-a0c1-4371cac63ae7  Email Label
   title: Category Promotions
+00000000-0000-8f3e-a820-50a1ae7179cf  Email Label
+  title: Chat
 00000000-0000-80b3-8c56-6d41b85ab9c6  Email Thread
   title: Captain's Log — Stardate 80124.1
   participant: email:command@starfleet.gov
@@ -36,6 +38,7 @@ expression: source.render()
   label: Sent
   bcc: email:troi@enterprise.starfleet
   author: Jean-Luc Picard <picard@enterprise.starfleet>
+  message_id: log-001@enterprise.starfleet
 00000000-0000-85ec-8481-370bffc3afe9  Email Thread
   title: You've won a holosuite upgrade!
   participant: email:picard@enterprise.starfleet
@@ -46,6 +49,7 @@ expression: source.render()
   label: Category Promotions
   label: Inbox
   author: Quark's Bar <prizes@quarks.example>
+  message_id: holosuite-win-001@quarks.example
 00000000-0000-89ac-8ef1-ba5e79d09b76  Email Thread
   title: Your bar tab
   participant: email:picard@enterprise.starfleet
@@ -55,6 +59,7 @@ expression: source.render()
   to: email:picard@enterprise.starfleet
   label: Inbox
   author: Quark's Bar <prizes@quarks.example>
+  message_id: bar-tab-001@quarks.example
 00000000-0000-8a58-a8a4-0d3e51a39a59  Email Thread
   title: Your shore leave awaits!
   participant: email:hello@risa.tourism
@@ -65,6 +70,7 @@ expression: source.render()
   label: Category Promotions
   label: Inbox
   author: Risa Tourism Board <hello@risa.tourism>
+  message_id: risa-promo-001@risa.tourism
 00000000-0000-8ce7-94d1-18948b029452  Email Thread
   title: Mission Briefing — Sector 001
   participant: email:command@starfleet.gov
@@ -80,18 +86,21 @@ expression: source.render()
   label: Missions/Sector 001
   label: Starred
   author: Starfleet Command <command@starfleet.gov>
+  message_id: briefing-001@enterprise.starfleet
 019b8db4-e040-88dc-8f8b-9e73422dcff3  Email
   from: email:picard@enterprise.starfleet
   to: email:riker@enterprise.starfleet
   label: Inbox
   label: Sent
   author: Jean-Luc Picard <picard@enterprise.starfleet>
+  message_id: briefing-002@enterprise.starfleet
 019b8dde-1320-86d3-965a-083aad10c428  Email
   from: email:laforge@enterprise.starfleet
   to: email:picard@enterprise.starfleet
   cc: email:riker@enterprise.starfleet
   label: Inbox
   author: Geordi La Forge <laforge@enterprise.starfleet>
+  message_id: briefing-003@enterprise.starfleet
 00000000-0000-8e37-8bef-9f0edb66b8be  Email Thread
   title: Bridge status display
   participant: email:laforge@enterprise.starfleet
@@ -104,3 +113,27 @@ expression: source.render()
   label: Missions/Sector 001/Bridge
   mention: email:laforge@enterprise.starfleet
   author: LCARS Status <lcars@enterprise.starfleet>
+  message_id: bridge-001@enterprise.starfleet
+00000000-0000-8f7d-9c2c-0d472e9e7e01  Email Thread
+  title: riker@enterprise.starfleet
+  participant: email:picard@enterprise.starfleet
+  participant: email:riker@enterprise.starfleet
+  subject: email:riker@enterprise.starfleet
+00000000-0000-8108-97ff-ff40b98bebe3  Email
+  from: email:riker@enterprise.starfleet
+  to: email:picard@enterprise.starfleet
+  label: Chat
+  author: riker@enterprise.starfleet
+  message_id: 80124.7192.chat@enterprise.starfleet
+019ba9f9-47c8-8b99-86cc-f3c1e7056c67  Google Talk Message
+  from: email:riker@enterprise.starfleet
+  to: email:picard@enterprise.starfleet
+  author: riker@enterprise.starfleet
+019ba9fa-2288-8bff-8425-a424c87f13fa  Google Talk Message
+  from: email:picard@enterprise.starfleet
+  to: email:riker@enterprise.starfleet
+  author: picard@enterprise.starfleet
+019ba9fa-93d0-8655-9ee4-0f77b42fe138  Google Talk Message
+  from: email:riker@enterprise.starfleet
+  to: email:picard@enterprise.starfleet
+  author: riker@enterprise.starfleet

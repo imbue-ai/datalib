@@ -4,7 +4,7 @@
 //! download side, because the download judges a `document` allow row by
 //! its thread's uuid; the render names them through this crate.
 
-use datalib_id::{IdNamespace, Identity, Minter};
+use datalib_id::{composite_key, IdNamespace, Identity, Minter};
 use datalib_time::RecordStampPrecision;
 
 pub const ID_NAMESPACE: IdNamespace = IdNamespace::Email;
@@ -17,6 +17,8 @@ pub const KIND_MAILBOX: &str = "mailbox";
 /// A label's parent that exists only as the part of its name before a
 /// `/`: no mailbox row of its own, so its path is its key.
 pub const KIND_LABEL_PATH: &str = "label_path";
+/// One line of a Google Talk chat that Gmail kept as an email.
+pub const KIND_TALK_MESSAGE: &str = "talk_message";
 
 const IDS: Minter = Minter::new(ID_NAMESPACE, STAMP_PRECISION);
 
@@ -73,6 +75,24 @@ pub fn email(source_id: &str, account_id: &str, email_id: &str, date_ms: Option<
     )
 }
 
+/// The `index`th line (from 0) of the Google Talk chat the email
+/// `email_id` holds; `date_ms` is the line's own stamp.
+pub fn talk_message(
+    source_id: &str,
+    account_id: &str,
+    email_id: &str,
+    index: usize,
+    date_ms: Option<i64>,
+) -> Identity {
+    IDS.mint_in(
+        source_id,
+        account_id,
+        KIND_TALK_MESSAGE,
+        composite_key(&[email_id, &index.to_string()]),
+        date_ms,
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -86,6 +106,7 @@ mod tests {
             label_path("mail", "acct", "Work/Clients"),
             thread("mail", "acct", "t1"),
             email("mail", "acct", "e1", Some(1_700_000_000_999)),
+            talk_message("mail", "acct", "e1", 3, Some(1_700_000_000_999)),
         ] {
             assert_eq!(
                 got.uuid,

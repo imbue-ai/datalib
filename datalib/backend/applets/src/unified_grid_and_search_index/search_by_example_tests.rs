@@ -66,6 +66,7 @@ fn message(uuid: &str, author: &str, handle: Handle, at: i64, text: &str) -> Nor
         kind_label: None,
         source_ref: None,
         is_aside: false,
+        message_id_header: None,
         branch: Vec::new(),
         unread: false,
         replies: None,

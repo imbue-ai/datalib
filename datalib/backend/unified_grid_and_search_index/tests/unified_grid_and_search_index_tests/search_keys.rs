@@ -100,6 +100,8 @@ const CALENDAR_BRIDGE_EVENT: Row = (
 );
 const CONTACTS_BRIDGE_CARD: Row = ("tng_contacts", "Contact", "tng-riker");
 const EMAIL_BRIDGE_LABEL: Row = ("tng_email", "Email Label", "mbox-5dfc09e7c0685f33299b3753");
+const EMAIL_BRIEFING: Row = ("tng_email", "Email", "19b8d627a801a2b0");
+const EMAIL_BRIEFING_2: Row = ("tng_email", "Email", "19b8db4e0401a2b1");
 
 /// A query, where `{node}` stands for the uuid of `node`.
 struct Case {
@@ -110,6 +112,27 @@ struct Case {
 }
 
 const CASES: &[Case] = &[
+    // `id:` finds an email by the `Message-ID` its sender stamped on it,
+    // as well as by its source's own id; the same text pasted as free
+    // text does not.
+    Case {
+        query: "id:briefing-001@enterprise.starfleet",
+        node: None,
+        finds: &[EMAIL_BRIEFING],
+        misses: &[EMAIL_BRIEFING_2],
+    },
+    Case {
+        query: "id:19b8d627a801a2b0",
+        node: None,
+        finds: &[EMAIL_BRIEFING],
+        misses: &[EMAIL_BRIEFING_2],
+    },
+    Case {
+        query: "briefing-001@enterprise.starfleet",
+        node: None,
+        finds: &[],
+        misses: &[EMAIL_BRIEFING],
+    },
     // A channel's name is stored without Slack's and Discord's `#`, and
     // the key keeps what is under the channel, whatever its document is
     // called: Discord's threads under #bridge carry their own names.

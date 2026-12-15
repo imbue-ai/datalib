@@ -224,6 +224,7 @@ fn build_chat(
                 msg_id.natural_key.clone(),
             )),
             is_aside,
+            message_id_header: None,
             branch: branch.clone(),
             unread: false,
             replies: None,

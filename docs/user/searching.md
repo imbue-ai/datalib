@@ -118,8 +118,9 @@ role, newest first. A source's own id for a record counts too, where it is
 a uuid, dashed or not, and so does a link that ends in one: paste a Notion
 page's link to find the page, or a link a 🔗 in the document viewer
 copied (`datalib:node/…`) to find that document or message. A source id
-that is not a uuid, such as a Gmail id, is not read this way; search for
-it with `id:` (below).
+that is not a uuid, such as a Gmail id, is not read this way, and nor is
+an email's `Message-ID`, though it looks like an address: search for
+either with `id:` (below).
 
 ### The text a search reads
 
@@ -210,8 +211,10 @@ workspace or a Discord server, `account:` an email account and
 mention Klingons.
 
 `id:` takes the id as the source spells it: an email's id in Gmail or
-on a JMAP server (not its `Message-ID` header), a Notion page's id, a
-Claude or ChatGPT conversation's. A Notion page's id can be copied from
+on a JMAP server, a Notion page's id, a Claude or ChatGPT
+conversation's. An email is also found by the `Message-ID` its sender
+stamped on it, without the angle brackets:
+`id:briefing-001@enterprise.starfleet`. A Notion page's id can be copied from
 the end of its link, where Notion leaves out the dashes:
 `id:1701d000abcd4e00a0000000000000ef` finds the page whose id Notion's
 API writes `1701d000-abcd-4e00-a000-0000000000ef`. Any id that is not a

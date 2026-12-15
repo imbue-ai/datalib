@@ -97,6 +97,10 @@ pub enum SearchTermKind {
     /// The lens that took the row, as its source names it: a photo's. What
     /// `lens:` finds it by.
     Lens = 25,
+    /// The id the row's sender stamped on it: an email's `Message-ID`,
+    /// without its angle brackets. What `id:` finds it by, beside the
+    /// row's own `upstream_id`; free text never matches it.
+    MessageId = 26,
 }
 
 impl SearchTermKind {
@@ -147,7 +151,8 @@ impl SearchTermKind {
             | SearchTermKind::TimeZone
             | SearchTermKind::Collection
             | SearchTermKind::Camera
-            | SearchTermKind::Lens => false,
+            | SearchTermKind::Lens
+            | SearchTermKind::MessageId => false,
         }
     }
 }
