@@ -283,9 +283,10 @@ is once the loop has nothing else open.
 
 **The loop re-reads the config while it runs**: when told it changed
 (below, "What wakes the loop"), and whenever it finds a request or a job
-it has not seen. The second is what a sync relies on: the server learns of
-a save from the operating system's file events, which can come after the
-request the save was made for, or never. A source added mid-sync
+it has not seen. The second is what a sync relies on: the server hears of
+an edit made in an editor from the operating system's file events, which
+can come after the request the edit was made for, or never. A source added
+mid-sync
 starts beside the sync already going, and a step edited mid-sync runs
 under its new definition from its next start. A running step keeps the
 definition it started with and records that one, so the edit leaves it
@@ -902,9 +903,9 @@ to every FIFO in `system/supervisor-listeners/`, and to delete each FIFO
 no process holds open (below). `Store` does, after
 every commit it makes (`request opened <id>`, `turned off <step>`, `record
 saved`, …), and so do the two writers that are not the store: the
-server, when its watch sees `config.toml` move (`config changed`, which
-makes the loop re-read its config), and whoever lets go of
-`runner-lock`. [`announce.rs`](../supervisor_store/src/announce.rs) in
+server, when it writes `config.toml` itself or its watch sees someone
+else's write (`config changed`, which makes the loop re-read its config),
+and whoever lets go of `runner-lock`. [`announce.rs`](../supervisor_store/src/announce.rs) in
 `datalib_supervisor_store` is all of it.
 
 A listener is a FIFO in `system/supervisor-listeners/`, named
