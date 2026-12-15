@@ -301,6 +301,24 @@ pub const LADDER: &[Migration] = &[
         name: "dav_resources is listed_dav_resources, its etag the version",
         apply: |conn| Box::pin(datalib_etl_web::dav::state::rung_rename_listing(conn)),
     },
+    // Earlier builds dropped the confirmed occurrences of a cancelled
+    // series, which a listing of changes never names again.
+    Migration {
+        version: 4,
+        name: "Google calendars are listed whole once more",
+        apply: |conn| {
+            Box::pin(async move {
+                sql!(
+                    "calendar.migrate_clear_google_sync_tokens",
+                    "UPDATE calendars SET sync_token = NULL WHERE account_id = 'google'"
+                )
+                .query()
+                .execute(&mut *conn)
+                .await?;
+                Ok(())
+            })
+        },
+    },
 ];
 
 pub fn full_ddl() -> Vec<String> {

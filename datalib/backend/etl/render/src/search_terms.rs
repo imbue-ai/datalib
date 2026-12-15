@@ -554,7 +554,7 @@ mod tests {
             .created_at(Some("2026-01-01T09:00:00+00:00".to_string()))
             .name(Some(title.to_string()))
             .author_handle(Some(handle.to_string()))
-            .body("")
+            .words("")
             .document_uuid(Some(uuid.to_string()))
             .build()
             .unwrap();

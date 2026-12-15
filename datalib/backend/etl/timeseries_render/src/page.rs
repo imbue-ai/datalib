@@ -8,9 +8,9 @@ use std::fmt::Write as _;
 
 use anyhow::{Context, Result};
 use datalib_etl::progress::Progress;
+use datalib_etl_render::blocks::{heading, joined, note, para, text as plain, Block, Inline};
 use datalib_etl_render::front_matter::Front;
 use datalib_etl_render::grid_index::RenderedDocument;
-use datalib_etl_render::html::{escape_md_inline, md_code_span};
 use datalib_etl_render::processor::RenderCtx;
 use datalib_etl_render::section::{Section, PAGE_PART};
 use datalib_etl_render::title::Title;
@@ -24,7 +24,6 @@ use crate::series::{by_device, earliest_ts_ms, latest_ts_ms, Series};
 use crate::text::{human_gap, iso, median_gap, stamp, thousands};
 use crate::time_series::time_series_chart;
 use crate::units::{series_label, spec_in, Axis, MetricSpec, Quantity};
-use datalib_etl_render::section::Pieces;
 
 const KIND_PAGE: &str = "timeseries";
 const KIND_DEVICE: &str = "device";
@@ -67,9 +66,8 @@ pub struct Device {
     /// from this.
     pub key: String,
     pub name: String,
-    /// The line under the device's heading: markdown, whose plain parts
-    /// the provider has escaped.
-    pub facts: String,
+    /// The line under the device's heading.
+    pub facts: Vec<Inline>,
     /// The first line(s) of its node's text; one line per series
     /// follows.
     pub grid_text: String,
@@ -89,7 +87,7 @@ pub struct Page<'a> {
     /// The `## Store` section: counts of what was read — nothing about
     /// the store's own history, which changes on every run and would
     /// make an unchanged page differ.
-    pub store_section: String,
+    pub store_section: Vec<Block>,
 }
 
 /// Counts for the step's one-line run summary.
@@ -343,7 +341,6 @@ fn render_markdown(
     m_uuid: &str,
     plots: &[(&Quantity, PlotFacts)],
 ) -> (Front, Vec<Section>) {
-    let mut out = Pieces::new();
     let earliest = earliest_ts_ms(page.series);
     let latest = latest_ts_ms(page.series);
     let title = profile.page_title(source_id);
@@ -354,92 +351,82 @@ fn render_markdown(
         .name("name", &title)
         .text_if("created_at", earliest.and_then(iso).as_deref())
         .text_if("modified_at", latest.and_then(iso).as_deref());
-    out.push_str(
-        &Title {
-            suffix: None,
-            text: &title,
-            document_uuid: Some(m_uuid),
-            source_url: None,
-        }
-        .render(),
-    );
-
-    let _ = writeln!(
-        out,
-        "{} device{} · {} {} across {} series{}.\n",
-        page.devices.len(),
-        if page.devices.len() == 1 { "" } else { "s" },
+    let title = Title {
+        suffix: None,
+        text: &title,
+        document_uuid: Some(m_uuid),
+        source_url: None,
+    };
+    let s = |n: usize| if n == 1 { "" } else { "s" };
+    let (devices, series) = (page.devices.len(), page.series.len());
+    let mut summary = vec![plain(format!(
+        "{devices} device{} · {} {} across {series} series",
+        s(devices),
         thousands(page.sample_count),
         profile.noun,
-        page.series.len(),
-        match (earliest, latest) {
-            (Some(a), Some(b)) => format!(", {} — {}", stamp(a), stamp(b)),
-            _ => String::new(),
-        }
-    );
-    let _ = write!(out, "{}\n\n", profile.intro);
+    ))];
+    if let (Some(a), Some(b)) = (earliest, latest) {
+        summary.push(plain(", "));
+        summary.extend(span(a, b));
+    }
+    summary.push(plain("."));
 
-    render_plot_sections(&mut out, profile, plots);
-    render_device_sections(&mut out, profile, page, source_id);
-    out.push_str(&page.store_section);
-    (front, out.into_sections())
+    let mut top = vec![title.block(), Block::Para(summary), para(profile.intro)];
+    top.extend(plot_blocks(profile, plots));
+    let mut sections = vec![Section::says(None, top)];
+    sections.extend(device_sections(profile, page, source_id));
+    sections.push(Section::says(None, page.store_section.clone()));
+    (front, sections)
 }
 
-fn render_plot_sections(out: &mut Pieces, profile: &PageProfile, plots: &[(&Quantity, PlotFacts)]) {
+fn span(from: i64, to: i64) -> [Inline; 3] {
+    [stamp(from), plain(" — "), stamp(to)]
+}
+
+fn plot_blocks(profile: &PageProfile, plots: &[(&Quantity, PlotFacts)]) -> Vec<Block> {
+    let mut out = vec![heading(2, "Plots")];
     if plots.is_empty() {
-        let _ = write!(
-            out,
-            "## Plots\n\n*(no {} yet — nothing to plot)*\n\n",
-            profile.noun
-        );
-        return;
+        let noun = profile.noun;
+        out.push(note(format!("(no {noun} yet — nothing to plot)")));
     }
-    out.push_str("## Plots\n\n");
     for (quantity, facts) in plots {
-        let _ = writeln!(out, "### {}\n", quantity.title);
-        let _ = writeln!(out, "{}\n", quantity.blurb);
-        let _ = writeln!(
-            out,
-            "{} series · {} points{}\n",
+        let mut held = vec![plain(format!(
+            "{} series · {} points",
             facts.series,
-            thousands(facts.points as i64),
-            facts
-                .span
-                .map(|(a, b)| format!(" · {} — {}", stamp(a), stamp(b)))
-                .unwrap_or_default()
-        );
+            thousands(facts.points as i64)
+        ))];
+        if let Some((a, b)) = facts.span {
+            held.push(plain(" · "));
+            held.extend(span(a, b));
+        }
+        out.push(heading(3, quantity.title));
+        out.push(para(quantity.blurb));
+        out.push(Block::Para(held));
         // The document view draws each from the time-series store
         // (docs/dev/time_series.md §"Charts in documents").
-        for ids in &facts.charts {
-            let _ = writeln!(out, "{}\n", time_series_chart(ids));
-        }
+        out.extend(facts.charts.iter().map(|ids| time_series_chart(ids)));
     }
+    out
 }
 
-fn render_device_sections(
-    out: &mut Pieces,
-    profile: &PageProfile,
-    page: &Page<'_>,
-    source_id: &str,
-) {
-    out.push_str("## Devices\n\n");
+fn device_sections(profile: &PageProfile, page: &Page<'_>, source_id: &str) -> Vec<Section> {
+    let mut top = vec![heading(2, "Devices")];
     if page.devices.is_empty() {
-        let _ = write!(out, "{}\n\n", profile.no_devices);
-        return;
+        top.push(note(profile.no_devices));
+        return vec![Section::says(None, top)];
     }
-    if let Some(preamble) = profile.devices_preamble {
-        let _ = write!(out, "{preamble}\n\n");
-    }
+    top.extend(profile.devices_preamble.map(para));
+    let mut out = vec![Section::says(None, top)];
 
     let by_device = by_device(page.series);
     for dev in &page.devices {
         let uuid = profile.device_uuid(source_id, &dev.key);
         let series = by_device.get(dev.key.as_str()).map(Vec::as_slice);
-        out.boxed(
+        out.push(Section::in_box(
             &uuid,
             format!("msg msg--{} {PAGE_PART}", profile.tag),
-            &device_section(profile, dev, series),
-        );
+            device_blocks(profile, dev, series),
+        ));
     }
 
     // Values can exist for a device the store no longer names. Say so
@@ -450,44 +437,54 @@ fn render_device_sections(
         .filter(|d| !page.devices.iter().any(|dev| dev.key == *d))
         .collect();
     if !orphans.is_empty() {
-        let _ = writeln!(
-            out,
-            "> **{} {}{} with {} but no `{}` row:** {}. Their series still plot; {}\n",
-            orphans.len(),
-            profile.orphan_key_word,
-            if orphans.len() == 1 { "" } else { "s" },
-            profile.noun,
-            profile.devices_table,
-            orphans
-                .iter()
-                .map(|d| md_code_span(d))
-                .collect::<Vec<_>>()
-                .join(", "),
-            profile.orphan_hint,
-        );
-    }
-}
-
-fn device_section(profile: &PageProfile, dev: &Device, series: Option<&[&Series]>) -> String {
-    let mut out = String::new();
-    let _ = writeln!(out, "### {}\n", escape_md_inline(&dev.name));
-    let _ = writeln!(out, "*{}*\n", dev.facts);
-    match series {
-        Some(list) if !list.is_empty() => render_metric_table(&mut out, profile, list),
-        _ => {
-            let _ = write!(out, "*(no {})*\n\n", profile.noun);
-        }
+        let keys = orphans.iter().map(|d| vec![Inline::Code(d.to_string())]);
+        let mut line = vec![Inline::Strong(vec![
+            plain(format!(
+                "{} {}{} with {} but no ",
+                orphans.len(),
+                profile.orphan_key_word,
+                if orphans.len() == 1 { "" } else { "s" },
+                profile.noun,
+            )),
+            Inline::Code(profile.devices_table.to_string()),
+            plain(" row:"),
+        ])];
+        line.push(plain(" "));
+        line.extend(joined(keys, plain(", ")));
+        let hint = profile.orphan_hint;
+        line.push(plain(format!(". Their series still plot; {hint}")));
+        let said = Block::Quote(vec![Block::Para(line)]);
+        out.push(Section::says(None, vec![said]));
     }
     out
 }
 
-fn render_metric_table(out: &mut String, profile: &PageProfile, series: &[&Series]) {
-    let _ = writeln!(
-        out,
-        "| {} | Unit | Samples | Min | Max | Mean | Latest | First | Last | Median gap |",
-        capitalize(profile.metric_word),
-    );
-    out.push_str("| --- | --- | ---: | ---: | ---: | ---: | ---: | --- | --- | ---: |\n");
+fn device_blocks(profile: &PageProfile, dev: &Device, series: Option<&[&Series]>) -> Vec<Block> {
+    vec![
+        heading(3, &dev.name),
+        Block::Para(vec![Inline::Em(dev.facts.clone())]),
+        match series {
+            Some(list) if !list.is_empty() => metric_table(profile, list),
+            _ => note(format!("(no {})", profile.noun)),
+        },
+    ]
+}
+
+fn metric_table(profile: &PageProfile, series: &[&Series]) -> Block {
+    let word = capitalize(profile.metric_word);
+    let header = [
+        word.as_str(),
+        "Unit",
+        "Samples",
+        "Min",
+        "Max",
+        "Mean",
+        "Latest",
+        "First",
+        "Last",
+        "Median gap",
+    ];
+    let mut rows = vec![header.iter().map(|h| vec![plain(*h)]).collect::<Vec<_>>()];
     let p = profile.decimals;
     for s in series {
         // A metric with no unit mapping already failed the render in
@@ -502,24 +499,21 @@ fn render_metric_table(out: &mut String, profile: &PageProfile, series: &[&Serie
         let min = vals.iter().copied().fold(f64::INFINITY, f64::min);
         let max = vals.iter().copied().fold(f64::NEG_INFINITY, f64::max);
         let mean = vals.iter().sum::<f64>() / vals.len() as f64;
-        let _ = writeln!(
-            out,
-            "| `{}` | {} | {} | {:.p$} | {:.p$} | {:.p$} | {:.p$} | {} | {} | {} |",
-            s.metric,
-            unit,
-            thousands(s.len() as i64),
-            min,
-            max,
-            mean,
-            vals.last().copied().unwrap_or(f64::NAN),
-            s.ts_ms.first().copied().map(stamp).unwrap_or_default(),
-            s.ts_ms.last().copied().map(stamp).unwrap_or_default(),
-            median_gap(&s.ts_ms)
-                .map(human_gap)
-                .unwrap_or_else(|| "—".into()),
+        let last = vals.last().copied().unwrap_or(f64::NAN);
+        let gap = median_gap(&s.ts_ms).map_or_else(|| "—".to_string(), human_gap);
+        let mut row = vec![
+            vec![Inline::Code(s.metric.clone())],
+            vec![plain(unit)],
+            vec![plain(thousands(s.len() as i64))],
+        ];
+        row.extend([min, max, mean, last].map(|v| vec![plain(format!("{v:.p$}"))]));
+        row.extend(
+            [s.ts_ms.first(), s.ts_ms.last()].map(|t| t.copied().map(stamp).into_iter().collect()),
         );
+        row.push(vec![plain(gap)]);
+        rows.push(row);
     }
-    out.push('\n');
+    Block::Table(rows)
 }
 
 fn capitalize(word: &str) -> String {
@@ -579,7 +573,7 @@ fn build_datalib_nodes(
         .created_at(earliest_ts_ms(page.series).and_then(iso))
         .modified_at(latest_ts_ms(page.series).and_then(iso))
         .name(Some(title.clone()))
-        .body(doc_text)
+        .words(doc_text)
         .document_uuid(Some(m_uuid.to_string()))
         .upstream_id(Some(source_id.to_string()))
         .upstream_entity_kind(Some(KIND_PAGE.to_string()))
@@ -610,7 +604,7 @@ fn build_datalib_nodes(
                 .source_label(profile.source_label)
                 .created_at(when)
                 .message_index(Some(idx as i64))
-                .body(text)
+                .words(text)
                 .upstream_id(Some(dev.key.clone()))
                 .upstream_entity_kind(Some(KIND_DEVICE.to_string()))
                 .document_uuid(Some(m_uuid.to_string()))
@@ -656,17 +650,15 @@ mod tests {
             devices: vec![Device {
                 key: "k1".into(),
                 name: "<script>x</script> & co".into(),
-                facts: "facts".into(),
+                facts: vec![plain("facts")],
                 grid_text: String::new(),
                 last_ts_ms: None,
             }],
             series: &series,
             sample_count: 0,
-            store_section: String::new(),
+            store_section: Vec::new(),
         };
-        let mut pieces = Pieces::new();
-        render_device_sections(&mut pieces, &PROFILE, &page, "s");
-        let sections = pieces.into_sections();
+        let sections = device_sections(&PROFILE, &page, "s");
         assert_eq!(
             sections[1].uuid.as_deref(),
             Some(PROFILE.device_uuid("s", "k1").as_str())
@@ -688,13 +680,13 @@ mod tests {
             devices: vec![Device {
                 key: "k1".into(),
                 name: "Engineering".into(),
-                facts: String::new(),
+                facts: Vec::new(),
                 grid_text: "Engineering".into(),
                 last_ts_ms: None,
             }],
             series: &[],
             sample_count: 0,
-            store_section: String::new(),
+            store_section: Vec::new(),
         };
         let m_uuid = PROFILE.document_uuid("s");
         let node = page_node(&PROFILE, "s", &m_uuid);

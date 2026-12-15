@@ -110,7 +110,7 @@ impl ProblemNode {
             .kind(PROBLEM)
             .source_label(source_label)
             .name(self.message.clone())
-            .body(self.message.clone())
+            .words(self.message.clone())
             .lineage(&Lineage {
                 parent_uuid: Some(self.parent_uuid.clone()),
                 place_uuid: self.place_uuid.clone(),

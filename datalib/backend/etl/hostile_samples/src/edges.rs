@@ -11,15 +11,16 @@ use datalib_etl_chat_common::render::ENTITY_KIND_CONVERSATION;
 use datalib_etl_chat_common::types::AuthorKind;
 use datalib_etl_chat_common::{
     ItemKind, NormalizedChat, NormalizedChatItem, NormalizedDoc, RecordStampPrecision,
-    RenderProfile, TextFormat,
+    RenderProfile,
 };
 use datalib_etl_forge_render_common::{ChangeRequest, Comment, ForgeProfile, Parsed};
 use datalib_etl_github_render::render::PROFILE as GITHUB;
+use datalib_etl_render::blocks::{self, Block};
 use datalib_etl_render::grid_index::RenderedDocument;
 use datalib_etl_render::inputs::Inputs;
 use datalib_etl_render::layout::{joined, Node};
-use datalib_etl_slack_render::render::mrkdwn::{to_commonmark, Labels};
-use datalib_schema::plain_text::plain_text;
+use datalib_etl_render::section;
+use datalib_etl_slack_render::render::mrkdwn::{self, Labels};
 use datalib_schema::providers::Provider;
 use serde::{Deserialize, Serialize};
 
@@ -63,8 +64,8 @@ enum Enters {
     /// Markdown an assistant or a person wrote (Claude, ChatGPT, Claude
     /// Code, Codex, Todoist): as written, then chat-common.
     Markdown,
-    /// A Slack message as Slack's API sends it: `to_commonmark`, then
-    /// chat-common.
+    /// A Slack message as Slack's API sends it: `mrkdwn::read`,
+    /// then chat-common.
     Slack,
     /// A GitHub pull request's description, with one comment after it:
     /// forge-render-common.
@@ -103,14 +104,13 @@ struct CaseOut {
 /// would hold it.
 #[derive(Serialize)]
 struct Rendered {
-    /// The document, front matter included.
-    file: String,
     /// The document after its front matter: what the page draws.
     body: String,
     /// The body's pieces, as the route sends them; `None` when the
     /// renderer declares none and the page draws the body whole.
     sections: Option<Vec<Node>>,
-    /// The body as the grid's text (`plain_text`).
+    /// The words the render store's pieces say, which the grid's text,
+    /// search and a hit's quote are cut from.
     grid_text: String,
     next_uuid: &'static str,
     next_text: &'static str,
@@ -156,8 +156,8 @@ pub fn edges() -> Result<Edges> {
 }
 
 fn render(enters: Enters, text: &str) -> Result<Rendered> {
-    let (file, sections) = match enters {
-        Enters::Markdown => chat(Provider::Claude, TextFormat::Markdown, text.to_string())?,
+    let (file, sections, grid_text) = match enters {
+        Enters::Markdown => chat(Provider::Claude, blocks::markdown(text))?,
         Enters::Slack => {
             let inputs = Inputs::default();
             let none = BTreeMap::new();
@@ -167,24 +167,20 @@ fn render(enters: Enters, text: &str) -> Result<Rendered> {
                 team_id: "T1701",
                 emoji: None,
             };
-            chat(
-                Provider::Slack,
-                TextFormat::Markdown,
-                to_commonmark(text, labels),
-            )?
+            chat(Provider::Slack, mrkdwn::read(text, labels))?
         }
         Enters::EmailHtml => chat(
             Provider::Email,
-            TextFormat::Markdown,
-            datalib_etl_email_render::render::render::html_markdown(text),
+            blocks::markdown(&datalib_etl_email_render::render::render::html_markdown(
+                text,
+            )),
         )?,
-        Enters::Plain => chat(Provider::Signal, TextFormat::Plain, text.to_string())?,
+        Enters::Plain => chat(Provider::Signal, blocks::typed(text))?,
         Enters::Forge => forge(text)?,
     };
     let body = file[front_matter_len(&file)..].to_string();
     Ok(Rendered {
-        grid_text: plain_text(&body, usize::MAX),
-        file,
+        grid_text,
         body,
         sections,
         next_uuid: NEXT,
@@ -200,10 +196,11 @@ fn front_matter_len(file: &str) -> usize {
     rest.find("\n---\n").map_or(0, |end| 4 + end + 5)
 }
 
-/// The document's pieces as its reader lays them out.
-type Pieces = Option<Vec<Node>>;
+/// A document whole, its pieces as its reader lays them out, and its
+/// words.
+type Read = (String, Option<Vec<Node>>, String);
 
-fn chat(provider: Provider, format: TextFormat, text: String) -> Result<(String, Pieces)> {
+fn chat(provider: Provider, text: Vec<Block>) -> Result<Read> {
     let profile = RenderProfile {
         provider,
         source_label: "Text edges".to_string(),
@@ -213,11 +210,10 @@ fn chat(provider: Provider, format: TextFormat, text: String) -> Result<(String,
         chat_entity_kind: ENTITY_KIND_CONVERSATION,
         stamp_precision: RecordStampPrecision::Seconds,
         render_version: 1,
-        text_format: format,
         layout: datalib_etl_chat_common::Layout::Conversation,
         remote_media: None,
     };
-    let item = |uuid: &str, author: &str, text: String| NormalizedChatItem {
+    let item = |uuid: &str, author: &str, text: Vec<Block>| NormalizedChatItem {
         place: None,
         reply_to: None,
         message_uuid: uuid.to_string(),
@@ -226,7 +222,7 @@ fn chat(provider: Provider, format: TextFormat, text: String) -> Result<(String,
         author_display: author.to_string(),
         date_ms: Some(12_602_794_200_000),
         date_offset_secs: None,
-        text: Some(text),
+        text,
         kind: ItemKind::Text,
         attachments: vec![],
         reactions: vec![],
@@ -263,7 +259,7 @@ fn chat(provider: Provider, format: TextFormat, text: String) -> Result<(String,
             source_ref: None,
             items: vec![
                 item(FIRST, "Quark", text),
-                item(NEXT, "Picard", NEXT_TEXT.to_string()),
+                item(NEXT, "Picard", blocks::typed(NEXT_TEXT)),
             ],
             orphan_reactions: Vec::new(),
         }],
@@ -284,7 +280,7 @@ fn chat(provider: Provider, format: TextFormat, text: String) -> Result<(String,
     one_doc(docs)
 }
 
-fn forge(text: &str) -> Result<(String, Pieces)> {
+fn forge(text: &str) -> Result<Read> {
     let profile = ForgeProfile {
         provider: Provider::Github,
         tag: "github",
@@ -365,9 +361,19 @@ fn forge(text: &str) -> Result<(String, Pieces)> {
     one_doc(docs)
 }
 
-fn one_doc(docs: Vec<RenderedDocument>) -> Result<(String, Pieces)> {
+fn one_doc(docs: Vec<RenderedDocument>) -> Result<Read> {
     let [doc] = <[_; 1]>::try_from(docs)
         .map_err(|d| anyhow::anyhow!("expected one document, got {}", d.len()))?;
     let nodes = doc.drawn();
-    Ok((joined(&nodes), (!nodes.is_empty()).then_some(nodes)))
+    let mut words = Vec::new();
+    for piece in section::stored(&doc.document_uuid, &doc.sections) {
+        let says = blocks::read(&piece.text_form, &piece.text)?;
+        words.push(blocks::words(&says).text);
+    }
+    let whole = joined(&nodes);
+    Ok((
+        whole,
+        (!nodes.is_empty()).then_some(nodes),
+        words.join("\n"),
+    ))
 }

@@ -1,6 +1,7 @@
 //! Render LinkedIn's message-shaped feeds into markdown via the shared
 //! chat renderer.
 
+use datalib_etl_render::blocks::typed;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use anyhow::{Context, Result};
@@ -11,7 +12,6 @@ use datalib_etl_chat_common::types::{
     own_stamp_ms, AuthorKind, ItemKind, NamedPerson, NormalizedChat, NormalizedChatItem,
     NormalizedDoc, UpstreamRef,
 };
-use datalib_etl_chat_common::TextFormat;
 use datalib_etl_render::grid_index::RenderedDocument;
 use datalib_etl_render::inputs::{changed_rows, keys_reading, Input, Inputs, RawRange, RenderUnit};
 use datalib_handle::Handle;
@@ -38,7 +38,6 @@ fn profile() -> RenderProfile {
         reaction_kind: crate::kinds::LINKEDIN_REACTION,
         chat_entity_kind: ids::KIND_CONVERSATION,
         render_version: RENDER_VERSION,
-        text_format: TextFormat::Plain,
         layout: datalib_etl_chat_common::Layout::Chat,
         remote_media: None,
     }
@@ -198,7 +197,7 @@ fn build_chats(
                     author_display: nonempty(from).unwrap_or("Unknown").to_string(),
                     date_ms,
                     date_offset_secs: None,
-                    text: nonempty(content).map(str::to_string),
+                    text: typed(content),
                     kind: ItemKind::Text,
                     attachments: Vec::new(),
                     reactions: Vec::new(),
@@ -360,7 +359,10 @@ mod tests {
         assert_eq!(chats.len(), 2);
         let c1 = chats.iter().find(|c| c.id == "messages:c1").unwrap();
         assert_eq!(c1.render_units[0].items.len(), 2);
-        assert_eq!(c1.render_units[0].items[0].text.as_deref(), Some("first"));
+        assert_eq!(
+            datalib_etl_render::blocks::draw(&c1.render_units[0].items[0].text).trim_end(),
+            "first"
+        );
         assert_eq!(c1.display, "A, B");
         let named: Vec<&str> = c1.named_after.iter().map(|p| p.shown.as_str()).collect();
         assert_eq!(

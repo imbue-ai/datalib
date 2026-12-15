@@ -13,14 +13,14 @@ use datalib_etl_chat_common::people::stand_in_account;
 use datalib_etl_chat_common::render::{
     ChatRenderer, RenderProfile, RenderUnits, ENTITY_KIND_CONVERSATION,
 };
+use datalib_etl_chat_common::render_batched_at;
 use datalib_etl_chat_common::types::{
     own_stamp_ms, AuthorKind, ItemKind, NormalizedAttachment, NormalizedChat, NormalizedChatItem,
     NormalizedDoc, UpstreamRef,
 };
-use datalib_etl_chat_common::{render_batched_at, TextFormat};
 use datalib_etl_chatgpt::ingest::schema_raw::ConversationAttachmentRow;
+use datalib_etl_render::blocks::{self, strong, Block};
 use datalib_etl_render::grid_index::RenderedDocument;
-use datalib_etl_render::html::{escape_md_block, escape_md_inline, md_code_block};
 use datalib_etl_render::sources::{sources_list, Source};
 use datalib_handle::Handle;
 
@@ -53,7 +53,6 @@ fn profile() -> RenderProfile {
         reaction_kind: crate::kinds::CHATGPT_REACTION,
         chat_entity_kind: ENTITY_KIND_CONVERSATION,
         render_version: RENDER_VERSION,
-        text_format: TextFormat::Markdown,
         layout: datalib_etl_chat_common::Layout::Transcript,
         remote_media: Some(datalib_etl_chatgpt::ingest::schema_raw::REMOTE_MEDIA),
     }
@@ -185,13 +184,14 @@ fn build_chat(
             .cloned()
             .unwrap_or_default();
         parts.sort_by_key(|p| p.part_index);
-        let body = with_sources(render_message_body(&parts), &m.raw_json);
+        let mut body = message_body(&parts);
+        body.extend(cited(&m.raw_json));
         problems.extend(uncovered_parts(&parts));
 
         let attachments: Vec<NormalizedAttachment> =
             m.attachments.iter().map(att_to_norm).collect();
         // An empty thought or a browsing step that showed nothing.
-        if body.is_none() && attachments.is_empty() && problems.is_empty() {
+        if body.is_empty() && attachments.is_empty() && problems.is_empty() {
             continue;
         }
         let is_aside = is_aside(m.role.as_deref(), !attachments.is_empty());
@@ -344,61 +344,45 @@ fn ordered_messages(shredded: &ShreddedConversation) -> Vec<(&OAMessageRow, Vec<
         .collect()
 }
 
-fn render_message_body(parts: &[&OAContentPartRow]) -> Option<String> {
-    let mut blocks: Vec<String> = Vec::new();
+fn message_body(parts: &[&OAContentPartRow]) -> Vec<Block> {
+    let mut out: Vec<Block> = Vec::new();
     for p in parts {
-        let has_text = p.text.as_deref().is_some_and(|s| !s.is_empty());
-        if !has_text && p.kind != "execution_output" && p.kind != "code" {
-            continue;
-        }
-        let t = p.text.as_deref().unwrap_or("").trim_end();
+        let t = p.text.as_deref().unwrap_or("");
         match p.kind.as_str() {
-            "text" => blocks.push(t.to_string()),
             // Code the interpreter ran comes labelled `unknown`.
-            "code" => blocks.push(md_code_block(
-                p.language
-                    .as_deref()
-                    .filter(|l| *l != "unknown")
-                    .unwrap_or(""),
-                t,
-            )),
-            "execution_output" => blocks.push(md_code_block("", t)),
-            "thoughts" | "reasoning_recap" => blocks.push(format!("> {}", t.replace('\n', "\n> "))),
-            "tether_quote" => {
-                let title = p
-                    .raw_json
-                    .get("title")
-                    .and_then(Value::as_str)
-                    .unwrap_or("");
-                // A file's own words, not the model's markdown.
-                let quote = format!("> {}", escape_md_block(t).replace('\n', "\n> "));
-                blocks.push(if title.is_empty() {
-                    quote
-                } else {
-                    format!("**{}**\n\n{quote}", escape_md_inline(title))
-                });
+            "code" => {
+                let lang = p.language.as_deref().filter(|l| *l != "unknown");
+                out.extend(blocks::code(lang.unwrap_or(""), t));
             }
-            _ => blocks.push(t.to_string()),
+            "execution_output" => out.extend(blocks::code("", t)),
+            "thoughts" | "reasoning_recap" => {
+                let thought = blocks::markdown(t);
+                out.extend((!thought.is_empty()).then_some(Block::Quote(thought)));
+            }
+            // A file's own words, not the model's markdown.
+            "tether_quote" if !t.trim().is_empty() => {
+                let title = p.raw_json.get("title").and_then(Value::as_str);
+                let title = title.filter(|t| !t.is_empty());
+                out.extend(title.map(|t| Block::Para(vec![strong(t)])));
+                out.push(Block::Quote(blocks::typed(t)));
+            }
+            "tether_quote" => {}
+            _ => out.extend(blocks::markdown(t)),
         }
     }
-    let body = blocks.join("\n\n");
-    (!body.trim().is_empty()).then_some(body)
+    out
 }
 
 /// The pages a message's citations point at, listed after its text:
 /// the `cite` markers in the text are dropped, and these are where
 /// their urls live.
-fn with_sources(body: Option<String>, message: &Value) -> Option<String> {
+fn cited(message: &Value) -> Vec<Block> {
     let refs = message
         .pointer("/metadata/content_references")
         .and_then(Value::as_array)
         .map(Vec::as_slice)
         .unwrap_or_default();
-    let list = sources_list(refs.iter().flat_map(cited_pages));
-    match (body, list) {
-        (Some(body), Some(list)) => Some(format!("{body}\n\n{list}")),
-        (body, list) => body.or(list),
-    }
+    sources_list(refs.iter().flat_map(cited_pages))
 }
 
 /// A reference's pages: its own url, a `grouped_webpages` group's items
@@ -503,6 +487,10 @@ mod tests {
         }
     }
 
+    fn md(said: Vec<Block>) -> String {
+        blocks::draw(&said).trim_end().to_string()
+    }
+
     /// Code and its output are shown as they are, whatever they contain:
     /// a fence inside cannot close ours and let the rest out as markup.
     #[test]
@@ -513,7 +501,7 @@ mod tests {
             "print('```')\n<script>x</script>",
         );
         let output = part("execution_output", None, "```\n<script>x</script> & co");
-        let body = render_message_body(&[&code, &output]).unwrap();
+        let body = md(message_body(&[&code, &output]));
         assert_eq!(
             body,
             "````python\nprint('```')\n<script>x</script>\n````\n\n\
@@ -524,7 +512,7 @@ mod tests {
     #[test]
     fn code_labelled_unknown_gets_a_bare_fence() {
         let code = part("code", Some("unknown"), "print(1)");
-        assert_eq!(render_message_body(&[&code]).unwrap(), "```\nprint(1)\n```");
+        assert_eq!(md(message_body(&[&code])), "```\nprint(1)\n```");
     }
 
     #[test]
@@ -532,7 +520,7 @@ mod tests {
         let mut quote = part("tether_quote", None, "Stardate 41153.7\nAll is well.");
         quote.raw_json = serde_json::json!({"title": "Captains *Log*.pdf"});
         assert_eq!(
-            render_message_body(&[&quote]).unwrap(),
+            md(message_body(&[&quote])),
             "**Captains \\*Log\\*.pdf**\n\n> Stardate 41153.7\n> All is well."
         );
     }
@@ -562,15 +550,12 @@ mod tests {
             {"type": "entity", "name": "Risa"}
         ]}});
         assert_eq!(
-            with_sources(Some("Risa is warm.".into()), &message).unwrap(),
-            "Risa is warm.\n\n**Sources**\n\n\
+            md(cited(&message)),
+            "**Sources**\n\n\
              1. [Risa](https://memory-alpha.example/Risa) — Memory Alpha\n\
              2. [Visit Risa](https://example.com/risa)"
         );
-        assert_eq!(
-            with_sources(Some("x".into()), &serde_json::json!({})).unwrap(),
-            "x"
-        );
+        assert_eq!(cited(&serde_json::json!({})), Vec::new());
     }
 
     /// A content type parse cannot read is a problem on its message, not

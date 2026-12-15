@@ -110,8 +110,18 @@ its messages are HTML. So a name or a text message written in as it is
 would be read as markup: `Bob <bob@x>` loses its address, and a sender
 can restyle or fake parts of the page.
 
-**A string that is plain text upstream is escaped at the point it
-becomes markup**, by the helper for where it lands;
+**A renderer hands over values, and only `blocks::draw` writes
+markdown.** What a piece says is a list of blocks
+(`datalib_etl_render::blocks`): text a person typed (`blocks::typed`),
+markdown someone else wrote (`blocks::markdown`), or headings, tables,
+links and chips built from a record's fields. The store keeps that value
+(`sections.text_form` says in which of the three forms), and two things
+are made of it each time it is read: its markdown, by `draw`, and its
+plain words, by `words`. Search, the Contents cell and a hit's quote all
+read `words`, so nothing gets words by parsing markdown Datalib drew.
+
+**`draw` escapes a string that is plain text upstream where it becomes
+markup**, by the helper for where it lands;
 `datalib_etl_render::html` lists them. **Markup a source authored goes in
 as written**, HTML included: a prompt or an assistant's reply, a GitHub
 description, an email's `text/html` part after htmd. Escaping it would
@@ -166,7 +176,7 @@ wrapper, `<div id="m-…" data-section-uuid="…">`, could pose as it. So
 Where one message ends and the next begins comes from the sections, never
 from the text.
 
-- **A message is one keyed, boxed piece** (`Section::boxed`, or
+- **A message is one keyed, boxed piece** (`Section::in_box`, or
   `Section::item` for an `Item`), its key its node's uuid. The store
   keeps what is inside the box and the box's class; the box, `<div
   id="m-{uuid}" data-section-uuid="{uuid}" class="…">`, is drawn when the
@@ -184,7 +194,7 @@ from the text.
   `ui/tests/e2e/section-isolation.spec.ts` hold this.
 
 A renderer that keys none of its sections still works, as pieces nothing
-can link to or isolate. `grep -rlnE 'Section::(keyed|boxed|item)'
+can link to or isolate. `grep -rlnE 'Section::(in_box|item)'
 datalib/backend/etl` lists the ones that key theirs.
 
 ## 3. The projection
@@ -599,12 +609,11 @@ How a render fills them:
 
 ### A stamp on a page
 
-**Every time a document shows is a `<time>` element written by
-`datalib_etl_render::message`**; its form, and what a viewer may rely on,
-is [the document contract](../user/rendered_documents.md#a-time). A
-message header writes it with `timestamp_html`; anywhere else, `stamp_html`
-for an instant, or `stamp_text_html` for a stamp a record keeps as text (an
-instant, a `YYYY-MM-DD` day, or else the text as written).
+**Every time a document shows is a `<time>` element**, handed over as
+`Inline::Time` and written by `datalib_etl_render::message`
+(`stamp_text_html`): an instant, a `YYYY-MM-DD` day, or else the text as
+written. Its form, and what a viewer may rely on, is
+[the document contract](../user/rendered_documents.md#a-time).
 
 The header takes the source's offset beside the instant
 (`MessageHeader::offset_secs`), and the message's node keeps the same

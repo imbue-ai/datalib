@@ -15,7 +15,6 @@ import { bodyOf, renderDocument } from "../src/cards/renderDocument";
 
 type Section = BodyNode;
 type Rendered = {
-  file: string;
   body: string;
   sections: Section[] | null;
   grid_text: string;
@@ -111,7 +110,6 @@ function problems(c: Case, baseline: Rendered): string[] {
   }
 
   for (const phrase of c.finds) {
-    if (!phraseIn(phrase, r.file)) out.push(`the search's words miss ${JSON.stringify(phrase)}`);
     if (!phraseIn(phrase, r.grid_text)) {
       out.push(`the grid's text misses ${JSON.stringify(phrase)}: ${JSON.stringify(r.grid_text)}`);
     }

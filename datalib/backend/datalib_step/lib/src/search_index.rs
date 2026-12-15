@@ -924,6 +924,7 @@ pub fn model_file(models_dir: &Path) -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use datalib_etl_render::blocks;
     use datalib_etl_render::grid_index::RenderedDocument;
     use datalib_etl_render::section::{join, Section};
     use datalib_schema::datalib_nodes::DatalibNode;
@@ -956,7 +957,7 @@ mod tests {
             .kind(datalib_schema::kinds::Kind::new("Test"))
             .source_label("Test")
             .name(Some("Ten Forward".to_string()))
-            .body("body")
+            .words("body")
             .document_uuid(Some(uuid.to_string()))
             .is_document(true)
             .item_count(Some(1))
@@ -983,11 +984,8 @@ mod tests {
 
     fn thread(text: &str) -> Vec<Section> {
         vec![
-            Section::unkeyed("---\n---\n\n# Ten Forward\n\n".into()),
-            Section::keyed(
-                "m1",
-                format!("<div data-section-uuid=\"m1\">\n\n{text}\n\n</div>\n"),
-            ),
+            Section::says(None, blocks::markdown("# Ten Forward")),
+            Section::in_box("m1", "msg".into(), blocks::markdown(text)),
         ]
     }
 
@@ -1601,11 +1599,11 @@ mod tests {
                     author: Some("Riker".into()),
                     ..datalib_etl_render::item::Item::new(
                         datalib_schema::sections::ItemForm::Message,
-                        "Tea, Earl Grey".into(),
+                        blocks::typed("Tea, Earl Grey"),
                     )
                 },
             ),
-            Section::unkeyed("Page 2: the replicator manual\n".into()),
+            Section::says(None, blocks::markdown("Page 2: the replicator manual")),
         ];
         let mut message = tea.rows[0].clone();
         message.uuid = "m1".into();
@@ -1654,7 +1652,7 @@ mod tests {
             head: None,
             sections: text::draw(
                 &[Piece {
-                    text: "hello".into(),
+                    words: "hello".into(),
                     framed: true,
                     ..Piece::default()
                 }],

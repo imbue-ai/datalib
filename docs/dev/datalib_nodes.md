@@ -394,20 +394,22 @@ one (`at_node.rs`).
 
 ### `preview`, `body_hash_blake3`
 
-A producer hands the builder the row's whole text (`.body(…)`), and the
-builder keeps two things from it: `preview`, the first 240 characters of it
-as plain text on one line (`PREVIEW_CHARS`), and `body_hash_blake3`, the
-BLAKE3 of the whole body, so a change past the preview still changes the
-row. The text itself is in its document's `sections`, which is what free
-text searches.
+A producer hands the builder the node's whole text as plain words
+(`.words(…)`), and the builder keeps two things from it: `preview`, the
+first 240 characters of it on one line (`PREVIEW_CHARS`), and
+`body_hash_blake3`, the BLAKE3 of the whole of it, so a change past the
+preview still changes the row. The text itself is in its document's
+`sections`, which is what free text searches.
 
-The body is markdown, and `datalib_schema::plain_text` turns it into what a
-person reads: tags, images, link targets, heading and quote marks, emphasis
-and code fences go, and a `<details>` block reads as its summary unless it
-is all the body there is. Text inside code is kept as written. So what a
-producer puts in the body is what the row *says*, in the order that matters:
+The words come from the value the document keeps
+(`datalib_etl_render::blocks::words`), never from its markdown: a link
+says its text, an email or phone link the address too, and code is as
+written. A conversation's node leaves out what a message folds away, an
+assistant's thinking, unless the message says nothing else
+(`blocks::row_words`). A search hit quotes the words the same way. So what
+a producer hands over is what the node *says*, in the order that matters:
 a calendar event's description comes before its guest list, a chat's
-document row leaves out its asides, and an email's mailbox labels are not in
+document leaves out its asides, and an email's mailbox labels are not in
 it at all. Changing that takes a `RENDER_VERSION` bump to reach a store
 already rendered.
 
@@ -423,7 +425,7 @@ the writer then files each row under the group whose store holds it.
 
 Two nullable measurements, whose meaning `kind` decides.
 
-**`size_bytes`** is set by `chat-common` alone: a message's is its body's
+**`size_bytes`** is set by `chat-common` alone: a message's is its words'
 UTF-8 length, not its attachments' or its raw payload's, and a
 conversation's is the sum of its messages'.
 

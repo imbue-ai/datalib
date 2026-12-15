@@ -7,9 +7,9 @@ expression: text
 title: William Riker | text: Source: WhatsApp
 In: People
 
-# William Riker <+17015550101>
+William Riker <+17015550101>
 
-Phone:
+Phone
 
 +17015550101
 
@@ -18,11 +18,11 @@ Phone:
 title: Data | text: Source: WhatsApp
 In: People
 
-# Data <+17015550102>
+Data <+17015550102>
 
 Second Officer · Starfleet
 
-Phone:
+Phone
 
 +17015550102
 
@@ -38,9 +38,9 @@ Is this the Enterprise? Wrong number, sorry.
 title: Geordi La Forge | text: Source: WhatsApp
 In: People
 
-# Geordi La Forge <+17015550103>
+Geordi La Forge <+17015550103>
 
-Phone:
+Phone
 
 +17015550103
 
@@ -196,11 +196,11 @@ GIF, not in this backup
 title: Deanna Troi | text: Source: WhatsApp
 In: People
 
-# Deanna Troi <+17015550105>
+Deanna Troi <+17015550105>
 
 Counselor · Starfleet
 
-Phone:
+Phone
 
 +17015550105
 
@@ -252,8 +252,8 @@ William Riker sent an album
 title: Worf | text: Source: WhatsApp
 In: People
 
-# Worf <+17015550104>
+Worf <+17015550104>
 
-Phone:
+Phone
 
 +17015550104

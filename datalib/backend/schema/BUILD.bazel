@@ -26,7 +26,6 @@ rust_library(
         "src/row_images.rs",
         "src/problem_nodes.rs",
         "src/kept_documents.rs",
-        "src/plain_text.rs",
     ],
     crate_name = "datalib_schema",
     edition = "2021",

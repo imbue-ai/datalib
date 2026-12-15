@@ -14,17 +14,16 @@ use datalib_schema::sections::{
     AddressRole, Addressee, ItemForm, Reaction, SectionRow,
 };
 
+use crate::blocks::{self, Block, Inline};
 use crate::html::escape_md_inline;
-use crate::message::{
-    chip_link, labels_html, message_stamp_text_html, source_link, timestamp_html, MessageHeader,
-};
+use crate::message::{chip_link, labels_run, message_stamp, timestamp, MessageHeader};
 
 /// What an item's piece says and shows.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Item {
     pub form: ItemForm,
-    /// What the item says, as markdown: what search reads of it.
-    pub body: String,
+    /// What the item says ([`crate::blocks`]).
+    pub body: Vec<Block>,
     /// Who it was addressed to, where it says so itself.
     pub addressed: Vec<Addressee>,
     /// Where it is filed upstream.
@@ -56,7 +55,7 @@ pub struct Replies {
 
 impl Item {
     /// An item of `form` saying `body`, with no other facts yet.
-    pub fn new(form: ItemForm, body: String) -> Self {
+    pub fn new(form: ItemForm, body: Vec<Block>) -> Self {
         Self {
             form,
             body,
@@ -80,8 +79,8 @@ impl Item {
         match self.form {
             ItemForm::Event => format!(
                 "*<small>{ts} — system: {body}</small>*\n\n",
-                ts = self.stamp(),
-                body = self.body,
+                ts = blocks::inline(&[self.stamp()]),
+                body = crate::blocks::draw(&self.body).trim_end(),
             ),
             ItemForm::Message | ItemForm::Chat => {
                 let chat = self.form == ItemForm::Chat;
@@ -92,7 +91,8 @@ impl Item {
                         self.header()
                     }),
                     recipients_line(&self.addressed),
-                    Some(self.body.clone()).filter(|b| !b.is_empty()),
+                    Some(crate::blocks::draw(&self.body).trim_end().to_string())
+                        .filter(|b| !b.is_empty()),
                     if chat {
                         reaction_pills(&self.reactions)
                     } else {
@@ -105,22 +105,31 @@ impl Item {
         }
     }
 
+    /// What it says under who said it and when.
+    pub fn headed(&self) -> Vec<Block> {
+        let who = self.author.as_deref().or(self.heading.as_deref());
+        let who = blocks::name(who.unwrap_or_default());
+        let mut out = vec![Block::Para(vec![who, blocks::text(" "), self.stamp()])];
+        out.extend(self.body.iter().cloned());
+        out
+    }
+
     /// What a message that continues a run shows in place of its header:
     /// its time and its link, small, and no `##`, so the viewer finds no
     /// header in it.
     fn continued(&self) -> String {
-        let link = self
-            .link
-            .as_deref()
-            .map(|url| format!(" {}", source_link(url)))
-            .unwrap_or_default();
-        let labels = labels_html(&self.labels())
-            .map(|l| format!(" {l}"))
-            .unwrap_or_default();
-        format!(
-            "<span class=\"msg-cont\">{}{labels}{link}</span>",
-            self.stamp()
-        )
+        let parts = std::iter::once(self.stamp())
+            .chain(labels_run(&self.labels()))
+            .chain(self.link.as_deref().map(blocks::source_link));
+        let parts = blocks::joined(parts.map(|run| vec![run]), blocks::text(" "));
+        blocks::inline(&[blocks::span("msg-cont", parts)])
+    }
+
+    fn stamp(&self) -> Inline {
+        match &self.at {
+            Some(at) => message_stamp(at),
+            None => timestamp(None, None),
+        }
     }
 
     fn labels(&self) -> Vec<&str> {
@@ -144,22 +153,17 @@ impl Item {
         .render()
     }
 
-    fn stamp(&self) -> String {
-        match &self.at {
-            Some(at) => message_stamp_text_html(at),
-            None => timestamp_html(None, None),
-        }
-    }
-
     /// The item as the render store keeps it, at `seq` of `document_uuid`:
     /// what its node does not hold.
     pub fn row(&self, document_uuid: &str, seq: i64, uuid: Option<String>) -> SectionRow {
         let count = |n: u64| i64::try_from(n).unwrap_or(i64::MAX);
+        let (text_form, text) = crate::blocks::stored(&self.body);
         SectionRow {
             document_uuid: document_uuid.to_string(),
             seq,
             uuid,
-            text: self.body.clone(),
+            text,
+            text_form: text_form.to_string(),
             form: Some(self.form.as_str().to_string()),
             heading: self.heading.clone(),
             link: self.link.clone(),
@@ -174,10 +178,12 @@ impl Item {
 
     /// The item a row keeps, with who wrote it and when from its node
     /// in `rows`, and each reaction from its own. `None` for a row that
-    /// keeps a piece whole, or one in a form this build does not know. A
-    /// reaction whose row is not in `rows` is not drawn.
+    /// keeps a piece whole, or one in a form this build does not know,
+    /// or whose body it cannot read. A reaction whose row is not in `rows`
+    /// is not drawn.
     pub fn of_row(row: &SectionRow, rows: &HashMap<String, RowFacts>) -> Option<Self> {
         let form = ItemForm::parse(row.form.as_deref()?)?;
+        let body = crate::blocks::read(&row.text_form, &row.text).ok()?;
         let count = |n: Option<i64>| u64::try_from(n.unwrap_or(0)).unwrap_or(0);
         let own = row.uuid.as_ref().and_then(|uuid| rows.get(uuid));
         let reactions = row
@@ -204,7 +210,7 @@ impl Item {
             .collect();
         Some(Self {
             form,
-            body: row.text.clone(),
+            body,
             addressed: row
                 .addressed
                 .as_deref()
@@ -440,7 +446,7 @@ mod tests {
                 upstream: 3,
                 held: 1,
             }),
-            ..Item::new(ItemForm::Message, "Engage.".into())
+            ..Item::new(ItemForm::Message, vec![Block::Plain("Engage.".into())])
         }
     }
 
@@ -529,7 +535,7 @@ mod tests {
             heading: Some("Custom instructions".into()),
             reactions: vec![spock("r1", "🖖", "Spock"), crowd],
             form: ItemForm::Chat,
-            ..Item::new(ItemForm::Message, "Engage.".into())
+            ..Item::new(ItemForm::Message, vec![Block::Plain("Engage.".into())])
         };
         let drawn = item.draw(false);
         assert!(
@@ -562,7 +568,7 @@ mod tests {
     /// author or time says so rather than inventing either.
     #[test]
     fn a_bare_message_is_its_header() {
-        let item = Item::new(ItemForm::Message, String::new());
+        let item = Item::new(ItemForm::Message, Vec::new());
         assert_eq!(
             item.draw(false),
             "## <span class=\"msg-ts\">(no timestamp)</span>\n\n"
@@ -573,7 +579,7 @@ mod tests {
     fn an_event_is_one_small_line() {
         let item = Item {
             at: Some("2364-04-11T09:00:00Z".into()),
-            ..Item::new(ItemForm::Event, "Worf joined".into())
+            ..Item::new(ItemForm::Event, vec![Block::Plain("Worf joined".into())])
         };
         assert_eq!(
             item.draw(false),
@@ -593,7 +599,7 @@ mod tests {
         assert_eq!(row.form.as_deref(), Some("message"));
         assert_eq!(row.heading, None);
         assert_eq!(read_back(&item), Some(item.clone()));
-        let event = Item::new(ItemForm::Event, "Worf joined".into());
+        let event = Item::new(ItemForm::Event, vec![Block::Plain("Worf joined".into())]);
         assert_eq!(read_back(&event), Some(event));
     }
 

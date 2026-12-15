@@ -8,29 +8,28 @@ use anyhow::{Context, Result};
 use datalib_contact_schema::{ContactHandle, ContactKind, NormalizedContact};
 use datalib_etl::blob_cas::BlobBundle;
 use datalib_etl::progress::Progress;
-use datalib_etl_chat_common::mrkdwn::{Dialect, Named};
+use datalib_etl_chat_common::mrkdwn::Dialect;
 use datalib_etl_chat_common::render::{ChatRenderer, RenderProfile};
 use datalib_etl_chat_common::types::{
     AuthorKind, ItemKind, NamedPerson, NormalizedAttachment, NormalizedChat, NormalizedChatItem,
     NormalizedDoc, NormalizedReaction, UpstreamRef,
 };
-use datalib_etl_chat_common::{render_paged, FileKey, Page, PageEnd, PagedChats, TextFormat};
+use datalib_etl_chat_common::{render_paged, FileKey, Page, PageEnd, PagedChats};
 use datalib_etl_contact_common::{people_node, ContactDoc, ContactRenderProfile};
 use datalib_etl_google_chat::ingest::schema_raw::{
     GoogleChatAttachmentRow, ACCOUNT, MEMBERS, SPACES, USERS,
 };
+use datalib_etl_render::blocks::{self, Block, Inline};
 use datalib_etl_render::grid_index::RenderedDocument;
-use datalib_etl_render::html::{escape_md_block, escape_md_inline, escape_name_inline};
 use datalib_etl_render::indexed_markdown::WHOLE_TABLE;
 use datalib_etl_render::inputs::Inputs;
-use datalib_etl_render::message::chip_link;
 use datalib_etl_render::pages::{PageSize, RenderUnitPages};
 use datalib_handle::Handle;
 use datalib_schema::data_nodes::DataNodeRow;
 use datalib_schema::providers::Provider;
 use serde_json::Value;
 
-use crate::formatted::{mentioned_user, to_markdown};
+use crate::formatted::{self, mentioned_user};
 use crate::ids;
 use crate::store::{text, Conversation, Member, Message, Shared, Space, Store};
 
@@ -54,7 +53,6 @@ pub fn profile() -> RenderProfile {
         reaction_kind: datalib_etl_chat_common::kinds::GOOGLE_CHAT_REACTION,
         chat_entity_kind: ids::KIND_SPACE,
         render_version: RENDER_VERSION,
-        text_format: TextFormat::Markdown,
         layout: datalib_etl_chat_common::Layout::Chat,
         remote_media: None,
     }
@@ -310,16 +308,13 @@ impl Building<'_> {
             .filter(|_| is_reply(m))
             .and_then(|t| self.starters.get(t))
             .copied();
-        let mut parts: Vec<String> = Vec::new();
+        let mut said: Vec<Block> = Vec::new();
         if let Some(first) = starter {
             let (who, _, _) = self.author(&first.raw);
-            parts.push(format!(
-                "↪ *In the thread {} started*",
-                escape_md_inline(&who)
-            ));
+            let thread = blocks::em(format!("In the thread {who} started"));
+            said.push(Block::Para(vec![blocks::text("↪ "), thread]));
         }
-        parts.extend(self.body(raw));
-        let body = parts.join("\n\n");
+        said.extend(self.body(raw));
         let attachments: Vec<NormalizedAttachment> = raw
             .get("attachment")
             .and_then(Value::as_array)
@@ -343,7 +338,7 @@ impl Building<'_> {
             date_ms,
             // Google writes every time in UTC, naming no clock.
             date_offset_secs: None,
-            text: (!body.is_empty()).then_some(body),
+            text: said,
             kind,
             attachments,
             reactions: self.reactions(name, date_ms, raw),
@@ -360,15 +355,14 @@ impl Building<'_> {
         }
     }
 
-    /// The message's text as markdown, from its `formattedText`, which
-    /// says how Google draws it; a message without one, from its plain
-    /// `text`.
-    fn body(&self, raw: &Value) -> Option<String> {
+    /// What the message says, from its `formattedText`, which says how
+    /// Google draws it; a message without one, from its plain `text`.
+    fn body(&self, raw: &Value) -> Vec<Block> {
         let Some(formatted) = text(raw, "/formattedText") else {
-            return text(raw, "/text").map(|t| escape_md_block(&t));
+            return blocks::typed(raw.get("text").and_then(Value::as_str).unwrap_or(""));
         };
         let syntax = raw.get("markupSyntax").and_then(Value::as_str);
-        Some(to_markdown(&formatted, syntax, self)).filter(|b| !b.is_empty())
+        formatted::read(&formatted, syntax, self)
     }
 
     /// The people the text mentions, where the space says who they are.
@@ -420,25 +414,21 @@ impl Building<'_> {
 /// account's id; Google draws a custom emoji's `:name:` as an image this
 /// source does not hold, so it stays text.
 impl Dialect for Building<'_> {
-    fn named(&self, inner: &str) -> Option<Named> {
+    fn named(&self, inner: &str) -> Option<Inline> {
         let user = mentioned_user(inner)?;
         let (name, handle) = match user {
             "users/all" => ("all".to_string(), None),
             _ => self.person(user),
         };
         let shown = format!("@{name}");
-        let markdown = match &handle {
-            Some(handle) => chip_link(&shown, handle),
-            None => escape_name_inline(&shown),
-        };
-        Some(Named {
-            markdown,
-            text: shown,
+        Some(match &handle {
+            Some(handle) => blocks::chip(&shown, handle),
+            None => blocks::name(shown),
         })
     }
 
-    fn emojize(&self, text: &str) -> String {
-        text.to_string()
+    fn text(&self, text: &str) -> Vec<Inline> {
+        vec![blocks::text(text)]
     }
 }
 
@@ -757,10 +747,7 @@ mod tests {
         assert_eq!(c.display, "Bridge Officers");
         let items = &c.render_units[0].items;
         assert_eq!(items[1].reply_to.as_ref(), Some(&items[0].message_uuid));
-        assert!(items[1]
-            .text
-            .as_deref()
-            .unwrap()
+        assert!(datalib_etl_render::blocks::draw(&items[1].text)
             .starts_with("↪ *In the thread Jean-Luc Picard started*"));
         let riker = Handle::email("riker@enterprise.starfleet");
         assert_eq!(items[1].author_handle, riker);
@@ -862,11 +849,9 @@ mod tests {
         let guinan = Handle::google_id("1708").unwrap();
         assert_eq!(item.author_handle.as_ref(), Some(&guinan));
         assert_eq!(
-            item.text.as_deref(),
-            Some(
-                "[@Guinan](datalib:handle/google/id/1708 \"@Guinan (google:id/1708)\") \
+            datalib_etl_render::blocks::draw(&item.text).trim_end(),
+            "[@Guinan](datalib:handle/google/id/1708 \"@Guinan (google:id/1708)\") \
                  has a new vintage."
-            )
         );
         let (_, cards) = directory("src", &s);
         let card = cards.iter().find(|c| c.contact.key == guinan.as_str());
@@ -909,18 +894,24 @@ mod tests {
             m.raw["markupSyntax"] = json!(syntax);
             m.raw["formattedText"] = json!(formatted);
             let c = chat(BRIDGE, vec![m]);
-            c.render_units[0].items[0].text.clone().unwrap()
+            blocks::draw(&c.render_units[0].items[0].text)
+                .trim_end()
+                .to_string()
         };
-        let shown = "[@William Riker](mailto:riker@enterprise.starfleet \
-                     \"@William Riker <riker@enterprise.starfleet>\"), **engage** ~~the~~ \
-                     [plan](https://e.test/p) and \
-                     [@users/9](datalib:handle/google/id/9 \"@users/9 (google:id/9)\").";
+        let shown = |strike: &str| {
+            format!(
+                "[@William Riker](mailto:riker@enterprise.starfleet \
+                 \"@William Riker <riker@enterprise.starfleet>\"), **engage** {strike} \
+                 [plan](https://e.test/p) and \
+                 [@users/9](datalib:handle/google/id/9 \"@users/9 (google:id/9)\")."
+            )
+        };
         assert_eq!(
             drawn(
                 "MARKUP_SYNTAX_CHAT",
                 "<users/1702>, *engage* ~the~ <https://e.test/p|plan> and <users/9>."
             ),
-            shown
+            shown("<s>the</s>")
         );
         assert_eq!(
             drawn(
@@ -928,7 +919,7 @@ mod tests {
                 "<chat-user data-user=\"users/1702\"></chat-user>, **engage** ~~the~~ \
                  [plan](https://e.test/p) and <chat-user data-user=\"users/9\"></chat-user>.\n"
             ),
-            shown
+            shown("~~the~~")
         );
     }
 

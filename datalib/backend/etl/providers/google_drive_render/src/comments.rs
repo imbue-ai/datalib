@@ -4,7 +4,7 @@
 //! `anchor` is an id only the editor can resolve), but it does say what
 //! text was selected, so a thread follows the first block quoting it.
 
-use datalib_etl_render::html::{escape_md_block, escape_text};
+use datalib_etl_render::blocks::{self, typed};
 use datalib_etl_render::message::MessageHeader;
 use datalib_etl_render::section::{msg_class, Section};
 
@@ -192,44 +192,24 @@ pub fn sections(t: &Thread) -> Vec<Section> {
         let ellipsis = if cut.len() < q.len() { "…" } else { "" };
         summary.push_str(&format!(" on “{cut}{ellipsis}”"));
     }
-    // Kept as text search reads, as the thread's summary and quote are.
-    let mut open = Section::fold_open("comment-thread", &escape_text(&summary));
-    if let Some(q) = &t.quote {
-        open = open.then(&format!(
-            "> {}\n\n",
-            escape_md_block(q.trim()).replace('\n', "\n> ")
-        ));
-    }
+    let quote = t.quote.as_deref().map(|q| blocks::Block::Quote(typed(q)));
+    let open = Section::fold_open("comment-thread", &summary).then(Vec::from_iter(quote));
     let mut out = vec![open];
     for m in &t.messages {
-        let mut s = String::new();
-        s.push_str(
-            &MessageHeader {
-                author: &m.author,
-                handle: m.handle.as_ref(),
-                date_ms: m.created.as_deref().and_then(datalib_time::record_stamp_ms),
-                offset_secs: m
-                    .created
-                    .as_deref()
-                    .and_then(datalib_time::written_offset_secs),
-                source_url: None,
-                ..Default::default()
-            }
-            .render(),
-        );
-        s.push_str("\n\n");
-        if !m.text.is_empty() {
-            s.push_str(&escape_md_block(&m.text));
-            s.push_str("\n\n");
-        }
-        if let Some(note) = m.note {
-            s.push_str(&format!("*{note}*\n\n"));
-        }
-        out.push(Section::boxed(
-            &m.id.uuid,
-            msg_class(Provider::GoogleDrive, &[]),
-            &s,
-        ));
+        let created = m.created.as_deref();
+        let header = MessageHeader {
+            author: &m.author,
+            handle: m.handle.as_ref(),
+            date_ms: created.and_then(datalib_time::record_stamp_ms),
+            offset_secs: created.and_then(datalib_time::written_offset_secs),
+            source_url: None,
+            ..Default::default()
+        };
+        let mut says = vec![header.block()];
+        says.extend(typed(&m.text));
+        says.extend(m.note.map(blocks::note));
+        let class = msg_class(Provider::GoogleDrive, &[]);
+        out.push(Section::in_box(&m.id.uuid, class, says));
     }
     out.push(Section::fold_close());
     out

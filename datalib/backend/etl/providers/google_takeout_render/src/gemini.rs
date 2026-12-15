@@ -5,7 +5,6 @@
 use datalib_etl::bulk::BulkUpsertable;
 use datalib_etl_chat_common::types::{FileKey, NormalizedAttachment, NormalizedChat};
 use datalib_etl_google_takeout::ingest::schema_raw::{GeminiActivityRow, GeminiAttachmentRow};
-use datalib_etl_render::html::escape_md_block;
 use datalib_etl_render::inputs::Inputs;
 use serde_json::Value;
 
@@ -35,7 +34,7 @@ pub fn build(source_id: &str, rows: &[Row]) -> Vec<NormalizedChat> {
             crate::kinds::GEMINI_PROMPT,
             problems,
         );
-        let prompt_text = feeds::str_at(&row.payload, "/promptText").map(escape_md_block);
+        let prompt_text = feeds::words(feeds::str_at(&row.payload, "/promptText"));
         let attached = files(&row.payload, "attachedFiles")
             .map(|(file, name)| attachment(&row.id, file, name))
             .collect();
@@ -48,9 +47,9 @@ pub fn build(source_id: &str, rows: &[Row]) -> Vec<NormalizedChat> {
             .map(|file| attachment(&row.id, file, file))
             .collect();
         let response_text = feeds::str_at(&row.payload, "/responseHtml")
-            .map(response_markdown)
-            .filter(|md| !md.trim().is_empty());
-        if response_text.is_none() && drawn.is_empty() {
+            .map(feeds::html)
+            .unwrap_or_default();
+        if response_text.is_empty() && drawn.is_empty() {
             continue;
         }
         let response = feeds::item(
@@ -113,12 +112,6 @@ fn attachment(activity_id: &str, file: &str, name: &str) -> NormalizedAttachment
         file,
         FileKey::of::<GeminiAttachmentRow>(GeminiAttachmentRow::attachment(activity_id, file)),
     )
-}
-
-/// The response's HTML as markdown. Its `<img>`s are the drawn images,
-/// which render as the response's attachments instead.
-fn response_markdown(html: &str) -> String {
-    feeds::html_markdown(html)
 }
 
 #[cfg(test)]
@@ -194,11 +187,11 @@ mod tests {
             "linked by its key, its activity and its name"
         );
         assert_eq!(response.author_display, "Gemini");
-        let md = response.text.as_deref().unwrap();
+        let md = datalib_etl_render::blocks::draw(&response.text);
         assert!(md.starts_with("It is **General Order 1**."), "{md}");
         assert!(md.contains("No interference."), "{md}");
 
-        assert_eq!(drawn.text, None, "the image is the response");
+        assert_eq!(drawn.text, Vec::new(), "the image is the response");
         assert_eq!(drawn.kind, ItemKind::Attachment);
         assert_eq!(
             drawn.attachments[0].mime_type.as_deref(),
@@ -220,7 +213,7 @@ mod tests {
         let chats = build("gt", &rows);
         let items = &chats[0].render_units[0].items;
         assert_eq!(items.len(), 1, "no response, no response item");
-        let text = items[0].text.as_deref().unwrap();
+        let text = datalib_etl_render::blocks::draw(&items[0].text);
         assert!(!text.contains("<script>"), "{text}");
         assert!(text.contains(r"\[link\](javascript"), "not a link: {text}");
     }

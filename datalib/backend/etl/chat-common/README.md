@@ -272,17 +272,19 @@ The rule, the helpers and the traps are in
 [`data_architecture_parse_and_render.md`](../../../../docs/dev/data_architecture_parse_and_render.md)
 §"Upstream text is escaped where it becomes markup". This crate escapes
 every field it writes (the author, a label, a reactor, a file name, a system
-note), and takes their bidi controls out first. An item's `text` goes by the
-profile's `text_format`:
+note), and takes their bidi controls out first. An item's `text` is a list
+of blocks (`datalib_etl_render::blocks`), which search and the Contents
+cell read the words of:
 
-- `Plain` for what a person typed: a text message, a LinkedIn message.
-- `Markdown` for markdown the provider built itself, having escaped the
-  plain text it put inside (Facebook's posts, Beeper's reply line), or
-  markdown someone else wrote, which goes in as written, HTML included (an
-  assistant's reply and the prompt before it, an email's `text/html` part
-  after htmd).
+- `blocks::typed` for what a person typed (a text message, a LinkedIn
+  message), escaped where it is drawn.
+- Blocks the provider built from a record's fields: a Facebook post,
+  Slack's mrkdwn.
+- `blocks::markdown` for markdown someone else wrote, which goes in as
+  written, HTML included (an assistant's reply and the prompt before it,
+  an email's `text/html` part after htmd).
 
-A `Markdown` body is pasted into a page of many messages, so a block it
+A `blocks::markdown` body is pasted into a page of many messages, so a block it
 leaves open would run on through every message after it: an assistant's
 reply cut off inside a code block, a prompt that opens ```` ``` ```` or
 `<pre>` and never closes it. `close_open_blocks` closes any fence, or

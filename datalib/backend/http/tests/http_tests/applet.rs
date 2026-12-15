@@ -38,7 +38,7 @@ fn seed_doc(tree: &Path, md: &str, channel: &str, msgs: &[(i64, &str, &str, &str
             .created_at(Some(when.to_string()))
             .author(author.map(str::to_string))
             .message_index(index)
-            .body(text)
+            .words(text)
             .document_uuid(Some(md.to_string()))
             .build()
             .unwrap()

@@ -7,11 +7,13 @@ expression: text
 title: Kalita | text: Source: Contacts
 In: Maquis (Address Book)
 
-# Kalita
+Kalita
 
 Maquis pilot
 
-Phone work: +1-555-BADLANDS
+Phone work
+
++1-555-BADLANDS
 
 === tng_contacts-diff 00000000-0000-8467-bc98-6c66e85294d0 Ro Laren
 --- chunk 0
@@ -20,15 +22,17 @@ In: Maquis (Address Book)
 
 Ro Laren
 
-# Ro Laren <ro.laren@maquis.badlands>
+Ro Laren <ro.laren@maquis.badlands>
 
 Maquis cell leader
 
-Email work:
+Email work
 
 ro.laren@maquis.badlands
 
-Note: Resigned her commission. Last seen in the Badlands.
+Note
+
+Resigned her commission. Last seen in the Badlands.
 
 === tng_contacts-diff 00000000-0000-85dc-aab3-0120881e84fc Jean-Luc Picard
 --- chunk 0
@@ -37,28 +41,39 @@ In: Bridge (Address Book)
 
 Jean-Luc Picard
 
-# Jean-Luc Picard <jlpicard@enterprise.starfleet>
+Jean-Luc Picard <jlpicard@enterprise.starfleet>
 
-Captain · Starfleet — USS Enterprise NCC-1701-DNCC-1701-E
+Captain · Starfleet — USS Enterprise NCC-1701-E
 
 Senior Staff
 
-Email work:
+Email work
 
 jlpicard@enterprise.starfleet
 
-Email work:
+Email work
 
 picard@enterprise.starfleet
 
-Phone work: +1-555-NCC-1701
-Phone cell:
+Phone work
+
++1-555-NCC-1701
+
+Phone cell
 
 +1-202-555-0101 <+12025550101>
 
-Phone home: +33-555-LABARRE
-Address work: Ready Room, Deck 1, Saucer Section
-Note: Make it so.
+Phone home
+
++33-555-LABARRE
+
+Address work
+
+Ready Room, Deck 1, Saucer Section
+
+Note
+
+Make it so.
 
 === tng_contacts-diff 00000000-0000-8893-943f-b4630edc4d5c Data
 --- chunk 0
@@ -67,15 +82,17 @@ In: Bridge (Address Book)
 
 Data
 
-# Data <data@enterprise.starfleet>
+Data <data@enterprise.starfleet>
 
 Operations Officer · Starfleet — USS Enterprise NCC-1701-D — Operations
 
-Email work:
+Email work
 
 data@enterprise.starfleet
 
-Note: Soong-type android. Positronic. Probability of friendship: 1.0.
+Note
+
+Soong-type android. Positronic. Probability of friendship: 1.0.
 
 === tng_contacts-diff 00000000-0000-8b5f-b216-2e2b489781de Worf
 --- chunk 0
@@ -84,16 +101,18 @@ In: Bridge (Address Book)
 
 Worf
 
-# Worf <worf@enterprise.starfleet>
+Worf <worf@enterprise.starfleet>
 
 Chief of Security · Starfleet — USS Enterprise NCC-1701-D — Security
 
-Email work:
+Email work
 
 worf@enterprise.starfleet
 
-Phone cell:
+Phone cell
 
 +1-202-555-0102 <+12025550102>
 
-Note: Son of Mogh. Prefers prune juice.
+Note
+
+Son of Mogh. Prefers prune juice.

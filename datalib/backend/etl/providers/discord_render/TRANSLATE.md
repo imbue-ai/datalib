@@ -24,12 +24,12 @@ across the service.
 
 ## A message's text
 
-Discord's markdown is nearly CommonMark. `markdown.rs` writes over what
-differs and escapes what Discord shows as typed:
+Discord's markdown is nearly CommonMark. `markdown.rs` reads it into
+blocks by Discord's own rules:
 
 | typed | becomes |
 |---|---|
-| a line break | a hard break: Discord breaks the line |
+| a line break | one: Discord breaks the line |
 | `__x__`, `~~x~~` | `<u>x</u>`, struck; CommonMark reads the first as bold |
 | `# x`, `## x`, `### x` | `**x**`: a `##` in a body would be styled as a message's header |
 | `-# x` | `<small>x</small>` |
@@ -37,10 +37,10 @@ differs and escapes what Discord shows as typed:
 | `<@id>` | a chip link naming the person |
 | `<#id>`, `<@&id>`, `</cmd:id>`, `<:name:id>` | `#name`, `@name`, `/cmd`, `:name:` |
 | `<t:…>` | a `<time>`, as every stamp is |
-| a bare link | `<link>`, without the punctuation typed after it |
+| a bare link | a link, without the punctuation typed after it |
 | `\|\|x\|\|` (a spoiler) | as typed, bars and all |
 | `![x](link)` | `!` and the link: Discord draws no picture there |
-| raw HTML, a table, `####` | as typed, escaped |
+| raw HTML, a table, `####` | as typed |
 
 Only a web address becomes a link.
 

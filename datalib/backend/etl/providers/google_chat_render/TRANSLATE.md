@@ -46,8 +46,8 @@ tags outside code:
 
 **Anything else** is Chat's own markup (`MARKUP_SYNTAX_CHAT`), which a
 project whose Chat app is set to it answers in. That is Slack's markup,
-and chat-common's translator (`chat-common/src/mrkdwn.rs`) turns it into
-markdown for both. It has no escapes: a backslash is one someone typed.
+and chat-common's reader (`chat-common/src/mrkdwn.rs`) reads both into
+blocks. It has no escapes: a backslash is one someone typed.
 `formatted.rs` first writes a `* ` that opens a line as the bullet
 Google draws, and a `<…>` that names no one and is no link as text:
 

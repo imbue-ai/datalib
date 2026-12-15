@@ -15,10 +15,9 @@ use datalib_etl_chat_common::types::{
     own_stamp_ms, AuthorKind, ItemKind, NamedPerson, NormalizedAttachment, NormalizedChat,
     NormalizedChatItem, NormalizedDoc, Recipient, UpstreamRef,
 };
-use datalib_etl_chat_common::TextFormat;
 use datalib_etl_chat_common::{render_batched, ChatBlobs};
+use datalib_etl_render::blocks::{self, strong, text, Block};
 use datalib_etl_render::grid_index::RenderedDocument;
-use datalib_etl_render::html::escape_md_block;
 use datalib_etl_render::inputs::{Inputs, RawRange};
 use datalib_handle::Handle;
 use datalib_schema::data_nodes::DataNodeRow;
@@ -47,7 +46,6 @@ fn profile() -> RenderProfile {
         reaction_kind: crate::kinds::GOOGLE_CHAT_REACTION,
         chat_entity_kind: ids::KIND_SPACE,
         render_version: RENDER_VERSION,
-        text_format: TextFormat::Markdown,
         layout: datalib_etl_chat_common::Layout::Chat,
         remote_media: None,
     }
@@ -63,7 +61,6 @@ fn voice_profile() -> RenderProfile {
         reaction_kind: crate::kinds::GOOGLE_VOICE_REACTION,
         chat_entity_kind: ids::KIND_VOICE_CONVERSATION,
         render_version: RENDER_VERSION,
-        text_format: TextFormat::Markdown,
         layout: datalib_etl_chat_common::Layout::Chat,
         remote_media: None,
     }
@@ -583,11 +580,7 @@ fn voice_item(source_id: &str, m: &Value) -> NormalizedChatItem {
                 .and_then(|s| s.get("tel").and_then(Value::as_str))
                 .filter(|_| !is_me)
                 .and_then(Handle::tel);
-            let body = m
-                .get("body")
-                .and_then(Value::as_str)
-                .filter(|s| !s.is_empty())
-                .map(escape_md_block);
+            let body = crate::feeds::words(m.get("body").and_then(Value::as_str));
             NormalizedChatItem {
                 place: None,
                 reply_to: None,
@@ -629,8 +622,12 @@ fn voice_item(source_id: &str, m: &Value) -> NormalizedChatItem {
                 "Recorded call"
             };
             let caption = match transcript {
-                Some(t) if !t.is_empty() => format!("**{label}:** {}", escape_md_block(t)),
-                _ => format!("**{label}**"),
+                Some(t) if !t.trim().is_empty() => {
+                    let mut said = vec![strong(format!("{label}:")), text(" ")];
+                    said.extend(blocks::lines(t));
+                    said
+                }
+                _ => vec![strong(label)],
             };
             NormalizedChatItem {
                 place: None,
@@ -641,7 +638,7 @@ fn voice_item(source_id: &str, m: &Value) -> NormalizedChatItem {
                 author_display,
                 date_ms,
                 date_offset_secs: None,
-                text: Some(caption),
+                text: vec![Block::Para(caption)],
                 // Attachment so the audio blob renders an inline player.
                 kind: ItemKind::Attachment,
                 attachments,
@@ -683,7 +680,7 @@ fn voice_item(source_id: &str, m: &Value) -> NormalizedChatItem {
                 author_display,
                 date_ms,
                 date_offset_secs: None,
-                text: None,
+                text: Vec::new(),
                 kind: ItemKind::System,
                 attachments: Vec::new(),
                 reactions: Vec::new(),
@@ -841,8 +838,8 @@ mod tests {
         // Sorted oldest-first.
         assert_eq!(chats[0].render_units.len(), 1);
         assert_eq!(
-            chats[0].render_units[0].items[0].text.as_deref(),
-            Some("Set a course.")
+            datalib_etl_render::blocks::draw(&chats[0].render_units[0].items[0].text).trim_end(),
+            "Set a course."
         );
     }
 
@@ -864,8 +861,12 @@ mod tests {
         };
         assert_eq!(doc.document_uuid, chat.chat_uuid);
         assert!(doc.source_ref.is_none());
-        let texts: Vec<_> = doc.items.iter().map(|i| i.text.as_deref()).collect();
-        assert_eq!(texts, [Some("Feb."), Some("March.")]);
+        let texts: Vec<_> = doc
+            .items
+            .iter()
+            .map(|i| datalib_etl_render::blocks::words(&i.text).text)
+            .collect();
+        assert_eq!(texts, ["Feb.", "March."]);
         // Falls back to the bare space id when no group dir provided members.
         assert_eq!(chats[0].display, "BBB");
     }
@@ -1048,12 +1049,12 @@ mod tests {
         let chats = build_voice_chats("gt", &with_ids(&messages, "id"));
         let items = &chats[0].render_units[0].items;
         assert_eq!(
-            items[0].text.as_deref(),
-            Some("&lt;script&gt;x&lt;/script&gt; &amp; co")
+            datalib_etl_render::blocks::draw(&items[0].text).trim_end(),
+            "&lt;script&gt;x&lt;/script&gt; &amp; co"
         );
         assert_eq!(
-            items[1].text.as_deref(),
-            Some("**Voicemail:** &lt;script&gt;x&lt;/script&gt; &amp; co")
+            datalib_etl_render::blocks::draw(&items[1].text).trim_end(),
+            "**Voicemail:** &lt;script&gt;x&lt;/script&gt; &amp; co"
         );
     }
 
@@ -1067,7 +1068,10 @@ mod tests {
         let chats = build_voice_chats("gt", &with_ids(&messages, "id"));
         let item = &chats[0].render_units[0].items[0];
         assert_eq!(item.kind, ItemKind::Attachment);
-        assert_eq!(item.text.as_deref(), Some("**Voicemail:** Make it so."));
+        assert_eq!(
+            datalib_etl_render::blocks::draw(&item.text).trim_end(),
+            "**Voicemail:** Make it so."
+        );
         assert_eq!(item.attachments.len(), 1);
         assert_eq!(item.attachments[0].ref_id.as_deref(), Some("vm.mp3"));
         assert_eq!(item.attachments[0].mime_type.as_deref(), Some("audio/mpeg"));

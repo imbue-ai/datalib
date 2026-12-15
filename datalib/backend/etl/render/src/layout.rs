@@ -12,6 +12,7 @@
 
 use std::collections::HashMap;
 
+use anyhow::Context as _;
 use datalib_schema::folds::FoldRow;
 use datalib_schema::sections::{ItemForm, SectionRow};
 
@@ -453,7 +454,11 @@ fn plural(n: usize) -> &'static str {
 
 /// `sections`, as a renderer handed them, laid out as the store's reader
 /// lays them out: what the store gives back of them.
-pub fn lay_out(document_uuid: &str, heading: Option<&Heading>, sections: &[Section]) -> Vec<Node> {
+pub fn lay_out(
+    document_uuid: &str,
+    heading: Option<&Heading>,
+    sections: &[Section],
+) -> anyhow::Result<Vec<Node>> {
     let kept = crate::section::stored(document_uuid, sections);
     let folds = folds_at(&crate::section::folds(document_uuid, sections));
     let pieces: Vec<Placed> = kept.iter().map(|row| Placed::of(row, &folds)).collect();
@@ -466,57 +471,57 @@ pub fn lay_out(document_uuid: &str, heading: Option<&Heading>, sections: &[Secti
 /// `page` drawn from the pieces in `sections`, by place, and the nodes
 /// they read in `rows` (each item's own and its reactions'); a chat's
 /// heading as `heading` says. A piece that says nothing and is no item's
-/// (the mark a page's fold closes on) is left out.
+/// (the mark a page's fold closes on) is left out. Fails on a piece kept
+/// in a form this build cannot read.
 pub fn draw(
     page: &Page,
     heading: Option<&Heading>,
     sections: &HashMap<i64, SectionRow>,
     rows: &HashMap<String, RowFacts>,
-) -> Vec<Node> {
+) -> anyhow::Result<Vec<Node>> {
     let heading = heading.filter(|_| page.heading).map(|h| Node::Piece {
         uuid: None,
         class: None,
         md: h.draw(page.nodes.is_empty()),
     });
-    heading
-        .into_iter()
-        .chain(
-            page.nodes
-                .iter()
-                .filter_map(|l| draw_laid(l, sections, rows)),
-        )
-        .collect()
+    let drawn = page
+        .nodes
+        .iter()
+        .filter_map(|l| draw_laid(l, sections, rows).transpose());
+    heading.into_iter().map(Ok).chain(drawn).collect()
 }
 
 fn draw_laid(
     laid: &Laid,
     sections: &HashMap<i64, SectionRow>,
     rows: &HashMap<String, RowFacts>,
-) -> Option<Node> {
+) -> anyhow::Result<Option<Node>> {
     match laid {
         Laid::Fold {
             class,
             summary,
             inside,
-        } => Some(Node::Fold {
+        } => Ok(Some(Node::Fold {
             fold: class.clone(),
             summary: summary.clone(),
             pieces: inside
                 .iter()
-                .filter_map(|l| draw_laid(l, sections, rows))
-                .collect(),
-        }),
+                .filter_map(|l| draw_laid(l, sections, rows).transpose())
+                .collect::<anyhow::Result<_>>()?,
+        })),
         Laid::Piece {
             seq,
             first_unread,
             after,
         } => {
-            let row = sections.get(seq)?;
+            let Some(row) = sections.get(seq) else {
+                return Ok(None);
+            };
             if row.uuid.is_none() && row.form.is_none() && row.text.is_empty() {
-                return None;
+                return Ok(None);
             }
             let before = after.and_then(|a| sections.get(&a));
-            Some(draw_piece(row, before, *first_unread, rows))
+            draw_piece(row, before, *first_unread, rows).map(Some)
         }
     }
 }
@@ -528,26 +533,28 @@ fn draw_piece(
     before: Option<&SectionRow>,
     first_unread: bool,
     rows: &HashMap<String, RowFacts>,
-) -> Node {
+) -> anyhow::Result<Node> {
     let Some(item) = Item::of_row(row, rows) else {
         if let Some(form) = &row.form {
             tracing::warn!(%form, seq = row.seq, "an item in a form this build does not know; drawn as its body");
         }
-        return Node::Piece {
+        let says = crate::blocks::read(&row.text_form, &row.text)
+            .with_context(|| format!("piece {} of a document", row.seq))?;
+        return Ok(Node::Piece {
             uuid: row.uuid.clone(),
             class: row.class.clone(),
-            md: row.text.clone(),
-        };
+            md: crate::blocks::draw(&says),
+        });
     };
     let continues = before.is_some_and(|b| continues_run(b, row, rows));
-    Node::Piece {
+    Ok(Node::Piece {
         uuid: row.uuid.clone(),
         class: row
             .class
             .as_deref()
             .map(|c| class_drawn(c, continues, first_unread)),
         md: item.draw(continues),
-    }
+    })
 }
 
 /// An item's box class with what its place in the chat adds: `msg--cont`

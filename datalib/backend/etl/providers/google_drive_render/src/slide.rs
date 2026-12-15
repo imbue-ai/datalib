@@ -151,10 +151,7 @@ impl Cx<'_> {
     /// reported.
     fn unsupported(&mut self, key: &str, pointer: &str, value: &Value) -> Block {
         let u = Unsupported::new(key, pointer, value);
-        let block = Block::Raw {
-            md: u.details(),
-            text: String::new(),
-        };
+        let block = Block::Page(u.details());
         self.out.unsupported.push(u);
         block
     }
@@ -341,7 +338,7 @@ fn table(t: &Value) -> Option<Block> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use datalib_etl_doc_common::markdown;
+    use crate::markdown;
     use serde_json::json;
 
     fn text(paras: &[(&str, Option<Value>)]) -> Value {
@@ -401,7 +398,7 @@ mod tests {
         );
         assert_eq!(
             md,
-            "# Slide 1\n\nCrew:\n\n- Riker\n    - Data\n- Worf\n\n1. Scan\n1. Report"
+            "# Slide 1\n\nCrew:\n\n- Riker\n    - Data\n- Worf\n\n1. Scan\n2. Report"
         );
     }
 
@@ -429,9 +426,7 @@ mod tests {
         );
         assert_eq!(
             markdown(&body.blocks),
-            "# Slide 1\n\n![The Enterprise](blob:ship)\n\n\
-             | Officer | Post |\n| --- | --- |\n| Worf |  |\n\n*(image not downloaded: chart)*\n\n\
-             <details>\n\n<summary>Speaker notes</summary>\n\nMind the time.\n\n</details>"
+            "# Slide 1\n\n![The Enterprise](blob:ship)\n\n| Officer | Post |\n| --- | --- |\n| Worf | |\n\n*(image not downloaded: chart)*\n\n<details>\n\n<summary>Speaker notes</summary>\n\nMind the time.\n\n</details>"
         );
         assert_eq!(
             body.images_missing,

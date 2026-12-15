@@ -12,12 +12,11 @@ use datalib_etl_chat_common::types::{
     AuthorKind, ItemKind, NormalizedChat, NormalizedChatItem, NormalizedDoc, Recipient,
     RecipientRole, UpstreamRef,
 };
-use datalib_etl_chat_common::{render_paged, Layout, Page, PageEnd, PagedChats, TextFormat};
+use datalib_etl_chat_common::{render_paged, Layout, Page, PageEnd, PagedChats};
 use datalib_etl_granola::ingest::schema_raw::{ACCOUNT, MEETINGS, TRANSCRIPTS};
+use datalib_etl_render::blocks::{self, typed, Block, Inline};
 use datalib_etl_render::grid_index::RenderedDocument;
-use datalib_etl_render::html::escape_md_block;
 use datalib_etl_render::inputs::Inputs;
-use datalib_etl_render::message::stamp_text_html;
 use datalib_etl_render::pages::{PageSize, RenderUnitPages};
 use datalib_etl_render::processor::Unparsed;
 use datalib_handle::Handle;
@@ -56,7 +55,6 @@ pub fn profile() -> RenderProfile {
         reaction_kind: kinds::GRANOLA_REACTION,
         chat_entity_kind: ids::KIND_MEETING,
         render_version: RENDER_VERSION,
-        text_format: TextFormat::Markdown,
         layout: Layout::Chat,
         remote_media: None,
     }
@@ -286,7 +284,7 @@ fn item(
     author_display: String,
     author_kind: AuthorKind,
     author_handle: Option<Handle>,
-    text: String,
+    text: Vec<Block>,
     at: Stamp,
     kind_label: Kind,
 ) -> NormalizedChatItem {
@@ -301,7 +299,7 @@ fn item(
         author_kind,
         date_ms: at.ms,
         date_offset_secs: at.offset,
-        text: Some(text),
+        text,
         kind: ItemKind::Text,
         attachments: Vec::new(),
         reactions: Vec::new(),
@@ -331,14 +329,19 @@ fn invitation(
     let organizer = organizer(m);
     let mut when = Vec::new();
     if let Some(end) = &m.ends_at {
-        when.push(format!("Until {}", stamp_text_html(end)));
+        when.extend([blocks::text("Until "), Inline::Time(end.clone())]);
     }
     if let Some(min) = &m.recording_minutes {
-        when.push(format!("{} min recorded", escape_md_block(min)));
+        let gap = if when.is_empty() { "" } else { " · " };
+        when.push(blocks::text(format!("{gap}{min} min recorded")));
     }
     if organizer.is_none() && m.participants.is_empty() && when.is_empty() {
         return None;
     }
+    let when = match when.is_empty() {
+        true => Vec::new(),
+        false => vec![Block::Para(when)],
+    };
     let id = ids::part(source_id, ids::KIND_INVITATION, &m.id);
     let (display, kind, handle) = match organizer {
         Some(p) if is_account(&p, account) => ("Me".to_string(), AuthorKind::Account, None),
@@ -354,7 +357,7 @@ fn invitation(
         display,
         kind,
         handle,
-        when.join(" · "),
+        when,
         stamp(m.meeting_at.as_deref(), "meeting_at"),
         kinds::GRANOLA_INVITATION,
     );
@@ -408,7 +411,7 @@ fn heading_item(
         heading.to_string(),
         AuthorKind::NoAuthor,
         None,
-        markdown.to_string(),
+        blocks::markdown(markdown),
         stamp(m.meeting_at.as_deref(), "meeting_at"),
         kind_label,
     )
@@ -440,7 +443,7 @@ fn turn(source_id: &str, m: &Meeting, index: usize, line: &Line) -> NormalizedCh
         display,
         kind,
         None,
-        escape_md_block(&line.text),
+        typed(&line.text),
         stamped,
         kinds::GRANOLA_TRANSCRIPT_LINE,
     )
@@ -506,15 +509,11 @@ mod tests {
                 ("Guinan", None),
             ]
         );
-        assert!(invitation
-            .text
-            .as_deref()
-            .unwrap()
-            .contains("31 min recorded"));
+        assert!(datalib_etl_render::blocks::draw(&invitation.text).contains("31 min recorded"));
         assert_eq!(items[1].author_kind, AuthorKind::NoAuthor);
         assert_eq!(
-            items[1].text.as_deref(),
-            Some("### Farpoint\n\n- Investigate the station")
+            datalib_etl_render::blocks::draw(&items[1].text).trim_end(),
+            "### Farpoint\n\n- Investigate the station"
         );
     }
 
@@ -558,7 +557,10 @@ mod tests {
         let them = &items[4];
         assert_eq!(them.author_display, "System audio (spk1)");
         assert_eq!(them.author_kind, AuthorKind::Unknown);
-        assert_eq!(them.text.as_deref(), Some("\\# Very little, Captain."));
+        assert_eq!(
+            datalib_etl_render::blocks::draw(&them.text).trim_end(),
+            "\\# Very little, Captain."
+        );
         assert_eq!(
             them.date_offset_secs,
             Some(3600),

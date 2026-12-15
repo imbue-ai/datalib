@@ -2,9 +2,10 @@
 
 A Google Doc, a Google Sheet and a Google Slides deck each convert their
 own JSON into a list of [`Block`](src/lib.rs)s, and a Notion page its enhanced markdown; this
-crate writes those blocks as the markdown a render store keeps and as
-the plain text search reads. A new source of documents (a Word or Excel
-file) converts into the same blocks.
+crate turns those blocks into the blocks a page keeps
+(`drawn`, `datalib_etl_render::blocks`), which write the markdown and
+the words for every source. A new source of documents (a Word or Excel
+file) converts into the same blocks and looks the same.
 
 What each source still does itself:
 
@@ -21,8 +22,8 @@ The blocks follow pandoc's document model (`pandoc-types`, BSD-3-Clause,
 Copyright (C) 2006-2023 John MacFarlane), cut to what markdown and the
 viewer show: a heading, a paragraph, a list, a code block, a quote, a
 table, a rule, a toggle (`Details`, which pandoc would write as a
-`Div`), and markdown the source made itself (`Raw`, used for the JSON
-of something it could not read, or a video's player). A list's item
+`Div`), and a page's own block (`Page`, used for the JSON of something
+the source could not read). A list's item
 and a table's cell are blocks, as in pandoc, so a list nests in an
 item.
 
@@ -35,7 +36,7 @@ Notion gives its text as its own markdown instead, which its converter
 reads into runs with `pulldown-cmark`. Besides text, a run is a person
 (a chip), an image, a footnote's number, a day or an instant (`Time`,
 the one `<time>` every page writes), a task item's box (`Check`), or
-HTML the source made itself (`Raw`, pandoc's `RawInline`).
+a page's own run (`Page`, a video's player).
 
 ## Headings as nodes
 
@@ -55,26 +56,21 @@ from their blocks; a Markdown note, which is not read into blocks, from
 the pieces its own heading cut makes (`outline_of`), so all three nest
 and are keyed one way.
 
-## How it is written
+## How it is drawn
 
-- Neighbouring runs with the same marks are merged before writing, so a
+- Neighbouring runs with the same marks are merged first, so a
   word a source split in two is not `**a****b**`.
 - Marks nest in one order, innermost first: strikethrough, italic, bold,
   then superscript or subscript, the link, then suggested-adding or
   suggested-removal (`<ins>`, `<del>`). Whitespace at either end of a
   run stays outside the markers.
-- A `\n` in a run's text is a line break, `<br>` and a new line.
 - A code span keeps the marks around it: bold code is `` **`x`** ``.
-- A list item's later lines hang under its first; a list nested right
-  under its first line sits four spaces in, tight against it. Any other
-  block in an item, a list after a table included, is a blank line
-  below the one before it.
+- A task's box is ☐ or ☑.
 - A table's first row is its header; a table with none gets an empty
-  one. A cell is written on one line: its blocks and its line breaks
+  one. A cell is one line: its blocks and its line breaks
   joined by `<br>`, a list's items each after `•`.
 - A toggle's `<summary>` is a line of HTML, where markdown is not read,
-  so its runs are written as HTML: a link only to a web or mail address
-  or a `datalib:` name (nothing checks an `href` there after this), a
-  person as `@` and their name.
-- A block's text is what a reader would quote: no markup, whitespace
-  squashed to single spaces.
+  so a person in it is their name, and a link goes only to a web or mail
+  address or a `datalib:` name.
+- A block's text (`Block::text`) is what a reader would quote: no markup,
+  whitespace squashed to single spaces.

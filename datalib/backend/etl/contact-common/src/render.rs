@@ -6,13 +6,13 @@
 
 use anyhow::{Context, Result};
 use datalib_etl::progress::Progress;
+use datalib_etl_render::blocks::{
+    self, chip, element, line, lines, link, source_link, span, Block, Inline,
+};
 use datalib_etl_render::front_matter::Front;
 use datalib_etl_render::grid_index::RenderedDocument;
-use datalib_etl_render::html::{
-    escape_attr, escape_name_inline, escape_name_text, escape_text, without_bidi_controls,
-};
+use datalib_etl_render::html::without_bidi_controls;
 use datalib_etl_render::inputs::{RenderUnit, RenderUnits};
-use datalib_etl_render::message::{chip_link, entity_link};
 use datalib_etl_render::photo::{photo_address, with_photo_url};
 use datalib_etl_render::section::Section;
 use datalib_schema::data_nodes::{DataNodeRow, Lineage};
@@ -433,15 +433,12 @@ fn front(profile: &ContactRenderProfile, doc: &ContactDoc) -> Front {
 }
 
 fn render_markdown(doc: &ContactDoc, photo: Option<&str>) -> Vec<Section> {
-    let m_uuid = &doc.doc_uuid;
-    let contact = &doc.contact;
     // The page body — the head, the fields, a group's members — is the
     // one section the contact's node names.
-    let mut out = String::with_capacity(1024);
-    out.push_str(&head(doc, photo));
-    out.push_str(&fields(contact));
-    out.push_str(&members(doc));
-    vec![Section::keyed(m_uuid, out)]
+    let mut says = vec![head(doc, photo)];
+    says.extend(fields(&doc.contact));
+    says.extend(members(doc));
+    vec![Section::says(Some(&doc.doc_uuid), says)]
 }
 
 /// The top of the page: the photo, the person as a chip (by a handle, else
@@ -449,36 +446,34 @@ fn render_markdown(doc: &ContactDoc, photo: Option<&str>) -> Vec<Section> {
 /// filed in. The heading is a markdown `#` so the chip link inside it is
 /// marked; the copy-page-id button finds it through the wrapper's
 /// `data-page-title-uuid`.
-fn head(doc: &ContactDoc, photo: Option<&str>) -> String {
+fn head(doc: &ContactDoc, photo: Option<&str>) -> Block {
     let contact = &doc.contact;
     let name = display_or_id(doc);
-    let mut out = format!(
-        "<div class=\"contact-head\" data-page-title-uuid=\"{}\">\n\n",
-        escape_attr(&doc.doc_uuid)
-    );
+    let mut top = Vec::new();
     if let Some(src) = photo {
-        out.push_str(&format!(
-            "<div class=\"contact-photo\">\n\n![{}]({src})\n\n</div>\n\n",
-            escape_name_inline(name)
+        let picture = Inline::Image {
+            alt: without_bidi_controls(name),
+            src: src.to_string(),
+        };
+        top.push(element(
+            "div",
+            &[("class", "contact-photo")],
+            vec![Block::Para(vec![picture])],
         ));
     }
-    out.push_str("<div class=\"contact-who\">\n\n");
-    let heading = match head_handle(contact) {
-        Some(handle) => chip_link(name, &handle),
-        None if contact.kind == ContactKind::Person => {
-            let page = contact_page_uri(&doc.doc_uuid);
-            entity_link(name, &page, "No address or full number")
-        }
-        None => escape_name_inline(name),
-    };
-    out.push_str(&format!("# {heading}"));
+    let mut heading = vec![match head_handle(contact) {
+        Some(handle) => chip(name, &handle),
+        None if contact.kind == ContactKind::Person => Inline::Entity {
+            text: name.to_string(),
+            href: contact_page_uri(&doc.doc_uuid),
+            title: "No address or full number".to_string(),
+        },
+        None => blocks::name(name),
+    }];
     if let Some(url) = &contact.source_url {
-        out.push_str(&format!(
-            " <a class=\"source-link\" href=\"{}\" target=\"_blank\" rel=\"noopener noreferrer\">↗</a>",
-            escape_attr(url)
-        ));
+        heading.extend([blocks::text(" "), source_link(url)]);
     }
-    out.push_str("\n\n");
+    let mut who = vec![Block::Heading(1, heading)];
     let role: Vec<&str> = [contact.title.as_deref(), contact.org.as_deref()]
         .into_iter()
         .flatten()
@@ -486,29 +481,33 @@ fn head(doc: &ContactDoc, photo: Option<&str>) -> String {
         .filter(|s| !s.is_empty())
         .collect();
     if !role.is_empty() {
-        out.push_str(&format!(
-            "<p class=\"contact-role\">{}</p>\n\n",
-            lines_html(&without_bidi_controls(&role.join(" · ")))
+        who.push(line(
+            "p",
+            &[("class", "contact-role")],
+            lines(&without_bidi_controls(&role.join(" · "))),
         ));
     }
     if !contact.groups.is_empty() {
-        let pills: Vec<String> = contact
+        let pills = contact
             .groups
             .iter()
-            .map(|g| {
-                format!(
-                    "<span class=\"contact-group\">{}</span>",
-                    escape_name_text(g)
-                )
+            .enumerate()
+            .flat_map(|(i, g)| {
+                let pill = span("contact-group", vec![blocks::name(g)]);
+                (i > 0).then(|| blocks::text(" ")).into_iter().chain([pill])
             })
             .collect();
-        out.push_str(&format!(
-            "<p class=\"contact-groups\">{}</p>\n\n",
-            pills.join(" ")
-        ));
+        who.push(line("p", &[("class", "contact-groups")], pills));
     }
-    out.push_str("</div>\n</div>\n\n");
-    out
+    top.push(element("div", &[("class", "contact-who")], who));
+    element(
+        "div",
+        &[
+            ("class", "contact-head"),
+            ("data-page-title-uuid", &doc.doc_uuid),
+        ],
+        top,
+    )
 }
 
 /// The handle the page's heading is drawn as, by the grid's Contact
@@ -523,72 +522,56 @@ fn head_handle(contact: &NormalizedContact) -> Option<Handle> {
     .or_else(|| contact.handles.iter().find_map(|h| h.handle.clone()))
 }
 
-/// The field list. A plain value is text between tags, with no line break
-/// that could end the HTML block whatever it holds. A handle is a chip
-/// link, which only markdown makes, so its `<dd>` closes the block around
-/// one paragraph holding the link; the `chip-identifiers` class has the
-/// viewer draw it as the address rather than the person, and a plain
-/// click on it is the chip's, never the mail app's.
-fn fields(contact: &NormalizedContact) -> String {
+/// The field list. A handle is a chip link, which only markdown makes, so
+/// its `<dd>` holds one paragraph holding the link; the
+/// `chip-identifiers` class has the viewer draw it as the address rather
+/// than the person, and a plain click on it is the chip's, never the
+/// mail app's.
+fn fields(contact: &NormalizedContact) -> Option<Block> {
     let rows = field_rows(contact);
-    if rows.is_empty() {
-        return String::new();
-    }
-    let mut out = String::from("<dl class=\"contact-fields\">\n");
-    for row in rows {
-        let qualifier = row
-            .qualifier
-            .as_deref()
-            .map(|q| {
-                format!(
-                    " <span class=\"contact-qualifier\">{}</span>",
-                    escape_name_text(q)
-                )
-            })
-            .unwrap_or_default();
-        let dt = format!("<dt>{}{qualifier}</dt>", escape_name_text(&row.label));
-        let line = match (&row.handle, &row.href) {
-            (Some(handle), _) => format!(
-                "{dt}<dd class=\"chip-identifiers\">\n\n{}\n\n</dd>\n",
-                chip_link(&row.value, handle)
+    let mut list = Vec::new();
+    for row in &rows {
+        let mut dt = vec![blocks::name(&row.label)];
+        if let Some(q) = &row.qualifier {
+            dt.push(blocks::text(" "));
+            dt.push(span("contact-qualifier", vec![blocks::name(q)]));
+        }
+        list.push(line("dt", &[], dt));
+        list.push(match (&row.handle, &row.href) {
+            (Some(handle), _) => element(
+                "dd",
+                &[("class", "chip-identifiers")],
+                vec![Block::Para(vec![chip(&row.value, handle)])],
             ),
-            (None, Some(href)) => format!(
-                "{dt}<dd><a href=\"{}\">{}</a></dd>\n",
-                escape_attr(href),
-                lines_html(&row.value)
-            ),
-            (None, None) => format!("{dt}<dd>{}</dd>\n", lines_html(&row.value)),
-        };
-        out.push_str(&line);
+            (None, Some(href)) => line("dd", &[], vec![link(href, lines(&row.value))]),
+            (None, None) => line("dd", &[], lines(&row.value)),
+        });
     }
-    out.push_str("</dl>\n\n");
-    out
+    (!rows.is_empty()).then(|| element("dl", &[("class", "contact-fields")], list))
 }
 
 /// A group's members, each a chip where the member has a handle.
-fn members(doc: &ContactDoc) -> String {
+fn members(doc: &ContactDoc) -> Option<Block> {
     if doc.contact.members.is_empty() {
-        return String::new();
+        return None;
     }
-    let mut out = String::from("<div class=\"contact-members\">\n\n## Members\n\n");
-    for (i, name) in doc.contact.members.iter().enumerate() {
-        let line = match doc.member_handles.get(i).and_then(Option::as_ref) {
-            Some(handle) => chip_link(name, handle),
-            None => escape_name_inline(name),
-        };
-        out.push_str(&format!("- {line}\n"));
-    }
-    out.push_str("\n</div>\n\n");
-    out
-}
-
-/// Plain text between tags, its line breaks kept as `<br>`.
-fn lines_html(value: &str) -> String {
-    value
-        .lines()
-        .map(escape_text)
-        .collect::<Vec<_>>()
-        .join("<br>")
+    let list = doc
+        .contact
+        .members
+        .iter()
+        .enumerate()
+        .map(
+            |(i, name)| match doc.member_handles.get(i).and_then(Option::as_ref) {
+                Some(handle) => vec![chip(name, handle)],
+                None => vec![blocks::name(name)],
+            },
+        )
+        .collect();
+    let says = vec![
+        Block::Heading(2, vec![blocks::text("Members")]),
+        blocks::bullets(list),
+    ];
+    Some(element("div", &[("class", "contact-members")], says))
 }
 
 /// `None`, with the reason recorded on `problems`, when the row will
@@ -613,7 +596,7 @@ fn build_datalib_node(
         .email(first_value(contact, Medium::Email).map(str::to_string))
         .phone(first_value(contact, Medium::Phone).map(str::to_string))
         .name(Some(title))
-        .body(summary(contact))
+        .words(summary(contact))
         .source_url(contact.source_url.clone())
         .upstream_id(upstream_id(contact))
         .upstream_entity_kind(Some(profile.contact_entity_kind.to_string()))
@@ -885,7 +868,7 @@ mod tests {
         );
         assert!(
             md.contains(
-                "<dt>Email <span class=\"contact-qualifier\">work</span></dt>\
+                "<dt>Email <span class=\"contact-qualifier\">work</span></dt>\n\n\
                  <dd class=\"chip-identifiers\">\n\n\
                  [jlp@enterprise.test](mailto:jlp@enterprise.test \"jlp@enterprise.test\")\n\n</dd>"
             ),
@@ -936,11 +919,11 @@ mod tests {
             "{md}"
         );
         assert!(
-            md.contains("<dt>&lt;script&gt;x&lt;/script&gt; &amp; co</dt><dd>&lt;script&gt;x&lt;/script&gt; &amp; co</dd>"),
+            md.contains("<dt>&lt;script&gt;x&lt;/script&gt; &amp; co</dt>\n\n<dd>&lt;script&gt;x&lt;/script&gt; &amp; co</dd>"),
             "{md}"
         );
         assert!(
-            md.contains("<dt>Note</dt><dd># not a heading<br><br>| not a cell</dd>"),
+            md.contains("<dt>Note</dt>\n\n<dd># not a heading<br><br>| not a cell</dd>"),
             "{md}"
         );
         assert!(
@@ -954,10 +937,10 @@ mod tests {
             .expect("a field list");
         for line in fields
             .lines()
-            .filter(|l| l.starts_with("<dt>") && !l.contains("chip-identifiers"))
+            .filter(|l| l.starts_with("<dt>") || l.starts_with("<dd>"))
         {
             assert!(
-                line.ends_with("</dd>"),
+                line.ends_with("</dt>") || line.ends_with("</dd>"),
                 "a plain value keeps to its line, so nothing ends the HTML block: {line}"
             );
         }
@@ -1218,7 +1201,7 @@ mod tests {
         )
         .unwrap();
         let md = join(&docs[0].sections);
-        let note = format!("<dt>Note</dt><dd>Orders {RLO}exe.live</dd>");
+        let note = format!("<dt>Note</dt>\n\n<dd>Orders {RLO}exe.live</dd>");
         assert!(md.contains(&note), "the note is the card's own: {md}");
         let rest = md.replace(&note, "");
         assert!(!rest.contains(RLO), "{rest}");

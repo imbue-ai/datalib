@@ -9,6 +9,7 @@
 //! database. Attachments are named, not copied (INGEST.md says why), so
 //! each renders as a placeholder carrying its path.
 
+use datalib_etl_render::blocks::typed;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::Path;
 
@@ -22,7 +23,6 @@ use datalib_etl_chat_common::types::{
     NormalizedDoc, NormalizedReaction, Recipient, UpstreamRef,
 };
 use datalib_etl_chat_common::unread::{integer_order, is_unread, Marks, ReadMark};
-use datalib_etl_chat_common::TextFormat;
 use datalib_etl_render::grid_index::RenderedDocument;
 use datalib_etl_render::inputs::{changed_rows, Inputs, RawRange, RenderUnit, RenderUnits};
 use datalib_etl_render::pages::{block_on, pages_of_rows, PageSize};
@@ -93,7 +93,6 @@ fn profile() -> RenderProfile {
         reaction_kind: crate::kinds::MESSAGES_TAPBACK,
         chat_entity_kind: ENTITY_KIND_CONVERSATION,
         render_version: RENDER_VERSION,
-        text_format: TextFormat::Plain,
         layout: datalib_etl_chat_common::Layout::Chat,
         remote_media: None,
     }
@@ -721,7 +720,9 @@ impl ChatBuild {
             (None, true) => ItemKind::Text,
         };
         let mut problems = Vec::new();
-        let text = body_text(r.get("text"), r.get("attributedBody"), &mut problems);
+        let text = body_text(r.get("text"), r.get("attributedBody"), &mut problems)
+            .map(|t| typed(&t))
+            .unwrap_or_default();
         if let Some(target) = r.get::<Option<String>, _>("thread_originator_guid") {
             self.replies.push((self.items.len(), target));
         }

@@ -165,8 +165,27 @@ listing cut off before its last page kept no token and starts again.
   calendar again.
 - **Pages come in no particular order.** A full listing names a deleted
   series as a `cancelled` resource, and its occurrences may come on
-  either side of it; the deleted series is carried across pages so none
-  of them is stored as an orphan.
+  either side of it, so what a listing cancelled is carried across its
+  pages and settled in the last one's transaction (`settle`).
+- **A cancelled series can have confirmed occurrences**, and they still
+  show on the calendar: `singleEvents=true` lists them and `events.get`
+  answers them `confirmed`. On one calendar of 4,210 listed events, 41
+  series were cancelled; 101 of their occurrences were cancelled too and
+  10, from 4 of the series, were confirmed. Those 10 were the only ones
+  of the 152 the calendar still showed. So a confirmed occurrence is
+  stored whatever became of its series, and a cancelled one only beside
+  its series, which it tells that one of its dates is off. Google's
+  reference does not mention the case.
+- **Cancelling a series names its changed occurrences too.** The
+  reference does not say what an incremental sync sends then. Replaying
+  a 26-day-old sync token answered 18 series cancelled since, with 62
+  of their occurrences cancelled (43 of them had been moved) and 9
+  confirmed, each under the same `updated` second as its series. So each
+  occurrence says for itself whether it stands. (One that was already
+  cancelled is not named again, and goes with its series.) Should a listing of
+  changes cancel a series and leave out an occurrence the store holds as
+  confirmed, the store cannot tell, and the calendar's token is cleared
+  and it is listed whole in the same run.
 - **A cancelled occurrence carries its full fields**, not the stub the
   reference shows.
 - **`dateTime` is in the calendar's offset; `timeZone` is the event's

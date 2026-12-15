@@ -250,7 +250,7 @@ mod tests {
             ("a/render", &["a/ingest"]),
             ("b/render", &[]),
             ("idx/grid", &["a/render", "b/render"]),
-            ("idx/embed", &["idx/grid"]),
+            ("idx/search", &["idx/grid"]),
         ]);
         for id in ["a/ingest", "a/render", "b/render", "idx/grid"] {
             let i = g.by_id[id];
@@ -282,10 +282,10 @@ mod tests {
         );
         assert_eq!(
             names(kept_from_running(&g, JobKind::Compact, &[])),
-            ["a/ingest", "a/render", "b/render", "idx/grid", "idx/embed"]
+            ["a/ingest", "a/render", "b/render", "idx/grid", "idx/search"]
         );
         assert_eq!(refusal(&g, JobKind::Compact, &[]), None);
-        assert!(refusal(&g, JobKind::Compact, &strings(&["idx/embed"]))
+        assert!(refusal(&g, JobKind::Compact, &strings(&["idx/search"]))
             .unwrap()
             .contains("does not take --compact"));
         assert!(refusal(&g, JobKind::Compact, &strings(&["nope/x"]))
@@ -295,13 +295,13 @@ mod tests {
         // A collection keeps from running what it runs and what reads that.
         assert_eq!(
             names(kept_from_running(&g, JobKind::Collect, &[])),
-            ["a/ingest", "a/render", "idx/grid", "idx/embed"]
+            ["a/ingest", "a/render", "idx/grid", "idx/search"]
         );
         assert!(refusal(&g, JobKind::Collect, &strings(&["b/render"]))
             .unwrap()
             .contains("does not take --collect"));
         assert_eq!(refusal(&g, JobKind::Collect, &[]), None);
-        assert!(refusal(&g, JobKind::Collect, &strings(&["idx/embed"]))
+        assert!(refusal(&g, JobKind::Collect, &strings(&["idx/search"]))
             .unwrap()
             .contains("does not take --collect"));
     }

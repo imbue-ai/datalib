@@ -9,7 +9,6 @@ use anyhow::Result;
 use datalib_etl::blob_cas::{BlobBundle, CasEdgeRow as _};
 use datalib_etl::progress::Progress;
 use datalib_etl_chat_common::render::{ChatRenderer, RenderUnits};
-use datalib_etl_chat_common::TextFormat;
 use datalib_etl_chat_common::{render_batched_at, NormalizedChat};
 use datalib_etl_chat_common::{RenderProfile, RenderSummary as ChatSummary};
 use datalib_etl_render::grid_index::RenderedDocument;
@@ -51,7 +50,6 @@ pub fn profile() -> RenderProfile {
         reaction_kind: crate::kinds::SIGNAL_REACTION,
         chat_entity_kind: super::ids::KIND_CHAT,
         render_version: RENDER_VERSION,
-        text_format: TextFormat::Plain,
         layout: datalib_etl_chat_common::Layout::Chat,
         remote_media: None,
     }

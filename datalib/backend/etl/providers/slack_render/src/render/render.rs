@@ -15,12 +15,13 @@ use datalib_etl_chat_common::types::{
     NormalizedDoc, NormalizedReaction, Replies, UpstreamRef,
 };
 use datalib_etl_chat_common::unread::{is_unread, Marks};
-use datalib_etl_chat_common::{render_paged, Page, PageEnd, PagedChats, TextFormat};
+use datalib_etl_chat_common::{render_paged, Page, PageEnd, PagedChats};
+use datalib_etl_render::blocks;
 use datalib_etl_render::grid_index::RenderedDocument;
 use datalib_handle::Handle;
 
 use super::emoji::CustomEmoji;
-use super::mrkdwn::{mentioned_users, resolve_mentions, to_commonmark, Labels};
+use super::mrkdwn::{mentioned_users, Labels};
 use super::parse::{Shared, SlackStore, SlackThreadRenderUnit};
 use super::{cards, emoji};
 use super::{ids, slack_link, ts_to_ms, Channel, Message};
@@ -50,7 +51,6 @@ fn profile() -> RenderProfile {
         reaction_kind: crate::kinds::SLACK_REACTION,
         chat_entity_kind: ids::KIND_THREAD,
         render_version: RENDER_VERSION,
-        text_format: TextFormat::Markdown,
         layout: datalib_etl_chat_common::Layout::Chat,
         remote_media: None,
     }
@@ -222,16 +222,9 @@ fn build_chat(
     };
     let channels = render_unit.inputs.lookup("channels", &shared.channels);
     let bots = render_unit.inputs.lookup("bots", &shared.bots);
-    let root: &Message = render_unit
-        .messages
-        .iter()
-        .find(|m| m.is_top_level)
-        .unwrap_or_else(|| {
-            render_unit
-                .messages
-                .first()
-                .expect("non-empty thread render unit")
-        });
+    let root_at = render_unit.messages.iter().position(|m| m.is_top_level);
+    let root_at = root_at.unwrap_or(0);
+    let root: &Message = &render_unit.messages[root_at];
     let (cname, is_dm) = channel_name(channels, labels.users, self_user_id, &root.channel_id);
     let named_after = channels
         .get(&root.channel_id)
@@ -287,10 +280,9 @@ fn build_chat(
         .collect();
     note_what_is_not_shown(&not_shown, &mut items);
 
-    // A thread is named for its first line. A bot's `text` is only its
-    // notification's summary of the blocks the page shows instead.
-    let headline = cards::draw(&root.raw_json, labels).headline;
-    let name = thread_title(headline.as_deref().unwrap_or(&root.text), labels);
+    // A thread is named for its first line.
+    let name = first_line_name(&blocks::words(&items[root_at].text).text)
+        .unwrap_or_else(|| "(empty thread)".to_string());
 
     NormalizedChat {
         named_after,
@@ -579,8 +571,7 @@ fn build_item(
     unread: bool,
 ) -> (NormalizedChatItem, Vec<String>) {
     let (author_display, author_kind) = author_of(m, labels.users, bots);
-    let drawn = cards::draw(&m.raw_json, labels);
-    let body = drawn.body(to_commonmark(m.text.trim_end(), labels));
+    let (text, not_shown) = cards::says(&m.raw_json, &m.text, labels);
     let attachments = build_attachments(&m.raw_json);
     let reactions = build_reactions(source_id, &m.raw_json, m, labels.users, labels.emoji);
     let kind = if attachments.is_empty() {
@@ -607,7 +598,7 @@ fn build_item(
         // A `ts` names no clock, and a profile's `tz` is where its
         // author is now, not where they were when they wrote this.
         date_offset_secs: None,
-        text: (!body.trim().is_empty()).then_some(body),
+        text,
         kind,
         attachments,
         reactions,
@@ -634,7 +625,7 @@ fn build_item(
         mentions: mentioned_users(&m.text, &m.team_id),
         problems,
     };
-    (item, drawn.not_shown)
+    (item, not_shown)
 }
 
 /// Who wrote `m`: a user by their profile; else a bot by the name it
@@ -682,12 +673,6 @@ fn replies_of(m: &Message, held: u64, problems: &mut Vec<Problem>) -> Option<Rep
         return None;
     };
     Some(Replies { upstream, held })
-}
-
-fn thread_title(root_text: &str, labels: Labels<'_>) -> String {
-    // A ``` ends the line it is on, as the body draws it.
-    let resolved = resolve_mentions(root_text, labels).replace("```", "\n");
-    first_line_name(&resolved).unwrap_or_else(|| "(empty thread)".to_string())
 }
 
 // File / reaction extraction from raw_json → normalized model.
@@ -859,6 +844,31 @@ mod reaction_tests {
         assert_eq!(shown, ["👍🏻", "🤔", ":ferengi-dance:"]);
     }
 
+    /// A thread is named for the first line its root shows: a ``` fence
+    /// is no part of it, and a bot's blocks are, not their summary.
+    #[test]
+    fn a_thread_is_named_for_the_first_line_its_root_shows() {
+        let name = |text: &str, raw_json: Value| {
+            let root = Message {
+                text: text.into(),
+                raw_json,
+                ..reacted(json!([]))
+            };
+            let render_unit = SlackThreadRenderUnit {
+                thread_key: "T1#C1#12604000100.000100".to_string(),
+                messages: vec![root],
+                blobs: Default::default(),
+                inputs: Inputs::default(),
+            };
+            let shared = Shared::default();
+            build_chat(&Lookups::new(&shared), "slack/ingest", &render_unit, "src").display
+        };
+        assert_eq!(name("```Kitchen\nx = 1```", json!({})), "Kitchen");
+        let blocks = json!({"blocks": [{"type": "header", "text":
+            {"type": "plain_text", "text": "Warp core *report* :rocket:"}}]});
+        assert_eq!(name("Summary", blocks), "Warp core *report* 🚀");
+    }
+
     /// The regression (#2317): a workspace's own emoji showed as its
     /// `:name:`, in a message's text and on its reaction, where Slack
     /// shows its image.
@@ -899,13 +909,10 @@ mod reaction_tests {
             urlencoding::encode(url)
         );
         assert_eq!(
-            item.text.as_deref(),
-            Some(
-                format!(
-                    "Profit <img class=\"emoji\" src=\"{address}\" alt=\":ferengi-dance:\" \
-                     title=\":ferengi-dance:\"> and :tribble:"
-                )
-                .as_str()
+            datalib_etl_render::blocks::draw(&item.text),
+            format!(
+                "Profit <img class=\"emoji\" src=\"{address}\" alt=\":ferengi-dance:\" \
+                     title=\":ferengi-dance:\"> and :tribble:\n\n"
             )
         );
         let reactions: Vec<(&str, Option<&str>)> = item
@@ -970,8 +977,14 @@ mod reaction_tests {
             row.sample,
             "2 messages here hold what is not shown: call block, attachment with nothing to show"
         );
-        assert_eq!(items[2].text.as_deref(), Some("Engage.\n\n> Make it so."));
-        assert_eq!(items[3].text.as_deref(), Some("Red alert"));
+        assert_eq!(
+            datalib_etl_render::blocks::draw(&items[2].text),
+            "Engage.\n\n> Make it so.\n\n"
+        );
+        assert_eq!(
+            datalib_etl_render::blocks::draw(&items[3].text),
+            "Red alert\n\n"
+        );
     }
 
     /// A message was put on its author's profile clock, which is where
@@ -1336,20 +1349,6 @@ mod tests {
                 (workspace("T_ROMULAN"), Some("T_ROMULAN".to_string())),
             ])
         );
-    }
-
-    /// A root opening with a ``` block was titled "```Kitchen".
-    #[test]
-    fn a_title_leaves_out_a_code_fence() {
-        let inputs = Inputs::default();
-        let none = BTreeMap::new();
-        let labels = Labels {
-            users: inputs.lookup("users", &none),
-            channels: inputs.lookup("channels", &none),
-            team_id: "T01",
-            emoji: None,
-        };
-        assert_eq!(thread_title("```Kitchen\nx = 1```", labels), "Kitchen");
     }
 
     /// Everyone Slack listed gets a card under the login workspace's

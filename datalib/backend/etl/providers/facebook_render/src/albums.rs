@@ -1,9 +1,10 @@
 //! Photo albums: one document per album, its description first and
 //! then every photo in the order it was added.
 
-use datalib_etl_chat_common::render::{RenderProfile, TextFormat};
+use datalib_etl_chat_common::render::RenderProfile;
 use datalib_etl_chat_common::types::{NormalizedChat, NormalizedChatItem, NormalizedDoc};
 use datalib_etl_facebook::ingest::schema_raw::ALBUMS_TABLE;
+use datalib_etl_render::blocks::typed;
 
 use crate::ids;
 use datalib_etl_render::inputs::Inputs;
@@ -19,7 +20,6 @@ pub fn albums_profile() -> RenderProfile {
         crate::kinds::FACEBOOK_ALBUM,
         crate::kinds::FACEBOOK_ALBUM_MESSAGE,
         ids::KIND_ALBUM,
-        TextFormat::Plain,
     )
 }
 
@@ -51,7 +51,7 @@ fn album(row_id: &str, v: &Value, owner: &Owner) -> NormalizedChat {
             item_id,
             owner.author(),
             date_ms,
-            Some(strip_mentions(description)),
+            typed(&strip_mentions(description)),
             Vec::new(),
         ));
     }
@@ -68,7 +68,9 @@ fn album(row_id: &str, v: &Value, owner: &Owner) -> NormalizedChat {
                 item_id,
                 owner.author(),
                 date_ms,
-                media_caption(photo, Some(name)),
+                media_caption(photo, Some(name))
+                    .map(|c| typed(&c))
+                    .unwrap_or_default(),
                 vec![att],
             )
         });
@@ -136,15 +138,18 @@ mod tests {
         assert_eq!(items.len(), 3);
         assert_eq!(items[0].kind, ItemKind::Text);
         assert_eq!(
-            items[0].text.as_deref(),
-            Some("Off-duty evenings on Deck 10.")
+            datalib_etl_render::blocks::draw(&items[0].text).trim_end(),
+            "Off-duty evenings on Deck 10."
         );
         // The description is dated with the first photo, not the album's
         // last edit.
         assert_eq!(items[0].date_ms, Some(10_000));
         assert_eq!(items[1].attachments[0].ref_id.as_deref(), Some("m/1.png"));
         // A photo whose title is just the album name has no caption.
-        assert_eq!(items[1].text, None);
-        assert_eq!(items[2].text.as_deref(), Some("Guinan behind the bar."));
+        assert_eq!(items[1].text, Vec::new());
+        assert_eq!(
+            datalib_etl_render::blocks::draw(&items[2].text).trim_end(),
+            "Guinan behind the bar."
+        );
     }
 }

@@ -11,7 +11,6 @@ use datalib_etl::blob_cas::{self, BlobCas};
 use datalib_etl::doltlite_raw;
 use datalib_etl::pin::Pin;
 use datalib_etl::progress::Progress;
-use datalib_etl_chat_common::TextFormat;
 use datalib_etl_chat_common::{
     render::{ChatRenderer, RenderProfile, RenderUnit, RenderUnits},
     render_batched, ChatBlobs, NormalizedChat,
@@ -41,7 +40,6 @@ fn profile() -> RenderProfile {
         reaction_kind: crate::kinds::WHATSAPP_REACTION,
         chat_entity_kind: super::ids::KIND_CHAT,
         render_version: RENDER_VERSION,
-        text_format: TextFormat::Plain,
         layout: datalib_etl_chat_common::Layout::Chat,
         remote_media: None,
     }
@@ -812,6 +810,7 @@ mod tests {
 
         let parsed = parsed(&raw_dir).await;
 
+        use datalib_etl_render::blocks::typed;
         let kinds: Vec<_> = parsed.chats[0].render_units[0]
             .items
             .iter()
@@ -820,9 +819,9 @@ mod tests {
         assert_eq!(
             kinds,
             [
-                (Some("Engage.".to_string()), ItemKind::Text),
-                (None, ItemKind::System),
-                (Some("Ten Forward".to_string()), ItemKind::System),
+                (typed("Engage."), ItemKind::Text),
+                (Vec::new(), ItemKind::System),
+                (typed("Ten Forward"), ItemKind::System),
             ]
         );
         let dropped: Vec<(String, Reason, Option<Severity>)> = parsed
@@ -1002,39 +1001,57 @@ mod tests {
         let parsed = parsed(&raw_dir).await;
 
         let items = &parsed.chats[0].render_units[0].items;
-        let drawn: Vec<(ItemKind, Option<&str>, Option<&str>)> = items
+        let drawn: Vec<(ItemKind, String, Option<&str>)> = items
             .iter()
-            .map(|i| (i.kind, i.text.as_deref(), i.system_note.as_deref()))
+            .map(|i| {
+                (
+                    i.kind,
+                    datalib_etl_render::blocks::draw(&i.text),
+                    i.system_note.as_deref(),
+                )
+            })
             .collect();
         assert_eq!(
             drawn,
             [
-                (ItemKind::Text, Some("Number One."), None),
+                (ItemKind::Text, "Number One.\n\n".to_string(), None),
                 (
                     ItemKind::System,
-                    None,
+                    String::new(),
                     Some("Missed voice call from +17015550101")
                 ),
                 (
                     ItemKind::System,
-                    None,
+                    String::new(),
                     Some("Video call to +17015550101, 4:12")
                 ),
                 (
                     ItemKind::System,
-                    None,
+                    String::new(),
                     Some("+17015550101 deleted a message")
                 ),
-                (ItemKind::System, None, Some("You deleted a message")),
-                (ItemKind::Text, None, None),
-                (ItemKind::Text, None, None),
                 (
                     ItemKind::System,
-                    None,
+                    String::new(),
+                    Some("You deleted a message")
+                ),
+                (ItemKind::Text, String::new(), None),
+                (ItemKind::Text, String::new(), None),
+                (
+                    ItemKind::System,
+                    String::new(),
                     Some("A WhatsApp message of a kind Datalib cannot show yet (type 87)")
                 ),
-                (ItemKind::Text, Some("Photo, not in this backup"), None),
-                (ItemKind::System, None, Some("+17015550101 sent an album")),
+                (
+                    ItemKind::Text,
+                    "Photo, not in this backup\n\n".to_string(),
+                    None
+                ),
+                (
+                    ItemKind::System,
+                    String::new(),
+                    Some("+17015550101 sent an album")
+                ),
             ]
         );
         let places: Vec<Option<SharedPlace>> = items.iter().map(|i| i.place.clone()).collect();

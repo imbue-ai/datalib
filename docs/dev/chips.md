@@ -63,7 +63,7 @@ typed `source:slack`, a card's arguments) it asks `entries`, below.
 Two functions in `datalib_etl_render::message` write the links, so the
 escaping lives in one place: `chip_link(shown, &handle)` for a person,
 whose title is `Handle::describe`, and `entity_link(text, uri, title)`
-for a contact's page. `place_link` writes a place. `chipLinks.js` is
+for a contact's page. `blocks::place` writes a place. `chipLinks.js` is
 plain JavaScript and reads the same URIs itself (`handleFromUri`,
 `uriFromHandle`, `contactFromUri`, `contactPageFromUri`); it and the Rust
 are tested over the same cases.
@@ -433,9 +433,10 @@ view's zone it shows its clock alone (`Fri, Sep 18, 2026, 19:00 – 22:00`),
 and otherwise its own day (`rangeEndText`); from T0 each end is its own
 distance.
 
-**A date in a snippet reads the same.** A snippet is plain text holding
-each instant as its stamp, and `dates.ts::datesInText` shows it as a
-chip's text would.
+**A date in a snippet reads the same.** A snippet or a node's preview is
+plain words (`datalib_etl_render::blocks::words`), which hold each instant
+as its stamp, and `dates.ts::datesInText` shows it as a chip's text would.
+A day keeps the render's words: it reads the same in every zone.
 
 **A date in the search field is one too.** A value of a key that takes
 dates (`after:`, `before:`) that reads as a day or an instant is drawn

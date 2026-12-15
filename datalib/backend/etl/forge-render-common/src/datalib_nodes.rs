@@ -3,6 +3,7 @@
 //! will not validate is dropped and recorded on `problems` rather than
 //! failing the source's render — see `DatalibNodeBuilder::build_or_record`.
 
+use datalib_etl_render::words::of_markdown;
 use datalib_schema::datalib_nodes::DatalibNode;
 use datalib_schema::problems::ProblemRow;
 
@@ -32,11 +33,11 @@ pub(crate) fn rows_for(
             .modified_at(cr.updated_at.clone())
             .author(cr.author.clone())
             .author_handle(cr.author_handle.as_ref().map(|h| h.as_str().to_string()))
-            .body(if cr.body.is_empty() {
-                cr.title.clone()
-            } else {
-                format!("{}\n\n{}", cr.title, cr.body)
-            })
+            .words(
+                format!("{}\n\n{}", cr.title, of_markdown(&cr.body).text)
+                    .trim_end()
+                    .to_string(),
+            )
             .source_url(cr.url.clone())
             .document_uuid(Some(cr.uuid.clone()))
             .build_or_record(stanza, &cr.uuid, version, problems),
@@ -62,7 +63,7 @@ pub(crate) fn rows_for(
                 .author(c.author.clone())
                 .author_handle(c.author_handle.as_ref().map(|h| h.as_str().to_string()))
                 .message_index(Some(idx as i64))
-                .body(c.body.clone())
+                .words(of_markdown(&c.body).text)
                 .source_url(c.url.clone())
                 .upstream_id(Some(c.external_id.to_string()))
                 .upstream_entity_kind(Some(c.entity_kind.to_string()))
