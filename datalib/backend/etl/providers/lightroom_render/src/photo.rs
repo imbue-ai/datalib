@@ -40,7 +40,9 @@ pub use datalib_etl_photo_common::Built;
 /// v17: a root folder is keyed by its own `AgLibraryFolder` row.
 /// v18: an offset from `photoshop:DateCreated`, and one already in
 ///      `captureTime` named as `captureTime`'s.
-pub const RENDER_VERSION: u32 = 18;
+/// v19: each photo is a render unit of its own, keyed by its `id_global`,
+///      and the containers one more.
+pub const RENDER_VERSION: u32 = 19;
 
 pub const ENTITY_KIND: &str = "image";
 
@@ -49,6 +51,7 @@ pub const SOURCE: PhotoSource = PhotoSource {
     label: "Lightroom",
     entity_kind: ENTITY_KIND,
     render_version: RENDER_VERSION,
+    no_time_zone: " and the source names none (`capture_time_zone`)",
 };
 
 pub struct Context<'a> {
@@ -466,8 +469,9 @@ mod tests {
         );
     }
 
-    /// A photo read as UTC answers to `time_zone:unknown`, and one whose
-    /// offset came from anywhere else does not.
+    /// A photo read as UTC answers to `time_zone:unknown` and carries a
+    /// warning saying so; one whose offset came from anywhere else does
+    /// neither.
     #[test]
     fn a_photo_read_as_utc_answers_to_an_unknown_time_zone() {
         let zone_terms = |captured: &str| {
@@ -481,12 +485,14 @@ mod tests {
                 catalog: None,
                 zone: None,
             };
-            assert!(build(&image, &ctx).problems.is_empty());
-            datalib_etl_photo_common::terms(&doc(&image, &ctx))
+            let warned = !build(&image, &ctx).problems.is_empty();
+            let terms = datalib_etl_photo_common::terms(&doc(&image, &ctx))
                 .into_iter()
                 .filter(|t| t.kind == SearchTermKind::TimeZone)
                 .map(|t| t.value)
-                .collect::<Vec<_>>()
+                .collect::<Vec<_>>();
+            assert_eq!(warned, !terms.is_empty(), "{captured}");
+            terms
         };
         assert_eq!(
             zone_terms("2364-03-14T06:00:00"),

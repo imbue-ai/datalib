@@ -28,7 +28,7 @@
   },
   "apple_photos": {
     "schema_hash": "0f3ea14bdaf2b540e5141305d47e00e171ead795e9d67a9a36c2e86f0b6f2005",
-    "schema_version": 0,
+    "schema_version": 1,
     "shared_schema_version": 6,
     "sql": [
       "CREATE TABLE problems( problem_uuid TEXT NOT NULL, source_id TEXT NOT NULL, stage TEXT NOT NULL, severity TEXT NOT NULL, outcome TEXT NOT NULL, reason TEXT NOT NULL, scope_kind TEXT NOT NULL, scope_key TEXT NOT NULL, item_uuid TEXT, field TEXT, path TEXT, rule TEXT, sample TEXT NOT NULL, first_seen_at_utc TEXT NOT NULL, changed_at_utc TEXT NOT NULL, tz_offset TEXT, render_version INTEGER, upstream_entity_kind TEXT, upstream_id TEXT, upstream_account TEXT, PRIMARY KEY(problem_uuid))",
@@ -602,7 +602,7 @@
   },
   "lightroom": {
     "schema_hash": "0f3ea14bdaf2b540e5141305d47e00e171ead795e9d67a9a36c2e86f0b6f2005",
-    "schema_version": 0,
+    "schema_version": 1,
     "shared_schema_version": 6,
     "sql": [
       "CREATE TABLE problems( problem_uuid TEXT NOT NULL, source_id TEXT NOT NULL, stage TEXT NOT NULL, severity TEXT NOT NULL, outcome TEXT NOT NULL, reason TEXT NOT NULL, scope_kind TEXT NOT NULL, scope_key TEXT NOT NULL, item_uuid TEXT, field TEXT, path TEXT, rule TEXT, sample TEXT NOT NULL, first_seen_at_utc TEXT NOT NULL, changed_at_utc TEXT NOT NULL, tz_offset TEXT, render_version INTEGER, upstream_entity_kind TEXT, upstream_id TEXT, upstream_account TEXT, PRIMARY KEY(problem_uuid))",

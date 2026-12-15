@@ -29,6 +29,9 @@ pub struct PhotoSource {
     /// The upstream record a photo is, as its row names it: `image`, `asset`.
     pub entity_kind: &'static str,
     pub render_version: u32,
+    /// Where a photo read as UTC had no zone, said after "the photo
+    /// records no time zone": ` in the library`.
+    pub no_time_zone: &'static str,
 }
 
 /// One photo as its source describes it.
@@ -55,6 +58,14 @@ pub fn build(source: &PhotoSource, mut doc: PhotoDoc) -> Built {
     doc.photo.albums = doc.albums.iter().map(|a| a.join(PATH_SEPARATOR)).collect();
     let mut problems = Vec::new();
     let row = datalib_node(source, &doc, &mut problems);
+    if doc.photo.offset_from == Some(OffsetFrom::AssumedUtc) {
+        problems.push(crate::problems::assumed_utc(
+            &doc.photo.source_id,
+            &doc.photo.uuid,
+            source.no_time_zone,
+            source.render_version,
+        ));
+    }
     let front = front(source, &doc);
     let section = Section::keyed(&doc.photo.uuid, summary(&doc.photo));
     Built {
@@ -287,6 +298,7 @@ pub(crate) mod tests {
         label: "Test",
         entity_kind: "image",
         render_version: 1,
+        no_time_zone: " in the test",
     };
 
     pub(crate) fn photo(file_name: &str) -> NormalizedPhoto {

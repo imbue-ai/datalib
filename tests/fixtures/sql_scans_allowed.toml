@@ -93,6 +93,11 @@ why = "Read by the CardDAV and CalDAV downloads (contacts.list_account_addressbo
 
 [[index_unread]]
 store = "\\*/ingest/entities\\.doltlite_db"
+index = "zadditionalassetattributes_by_pk"
+why = "Read by the Photos render's scan of what changed (apple_photos_render.list_assets_of_attributes), which runs only on a render after an earlier one; the fixture renders each source once."
+
+[[index_unread]]
+store = "\\*/ingest/entities\\.doltlite_db"
 index = "thread_members_by_thread"
 why = "Read by the Gmail API download's thread counts (email.listed.*), which the fixture does not run: its email is an mbox."
 
@@ -1600,54 +1605,49 @@ files = ["*/ingest/entities.doltlite_db"]
 why = "Once per render pass, of a table of one row."
 
 [[scan]]
+statement = "/* sql:etl.doltlite_raw.list_keys_by_column */ SELECT CAST(t.\"Z_PK\" AS INTEGER), CAST(\"t\".\"ZUUID\" AS TEXT) FROM \"ZGENERICALBUM\" t"
+files = ["*/ingest/entities.doltlite_db"]
+why = "The Photos render maps each album, keyword and person `Z_PK` to the key the mirror names its row by, to declare the rows a photo names; once per run that finds the library changed, over tables that stay small beside the photos."
+
+[[scan]]
+statement = "/* sql:etl.doltlite_raw.list_keys_by_column */ SELECT CAST(t.\"Z_PK\" AS INTEGER), CAST(\"t\".\"ZUUID\" AS TEXT) FROM \"ZKEYWORD\" t"
+files = ["*/ingest/entities.doltlite_db"]
+why = "The Photos render maps each album, keyword and person `Z_PK` to the key the mirror names its row by, to declare the rows a photo names; once per run that finds the library changed, over tables that stay small beside the photos."
+
+[[scan]]
+statement = "/* sql:etl.doltlite_raw.list_keys_by_column */ SELECT CAST(t.\"Z_PK\" AS INTEGER), CAST(\"t\".\"Z_PK\" AS TEXT) FROM \"ZPERSON\" t"
+files = ["*/ingest/entities.doltlite_db"]
+why = "The Photos render maps each album, keyword and person `Z_PK` to the key the mirror names its row by, to declare the rows a photo names; once per run that finds the library changed, over tables that stay small beside the photos."
+
+[[scan]]
+statement = "/* sql:etl.render.first_page_of_keys */ SELECT DISTINCT ZUUID FROM ZASSET INDEXED BY zasset_by_uuid WHERE ZUUID IS NOT NULL ORDER BY ZUUID LIMIT ?1"
+files = ["*/ingest/entities.doltlite_db"]
+why = "A full render pages through every photo, by design; a narrowed pass names its photos."
+
+[[scan]]
 statement = "/* sql:apple_photos_render.list_albums */ SELECT CAST(Z_PK AS INTEGER) AS pk, CAST(ZUUID AS TEXT) AS uuid, CAST(ZKIND AS INTEGER) AS kind, CAST(ZTRASHEDSTATE AS INTEGER) AS trashed, CAST(ZPARENTFOLDER AS INTEGER) AS parent, CAST(ZTITLE AS TEXT) AS title FROM ZGENERICALBUM"
 files = ["*/ingest/entities.doltlite_db"]
-why = "The Photos render reads each table it projects whole and joins them in memory, once per run that finds the library changed: every photo's document draws on all of them (`apple_photos_render/src/read.rs`)."
-
-[[scan]]
-statement = "/* sql:apple_photos_render.list_asset_attributes */ SELECT CAST(Z_PK AS INTEGER) AS pk, CAST(ZASSET AS INTEGER) AS asset, CAST(ZORIGINALFILENAME AS TEXT) AS original_file_name, CAST(ZTITLE AS TEXT) AS title, CAST(ZTIMEZONEOFFSET AS INTEGER) AS offset, CAST(ZORIGINALWIDTH AS INTEGER) AS width, CAST(ZORIGINALHEIGHT AS INTEGER) AS height FROM ZADDITIONALASSETATTRIBUTES"
-files = ["*/ingest/entities.doltlite_db"]
-why = "The Photos render reads each table it projects whole and joins them in memory, once per run that finds the library changed: every photo's document draws on all of them (`apple_photos_render/src/read.rs`)."
-
-[[scan]]
-statement = "/* sql:apple_photos_render.list_assets */ SELECT CAST(Z_PK AS INTEGER) AS pk, CAST(ZUUID AS TEXT) AS uuid, CAST(ZKIND AS INTEGER) AS kind, CAST(ZFAVORITE AS INTEGER) AS favorite, CAST(ZTRASHEDSTATE AS INTEGER) AS trashed, CAST(ZDATECREATED AS REAL) AS created, CAST(ZMODIFICATIONDATE AS REAL) AS modified, CAST(ZDURATION AS REAL) AS duration, CAST(ZLATITUDE AS REAL) AS lat, CAST(ZLONGITUDE AS REAL) AS lng, CAST(ZDIRECTORY AS TEXT) AS directory, CAST(ZFILENAME AS TEXT) AS file_name FROM ZASSET"
-files = ["*/ingest/entities.doltlite_db"]
-why = "The Photos render reads each table it projects whole and joins them in memory, once per run that finds the library changed: every photo's document draws on all of them (`apple_photos_render/src/read.rs`)."
-
-[[scan]]
-statement = "/* sql:apple_photos_render.list_captions */ SELECT CAST(ZASSETATTRIBUTES AS INTEGER) AS attributes, CAST(ZLONGDESCRIPTION AS TEXT) AS caption FROM ZASSETDESCRIPTION"
-files = ["*/ingest/entities.doltlite_db"]
-why = "The Photos render reads each table it projects whole and joins them in memory, once per run that finds the library changed: every photo's document draws on all of them (`apple_photos_render/src/read.rs`)."
-
-[[scan]]
-statement = "/* sql:apple_photos_render.list_exif */ SELECT CAST(ZASSET AS INTEGER) AS asset, CAST(ZISO AS REAL) AS iso, CAST(ZAPERTURE AS REAL) AS aperture, CAST(ZSHUTTERSPEED AS REAL) AS shutter, CAST(ZFOCALLENGTH AS REAL) AS focal, CAST(ZCAMERAMAKE AS TEXT) AS make, CAST(ZCAMERAMODEL AS TEXT) AS model, CAST(ZLENSMODEL AS TEXT) AS lens FROM ZEXTENDEDATTRIBUTES"
-files = ["*/ingest/entities.doltlite_db"]
-why = "The Photos render reads each table it projects whole and joins them in memory, once per run that finds the library changed: every photo's document draws on all of them (`apple_photos_render/src/read.rs`)."
-
-[[scan]]
-statement = "/* sql:apple_photos_render.list_faces */ SELECT CAST(ZASSETFORFACE AS INTEGER) AS asset, CAST(ZPERSONFORFACE AS INTEGER) AS person FROM ZDETECTEDFACE"
-files = ["*/ingest/entities.doltlite_db"]
-why = "The Photos render reads each table it projects whole and joins them in memory, once per run that finds the library changed: every photo's document draws on all of them (`apple_photos_render/src/read.rs`)."
+why = "The Photos render reads the albums, keywords and people whole on each run that finds the library changed: they are the tree every photo is filed in, emitted as one unit, and they stay small beside the photos (`apple_photos_render/src/read.rs::load_library`)."
 
 [[scan]]
 statement = "/* sql:apple_photos_render.list_join_pairs */ SELECT CAST(\"Z_1ASSETATTRIBUTES\" AS INTEGER) AS l, CAST(\"Z_52KEYWORDS\" AS INTEGER) AS r FROM \"Z_1KEYWORDS\""
 files = ["*/ingest/entities.doltlite_db"]
-why = "The Photos render reads each table it projects whole and joins them in memory, once per run that finds the library changed: every photo's document draws on all of them (`apple_photos_render/src/read.rs`)."
+why = "The Photos render reads the album and keyword join tables whole on each run that finds the library changed, two integers a row, to file each photo of a page under its albums and keywords and to find the photos of a changed album or keyword (`apple_photos_render/src/read.rs::load_library`)."
 
 [[scan]]
 statement = "/* sql:apple_photos_render.list_join_pairs */ SELECT CAST(\"Z_33ALBUMS\" AS INTEGER) AS l, CAST(\"Z_3ASSETS\" AS INTEGER) AS r FROM \"Z_33ASSETS\""
 files = ["*/ingest/entities.doltlite_db"]
-why = "The Photos render reads each table it projects whole and joins them in memory, once per run that finds the library changed: every photo's document draws on all of them (`apple_photos_render/src/read.rs`)."
+why = "The Photos render reads the album and keyword join tables whole on each run that finds the library changed, two integers a row, to file each photo of a page under its albums and keywords and to find the photos of a changed album or keyword (`apple_photos_render/src/read.rs::load_library`)."
 
 [[scan]]
 statement = "/* sql:apple_photos_render.list_keywords */ SELECT CAST(Z_PK AS INTEGER) AS pk, CAST(ZUUID AS TEXT) AS uuid, CAST(ZTITLE AS TEXT) AS title FROM ZKEYWORD"
 files = ["*/ingest/entities.doltlite_db"]
-why = "The Photos render reads each table it projects whole and joins them in memory, once per run that finds the library changed: every photo's document draws on all of them (`apple_photos_render/src/read.rs`)."
+why = "The Photos render reads the albums, keywords and people whole on each run that finds the library changed: they are the tree every photo is filed in, emitted as one unit, and they stay small beside the photos (`apple_photos_render/src/read.rs::load_library`)."
 
 [[scan]]
 statement = "/* sql:apple_photos_render.list_people */ SELECT CAST(Z_PK AS INTEGER) AS pk, CAST(ZPERSONUUID AS TEXT) AS uuid, CAST(ZFULLNAME AS TEXT) AS full_name, CAST(ZDISPLAYNAME AS TEXT) AS display_name FROM ZPERSON"
 files = ["*/ingest/entities.doltlite_db"]
-why = "The Photos render reads each table it projects whole and joins them in memory, once per run that finds the library changed: every photo's document draws on all of them (`apple_photos_render/src/read.rs`)."
+why = "The Photos render reads the albums, keywords and people whole on each run that finds the library changed: they are the tree every photo is filed in, emitted as one unit, and they stay small beside the photos (`apple_photos_render/src/read.rs::load_library`)."
 
 [[scan]]
 statement = "/* sql:etl.sqlite_mirror.count_distinct_key_values */ SELECT COUNT(*) AS n, COUNT(DISTINCT \"ZUUID\") AS distinct_n, COUNT(\"ZUUID\") AS non_null FROM \"datalib_mirror_src\".\"ZASSET\""

@@ -366,6 +366,7 @@ mod tests {
         Containers {
             roots: vec![RootFolder {
                 id_local: 1,
+                relative: None,
                 folder_id: None,
                 absolute: ROOT.into(),
             }],
@@ -535,6 +536,7 @@ mod tests {
         let listing = |root: &str, path: &str| Containers {
             roots: vec![RootFolder {
                 id_local: 1,
+                relative: None,
                 folder_id: Some("F-TOP".into()),
                 absolute: root.into(),
             }],
@@ -566,6 +568,7 @@ mod tests {
         let listing = |root_local: i64, absolute: &str| Containers {
             roots: vec![RootFolder {
                 id_local: root_local,
+                relative: None,
                 folder_id: Some("F-TOP".into()),
                 absolute: absolute.into(),
             }],

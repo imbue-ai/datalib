@@ -14,6 +14,7 @@ use datalib_etl_apple_photos_config::ApplePhotosConfig;
 use datalib_etl_apple_photos_render::photo::{self, Built, Context};
 use datalib_etl_apple_photos_render::read::{self, Library};
 use datalib_etl_apple_photos_render::tree;
+use datalib_etl_render::pages::RenderUnitPages;
 use datalib_photo_schema::{MediaKind, OffsetFrom, Pictures};
 use datalib_schema::search_terms::SearchTermKind;
 use datalib_source_common::LocalPath;
@@ -36,7 +37,9 @@ async fn load() -> Library {
         library: Some(LocalPath { path: fixture_db() }),
         ..ApplePhotosConfig::default()
     };
-    let pool = mirror::open_mirror(&store).await.unwrap();
+    let pool = datalib_etl_apple_photos::schema_raw::open(&store)
+        .await
+        .unwrap();
     mirror::run(&pool, &mirror_options(&config).unwrap(), &Progress::noop())
         .await
         .unwrap();
@@ -46,7 +49,14 @@ async fn load() -> Library {
         .await
         .unwrap()
         .expect("a commit");
-    let lib = read::load(reader.pool()).await.unwrap();
+    let pool = reader.pool();
+    let mut lib = read::load_library(pool).await.unwrap();
+    let mut uuids = Vec::new();
+    let mut pages = RenderUnitPages::walk(read::ASSET_KEY, 1000);
+    while let Some(page) = pages.next(pool).await.unwrap() {
+        uuids.extend(page);
+    }
+    read::load_page(pool, &mut lib, &uuids).await.unwrap();
     reader.close().await;
     lib
 }
@@ -99,7 +109,7 @@ async fn every_photo_not_in_the_trash_is_shown() {
             "MOV_0015.mov"
         ]
     );
-    assert_eq!(lib.in_trash, 1);
+    assert_eq!(lib.in_trash.len(), 1);
     let video = &photos["MOV_0015.mov"].photo;
     assert_eq!(video.kind, MediaKind::Video);
     assert_eq!(video.duration_seconds, Some(42.5));

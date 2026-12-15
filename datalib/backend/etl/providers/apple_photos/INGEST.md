@@ -218,14 +218,24 @@ picture. It fills a
 to [`photo-common`](/datalib/backend/etl/photo-common/README.md), which
 Lightroom's render uses too, so a photo answers to the same search keys
 from either source. An asset in Recently Deleted (`ZTRASHEDSTATE = 1`)
-is left out, and the run's summary counts it.
+is left out and its document removed, and the run's summary counts the
+ones it looked at.
+
+Each photo is a render unit of its own, keyed by its `ZUUID`, read 500
+at a time, so a sync that changed one photo renders that one
+([photo-common §"A pass"](/datalib/backend/etl/photo-common/README.md#a-pass)).
+A row only that photo has (its attributes, caption, EXIF, faces, or its
+row in a join table) is mapped back to it through the column that names
+it; a keyword, album or person it names is one of its declared inputs,
+so renaming one renders the photos filed under it. The albums, keywords
+and people are read whole, as one more unit that lays out the tree.
 
 **Where a photo's facts are**, as `src/read.rs` reads them:
 
 | what | where |
 | --- | --- |
-| a photo or video | `ZASSET`, by `Z_PK`; `ZKIND = 1` is a video, `ZDURATION` its length |
-| its time | `ZASSET.ZDATECREATED`, put on the clock of `ZADDITIONALASSETATTRIBUTES.ZTIMEZONEOFFSET` (seconds east of UTC); with no offset, read as UTC |
+| a photo or video | `ZASSET`, by `ZUUID`, which the mirror keys it on; every other table names it by `Z_PK`. `ZKIND = 1` is a video, `ZDURATION` its length |
+| its time | `ZASSET.ZDATECREATED`, put on the clock of `ZADDITIONALASSETATTRIBUTES.ZTIMEZONEOFFSET` (seconds east of UTC); with no offset, read as UTC, and the photo carries a warning saying so |
 | title, size, name at import | `ZADDITIONALASSETATTRIBUTES.ZTITLE`, `ZORIGINALWIDTH`/`ZORIGINALHEIGHT`, `ZORIGINALFILENAME` |
 | caption | `ZASSETDESCRIPTION.ZLONGDESCRIPTION`, through `ZADDITIONALASSETATTRIBUTES.ZASSETDESCRIPTION` |
 | camera, lens, exposure | `ZEXTENDEDATTRIBUTES`, by `ZASSET` |

@@ -114,7 +114,7 @@ Tables and their rows. Deliberately not mirrored:
 
 | Dropped | Why |
 | --- | --- |
-| The source's indexes | A secondary index costs space in every commit and buys a backup nothing. A provider whose render reads a table by a column that is not its key names that one index itself (`MirrorOptions::indexes`), and the mirror makes it each time it fills the table: WhatsApp's render reads a chat's messages by `message.chat_row_id`. |
+| The source's indexes | A secondary index costs space in every commit and buys a backup nothing. A provider whose render reads a table by a column that is not its key names that one index itself (`MirrorOptions::indexes`), and the mirror makes it each time it fills the table: WhatsApp's render reads a chat's messages by `message.chat_row_id`, and Lightroom's and Apple Photos' read a photo's rows by the column that names it (`schema_raw.rs`). |
 | Shadow tables | The backing storage of a virtual table (`<name>_node`, `_content`, …): an index's pages as blobs. The virtual table itself is mirrored, as rows, when the engine has its module (rtree does); one it lacks is skipped with a warning. `PRAGMA table_list` is what tells a shadow table from a real one — `sqlite_master` calls both `table`. A Lightroom catalog has none; a Photos library has an R-tree. |
 | Triggers, views | Behavior, not data. The mirror is never written to by an application. |
 | CHECK / FOREIGN KEY, collations | `PRAGMA table_info` doesn't surface them, and enforcing the source's integrity rules on a copy of already-valid data buys nothing. |
@@ -499,9 +499,9 @@ when it carries an offset, and the photo says the offset came from
 `captureTime` (`offset_from: capture_time`); otherwise its clock time,
 with the offset from `exif:DateTimeOriginal`, else
 `photoshop:DateCreated`, else `xmp:CreateDate`, else
-`capture_time_zone`, else UTC. The photos read as UTC are counted in one
-`capture_time_assumed_utc` warning on the source, not one each: setting
-`capture_time_zone` fixes them all. That is right for an unedited photo whose
+`capture_time_zone`, else UTC. Each photo read as UTC carries a
+`capture_time_assumed_utc` warning naming `capture_time_zone`, which
+fixes them all. That is right for an unedited photo whose
 camera recorded an offset, and for an unedited video whose camera wrote
 true UTC, where `captureTime` and the `Z` are both UTC. For a photo or
 video whose time was edited, it uses the offset from before the edit (a
@@ -977,8 +977,16 @@ an offset in the photo and of `capture_time_zone`, is a
 
 **One photo or video is one `Adobe_images` row**, named everywhere else
 by its `id_local`, mostly in a column called `image`; its `id_global` is
-a UUID. Render reads these, all of them whole, so a change to any one
-renders the catalog again (`read.rs::TABLES`). The test catalog named
+a UUID, which the mirror keys the table on. Each photo is a render unit
+of its own, keyed by that `id_global` and read 500 at a time, so a sync
+that changed one photo renders that one ([photo-common §"A
+pass"](/datalib/backend/etl/photo-common/README.md#a-pass)). A row of a
+table keyed by `image` (`schema_raw.rs::IMAGE_TABLES`), or a face's
+keyword, is mapped back to its photo; a keyword, collection, folder or
+interned name it names is one of its declared inputs, so renaming one
+renders the photos under it. The catalog's folders, keywords and
+collections, and `Adobe_variablesTable`, are read whole, as one more
+unit that lays out the tree. The test catalog named
 below is catalog 03 of the [four](#verified-against-four-real-catalogs),
 `more_face_tags_gps_edit`, which Bazel also fetches with its previews
 and originals (`@lightroom_catalog_03_previews`, for

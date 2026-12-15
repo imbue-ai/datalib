@@ -126,27 +126,25 @@ async fn each_photo_says_where_its_offset_came_from() {
     );
 }
 
-/// A warning on every photo read as UTC made Lightroom's Manage count
-/// the number of such photos, over a hundred thousand on one library,
-/// for one setting the source lacks. It is one warning on the source,
-/// counting them, and naming the setting that clears it.
+/// A photo read as UTC carries its own warning, naming the setting that
+/// clears it, so a render of only the photos that changed keeps each
+/// one's right; the source names a zone and every warning goes.
 #[tokio::test]
-async fn photos_read_as_utc_are_one_warning_on_the_source() {
+async fn a_photo_read_as_utc_carries_a_warning() {
     let d = tempfile::tempdir().unwrap();
     let root = d.path();
     ingest(root);
 
     step(root, "render_markdown", serde_json::json!({}));
     let rows = assumed_utc(root).await;
-    assert_eq!(rows.len(), 1, "{rows:#?}");
+    assert_eq!(rows.len(), 1, "Troi's alone: {rows:#?}");
     let (scope_kind, sample) = &rows[0];
-    assert_eq!(scope_kind, "entity");
-    assert!(
-        sample.starts_with("1 photo records no time zone"),
-        "{sample}"
+    assert_eq!(scope_kind, "markdown");
+    assert_eq!(
+        sample,
+        "the photo records no time zone and the source names none \
+         (`capture_time_zone`), so its time is read as UTC"
     );
-    assert!(sample.contains("`capture_time_zone`"), "{sample}");
-    assert!(sample.contains("`time_zone:unknown`"), "{sample}");
 
     step(
         root,

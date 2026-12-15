@@ -8,7 +8,7 @@ use anyhow::{Context, Result};
 
 use datalib_contact_schema::NormalizedContact;
 use datalib_etl::blob_cas::{self, BlobCas};
-use datalib_etl::doltlite_raw;
+use datalib_etl::doltlite_raw::{self, changed_column};
 use datalib_etl::pin::Pin;
 use datalib_etl::progress::Progress;
 use datalib_etl_chat_common::TextFormat;
@@ -279,26 +279,34 @@ const OPTIONAL_MESSAGE_ROWID_TABLES: &[&str] = &["message_location", "message_ca
 async fn changed_chats(pool: &sqlx::SqlitePool, from: &Pin, to: &Pin) -> Result<ChangedChats> {
     let mut chat_rowids: HashSet<i64> = HashSet::new();
 
-    chat_rowids.extend(diff_column::<i64>(pool, "chat", "_id", from, to).await?);
+    chat_rowids
+        .extend(changed_column::<i64>(pool, "chat", "_id", from.commit(), to.commit()).await?);
     for table in CHAT_ROWID_TABLES {
-        chat_rowids.extend(diff_column::<i64>(pool, table, "chat_row_id", from, to).await?);
+        chat_rowids.extend(
+            changed_column::<i64>(pool, table, "chat_row_id", from.commit(), to.commit()).await?,
+        );
     }
     // A chat's JID is its identity: a `jid` row that changed renames the
     // render unit, so the chats on it are named on both sides — the old JID
     // reads as gone, the new one as live.
-    let jid_rowids = diff_column::<i64>(pool, "jid", "_id", from, to).await?;
+    let jid_rowids = changed_column::<i64>(pool, "jid", "_id", from.commit(), to.commit()).await?;
     for pin in [to, from] {
         chat_rowids.extend(in_list::<i64, i64>(pool, CHAT_BY_JID_SQL, &jid_rowids, pin).await?);
     }
 
     let mut message_rowids: HashSet<i64> = HashSet::new();
     for table in MESSAGE_ROWID_TABLES {
-        message_rowids.extend(diff_column::<i64>(pool, table, "message_row_id", from, to).await?);
+        message_rowids.extend(
+            changed_column::<i64>(pool, table, "message_row_id", from.commit(), to.commit())
+                .await?,
+        );
     }
     for table in OPTIONAL_MESSAGE_ROWID_TABLES {
         if datalib_etl::doltlite_raw::table_exists(pool, table).await? {
-            message_rowids
-                .extend(diff_column::<i64>(pool, table, "message_row_id", from, to).await?);
+            message_rowids.extend(
+                changed_column::<i64>(pool, table, "message_row_id", from.commit(), to.commit())
+                    .await?,
+            );
         }
     }
     // A call's row is rewritten when the call ends; its message is the one
@@ -306,7 +314,8 @@ async fn changed_chats(pool: &sqlx::SqlitePool, from: &Pin, to: &Pin) -> Result<
     if datalib_etl::doltlite_raw::table_exists(pool, "call_log").await?
         && datalib_etl::doltlite_raw::table_exists(pool, "message_call_log").await?
     {
-        let calls = diff_column::<i64>(pool, "call_log", "_id", from, to).await?;
+        let calls =
+            changed_column::<i64>(pool, "call_log", "_id", from.commit(), to.commit()).await?;
         for pin in [to, from] {
             message_rowids
                 .extend(in_list::<i64, i64>(pool, MESSAGE_BY_CALL_SQL, &calls, pin).await?);
@@ -314,17 +323,19 @@ async fn changed_chats(pool: &sqlx::SqlitePool, from: &Pin, to: &Pin) -> Result<
     }
     // A media file arriving after its message (a `Media/` tree copied on a
     // later run) changes only the registry; find its messages by path.
-    let paths = diff_column::<String>(pool, "wa_media_files", "name", from, to).await?;
+    let paths =
+        changed_column::<String>(pool, "wa_media_files", "name", from.commit(), to.commit())
+            .await?;
     for pin in [to, from] {
         message_rowids
             .extend(in_list::<String, i64>(pool, MESSAGE_BY_PATH_SQL, &paths, pin).await?);
     }
-    let addon_rowids = diff_column::<i64>(
+    let addon_rowids = changed_column::<i64>(
         pool,
         "message_add_on_reaction",
         "message_add_on_row_id",
-        from,
-        to,
+        from.commit(),
+        to.commit(),
     )
     .await?;
     // Rows that still exist resolve at `to`; rows the diff removed only
@@ -368,36 +379,6 @@ const CHAT_BY_JID_SQL: &str =
 const JID_BY_CHAT_SQL: &str = "SELECT coalesce(j.raw_string, j.user || '@' || j.server) \
      FROM dolt_at_chat('{pin}') c JOIN dolt_at_jid('{pin}') j ON j._id = c.jid_row_id \
      WHERE c._id IN (SELECT value FROM json_each(?))";
-
-/// The `column` of every row `table` gained, lost or changed between the
-/// two commits — from whichever side of the diff carries it.
-async fn diff_column<T>(
-    pool: &sqlx::SqlitePool,
-    table: &str,
-    column: &str,
-    from: &Pin,
-    to: &Pin,
-) -> Result<Vec<T>>
-where
-    T: for<'r> sqlx::Decode<'r, sqlx::Sqlite> + sqlx::Type<sqlx::Sqlite> + Send + Unpin,
-{
-    // Audited: `table` and `column` are `&'static str` at every callsite;
-    // the commit hashes are bound.
-    let sql = Sql::dynamic(
-        sql_id!("whatsapp_render.list_changed_column_between_commits"),
-        format!(
-            "SELECT coalesce(to_{column}, from_{column}) FROM dolt_diff_{table} \
-         WHERE from_ref = ? AND to_ref = ? AND diff_type != 'unchanged' \
-           AND coalesce(to_{column}, from_{column}) IS NOT NULL"
-        ),
-    );
-    sql.query_scalar::<T>()
-        .bind(from.commit().to_string())
-        .bind(to.commit().to_string())
-        .fetch_all(pool)
-        .await
-        .with_context(|| format!("dolt_diff_{table}"))
-}
 
 /// Run `template` (hole: `{pin}`) against the tables as they were at
 /// `pin`, binding `ids` as one JSON array.
