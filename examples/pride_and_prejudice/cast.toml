@@ -114,7 +114,7 @@ in_portrait = "seated in the front row, third from the left"
 [[person]]
 id = "kitty"
 name = "Catherine Bennet"
-given = "Kitty"
+nickname = "Kitty"
 emails = ["kitty@longbourn.example"]
 tel = "+447700900104"
 whatsapp_name = "Kitty"
@@ -127,6 +127,7 @@ in_portrait = "seated in the front row, fourth from the left, in pink"
 id = "lydia"
 name = "Lydia Bennet"
 emails = ["lydia@longbourn.example", "mrs.wickham@newcastle-quarters.example"]
+email_since = { "mrs.wickham@newcastle-quarters.example" = 1812-08-31T14:00:00+00:00 }
 tel = "+447700900105"
 whatsapp_name = "Lydia 💃"
 note = "Mrs. Wickham since August. Heaven help her."
@@ -139,7 +140,7 @@ in_portrait = "standing at the far right, in the white dress with the red sash"
 [[person]]
 id = "mr_bennet"
 name = "Thomas Bennet"
-given = "Papa"
+nickname = "Papa"
 emails = ["thomas.bennet@longbourn.example"]
 tel = "+447700900100"
 whatsapp_name = "Papa"
@@ -152,7 +153,7 @@ in_portrait = "seated in the front row, first from the left"
 [[person]]
 id = "mrs_bennet"
 name = "Frances Bennet"
-given = "Mama"
+nickname = "Mama"
 emails = ["mrs.bennet@longbourn.example"]
 tel = "+447700900099"
 whatsapp_name = "Mama 💐"
@@ -165,6 +166,7 @@ in_portrait = "seated in the front row, second from the left"
 id = "charlotte"
 name = "Charlotte Lucas"
 emails = ["charlotte@lucaslodge.example", "charlotte.collins@hunsford-parsonage.example"]
+email_since = { "charlotte.collins@hunsford-parsonage.example" = 1812-01-09T13:20:00+00:00 }
 tel = "+447700900111"
 whatsapp_name = "Charlotte"
 note = "Mrs. Collins since January. Happy enough, she says."
@@ -237,6 +239,9 @@ seen_at = "a neat country parsonage"
 [[person]]
 id = "lady_catherine"
 name = "Lady Catherine de Bourgh"
+given = "Catherine"
+family = "de Bourgh"
+nickname = "Lady Catherine"
 emails = ["lady.catherine@rosings.example"]
 in_address_book = false
 avatar = """A tall, large, imperious woman in her fifties with strongly-marked
@@ -298,6 +303,10 @@ seen_at = "a tasteful London sitting room"
 [[person]]
 id = "mrs_reynolds"
 name = "Mrs. Reynolds"
+# Austen never gives her first name.
+given = ""
+family = "Reynolds"
+nickname = "Mrs. Reynolds"
 emails = ["housekeeper@pemberley.example"]
 in_address_book = false
 avatar = """An elderly housekeeper of about sixty-five, white hair under a plain

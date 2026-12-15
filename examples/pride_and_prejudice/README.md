@@ -105,7 +105,7 @@ The picture in the Pemberley guide is not searched by meaning: the
 
 | file | what it is |
 |---|---|
-| `cast.toml` | who is in the story: their names, addresses, numbers and faces' prompts; the family's photograph every family face is drawn from; the chats; the places, with where each is |
+| `cast.toml` | who is in the story: their names and what Elizabeth calls them, their addresses (with the day a married woman's new one took over), numbers and faces' prompts; the family's photograph every family face is drawn from; the chats; the places, with where each is |
 | `story/*.toml` | what happened, one `[[beat]]` per message, photograph, walk or event, one file per volume |
 | `chapters.toml` | when each chapter of the novel begins in the story's time, and what its label says |
 | `images.toml` | each scene's prompt, and the people whose faces it is drawn from |
@@ -128,12 +128,12 @@ it. The fields each kind reads:
 | kind | needs | may have |
 |---|---|---|
 | `email` | `from`, `to`, `subject`, `body` | `cc`, `thread` (defaults to the subject without `Re:` or `Fw:`), `labels`, `id`, `image`, `image_name` |
-| `whatsapp` | `chat`, `from`, and `text`, `image` or `share` | `live_to`, a second place a `share` moves to, making it a live location |
+| `whatsapp` | `chat`, `from`, and `text`, `image`, `share` or `reaction` (an emoji on the chat's last message) | `live_to`, a second place a `share` moves to, making it a live location |
 | `imessage` | `chat`, `from`, `text` | |
 | `photo` | `image`, `title` | `caption`, `people`, `album`, `favorite`, `place` |
 | `walk` | `name`, `km`, `minutes`, `avg_hr`, `max_hr` | `type`, `description`, `place` |
 | `day` | `steps` | `resting_hr`, `max_hr`, `stress`, `weight` (kg, weighed that morning) |
-| `event` | `title` | `end`, `place`, `organizer`, `attendees`, `notes` |
+| `event` | `title` | `end`, `place`, `organizer`, `attendees` (who said yes), `declined` (who said no), `notes` |
 
 A `place` names one in `cast.toml`. `spot`, `lat` and `lon` move it to
 a particular spot nearby: the stile, the grove's gate, the top of the

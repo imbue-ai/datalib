@@ -404,13 +404,18 @@ text = "I am glad you are come back. The evenings have lost much of their animat
 kind = "email"
 id = "collins-olive-branch"
 chapter = 13
-at = 1811-11-15T08:00:00+00:00
-from = "collins"
-to = ["mr_bennet"]
-cc = ["elizabeth", "jane", "mary", "kitty", "lydia"]
-subject = "An olive branch"
+at = 1811-11-15T08:30:00+00:00
+from = "mr_bennet"
+to = ["jane", "elizabeth", "mary", "kitty", "lydia"]
+subject = "Fw: An olive branch"
 labels = ["Family"]
-body = """Dear Sir,
+body = """---------- Forwarded message ---------
+From: William Collins <wm.collins@hunsford-parsonage.example>
+Date: Fri, 15 Nov 1811 at 08:00
+Subject: An olive branch
+To: Thomas Bennet <thomas.bennet@longbourn.example>
+
+Dear Sir,
 
 The disagreement subsisting between yourself and my late honoured father
 always gave me much uneasiness; and since I have had the misfortune to lose
@@ -467,7 +472,7 @@ text = "No, my dear; I think not."
 [[beat]]
 kind = "event"
 at = 1811-11-18T16:00:00+00:00
-end = 1811-11-23T11:00:00+00:00
+end = 1811-11-30T11:00:00+00:00
 title = "Mr. Collins to stay"
 place = "longbourn"
 organizer = "mr_bennet"
@@ -697,7 +702,7 @@ kind = "whatsapp"
 at = 1811-11-27T11:42:00+00:00
 chat = "longbourn"
 from = "elizabeth"
-text = "❤️ Papa"
+reaction = "❤️"
 
 [[beat]]
 kind = "whatsapp"

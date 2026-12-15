@@ -37,7 +37,7 @@ use mail_parser::{AddressList, MessageParser, MessagePart, PartKind};
 
 /// Bump when what this crate writes for a document changes, so that the
 /// documents already stored are rendered again.
-pub const RENDER_VERSION: u32 = 31;
+pub const RENDER_VERSION: u32 = 32;
 
 /// The title of a thread whose first email has no subject.
 const NO_SUBJECT: &str = "(no subject)";
@@ -1384,6 +1384,8 @@ impl ParsedEml {
     }
 }
 
+/// Who sent an email as a person reads it: each sender's name, else their
+/// address. The address itself is the item's `author_handle`.
 fn format_address(addr: Option<AddressList<'_>>) -> String {
     let Some(addr) = addr else {
         return "(unknown sender)".to_string();
@@ -1394,7 +1396,7 @@ fn format_address(addr: Option<AddressList<'_>>) -> String {
         let name = a.name().unwrap_or_default();
         // Gmail writes a Google Talk chat's sender as `"addr" <addr>`.
         if !name.is_empty() && !name.eq_ignore_ascii_case(email) {
-            parts.push(format!("{name} <{email}>"));
+            parts.push(name.to_string());
         } else if !email.is_empty() {
             parts.push(email.to_string());
         }
@@ -2331,10 +2333,10 @@ Content-Type: text/html; charset=utf-8
         assert!(!body.contains("<b>riker</b>"), "{body}");
     }
 
-    /// A sender whose name is their address, as Gmail writes a chat's
-    /// `From`, is shown once, not as `addr <addr>`.
+    /// A sender is shown by name, and a sender whose name is their
+    /// address, as Gmail writes a chat's `From`, by the address once.
     #[test]
-    fn a_name_that_is_the_address_is_shown_once() {
+    fn a_sender_is_shown_by_name_else_once_by_address() {
         let shown = |header: &str| {
             let raw = format!("From: {header}\r\n\r\nbody");
             let msg = MessageParser::default().parse(raw.as_bytes()).unwrap();
@@ -2346,7 +2348,7 @@ Content-Type: text/html; charset=utf-8
         );
         assert_eq!(
             shown("William Riker <riker@enterprise.example>"),
-            "William Riker <riker@enterprise.example>"
+            "William Riker"
         );
     }
 }
