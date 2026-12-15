@@ -488,8 +488,10 @@ before the edit. Each file's modified date becomes the time of the save.
 ### What the render makes of it today
 
 `lightroom_render/src/photo.rs::capture_time` takes `captureTime` whole
-when it carries an offset; otherwise its clock time, with the offset
-from `exif:DateTimeOriginal`, else `xmp:CreateDate`, else
+when it carries an offset, and the photo says the offset came from
+`captureTime` (`offset_from: capture_time`); otherwise its clock time,
+with the offset from `exif:DateTimeOriginal`, else
+`photoshop:DateCreated`, else `xmp:CreateDate`, else
 `capture_time_zone`, else UTC. The photos read as UTC are counted in one
 `capture_time_assumed_utc` warning on the source, not one each: setting
 `capture_time_zone` fixes them all. That is right for an unedited photo whose
@@ -500,8 +502,9 @@ shifted video's new `DateTimeOriginal` has none, so it takes the `Z`
 from `CreateDate`), which is right only when the edit fixed the clock
 rather than the zone. It is wrong for:
 
-- **an offset copied from a modify date or an import time**, which it
-  reports as from `DateTimeOriginal` though it is a save or import time;
+- **an offset copied from a modify date or an import time**, which is
+  the zone a file was saved or imported in, not necessarily the one the
+  photo was taken in;
 - **a time with no seconds, or a bare date**, which it cannot parse, so
   the photo gets no capture time (157 videos in the real catalog);
 - **a camera that wrote local time into QuickTime's UTC field**, which

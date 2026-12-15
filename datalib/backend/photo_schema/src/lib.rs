@@ -108,9 +108,18 @@ impl MediaKind {
 pub enum OffsetFrom {
     /// The offset on the metadata's original capture time.
     DateTimeOriginal,
-    /// The offset on the metadata's creation time, where the capture
-    /// time carries none.
+    /// The offset on the metadata's IPTC date created
+    /// (`photoshop:DateCreated`), where the original capture time carries
+    /// none.
+    DateCreated,
+    /// The offset on the metadata's creation time, where neither of the
+    /// above carries one: mostly a video's.
     CreateDate,
+    /// The offset on the library's own capture time: Lightroom's
+    /// `captureTime`, which Lightroom gives one only from a file's modify
+    /// date or the time it was imported: the zone the file was saved or
+    /// imported in, not necessarily the one the photo was taken in.
+    CaptureTime,
     /// The source's configured `capture_time_zone`.
     ConfiguredZone,
     /// The offset the source's own library keeps beside the time: Apple
