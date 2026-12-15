@@ -29,7 +29,7 @@ Data  [area]
     USS Enterprise NCC-1701-D  [Slack Workspace]
       bridge  [Slack Channel]
         - Captain's Log, Stardate 47988.1.  (Slack Thread)
-        - I recommend raising shields *now*, Captain.  (Slack Thread)
+        - I recommend raising shields now, Captain.  (Slack Thread)
         - Mr. Data, status report.  (Slack Thread)
         - New combadge prototypes — thoughts?  (Slack Thread)
         - Shields up. Red alert.  (Slack Thread)
@@ -575,7 +575,7 @@ Manage  [area]
       embed  [step]
       USS Enterprise NCC-1701-D  [Slack Workspace]
         bridge  [Slack Channel]
-          - I recommend raising shields *now*, Captain.  (Slack Thread)
+          - I recommend raising shields now, Captain.  (Slack Thread)
           - Mr. Data, status report.  (Slack Thread)
           - Shields up. Red alert.  (Slack Thread)
   Indexes  [area]

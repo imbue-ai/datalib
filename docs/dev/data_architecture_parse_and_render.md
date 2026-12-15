@@ -295,10 +295,21 @@ address, and a sender can restyle or fake parts of the page. Scripts
 cannot run — the sanitizer drops them and the frame has no
 `allow-scripts` — but markup still can.
 
-The rule: **a string that is plain text upstream is escaped at the
-point it becomes markup**, by the helper for where it lands —
-`datalib_etl_render::html` lists them (between tags, in an attribute,
-on one markdown line, a multi-line body, a link target, a code span or
+The rule: **a renderer hands over values, and only `blocks::draw`
+writes markdown.** What a piece says is a list of blocks
+(`datalib_etl_render::blocks`): text as a person typed it
+(`blocks::typed`), markdown someone else wrote (`blocks::markdown`), or
+headings, tables, links and chips built from a record's fields. The
+render store keeps that value (`sections.text_form` says in which of
+the three forms), and two things are made of it each time it is read:
+its markdown, by `draw`, and its plain words, by `words`. So **nothing
+gets words by parsing markdown Datalib drew**: search, the Contents cell
+and a hit's quote all read `words`.
+
+`draw` escapes a string that is plain text upstream where it becomes
+markup, by the helper for where it lands, which
+`datalib_etl_render::html` lists (between tags, in an attribute,
+on one markdown line, a link target, a code span or
 block). **Markup a source authored goes in as written**, HTML
 included: a prompt, an assistant's reply or a project's instructions
 in Claude, ChatGPT, Codex or Claude Code; a GitHub or GitLab
@@ -314,8 +325,7 @@ message is rendered as a fragment of its own (§"One section cannot
 reach the next"), so a renderer whose text goes in as written declares
 its sections. chat-common closes a fence or an HTML block a message
 leaves open (`close_open_blocks`), so the message's own `</div>` is not
-read as code. Escaping never drops a character, and `plain_text` (the
-Contents cell) reads the escapes back, an escaped `<tag>` as text. A
+read as code. A
 renderer's test of a plain-text field feeds it `<script>x</script> &
 co` and checks it renders escaped.
 
@@ -412,7 +422,7 @@ and unkeyed ones (the title, the `<details>` opener
 and closer around a run of tool steps). Joined in order they are the
 document. A message is drawn in its **box**, `<div id="m-{uuid}"
 data-section-uuid="{uuid}" class="…">`, and every renderer draws it
-one way, `Section::boxed`: the store keeps what is inside the box and
+one way, `Section::in_box`: the store keeps what is inside the box and
 the box's class (`sections.class`), and draws the box only when the
 document is read.
 A box that is a part of a page rather than a message on it (a PDF's
@@ -453,7 +463,7 @@ How the UI draws the pieces (`ui/src/cards/renderDocument.ts`):
 
 A renderer that keys none of its sections hands its page over as
 unkeyed pieces, drawn as one fragment; its boxes still get
-`contain: paint`. `grep -rlnE 'Section::(keyed|boxed)'
+`contain: paint`. `grep -rlnE 'Section::(in_box|item)'
 datalib/backend/etl` lists the renderers that key theirs. Teaching
 another one is keying its `RenderedDocument::sections`, and the next
 render stores them.

@@ -353,23 +353,24 @@ wrappers are HTML, so anything upstream wrote has to be escaped where it
 becomes markup (`docs/dev/data_architecture_parse_and_render.md`
 §"Upstream text is escaped where it becomes markup"). This crate
 escapes every field it writes — the author, a label, a reactor, a file
-name, a system note — and an item's `text` according to the profile's
-`text_format`: `Plain` for what a person typed (a text message, a
-LinkedIn message), `Markdown` for markdown the provider built itself,
-having escaped the plain text it put inside (Facebook's posts, Beeper's
-reply line), or markdown someone else wrote, which goes in as written,
+name, a system note — and an item's `text` is a list of blocks
+(`datalib_etl_render::blocks`): `blocks::typed` for what a person typed
+(a text message, a LinkedIn message), which is escaped where it is
+drawn; blocks the provider built from a record's fields (a Facebook
+post, Slack's mrkdwn); or `blocks::markdown` for markdown someone else
+wrote, which goes in as written,
 HTML included (an assistant's reply and the prompt before it, an
 email's `text/html` part after htmd). The chat's title and names, and
 each item's author, recipients, reactors, attachment filenames and
 labels, lose their bidi controls first (`without_bidi_controls`). Each
 item is a section of its own, so
-the page renders it alone. The grid's search
-text is `text` as given either way. Front-matter values go through
+the page renders it alone. The grid's Contents and search
+read the words of the same blocks. Front-matter values go through
 `yaml_scalar`. `datalib/ui/tests/hostile_text.test.ts` renders a
 document whose every plain field holds HTML and markdown through the
 app's own markdown-it and sanitizer, and checks each reads as typed.
 
-A `Markdown` body is pasted into a page of many messages, so a block it
+A `blocks::markdown` body is pasted into a page of many messages, so a block it
 leaves open would run on through every message after it: an assistant's
 reply cut off inside a code block, a prompt that opens ```` ``` ```` or
 `<pre>` and never closes it. `close_open_blocks` closes any fence, or
@@ -400,7 +401,7 @@ Nor can one message reach the next: the UI renders and sanitizes each
 message as a fragment of its own, from the sections this crate hands
 over (`docs/dev/data_architecture_parse_and_render.md` §"One section
 cannot reach the next"). Keep the pieces honest: a message is one
-`Section::boxed`, and a fold around a run of them opens with
+`Section::in_box`, and a fold around a run of them opens with
 `Section::fold_open` and closes with `Section::fold_close`, so the UI
 draws the `<details>` itself.
 

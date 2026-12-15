@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 use crate::html::{
     close_open_blocks, emoji_image, escape_attr, escape_md_inline, escape_name_inline,
     escape_name_text, escape_text, md_code_block, md_code_span, md_link_dest, md_quote, safe_url,
-    typed_md,
+    typed_md, without_bidi_controls,
 };
 use crate::message::{chip_link, entity_link, stamp_text, stamp_text_html};
 use crate::words::{Out, Words};
@@ -549,16 +549,23 @@ pub fn words(blocks: &[Block]) -> Words {
     out.finish()
 }
 
+/// Whether `blocks` are all folded away: an assistant's thinking alone.
+pub fn all_folded(blocks: &[Block]) -> bool {
+    !blocks.is_empty() && blocks.iter().all(is_fold)
+}
+
+fn is_fold(block: &Block) -> bool {
+    matches!(block, Block::Element { tag, .. } if tag == FOLD)
+}
+
 /// The words of `blocks` for their row's preview: not what is folded
-/// away, an assistant's thinking, unless they say nothing else.
+/// away, unless they say nothing else.
 pub fn row_words(blocks: &[Block]) -> String {
-    let folded = |b: &&Block| matches!(b, Block::Element { tag, .. } if tag == FOLD);
-    let shown: Vec<Block> = blocks.iter().filter(|b| !folded(b)).cloned().collect();
-    let said = words(&shown).text;
-    match said.is_empty() {
-        true => words(blocks).text,
-        false => said,
+    if all_folded(blocks) {
+        return words(blocks).text;
     }
+    let shown: Vec<Block> = blocks.iter().filter(|b| !is_fold(b)).cloned().collect();
+    words(&shown).text
 }
 
 fn put_blocks(blocks: &[Block], out: &mut Out) {
@@ -611,11 +618,8 @@ fn put_block(block: &Block, out: &mut Out) {
 fn put_inline(runs: &[Inline], out: &mut Out) {
     for run in runs {
         match run {
-            Inline::Text(s)
-            | Inline::Name(s)
-            | Inline::Code(s)
-            | Inline::Emoji { name: s, .. }
-            | Inline::Entity { text: s, .. } => out.text(s),
+            Inline::Text(s) | Inline::Code(s) | Inline::Emoji { name: s, .. } => out.text(s),
+            Inline::Name(s) | Inline::Entity { text: s, .. } => out.text(&without_bidi_controls(s)),
             Inline::Time(s) => out.text(&stamp_text(s)),
             // The ↗ beside a heading says nothing.
             Inline::Element { attrs, .. } if attrs.iter().any(|(_, v)| v == SOURCE_LINK) => {}
@@ -629,7 +633,7 @@ fn put_inline(runs: &[Inline], out: &mut Out) {
             }
             Inline::Chip { shown, handle } => {
                 let at = out.len();
-                out.text(shown.trim());
+                out.text(without_bidi_controls(shown).trim());
                 let scheme = |h: &Handle| match h.kind() {
                     HandleKind::Email => Some("mailto"),
                     HandleKind::Tel => Some("tel"),

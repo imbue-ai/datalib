@@ -28,14 +28,13 @@ copy of Google Chat renders to the same kinds: a space whose
 ## A message's text
 
 A message's text comes from its `formattedText`, Google's text with its
-formatting. That is Slack's markup, and chat-common's translator
-(`chat-common/src/mrkdwn.rs`) turns it into markdown for both, but for
+formatting. That is Slack's markup, and chat-common's reader
+(`chat-common/src/mrkdwn.rs`) reads both into blocks, but for
 Google's backslash escapes: Google writes a character it shows as typed
 the way CommonMark does, `\!`, `\*`, `\<`, outside code. Slack's markup
 has no escapes, so `formatted.rs` holds each escaped character aside
-through the translation and writes it back as markdown's own `\!`: it
-shows as the character alone and opens no bold, bullet, link or
-mention. Before the translation, `formatted.rs` also rewrites the three
+while the rest is read: it shows as the character alone and opens no
+bold, bullet, link or mention. Before that, `formatted.rs` also rewrites the three
 things Google writes differently:
 
 1. An app writes a link `[label](url)`, and Google draws it as a link;
@@ -53,7 +52,7 @@ Then:
 | `<users/{id}>` | a chip link naming the person, by their address, else their account's id |
 | `<users/all>` | `@all` |
 | `<url\|label>`, `<url>` | a link; only a web or mail address becomes one |
-| markdown's own syntax: `#`, `[x](y)` someone typed, `\|` | as typed, escaped |
+| markdown's own syntax: `#`, `[x](y)` someone typed, `\|` | as typed |
 | `:name:` | as typed: a custom emoji's picture is not held |
 
 A message with no `formattedText` shows its `text` as typed.

@@ -104,8 +104,6 @@ struct CaseOut {
 /// would hold it.
 #[derive(Serialize)]
 struct Rendered {
-    /// The document, front matter included.
-    file: String,
     /// The document after its front matter: what the page draws.
     body: String,
     /// The body's pieces, as the route sends them; `None` when the
@@ -183,7 +181,6 @@ fn render(enters: Enters, text: &str) -> Result<Rendered> {
     let body = file[front_matter_len(&file)..].to_string();
     Ok(Rendered {
         grid_text,
-        file,
         body,
         sections,
         next_uuid: NEXT,

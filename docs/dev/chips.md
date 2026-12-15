@@ -572,8 +572,8 @@ falls on the start's day in the view's zone it shows its clock alone
 cancelled dates are written this way, so no date on its page is text.
 
 **A date in a snippet reads the same.** A snippet or a row's preview
-is plain text (`datalib_schema::plain_text`), which writes a `<time>`'s
-instant as its stamp, and `dates.ts::datesInText` shows each stamp as a
+is plain words (`datalib_etl_render::blocks::words`), which write a
+time as its stamp, and `dates.ts::datesInText` shows each stamp as a
 chip's text would. A day keeps the render's words: it reads the same in
 every zone.
 

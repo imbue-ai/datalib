@@ -65,6 +65,24 @@ fn the_words_are_what_a_person_reads() {
     assert_eq!(w.parts, vec![0]);
 }
 
+/// What the page draws and a reader does not read as words: the ↗ beside a
+/// heading, a table's empty header, and a name's bidi controls.
+#[test]
+fn the_words_leave_out_what_says_nothing() {
+    let said = [
+        Block::Heading(
+            3,
+            vec![
+                name("Orders exe\u{202e}"),
+                text(" "),
+                source_link("https://e.test"),
+            ],
+        ),
+        facts([("Where", vec![text("Risa")])]),
+    ];
+    assert_eq!(words(&said).text, "Orders exe\n\nWhere · Risa");
+}
+
 /// A value round-trips through the store: one block of typed text or of
 /// someone's markdown as its text, anything else as JSON.
 #[test]

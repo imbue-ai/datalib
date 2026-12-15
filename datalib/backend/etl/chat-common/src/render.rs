@@ -1101,14 +1101,18 @@ fn build_datalib_nodes(
             .author(chat.author.clone())
             .name(name.clone())
             // What was said: no system events, none of the asides — a
-            // tool call, a harness's injected preamble — and no version of
-            // the conversation the account left; the page folds those away.
+            // tool call, a harness's injected preamble — no thinking, and no
+            // version of the conversation the account left; the page folds
+            // those away.
             .words(
                 doc.items
                     .iter()
                     .zip(&bodies)
                     .filter(|(i, _)| {
-                        !matches!(i.kind, ItemKind::System) && !i.is_aside && i.branch.is_empty()
+                        !matches!(i.kind, ItemKind::System)
+                            && !i.is_aside
+                            && !blocks::all_folded(&i.text)
+                            && i.branch.is_empty()
                     })
                     .map(|(_, body)| body.as_str())
                     .filter(|body| !body.is_empty())
@@ -2690,6 +2694,31 @@ mod tests {
             mentions: Vec::new(),
             problems: Vec::new(),
         }
+    }
+
+    /// A message that is only an assistant's thinking has a row of its
+    /// own, and the conversation's Contents leaves it out.
+    #[test]
+    fn a_conversations_contents_leave_out_its_thinking() {
+        let mut chat = mk_chat();
+        let mut thinking = chat.render_units[0].items[0].clone();
+        thinking.message_uuid = "thinking-1".into();
+        thinking.text = vec![blocks::fold(
+            vec![blocks::text("Thinking")],
+            blocks::typed("Earl Grey?"),
+        )];
+        chat.render_units[0].items.insert(0, thinking);
+        let rows = rows_of(&test_profile(), &chat);
+        let preview = |document: bool| {
+            let row = rows.iter().find(|r| r.is_document == document).unwrap();
+            row.preview.clone()
+        };
+        assert_eq!(preview(false), "Thinking Earl Grey?");
+        assert!(
+            preview(true).starts_with("Make it so."),
+            "{}",
+            preview(true)
+        );
     }
 
     /// One `<details>` per *run*, not per aside — the whole point is
