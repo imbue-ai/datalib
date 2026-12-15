@@ -15,13 +15,15 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 def document(a, source, subject):
     """The `datalib:node/` name of the one document of `source` named
     `subject`, found as the app's search box finds it. By name, so a
-    document added to the corpus does not move an annotation."""
+    document added to the corpus does not move an annotation. `subject:`
+    also keeps the documents under it, such as a page's comment threads."""
     q = f'is:document source:{source} subject:"{subject}"'
-    found = a.call(
+    rows = a.call(
         "unified_grid_and_search_index",
         "GET",
-        f"/search?q={urllib.parse.quote(q)}&limit=2",
+        f"/search?q={urllib.parse.quote(q)}&limit=100",
     )["rows"]
+    found = [r for r in rows if r.get("name") == subject]
     if len(found) != 1:
         raise SystemExit(f"{q}: wanted one document, found {len(found)}")
     return f"datalib:node/{found[0]['uuid']}"
