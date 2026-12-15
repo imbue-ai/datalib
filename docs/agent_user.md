@@ -591,8 +591,8 @@ Pick the surface that fits the question:
   ([rendered documents](user/rendered_documents.md#attachments-and-images)).
 - **A calendar's occurrences** — what Google's
   `events.list?singleEvents=true` returns: a `calendar` source's
-  `render_occurrences` step writes every occurrence of every event in a
-  window of days around its last run (30 back, 400 ahead by default) to
+  `render_occurrences` step writes every occurrence of every event, from the
+  first to 400 days after its last run unless its params say otherwise, to
   `<group>/render_occurrences/occurrences.doltlite_db`, one row each,
   with Google's instance ids and moved and cancelled dates applied:
 

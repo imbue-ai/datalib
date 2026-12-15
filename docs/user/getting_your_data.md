@@ -578,9 +578,10 @@ its own, linked both ways with the series. The dates a series simply
 repeats on are not pages: there can be infinitely many of them, and
 the rule on the series page is what they are. To ask what is on the
 calendar on given days, the `render_occurrences` step lists every
-occurrence of every event in a window of days around its last run
-(30 back and 400 ahead unless its `days_back` and `days_ahead` say
-otherwise), one row each, the way Google's own calendar lists them.
+occurrence of every event, from the first to 400 days after its last
+run (its `days_ahead`), one row each, the way Google's own calendar
+lists them. Give it a `days_back` to list only that many days of the
+past.
 
 - **A CalDAV server.** Put it in `caldav.server_url` — the host alone
   is usually enough, since discovery tries `/.well-known/caldav`. The
@@ -605,15 +606,16 @@ CalDAV can pick a listing up where the last one stopped once it is
 bounded by dates, so a window costs the whole listing every run; a
 busy calendar takes seconds and several requests each time. Without
 `since` and `until`, a run after the first asks only for what changed.
-To see just the days around now, read the `render_occurrences` step's
-table, which is windowed already, rather than windowing the download.
+To see just the days around now, select them from the
+`render_occurrences` step's table by `start_utc` and `end_utc`, rather
+than windowing the download.
 
 ### Limitations
 
 Every way in (CalDAV, `.ics`, Fastmail, Google, Calendly):
 
-- **A date a series simply repeats on is not a page and not a grid row.** Only one-off events, series and moved or edited dates are documents; a cancelled date is a line on its series' page. This is Datalib's design, so a series with no end does not produce infinitely many pages. To ask what is on given days, read the `render_occurrences` step's `occurrences` table, which covers 30 days back and 400 ahead of its last run unless `days_back` and `days_ahead` say otherwise.
-- **The occurrences table can be days or weeks old.** The `render_occurrences` step only runs when the download stored something new, so on a calendar where nothing changed its window stays where the last change left it. This is how Datalib's step runner decides what to run. Nothing changes it except a change upstream or a reset of the step; read `occurrences_window` before trusting a missing date.
+- **A date a series simply repeats on is not a page and not a grid row.** Only one-off events, series and moved or edited dates are documents; a cancelled date is a line on its series' page. This is Datalib's design, so a series with no end does not produce infinitely many pages. To ask what is on given days, read the `render_occurrences` step's `occurrences` table, which covers the entire past, unless its `days_back` says otherwise, and 400 days after its last run, unless its `days_ahead` does.
+- **The occurrences table can be days or weeks old.** The `render_occurrences` step only runs when the download stored something new, so on a calendar where nothing changed its last day stays where the last change left it. This is how Datalib's step runner decides what to run. Nothing changes it except a change upstream or a reset of the step; read `occurrences_window` before trusting a missing date.
 - **Some repeat rules are not expanded into dates.** A rule that repeats hourly, by the minute or by the second, or uses `BYWEEKNO`, is refused by Datalib's own rule reader; so is an event whose time zone name is not in the IANA database, a Windows name or a bare offset (Outlook's `Customized Time Zone`, for example). Such an event is in the `unlisted` table of the occurrences store and in its `problems`, and nothing is guessed. Its page still shows the rule and the wall-clock time, but its grid row has no start. This is a limitation of Datalib's implementation; nothing in the config changes it.
 - **A deleted event leaves the copy at the next run.** There is no `when_deleted_upstream` for calendars; the old version stays only in the store's history. Nothing changes this.
 - **`since` and `until` are whole days in UTC, not in your own zone.** `since = "2026-09-01"` starts at `2026-09-01T00:00:00Z`, and `until` ends at midnight UTC after the day named. This is Datalib's implementation. An event late in the evening in a zone west of UTC can fall on the other side of the line.

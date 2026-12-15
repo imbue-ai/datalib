@@ -1421,12 +1421,12 @@ The raw store keeps a repeating event as one series. A `calendar`
 source's `render_occurrences` step turns that into what Google's
 `events.list?singleEvents=true` answers: one row per occurrence, with
 moved, changed and cancelled dates applied. It lists every occurrence
-that overlaps a window of whole days around its last run (30 back and
-400 ahead by default, set by the step's `days_back` and `days_ahead`),
-and replaces what it held each time it runs. It runs when `ingest`
-stores something new, so the window of a calendar nobody has touched
-for a week is a week old: read `occurrences_window` before trusting a
-missing row, and ask the service for dates outside it.
+from the first there is to 400 days after its last run (the step's
+`days_ahead`), and replaces what it held each time it runs. A step with
+a `days_back` lists only that many days of the past. It runs when
+`ingest` stores something new, so the last day of a calendar nobody has
+touched for a week is a week old: read `occurrences_window` before
+trusting a missing row, and ask the service for dates outside it.
 
 It is a store of its own, `<group>/render_occurrences/occurrences.doltlite_db`,
 opened like a raw store but not one: nothing is kept in it that the
@@ -1469,7 +1469,7 @@ The days the rows cover. One row.
 | column | what it holds |
 |---|---|
 | `id` | always 1 |
-| `from_utc` | midnight UTC `days_back` days before the run's day |
+| `from_utc` | null when the rows reach back over the entire past, as they do unless the step has a `days_back`; else midnight UTC that many days before the run's day |
 | `until_utc` | the end of the day `days_ahead` days after it |
 
 ### `unlisted`

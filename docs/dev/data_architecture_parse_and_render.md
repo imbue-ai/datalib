@@ -31,7 +31,7 @@ none of this doc's machinery (no markdown, no `datalib_nodes`, no render
 cursor); its writer is `datalib/backend/etl/time_series` and its design
 is [`time_series.md`](time_series.md). A calendar's
 `render_occurrences` step is the same kind of side path: every
-occurrence of its events in a window of days, one row each, in a store
+occurrence of its events, one row each, in a store
 of its own (`calendar_render/src/occurrences/README.md`). Everything
 below is about documents.
 
