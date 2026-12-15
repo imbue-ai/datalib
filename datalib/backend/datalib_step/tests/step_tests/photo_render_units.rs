@@ -55,6 +55,11 @@ fn removed(stdout: &str) -> u64 {
 
 /// Runs `stmts` against a plain SQLite file, as the app that owns it would.
 async fn edit(db: &Path, stmts: &[&str]) {
+    // A Bazel runfile is read-only, and `fs::copy` keeps the mode.
+    let mut perms = std::fs::metadata(db).unwrap().permissions();
+    #[allow(clippy::permissions_set_readonly_false)]
+    perms.set_readonly(false);
+    std::fs::set_permissions(db, perms).unwrap();
     let pool = sqlx::sqlite::SqlitePoolOptions::new()
         .max_connections(1)
         .idle_timeout(None)
