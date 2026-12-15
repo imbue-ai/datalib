@@ -153,7 +153,9 @@ Ordered by how much each would confuse a newcomer or lose data.
    (`google_drive/src/ingest/mod.rs`, `left_out`). Nothing failed. The
    step protocol has no reason for "the allow-list said no"; adding one,
    or reporting it as `deliberate_loss` with a `rule`, is a protocol
-   decision.
+   decision. Fixed the same day by imbue-ai/datalib#2529: one row per
+   cause, `deliberate_loss` with rule `google_hosts_only` for this one,
+   and outcome `nulled` or `dropped` in place of `ok`.
 2. **Garmin stores a non-FIT text as FIT** when it cannot tell which
    file is the activity (`garmin/src/ingest/mod.rs`, the
    `.or_else(|| names.iter().next())` fallback), and only the time-series
