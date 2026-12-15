@@ -1,6 +1,7 @@
 //! RFC 3339 read and written over jiff's types, accepting and spelling
-//! exactly what chrono's `parse_from_rfc3339` and `to_rfc3339_opts` do,
-//! so that every stamp already stored keeps its bytes. One difference is
+//! exactly what chrono's `parse_from_rfc3339` and `to_rfc3339_opts` did
+//! when they wrote the stamps already stored, so that every one keeps its
+//! bytes; the tests hold the cases to chrono's answers. One difference is
 //! the point of this module: `Z` and `-00:00` read as a clock nobody
 //! named ([`Clock::Unknown`]), `+00:00` as UTC's.
 
@@ -217,60 +218,82 @@ pub(crate) fn offset_text(offset: Offset) -> String {
     }
 }
 
+/// A `tz_offset` column read back: `±HH:MM` or `±HHMM`, to the minute
+/// RFC 3339 writes; the seconds of `+05:53:28` are dropped.
+pub(crate) fn offset_from_text(s: &str) -> Option<Offset> {
+    let (sign, rest) = match s.as_bytes().first()? {
+        b'+' => (1, &s[1..]),
+        b'-' => (-1, &s[1..]),
+        _ => return None,
+    };
+    let digits = |t: &str| t.len() == 2 && t.bytes().all(|b| b.is_ascii_digit());
+    let (h, m, secs) = match rest.as_bytes() {
+        [_, _, b':', _, _] => (&rest[..2], &rest[3..5], None),
+        [_, _, b':', _, _, b':', _, _] => (&rest[..2], &rest[3..5], Some(&rest[6..])),
+        [_, _, _, _] => (&rest[..2], &rest[2..4], None),
+        _ => return None,
+    };
+    if !(digits(h) && digits(m) && secs.is_none_or(digits)) {
+        return None;
+    }
+    let (h, m): (i32, i32) = (h.parse().ok()?, m.parse().ok()?);
+    if h > 23 || m > 59 {
+        return None;
+    }
+    offset_from_secs(sign * (h * 3600 + m * 60))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use chrono::{DateTime, FixedOffset, SecondsFormat};
 
-    /// Every spelling chrono reads, read here to the same instant, and
-    /// every spelling it refuses, refused with the same words.
+    /// Every spelling chrono read, read here to the instant it read (as
+    /// Unix millis), and every spelling it refused, refused with its words.
     #[test]
-    fn reads_what_chrono_reads() {
-        for s in [
-            "2026-06-10T14:23:00-07:00",
-            "2026-06-10t14:23:00+05:30",
-            "2026-06-10 14:23:00Z",
-            "2026-06-10T14:23:00z",
-            "2026-06-10T14:23:00.5+01:00",
-            "2026-06-10T14:23:00.123456789-00:00",
-            "2026-06-10T14:23:00.1234567891234Z",
-            "2026-06-10T14:23:00\u{2212}03:00",
-            "2016-12-31T23:59:60Z",
-            "2016-12-31T23:59:60.5+00:00",
-            "0000-01-01T00:00:00+23:59",
-            "9999-12-30T21:59:59.999999999Z",
-            "1969-12-31T23:59:59.999-00:00",
+    fn reads_what_chrono_read() {
+        for (s, ms) in [
+            ("2026-06-10T14:23:00-07:00", 1781126580000),
+            ("2026-06-10t14:23:00+05:30", 1781081580000),
+            ("2026-06-10 14:23:00Z", 1781101380000),
+            ("2026-06-10T14:23:00z", 1781101380000),
+            ("2026-06-10T14:23:00.5+01:00", 1781097780500),
+            ("2026-06-10T14:23:00.123456789-00:00", 1781101380123),
+            ("2026-06-10T14:23:00.1234567891234Z", 1781101380123),
+            ("2026-06-10T14:23:00\u{2212}03:00", 1781112180000),
+            ("2016-12-31T23:59:60Z", 1483228800000),
+            ("2016-12-31T23:59:60.5+00:00", 1483228800500),
+            ("0000-01-01T00:00:00+23:59", -62167305540000),
+            ("9999-12-30T21:59:59.999999999Z", 253402207199999),
+            ("1969-12-31T23:59:59.999-00:00", -1),
         ] {
             let ours = parse(s).unwrap_or_else(|e| panic!("{s}: {e}")).0;
-            let theirs = DateTime::parse_from_rfc3339(s).unwrap();
-            assert_eq!(crate::unix_millis(ours), theirs.timestamp_millis(), "{s}");
+            assert_eq!(crate::unix_millis(ours), ms, "{s}");
         }
-        for s in [
-            "",
-            "2026-06-10",
-            "2026-06-10T14:23:00",
-            "2026-06-10T14:23:00.Z",
-            "2026-06-10T14:23:00.",
-            "2026-06-10T14:23:00+0700",
-            "2026-06-10T14:23:00+07",
-            "2026-06-10T14:23:00+07:60",
-            "2026-06-10T14:23:00+24:00",
-            "2026-06-10T24:00:00Z",
-            "2026-02-30T00:00:00Z",
-            "2026-06-10T14:23:00Z ",
-            "2026-06-10X14:23:00Z",
-            "20260610T142300Z",
-            "+2026-06-10T14:23:00Z",
+        for (s, theirs) in [
+            ("", TOO_SHORT),
+            ("2026-06-10", TOO_SHORT),
+            ("2026-06-10T14:23:00", TOO_SHORT),
+            ("2026-06-10T14:23:00.Z", INVALID),
+            ("2026-06-10T14:23:00.", TOO_SHORT),
+            ("2026-06-10T14:23:00+0700", INVALID),
+            ("2026-06-10T14:23:00+07", TOO_SHORT),
+            ("2026-06-10T14:23:00+07:60", OUT_OF_RANGE),
+            ("2026-06-10T14:23:00+24:00", OUT_OF_RANGE),
+            ("2026-06-10T24:00:00Z", OUT_OF_RANGE),
+            ("2026-02-30T00:00:00Z", OUT_OF_RANGE),
+            ("2026-06-10T14:23:00Z ", TOO_LONG),
+            ("2026-06-10X14:23:00Z", INVALID),
+            ("20260610T142300Z", TOO_SHORT),
+            ("+2026-06-10T14:23:00Z", INVALID),
         ] {
-            let theirs = DateTime::parse_from_rfc3339(s).unwrap_err().to_string();
-            assert_eq!(parse(s).err(), Some(theirs.as_str()), "{s:?}");
+            assert_eq!(parse(s).err(), Some(theirs), "{s:?}");
         }
     }
 
-    /// Past jiff's last instant chrono still reads a stamp; this refuses it.
+    /// chrono read the last day of 9999; it is past jiff's last instant,
+    /// so this refuses it.
     #[test]
     fn the_last_day_of_9999_is_past_the_range() {
-        assert!(DateTime::parse_from_rfc3339("9999-12-31T23:59:59Z").is_ok());
         assert_eq!(parse("9999-12-31T23:59:59Z").err(), Some(OUT_OF_RANGE));
     }
 
@@ -287,41 +310,163 @@ mod tests {
         );
     }
 
-    /// Every precision writes what chrono writes for the same instant.
+    /// Every precision writes what chrono wrote for the same instant:
+    /// `Auto`, `Secs`, `Millis` and `Micros`, each with `+00:00` and with
+    /// `Z`, then the offset as a `tz_offset` column writes it.
     #[test]
-    fn writes_what_chrono_writes() {
-        let cases = [
-            ("2026-06-10T14:23:00-07:00", -7 * 3600),
-            ("2026-06-10T14:23:00.120+05:30", 19_800),
-            ("2026-06-10T14:23:00.000001+00:00", 0),
-            ("2026-06-10T14:23:00.00000012+00:00", 0),
-            ("2026-06-10T14:23:00.123456789+01:00", 3600),
-            ("1969-12-31T23:59:59.999-03:00", -3 * 3600),
-            ("0000-01-01T00:00:00+00:00", 0),
-            ("2026-06-10T14:23:00+05:53", 21_208),
+    fn writes_what_chrono_wrote() {
+        let cases: [(&str, i32, [&str; 8], &str); 8] = [
+            (
+                "2026-06-10T14:23:00-07:00",
+                -25200,
+                [
+                    "2026-06-10T14:23:00-07:00",
+                    "2026-06-10T14:23:00-07:00",
+                    "2026-06-10T14:23:00-07:00",
+                    "2026-06-10T14:23:00-07:00",
+                    "2026-06-10T14:23:00.000-07:00",
+                    "2026-06-10T14:23:00.000-07:00",
+                    "2026-06-10T14:23:00.000000-07:00",
+                    "2026-06-10T14:23:00.000000-07:00",
+                ],
+                "-07:00",
+            ),
+            (
+                "2026-06-10T14:23:00.120+05:30",
+                19800,
+                [
+                    "2026-06-10T14:23:00.120+05:30",
+                    "2026-06-10T14:23:00.120+05:30",
+                    "2026-06-10T14:23:00+05:30",
+                    "2026-06-10T14:23:00+05:30",
+                    "2026-06-10T14:23:00.120+05:30",
+                    "2026-06-10T14:23:00.120+05:30",
+                    "2026-06-10T14:23:00.120000+05:30",
+                    "2026-06-10T14:23:00.120000+05:30",
+                ],
+                "+05:30",
+            ),
+            (
+                "2026-06-10T14:23:00.000001+00:00",
+                0,
+                [
+                    "2026-06-10T14:23:00.000001+00:00",
+                    "2026-06-10T14:23:00.000001Z",
+                    "2026-06-10T14:23:00+00:00",
+                    "2026-06-10T14:23:00Z",
+                    "2026-06-10T14:23:00.000+00:00",
+                    "2026-06-10T14:23:00.000Z",
+                    "2026-06-10T14:23:00.000001+00:00",
+                    "2026-06-10T14:23:00.000001Z",
+                ],
+                "+00:00",
+            ),
+            (
+                "2026-06-10T14:23:00.00000012+00:00",
+                0,
+                [
+                    "2026-06-10T14:23:00.000000120+00:00",
+                    "2026-06-10T14:23:00.000000120Z",
+                    "2026-06-10T14:23:00+00:00",
+                    "2026-06-10T14:23:00Z",
+                    "2026-06-10T14:23:00.000+00:00",
+                    "2026-06-10T14:23:00.000Z",
+                    "2026-06-10T14:23:00.000000+00:00",
+                    "2026-06-10T14:23:00.000000Z",
+                ],
+                "+00:00",
+            ),
+            (
+                "2026-06-10T14:23:00.123456789+01:00",
+                3600,
+                [
+                    "2026-06-10T14:23:00.123456789+01:00",
+                    "2026-06-10T14:23:00.123456789+01:00",
+                    "2026-06-10T14:23:00+01:00",
+                    "2026-06-10T14:23:00+01:00",
+                    "2026-06-10T14:23:00.123+01:00",
+                    "2026-06-10T14:23:00.123+01:00",
+                    "2026-06-10T14:23:00.123456+01:00",
+                    "2026-06-10T14:23:00.123456+01:00",
+                ],
+                "+01:00",
+            ),
+            (
+                "1969-12-31T23:59:59.999-03:00",
+                -10800,
+                [
+                    "1969-12-31T23:59:59.999-03:00",
+                    "1969-12-31T23:59:59.999-03:00",
+                    "1969-12-31T23:59:59-03:00",
+                    "1969-12-31T23:59:59-03:00",
+                    "1969-12-31T23:59:59.999-03:00",
+                    "1969-12-31T23:59:59.999-03:00",
+                    "1969-12-31T23:59:59.999000-03:00",
+                    "1969-12-31T23:59:59.999000-03:00",
+                ],
+                "-03:00",
+            ),
+            (
+                "0000-01-01T00:00:00+00:00",
+                0,
+                [
+                    "0000-01-01T00:00:00+00:00",
+                    "0000-01-01T00:00:00Z",
+                    "0000-01-01T00:00:00+00:00",
+                    "0000-01-01T00:00:00Z",
+                    "0000-01-01T00:00:00.000+00:00",
+                    "0000-01-01T00:00:00.000Z",
+                    "0000-01-01T00:00:00.000000+00:00",
+                    "0000-01-01T00:00:00.000000Z",
+                ],
+                "+00:00",
+            ),
+            (
+                "2026-06-10T14:23:00+05:53",
+                21208,
+                [
+                    "2026-06-10T14:23:28+05:53",
+                    "2026-06-10T14:23:28+05:53",
+                    "2026-06-10T14:23:28+05:53",
+                    "2026-06-10T14:23:28+05:53",
+                    "2026-06-10T14:23:28.000+05:53",
+                    "2026-06-10T14:23:28.000+05:53",
+                    "2026-06-10T14:23:28.000000+05:53",
+                    "2026-06-10T14:23:28.000000+05:53",
+                ],
+                "+05:53:28",
+            ),
         ];
         let forms = [
-            (Precision::Auto, SecondsFormat::AutoSi),
-            (Precision::Secs, SecondsFormat::Secs),
-            (Precision::Millis, SecondsFormat::Millis),
-            (Precision::Micros, SecondsFormat::Micros),
+            Precision::Auto,
+            Precision::Secs,
+            Precision::Millis,
+            Precision::Micros,
         ];
-        for (s, offset_secs) in cases {
+        for (s, offset_secs, theirs, offset) in cases {
             let (at, _) = parse(s).unwrap();
-            let offset = Offset::from_seconds(offset_secs).unwrap();
-            let theirs = DateTime::parse_from_rfc3339(s)
-                .unwrap()
-                .with_timezone(&FixedOffset::east_opt(offset_secs).unwrap());
-            for (ours_p, theirs_p) in forms {
-                for (utc, z) in [(Utc::Numeric, false), (Utc::Zulu, true)] {
-                    assert_eq!(
-                        write(at, offset, ours_p, utc),
-                        theirs.to_rfc3339_opts(theirs_p, z),
-                        "{s} {ours_p:?} {utc:?}"
-                    );
-                }
-            }
-            assert_eq!(offset_text(offset), theirs.offset().to_string(), "{s}");
+            let o = Offset::from_seconds(offset_secs).unwrap();
+            let ours: Vec<String> = forms
+                .iter()
+                .flat_map(|&p| [Utc::Numeric, Utc::Zulu].map(|utc| write(at, o, p, utc)))
+                .collect();
+            assert_eq!(ours, theirs, "{s}");
+            assert_eq!(offset_text(o), offset, "{s}");
+        }
+    }
+
+    /// A `tz_offset` column reads back as chrono's `FixedOffset` read it.
+    #[test]
+    fn an_offset_column_reads_back_to_the_minute() {
+        let secs = |s: &str| offset_from_text(s).map(|o| o.seconds());
+        assert_eq!(secs("+02:00"), Some(7200));
+        assert_eq!(secs("-07:00"), Some(-25200));
+        assert_eq!(secs("+0200"), Some(7200));
+        assert_eq!(secs("+05:53:28"), Some(21180));
+        assert_eq!(secs("-00:00"), Some(0));
+        assert_eq!(secs("+23:59"), Some(86340));
+        for refused in ["+02", "Z", " +02:00", "+2:00", "+24:00", "+02:60"] {
+            assert_eq!(secs(refused), None, "{refused:?}");
         }
     }
 

@@ -8,8 +8,10 @@
 
 mod windows;
 
-use chrono::{DateTime, FixedOffset, LocalResult, NaiveDateTime, TimeZone, Timelike, Utc};
+use crate::IsoOffsetTimestamp;
+use jiff::civil::DateTime;
 use jiff::tz::{AmbiguousOffset, Offset, TimeZoneDatabase};
+use jiff::Timestamp;
 use std::sync::LazyLock;
 
 static BUNDLED: LazyLock<TimeZoneDatabase> = LazyLock::new(TimeZoneDatabase::bundled);
@@ -18,6 +20,42 @@ static BUNDLED: LazyLock<TimeZoneDatabase> = LazyLock::new(TimeZoneDatabase::bun
 /// `GMT-0700`.
 #[derive(Clone, Debug)]
 pub struct NamedZone(jiff::tz::TimeZone);
+
+/// The instants a wall-clock time can mean in a zone.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum LocalResult {
+    /// The hour the clocks skip.
+    None,
+    Single(IsoOffsetTimestamp),
+    /// The hour the clocks go back: the earlier instant first.
+    Ambiguous(IsoOffsetTimestamp, IsoOffsetTimestamp),
+}
+
+impl LocalResult {
+    /// The one instant, `None` where there are none or two.
+    pub fn single(self) -> Option<IsoOffsetTimestamp> {
+        match self {
+            LocalResult::Single(t) => Some(t),
+            _ => None,
+        }
+    }
+
+    /// The earlier instant where there are two.
+    pub fn earliest(self) -> Option<IsoOffsetTimestamp> {
+        match self {
+            LocalResult::None => None,
+            LocalResult::Single(t) | LocalResult::Ambiguous(t, _) => Some(t),
+        }
+    }
+
+    /// The later instant where there are two.
+    pub fn latest(self) -> Option<IsoOffsetTimestamp> {
+        match self {
+            LocalResult::None => None,
+            LocalResult::Single(t) | LocalResult::Ambiguous(_, t) => Some(t),
+        }
+    }
+}
 
 impl NamedZone {
     /// An IANA name, else a Windows name (CLDR's mapping), else `GMT` or
@@ -42,43 +80,47 @@ impl NamedZone {
         Some(Self(jiff::tz::TimeZone::fixed(offset)))
     }
 
+    /// The zone itself, for jiff's arithmetic on its wall clock.
+    pub fn time_zone(&self) -> jiff::tz::TimeZone {
+        self.0.clone()
+    }
+
+    /// The offset from UTC here at `instant`.
+    pub fn offset_at(&self, instant: Timestamp) -> Offset {
+        self.0.to_offset(instant)
+    }
+
     /// The wall clock here at `instant`.
-    pub fn at<Tz: TimeZone>(&self, instant: &DateTime<Tz>) -> DateTime<FixedOffset> {
-        let utc = instant.with_timezone(&Utc);
-        let offset = jiff::Timestamp::new(utc.timestamp(), 0)
-            .map(|t| self.0.to_offset(t))
-            .unwrap_or(Offset::UTC);
-        utc.with_timezone(&fixed(offset))
+    pub fn at(&self, instant: Timestamp) -> IsoOffsetTimestamp {
+        on_clock(instant, self.offset_at(instant))
     }
 
     /// The offset from UTC here at the instant `ms` (Unix milliseconds),
-    /// in seconds east; `None` for an instant chrono cannot represent.
+    /// in seconds east; `None` for an instant past the range.
     pub fn offset_secs_at_millis(&self, ms: i64) -> Option<i32> {
-        let utc = DateTime::<Utc>::from_timestamp_millis(ms)?;
-        Some(self.at(&utc).offset().local_minus_utc())
+        let at = Timestamp::from_millisecond(ms).ok()?;
+        Some(self.offset_at(at).seconds())
     }
 
     /// The instants a wall-clock time here can mean: one, two in the hour
     /// the clocks go back (earlier first), none in the hour they skip.
-    pub fn from_local(&self, local: &NaiveDateTime) -> LocalResult<DateTime<FixedOffset>> {
-        let Some(civil) = civil(local) else {
-            return LocalResult::None;
-        };
-        let with = |o: Offset| {
-            fixed(o)
-                .from_local_datetime(local)
-                .single()
-                .map_or(LocalResult::None, LocalResult::Single)
-        };
-        match self.0.to_ambiguous_timestamp(civil).offset() {
-            AmbiguousOffset::Unambiguous { offset } => with(offset),
+    pub fn from_local(&self, local: DateTime) -> LocalResult {
+        let with = |o: Offset| o.to_timestamp(local).ok().map(|at| on_clock(at, o));
+        match self.0.to_ambiguous_timestamp(local).offset() {
+            AmbiguousOffset::Unambiguous { offset } => {
+                with(offset).map_or(LocalResult::None, LocalResult::Single)
+            }
             AmbiguousOffset::Gap { .. } => LocalResult::None,
             AmbiguousOffset::Fold { before, after } => match (with(before), with(after)) {
-                (LocalResult::Single(a), LocalResult::Single(b)) => LocalResult::Ambiguous(a, b),
+                (Some(a), Some(b)) => LocalResult::Ambiguous(a, b),
                 _ => LocalResult::None,
             },
         }
     }
+}
+
+fn on_clock(at: Timestamp, offset: Offset) -> IsoOffsetTimestamp {
+    IsoOffsetTimestamp::new(at, offset).expect("a zone's offset is within a day")
 }
 
 fn windows(name: &str) -> Option<NamedZone> {
@@ -117,30 +159,12 @@ fn offset(name: &str) -> Option<NamedZone> {
     NamedZone::fixed(sign * (h * 3600 + m * 60))
 }
 
-fn fixed(o: Offset) -> FixedOffset {
-    FixedOffset::east_opt(o.seconds()).expect("a tz offset is within a day")
-}
-
-fn civil(local: &NaiveDateTime) -> Option<jiff::civil::DateTime> {
-    use chrono::Datelike;
-    jiff::civil::DateTime::new(
-        i16::try_from(local.year()).ok()?,
-        local.month() as i8,
-        local.day() as i8,
-        local.hour() as i8,
-        local.minute() as i8,
-        local.second() as i8,
-        0,
-    )
-    .ok()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn local(s: &str) -> NaiveDateTime {
-        NaiveDateTime::parse_from_str(s, "%Y-%m-%dT%H:%M").unwrap()
+    fn local(s: &str) -> DateTime {
+        DateTime::strptime("%Y-%m-%dT%H:%M", s).unwrap()
     }
 
     /// British Columbia stayed at -07:00 from 2026 on (tzdata 2026b); a
@@ -148,23 +172,23 @@ mod tests {
     #[test]
     fn vancouver_keeps_minus_seven_after_november_2026() {
         let van = NamedZone::get("America/Vancouver").unwrap();
-        let at = van.from_local(&local("2026-11-18T11:30")).single().unwrap();
+        let at = van.from_local(local("2026-11-18T11:30")).single().unwrap();
         assert_eq!(at.to_rfc3339(), "2026-11-18T11:30:00-07:00");
-        let noon_utc = DateTime::parse_from_rfc3339("2026-12-01T19:00:00Z").unwrap();
-        assert_eq!(van.at(&noon_utc).to_rfc3339(), "2026-12-01T12:00:00-07:00");
+        let noon_utc = "2026-12-01T19:00:00Z".parse().unwrap();
+        assert_eq!(van.at(noon_utc).to_rfc3339(), "2026-12-01T12:00:00-07:00");
     }
 
     #[test]
     fn daylight_rules_run_past_the_listed_transitions() {
         let la = NamedZone::get("America/Los_Angeles").unwrap();
-        let at = la.from_local(&local("2061-07-04T09:00")).single().unwrap();
+        let at = la.from_local(local("2061-07-04T09:00")).single().unwrap();
         assert_eq!(at.to_rfc3339(), "2061-07-04T09:00:00-07:00");
     }
 
     #[test]
     fn the_hour_the_clocks_go_back_has_two_instants_earlier_first() {
         let la = NamedZone::get("America/Los_Angeles").unwrap();
-        match la.from_local(&local("2026-11-01T01:30")) {
+        match la.from_local(local("2026-11-01T01:30")) {
             LocalResult::Ambiguous(a, b) => {
                 assert_eq!(a.to_rfc3339(), "2026-11-01T01:30:00-07:00");
                 assert_eq!(b.to_rfc3339(), "2026-11-01T01:30:00-08:00");
@@ -176,14 +200,14 @@ mod tests {
     #[test]
     fn the_hour_the_clocks_skip_has_none() {
         let la = NamedZone::get("America/Los_Angeles").unwrap();
-        assert_eq!(la.from_local(&local("2026-03-08T02:30")), LocalResult::None);
+        assert_eq!(la.from_local(local("2026-03-08T02:30")), LocalResult::None);
     }
 
     #[test]
     fn a_fixed_zone_has_no_daylight_saving() {
         let z = NamedZone::fixed(-7 * 3600).unwrap();
-        let winter = z.from_local(&local("2026-01-05T09:00")).single().unwrap();
-        let summer = z.from_local(&local("2026-07-06T09:00")).single().unwrap();
+        let winter = z.from_local(local("2026-01-05T09:00")).single().unwrap();
+        let summer = z.from_local(local("2026-07-06T09:00")).single().unwrap();
         assert_eq!(winter.to_rfc3339(), "2026-01-05T09:00:00-07:00");
         assert_eq!(summer.to_rfc3339(), "2026-07-06T09:00:00-07:00");
         assert!(NamedZone::fixed(30 * 3600).is_none());
@@ -201,7 +225,7 @@ mod tests {
     fn at(name: &str, wall: &str) -> String {
         NamedZone::get(name)
             .unwrap_or_else(|| panic!("{name} did not resolve"))
-            .from_local(&local(wall))
+            .from_local(local(wall))
             .single()
             .unwrap()
             .to_rfc3339()

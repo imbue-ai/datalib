@@ -75,8 +75,9 @@ objc2-image-io = { version = "0.3", default-features = false, features = ["std",
 indicatif = "0.18"
 # Named zones come only from the tz database bundled in `jiff-tzdb`, never
 # the host's (`datalib/backend/time/src/zone.rs`); `cargo update -p
-# jiff-tzdb` takes a newer IANA release.
-jiff = { version = "1", default-features = false, features = ["std", "tzdb-bundle-always"] }
+# jiff-tzdb` takes a newer IANA release. `tz-system` is the machine's own
+# clock, for a stamp made now (`IsoOffsetTimestamp::now_local`).
+jiff = { version = "1", default-features = false, features = ["std", "tz-system", "tzdb-bundle-always"] }
 kamadak-exif = "0.6"
 imagesize = "0.14"
 libc = "0.2"
