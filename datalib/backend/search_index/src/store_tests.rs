@@ -445,3 +445,67 @@ async fn a_batch_indexes_what_its_documents_one_at_a_time_do() {
     assert_eq!(docs[0].0, 1, "the changed thread keeps its id");
     assert_eq!(words[1], [hit("d1", Some("m1")), hit("d3", Some("m3"))]);
 }
+
+/// Emptied and filled again, the index holds what one filled from nothing
+/// does, so no word only the old text said is found.
+#[tokio::test]
+async fn an_emptied_index_holds_nothing_of_what_it_held() {
+    let older = |mut d: IndexDoc| {
+        d.key.text_version -= 1;
+        d.head = Some("drawn otherwise".into());
+        d
+    };
+    let warp = |text: &str| doc("d2", "h1", "Warp core", &[(None, text)]);
+    let now = [thread("h1"), warp("the warp core is stable\n")];
+    let (_a_dir, emptied) = open().await;
+    let (_b_dir, fresh) = open().await;
+    emptied
+        .put(&[older(warp("lunch by the warp core\n")), older(thread("h1"))])
+        .await
+        .unwrap();
+    let at = ReadAt {
+        commit: "c1".into(),
+        tree: None,
+        text_version: crate::text::INDEX_TEXT_VERSION - 1,
+    };
+    emptied.set_read_at("mail", Some(&at)).await.unwrap();
+    assert!(emptied.every_document_drawn_otherwise().await.unwrap());
+    let generation = || async {
+        sql!(
+            "search_index.test.read_generation_of_emptied",
+            "SELECT generation FROM search_state"
+        )
+        .query_scalar::<i64>()
+        .fetch_one(emptied.pool())
+        .await
+        .unwrap()
+    };
+    let before = generation().await;
+    emptied.empty().await.unwrap();
+    assert!(generation().await > before, "a reader drops what it held");
+    assert_eq!(postings(&emptied, "lunch").await, 0);
+    assert_eq!(emptied.read_at("mail").await.unwrap(), None);
+
+    for index in [&emptied, &fresh] {
+        index.put(&now).await.unwrap();
+    }
+    assert_eq!(held(&emptied).await, held(&fresh).await);
+    assert_eq!(postings(&emptied, "lunch").await, 1);
+}
+
+/// One document in this build's drawing is work a rebuild has done, and an
+/// index with no documents has none to rewrite.
+#[tokio::test]
+async fn only_an_index_this_version_drew_none_of_is_drawn_otherwise() {
+    let (_dir, index) = open().await;
+    assert!(!index.every_document_drawn_otherwise().await.unwrap());
+    let mut older = thread("h1");
+    older.key.text_version -= 1;
+    index.put(&[older]).await.unwrap();
+    assert!(index.every_document_drawn_otherwise().await.unwrap());
+    index
+        .put(&[doc("d2", "h1", "Warp core", &[(None, "stable\n")])])
+        .await
+        .unwrap();
+    assert!(!index.every_document_drawn_otherwise().await.unwrap());
+}

@@ -1050,6 +1050,11 @@ files = ["*/render_markdown/indexed_markdown.doltlite_db"]
 why = "Reads every row by design: the statement has no WHERE. A sweep after a full walk compares everything the store holds a record of, documents, nodes in no document and whatever carries a filing, with what the walk produced; the node rows are one range of `nodes_by_document`."
 
 [[scan]]
+statement = "/* sql:search_index.store.find_no_document_of_this_version */ SELECT EXISTS (SELECT 1 FROM search_documents) AND NOT EXISTS (SELECT 1 FROM search_documents WHERE text_version = ?)"
+files = ["*/unified_grid_and_search_index/db.sqlite"]
+why = "Once per index pass, and stops at the first document this build drew: the first row, but after a new text version, when the pass rewrites every row anyway."
+
+[[scan]]
 statement = "/* sql:search_index.store.list_documents_of_dropped_sources */ SELECT document_uuid FROM search_documents WHERE source_id NOT IN (SELECT value FROM json_each(?))"
 files = ["*/unified_grid_and_search_index/db.sqlite"]
 why = "Suspect: once per index pass this reads every searched document to find those of sources no longer configured; a read by the sources that went would seek."

@@ -59,6 +59,23 @@ render store keeps no index to find them by. The tree names the commit
 again after a compaction folds the store's history, as the grid
 index's cursor does.
 
+**A new text version empties the keyword tables once.** Every document's
+key and every node's hash hold `INDEX_TEXT_VERSION`, so a build that
+raises it owes every row. FTS5 takes longer to clear a batch's old rows
+than to write the new ones: it marks them deleted, and each time a tenth
+of a segment is marked it rewrites the segment, looking every posting up
+among the marks. So when no document in the index is in this build's
+drawing, the step empties the tables before its passes
+(`empty_if_all_owed` in `datalib_step/lib/src/search_index.rs`).
+Until a source's pass has put its documents back, search finds none of
+them, by words or by meaning. A pass stopped part way leaves documents
+in this build's drawing, so the next step keeps them and puts the rest.
+`search_sources` is emptied in the same transaction: an `embed` deletes
+the chunks of documents a finished pass left out, and the sweep then
+their vectors. Nothing is emptied while a searched source's render store
+is in a shape this build cannot read, since no pass would put that
+source back.
+
 **Rows are named by uuid**, the message's `datalib_nodes.uuid`, not by the
 index's integer row id. A row removed and written again (a source reset,
 then rendered anew) gets a new row id, and the keyword tables are
