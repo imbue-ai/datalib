@@ -39,6 +39,9 @@ use mail_parser::{AddressList, MessageParser, MessagePart, PartKind};
 /// documents already stored are rendered again.
 pub const RENDER_VERSION: u32 = 31;
 
+/// The title of a thread whose first email has no subject.
+const NO_SUBJECT: &str = "(no subject)";
+
 /// Which webmail to build each email's `↗` outlink for. Mirrors
 /// `datalib_etl_email_config::EmailOutlink`; `outlink_format` in this
 /// crate's `processor.rs` maps the config enum onto this one.
@@ -631,11 +634,11 @@ fn build_chat(
         // is a copy of them in HTML.
         let talk = match &parsed_eml.talk {
             Some(Ok(lines)) => {
-                text = format!(
-                    "_A Google Talk chat of {} message{}._",
+                text = vec![blocks::note(format!(
+                    "A Google Talk chat of {} message{}.",
                     lines.len(),
                     if lines.len() == 1 { "" } else { "s" }
-                );
+                ))];
                 talk_items(source_id, em, date_ms, lines)
             }
             Some(Err(why)) => {
@@ -811,7 +814,7 @@ fn talk_items(
                 },
                 date_ms,
                 date_offset_secs: None,
-                text: (!line.text.trim().is_empty()).then(|| plain_body_markdown(&line.text)),
+                text: blocks::typed(&line.text),
                 kind: ItemKind::Text,
                 attachments: Vec::new(),
                 reactions: Vec::new(),
@@ -2321,7 +2324,7 @@ Content-Type: text/html; charset=utf-8
             doc.rows[0].name.as_deref(),
             Some("riker@enterprise.example")
         );
-        let body: String = doc.sections.iter().map(|s| s.md.as_str()).collect();
+        let body: String = doc.sections.iter().map(|s| s.md()).collect();
         assert!(body.contains("Number One, to my ready room."), "{body}");
         assert!(body.contains("A Google Talk chat of 2 messages."), "{body}");
         assert!(!body.contains("<b>riker</b>"), "{body}");
