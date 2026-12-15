@@ -654,7 +654,7 @@ def prepare(argv: list[str]) -> Prepared:
     # else that needed a bindir now depends on it instead of hand-rolling
     # one. NOT here, deliberately: `bazelisk coverage` instruments
     # datalib_dag / datalib_step through `ingested_tng_test`'s *direct*
-    # `data` deps on those two targets — see docs/dev/coverage.md, "Three
+    # `data` deps on those two targets — see docs/dev/coverage.md, "Six
     # things had to be true" #1, which names the
     # `bazel-bin/datalib/backend/{dag/datalib_pipeline_bin,datalib_step/
     # datalib_step}` paths specifically. Routing through a
