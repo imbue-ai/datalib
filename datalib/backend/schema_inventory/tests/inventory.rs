@@ -79,7 +79,7 @@ fn push_column(cols: &mut Vec<String>, clause: &str) {
 /// Every store, as `(store label, its DDL statements)`.
 ///
 /// The label is the *store*, not the provider tag: `email` writes one
-/// raw store whichever of its three download modes ran, and the two
+/// raw store whichever of its four download modes ran, and the two
 /// Claude source types share one. Providers absent from this list
 /// declare no raw store of their own.
 fn stores() -> Vec<(&'static str, Vec<String>)> {

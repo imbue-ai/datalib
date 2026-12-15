@@ -64,7 +64,9 @@ id for it), `display_name` (default the `account_id`), `email_address`
   format.
 - **Deletions are seen on the next sync.** A message Mail no longer
   lists, or marks deleted, leaves the copy, unless some message file
-  failed to read in that sync. `when_deleted_upstream` is not offered.
+  failed to read in that sync. The mail of an account the source does
+  not copy (once `apple_mail.account` names another) stays as it was.
+  `when_deleted_upstream` is not offered.
   Cause: Datalib's implementation (only `claude` and `chatgpt` offer
   it).
 - **Read, flagged and answered marks, and moves between mailboxes, are
@@ -90,7 +92,8 @@ occurrences.
 JMAP server other than Fastmail through latchkey (`jmap`). Mirrors mail
 messages and their attachments. [Gmail](#gmail), [Fastmail](#fastmail)
 and [Apple Mail](#apple-mail-local) have sections of their own; this one is the
-other two routes into the same source.
+other two routes into the same source. The Add source form has no form
+for these two: write the table in the config editor.
 
 
 **A Takeout `.mbox`.** Google Takeout's **Mail** product is a single
@@ -119,6 +122,12 @@ which needs a credential too. Then use a `jmap` table with
 The `jmap` table also takes `account_id` (default the session's primary
 mail account) and `blob_download_concurrency`, how many messages are
 downloaded at once (8 unless set).
+
+A source takes one way in: a `gmail`, `jmap`, `mbox` or `apple_mail`
+table. The one pair allowed is an `mbox` beside `gmail`, a Takeout for
+the Gmail download to start from ([Gmail](#gmail)); any other pair is
+refused when the config loads. To copy one account two ways, add two
+sources.
 
 Every way into mail takes these, beside its own table:
 
@@ -292,6 +301,15 @@ latchkey auth browser google-gmail --scopes https://www.googleapis.com/auth/gmai
 The first time, latchkey needs an OAuth client to sign in with:
 [your own Google OAuth client](#your-own-google-oauth-client).
 
+Once `google-gmail` holds more than one Google account (work and
+personal, say), name the one this source copies; with two held and
+none named, the sync is refused rather than copy the wrong mailbox:
+
+```toml fragment
+[steps.params.latchkey_settings]
+account = "you@gmail.com"
+```
+
 Use a `gmail` table on the ingest step. With a Takeout
 of the same account, the first sync downloads only what is newer than
 it: put the folder holding the Takeout's `.zip` or `.tgz` parts (or,
@@ -304,6 +322,14 @@ path = "~/Downloads/gmail-takeout"
 
 or answer "Start from a Takeout?" in the Gmail form. The Takeout alone
 is the no-credentials route — see [Email](#email-mbox-or-jmap).
+
+Beside `gmail`, the Takeout's mail is filed under the account Gmail
+signs in as, so the `mbox` table's `account_id`, `display_name`,
+`email_address` and `is_personal` are refused. A message with no Gmail
+id on its `From ` line is not from this account's Takeout and is left
+out, with a `skipped:takeout` problem. The Takeout is read again only
+when its files, the account or `only_extract_labels` change; deleting
+it, or removing the `mbox` table, deletes nothing from the copy.
 
 To mirror only recent mail, set `since` in the `gmail` table: a day
 (`"2026-09-01"`), an RFC 3339 instant, or an offset from the sync
@@ -702,7 +728,7 @@ One row per mailbox or label.
 | `account_id` | the `accounts.id` it belongs to |
 | `name` | its name; for a Gmail label, a Takeout label and an Apple Mail mailbox, the full path (`Work/Projects`) |
 | `parent_id` | the parent mailbox's id, for a JMAP mailbox; NULL for the others, which nest only by the `/` in their name, so a level such as `Work` may have no row of its own |
-| `role` | `inbox`, `sent`, `drafts`, `trash`, `junk`, `archive`, or NULL |
+| `role` | `inbox`, `sent`, `drafts`, `trash`, `junk`, `archive`, or NULL; an Apple Mail mailbox may also be `all`, `important` or `flagged`, from the last part of its path |
 | `sort_order` | the server's sort order, where it has one |
 
 ### `threads`
