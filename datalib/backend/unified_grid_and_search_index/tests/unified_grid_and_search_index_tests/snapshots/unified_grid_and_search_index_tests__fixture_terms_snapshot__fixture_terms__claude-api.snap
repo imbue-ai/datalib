@@ -121,6 +121,7 @@ expression: source.render()
   title: Tricorder Image Diagnostic
   participant: ai_model:claude-opus-4-7
   upstream_id: c0000004-1701-4d00-8000-00000000c004
+00000000-0000-8e1a-984e-405882c58ebc  Problem
 0b75ba14-bb40-8501-9598-88138f280023  User Input
   from: me:self
   author: Me
