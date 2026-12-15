@@ -726,6 +726,7 @@ mod tests {
             sections: sections
                 .iter()
                 .map(|(uuid, text)| IndexSection {
+                    parts: Vec::new(),
                     uuid: uuid.map(str::to_string),
                     text: text.to_string(),
                     lead: None,

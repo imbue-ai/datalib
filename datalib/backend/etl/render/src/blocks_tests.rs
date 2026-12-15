@@ -1,0 +1,83 @@
+use super::*;
+
+fn page() -> Vec<Block> {
+    vec![
+        Block::Heading(1, vec![name("Bridge <crew>")]),
+        Block::Para(vec![
+            Inline::Strong(vec![text("Where:")]),
+            text(" Ten [Forward] & *aft*"),
+        ]),
+        Block::List(vec![vec![Inline::Chip {
+            shown: "Data".into(),
+            handle: "email:data@enterprise.starfleet".into(),
+        }]]),
+        Block::Table(vec![
+            vec![vec![text("Who")], vec![text("Said")]],
+            vec![vec![text("Worf")], vec![text("a | b")]],
+        ]),
+        Block::Plain("Line one\n# not a heading".into()),
+        element(
+            "div",
+            &[("class", "who")],
+            vec![line(
+                "p",
+                &[("class", "role")],
+                vec![text("<b>"), Inline::Break, text("Captain")],
+            )],
+        ),
+        element("audio", &[("controls", ""), ("src", "a.mp3")], Vec::new()),
+    ]
+}
+
+/// Typed text is escaped when it is drawn, never by its renderer.
+#[test]
+fn typed_text_is_escaped_where_it_is_drawn() {
+    let md = draw(&page());
+    assert!(md.starts_with("# Bridge &lt;crew&gt;\n\n"), "{md}");
+    assert!(
+        md.contains("**Where:** Ten \\[Forward\\] &amp; \\*aft\\*\n\n"),
+        "{md}"
+    );
+    assert!(md.contains("| Worf | a \\| b |"), "{md}");
+    assert!(md.contains("Line one\n\\# not a heading"), "{md}");
+    assert!(
+        md.contains("<div class=\"who\">\n\n<p class=\"role\">&lt;b&gt;<br>Captain</p>\n\n</div>"),
+        "HTML text is escaped as HTML: {md}"
+    );
+    assert!(
+        md.contains("<audio controls src=\"a.mp3\"></audio>"),
+        "{md}"
+    );
+}
+
+/// The words are what a person reads: no escapes, no link targets, an
+/// address one would type, a table row's cells apart, and a part where a
+/// top heading starts.
+#[test]
+fn the_words_are_what_a_person_reads() {
+    let w = words(&page());
+    assert_eq!(
+        w.text,
+        "Bridge <crew>\n\nWhere: Ten [Forward] & *aft*\n\n\
+         - Data <data@enterprise.starfleet>\n\n\
+         Who · Said\nWorf · a | b\n\nLine one\n# not a heading\n\n<b>\nCaptain"
+    );
+    assert_eq!(w.parts, vec![0]);
+}
+
+/// A value round-trips through the store: one block of typed text or of
+/// someone's markdown as its text, anything else as JSON.
+#[test]
+fn a_value_round_trips_through_the_store() {
+    for value in [
+        page(),
+        vec![Block::Plain("hi".into())],
+        vec![Block::Markdown("**hi**".into())],
+        Vec::new(),
+    ] {
+        let (form, text) = stored(&value);
+        assert_eq!(read(form, &text).unwrap(), value);
+    }
+    assert_eq!(stored(&[Block::Plain("hi".into())]), ("plain", "hi".into()));
+    assert!(read("rot13", "uv").is_err());
+}

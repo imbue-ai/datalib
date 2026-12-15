@@ -2765,6 +2765,7 @@ mod tests {
                 sections: sections
                     .iter()
                     .map(|s| IndexSection {
+                        parts: Vec::new(),
                         uuid: s.uuid.clone(),
                         text: s.md.clone(),
                         lead: None,
@@ -2839,6 +2840,7 @@ mod tests {
                     .iter()
                     .filter(|r| !r.is_document)
                     .map(|r| IndexSection {
+                        parts: Vec::new(),
                         uuid: Some(r.uuid.clone()),
                         text: text.to_string(),
                         lead: Some("Holodeck log".to_string()),
@@ -2846,6 +2848,7 @@ mod tests {
                     .collect();
                 let sections = if messages.is_empty() {
                     vec![IndexSection {
+                        parts: Vec::new(),
                         uuid: None,
                         text: text.to_string(),
                         lead: None,

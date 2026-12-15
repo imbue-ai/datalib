@@ -22,8 +22,12 @@ pub const INDEX_TEXT_VERSION: u32 = 9;
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Piece {
     pub uuid: Option<String>,
-    pub text: String,
-    /// `text` is the piece whole, header and all: drawn as it is.
+    /// What it says as plain words, which its reader made of the value the
+    /// store keeps (`datalib_etl_render::blocks::words`).
+    pub words: String,
+    /// Where in `words` each heading of the top two levels starts.
+    pub parts: Vec<usize>,
+    /// `words` are the piece whole, header and all.
     pub framed: bool,
     pub author: Option<String>,
     /// The author as an identifier (`email:…`, `tel:…`, `slack:…`).
@@ -117,7 +121,9 @@ pub fn draw(pieces: &[Piece], facts: &Facts) -> Vec<IndexSection> {
         // On the first piece with words, so the facts share its chunk.
         let at = drawn.iter().position(|s| !s.text.is_empty()).unwrap_or(0);
         let opening = &mut drawn[at];
-        opening.text = format!("{line}\n\n{}", opening.text);
+        let prefix = format!("{line}\n\n");
+        opening.parts.iter_mut().for_each(|p| *p += prefix.len());
+        opening.text.insert_str(0, &prefix);
     }
     drawn
 }
@@ -172,9 +178,14 @@ fn facts_line(facts: &Facts) -> String {
 
 fn draw_one(piece: &Piece) -> IndexSection {
     if piece.framed {
+        let text = match piece.words.trim_end() {
+            "" => String::new(),
+            words => format!("{words}\n"),
+        };
         return IndexSection {
             uuid: piece.uuid.clone(),
-            text: words(&piece.text),
+            text,
+            parts: piece.parts.clone(),
             lead: None,
         };
     }
@@ -186,20 +197,22 @@ fn draw_one(piece: &Piece) -> IndexSection {
         .filter(|l| !l.is_empty())
         .collect();
     let labels = (!labels.is_empty()).then(|| format!("Labels: {}", labels.join(", ")));
-    // `flatten` alone, not `words`: a body keeps its whitespace as written,
-    // which says nothing to the model, so that tidying it re-embeds no
-    // message.
-    let body = flatten(piece.text.trim());
-    let body = body.trim();
-    let text: String = [lead.as_deref(), labels.as_deref(), Some(body)]
+    let body = piece.words.trim_end();
+    let mut text: String = [lead.as_deref(), labels.as_deref()]
         .into_iter()
         .flatten()
         .filter(|part| !part.is_empty())
         .map(|part| format!("{part}\n\n"))
         .collect();
+    let parts = piece.parts.iter().map(|p| p + text.len()).collect();
+    if !body.is_empty() {
+        text.push_str(body);
+        text.push_str("\n\n");
+    }
     IndexSection {
         uuid: piece.uuid.clone(),
         text,
+        parts,
         lead,
     }
 }
@@ -264,34 +277,6 @@ fn person(name: &str, handle: Option<&str>) -> Option<String> {
     }
 }
 
-/// A page's piece as the words a person reads on it: [`flatten`], then a
-/// table's rule rows and empty header gone, and runs of blank lines made
-/// one.
-fn words(text: &str) -> String {
-    let flat = flatten(text);
-    let lines: Vec<&str> = flat
-        .lines()
-        .map(str::trim_end)
-        .filter(|l| !is_table_rule(l))
-        .collect();
-    let mut joined = lines.join("\n");
-    while joined.contains("\n\n\n") {
-        joined = joined.replace("\n\n\n", "\n\n");
-    }
-    let joined = joined.trim();
-    if joined.is_empty() {
-        String::new()
-    } else {
-        format!("{joined}\n")
-    }
-}
-
-/// `| --- | :-: |` or `| | |`: layout, not words.
-fn is_table_rule(line: &str) -> bool {
-    let t = line.trim();
-    t.starts_with('|') && t.chars().all(|c| matches!(c, '|' | '-' | ':' | ' '))
-}
-
 /// Markdown as its text. A link says its text
 /// (`[@Jean-Luc Picard](slack://user?… "…")` says `@Jean-Luc Picard`), an
 /// image its alt text, and an email or phone link `Name <address>`, the
@@ -300,7 +285,7 @@ fn is_table_rule(line: &str) -> bool {
 /// says `Tool use`, `<br>` is a line break). `&amp;`-style references and
 /// markdown's backslash escapes are read. Code is left as written: a fenced
 /// block, and an inline span.
-fn flatten(body: &str) -> String {
+pub fn flatten(body: &str) -> String {
     let mut out = String::with_capacity(body.len());
     let mut fenced = false;
     let mut after_dropped = false;

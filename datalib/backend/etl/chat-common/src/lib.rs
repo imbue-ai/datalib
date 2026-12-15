@@ -20,7 +20,7 @@ pub use account::account_label;
 pub use blobs::{render_batched, render_batched_at, render_changed_batched, BlobsAt, ChatBlobs};
 pub use changed::{changed_chats, ChangedChats, RenderOutcome, RenderTarget};
 pub use paged::{render_paged, Page, PageEnd, PagedChats};
-pub use render::{render_all, Layout, RenderProfile, RenderSummary, TextFormat, LAYOUT_VERSION};
+pub use render::{render_all, Layout, RenderProfile, RenderSummary, LAYOUT_VERSION};
 // Re-exported so a provider can name its `created_at` precision without
 // taking a dependency on `datalib-time` just for the enum.
 pub use datalib_time::RecordStampPrecision;

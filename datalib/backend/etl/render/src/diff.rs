@@ -149,8 +149,8 @@ pub fn diff_sections(from: &[Section], to: &[Section]) -> Vec<Section> {
             .map(|s| removed(s).unwrap_or_else(|| s.clone()))
             .collect();
     }
-    let from_keys: Vec<Key<'_>> = from.iter().map(Key::of).collect();
-    let to_keys: Vec<Key<'_>> = to.iter().map(Key::of).collect();
+    let from_keys: Vec<Key> = from.iter().map(Key::of).collect();
+    let to_keys: Vec<Key> = to.iter().map(Key::of).collect();
     let mut out = Vec::with_capacity(to.len() + from.len());
     for op in capture_diff_slices(Algorithm::Myers, &from_keys, &to_keys) {
         match op {
@@ -162,11 +162,11 @@ pub fn diff_sections(from: &[Section], to: &[Section]) -> Vec<Section> {
                 for i in 0..len {
                     let (before, after) = (&from[old_index + i], &to[new_index + i]);
                     out.push(match &after.uuid {
-                        Some(uuid) if before.md != after.md => mark_section(
+                        Some(uuid) if before.md() != after.md() => mark_section(
                             uuid,
                             after,
                             MODIFIED_OPEN,
-                            &inline_diff(&before.md, &after.md),
+                            &inline_diff(&before.md(), &after.md()),
                         ),
                         _ => after.clone(),
                     });
@@ -209,16 +209,16 @@ pub fn diff_sections(from: &[Section], to: &[Section]) -> Vec<Section> {
 /// unkeyed one by its bytes, so an unchanged wrapper lines up and a
 /// changed one is replaced by `to`'s.
 #[derive(PartialEq, Eq, Hash, PartialOrd, Ord)]
-enum Key<'a> {
-    Uuid(&'a str),
-    Bytes(&'a str),
+enum Key {
+    Uuid(String),
+    Bytes(String),
 }
 
-impl<'a> Key<'a> {
-    fn of(s: &'a Section) -> Self {
+impl Key {
+    fn of(s: &Section) -> Self {
         match &s.uuid {
-            Some(uuid) => Key::Uuid(uuid),
-            None => Key::Bytes(&s.md),
+            Some(uuid) => Key::Uuid(uuid.clone()),
+            None => Key::Bytes(s.md()),
         }
     }
 }
@@ -235,7 +235,7 @@ fn mark_section(uuid: &str, like: &Section, open: &str, said: &str) -> Section {
 
 fn added(s: &Section) -> Section {
     match &s.uuid {
-        Some(uuid) => mark_section(uuid, s, ADDED_OPEN, &s.md),
+        Some(uuid) => mark_section(uuid, s, ADDED_OPEN, &s.md()),
         None => s.clone(),
     }
 }
@@ -245,7 +245,7 @@ fn added(s: &Section) -> Section {
 fn removed(s: &Section) -> Option<Section> {
     s.uuid
         .as_ref()
-        .map(|uuid| mark_section(uuid, s, REMOVED_OPEN, &s.md))
+        .map(|uuid| mark_section(uuid, s, REMOVED_OPEN, &s.md()))
 }
 
 /// `to` with what differs from `from` marked: lines first, then the
@@ -623,14 +623,14 @@ mod tests {
         let keys: Vec<Option<&str>> = out.iter().map(|s| s.uuid.as_deref()).collect();
         assert_eq!(keys, vec![None, Some("a"), Some("b"), Some("c")]);
         assert_eq!(out[0], front, "frontmatter passes through");
-        assert_eq!(out[1].md, format!("{REMOVED_OPEN}{}{WRAP_CLOSE}", a.md));
-        assert!(out[2].md.starts_with(MODIFIED_OPEN), "{}", out[2].md);
+        assert_eq!(out[1].md(), format!("{REMOVED_OPEN}{}{WRAP_CLOSE}", a.md()));
+        assert!(out[2].md().starts_with(MODIFIED_OPEN), "{}", out[2].md());
         assert!(
             out[2]
-                .md
+                .md()
                 .contains("<del>second</del><ins>second, edited</ins>"),
             "{}",
-            out[2].md
+            out[2].md()
         );
         assert_eq!(out[3], c, "an unchanged section is verbatim");
     }
@@ -658,7 +658,7 @@ mod tests {
         );
         assert_eq!(out[0], open_3, "the to side's wrapper, unmarked");
         assert_eq!(out[1], t1);
-        assert_eq!(out[3].md, format!("{ADDED_OPEN}{}{WRAP_CLOSE}", t3.md));
+        assert_eq!(out[3].md(), format!("{ADDED_OPEN}{}{WRAP_CLOSE}", t3.md()));
         assert_eq!(out[4], close);
     }
 
@@ -738,7 +738,7 @@ mod tests {
         let a = Section::keyed("a", "<div>a</div>\n\n".into());
         let out = diff_sections(&[front.clone(), a.clone()], &[]);
         assert_eq!(out[0], front);
-        assert_eq!(out[1].md, format!("{REMOVED_OPEN}{}{WRAP_CLOSE}", a.md));
+        assert_eq!(out[1].md(), format!("{REMOVED_OPEN}{}{WRAP_CLOSE}", a.md()));
     }
 
     #[test]

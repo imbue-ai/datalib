@@ -67,7 +67,7 @@ const REMOVED_SIZES: Sql = sql!(
     "DELETE FROM document_sizes WHERE document_uuid IN (SELECT value FROM json_each(?))"
 );
 /// Every column of `sections`, in the order a `SectionRow` is read.
-const SECTION_COLUMNS: &str = "document_uuid, seq, uuid, text, form, heading, link, \
+const SECTION_COLUMNS: &str = "document_uuid, seq, uuid, text, text_form, form, heading, link, \
      reactions, replies, replies_held, addressed, labels, class, aside, branch, unread, \
      author_named";
 
@@ -78,6 +78,7 @@ pub struct KeptSection {
     pub seq: i64,
     pub uuid: Option<String>,
     pub text: String,
+    pub text_form: String,
     pub form: Option<String>,
     /// What the fold this piece opens says it holds, where it opens one.
     pub summary: Option<String>,
@@ -89,7 +90,7 @@ pub struct KeptSection {
 }
 
 impl KeptSection {
-    fn piece(self) -> datalib_search_index::text::Piece {
+    fn piece(self) -> Result<datalib_search_index::text::Piece> {
         let addressed = self
             .addressed
             .as_deref()
@@ -102,13 +103,16 @@ impl KeptSection {
                 handle: a.handle,
             })
             .collect();
-        let text = match self.summary {
-            Some(summary) => format!("{summary}\n\n{}", self.text),
-            None => self.text,
-        };
-        datalib_search_index::text::Piece {
+        let mut says = crate::blocks::read(&self.text_form, &self.text)
+            .with_context(|| format!("piece {} of document {}", self.seq, self.document_uuid))?;
+        if let Some(summary) = self.summary {
+            says.insert(0, crate::blocks::Block::Drawn(summary));
+        }
+        let words = crate::blocks::words(&says);
+        Ok(datalib_search_index::text::Piece {
             uuid: self.uuid,
-            text,
+            words: words.text,
+            parts: words.parts,
             framed: self.form.is_none(),
             author: self.author,
             author_handle: self.author_handle,
@@ -119,7 +123,7 @@ impl KeptSection {
                 .as_deref()
                 .and_then(datalib_schema::sections::parse_labels)
                 .unwrap_or_default(),
-        }
+        })
     }
 }
 
@@ -330,7 +334,7 @@ async fn put_sections(write_lock: &WriteLock, page: &[&RenderedDocument]) -> Res
         conn,
         sql_id!("etl.render.store.insert_sections"),
         &format!("INSERT INTO sections ({SECTION_COLUMNS})"),
-        17,
+        18,
         "",
         &sections,
         |q, row| {
@@ -338,6 +342,7 @@ async fn put_sections(write_lock: &WriteLock, page: &[&RenderedDocument]) -> Res
                 .bind(row.seq)
                 .bind(&row.uuid)
                 .bind(&row.text)
+                .bind(&row.text_form)
                 .bind(&row.form)
                 .bind(&row.heading)
                 .bind(&row.link)
@@ -481,12 +486,7 @@ async fn draw_page(
     page: &crate::layout::Page<'_>,
 ) -> Result<Vec<crate::layout::Node>> {
     let Some((first, last)) = page.reads() else {
-        return Ok(crate::layout::draw(
-            page,
-            heading,
-            &HashMap::new(),
-            &HashMap::new(),
-        ));
+        return crate::layout::draw(page, heading, &HashMap::new(), &HashMap::new());
     };
     // The column list is a constant; every value is bound.
     let sections: Vec<datalib_schema::sections::SectionRow> = Sql::dynamic(
@@ -530,7 +530,7 @@ async fn draw_page(
     .context("read the rows of a document's items")?;
     let rows = rows.into_iter().map(|r| (r.uuid.clone(), r)).collect();
     let sections = sections.into_iter().map(|s| (s.seq, s)).collect();
-    Ok(crate::layout::draw(page, heading, &sections, &rows))
+    crate::layout::draw(page, heading, &sections, &rows)
 }
 
 pub fn path_for(rendered_root: &Path) -> PathBuf {
@@ -1877,7 +1877,8 @@ impl IndexedMarkdownStore {
         blocking(async {
             sql!(
                 "etl.render.store.read_kept_sections",
-                "SELECT s.document_uuid, s.seq, s.uuid, s.text, s.form, f.summary, s.addressed, \
+                "SELECT s.document_uuid, s.seq, s.uuid, s.text, s.text_form, s.form, f.summary, \
+                        s.addressed, \
                         s.labels, COALESCE(g.author, s.heading) AS author, \
                         g.author_handle, g.created_at \
                  FROM sections s LEFT JOIN datalib_nodes g ON g.uuid = s.uuid \
@@ -2049,34 +2050,34 @@ impl IndexedMarkdownStore {
         for k in self.kept_sections(document_uuids)? {
             kept.entry(k.document_uuid.clone()).or_default().push(k);
         }
-        Ok(rows
-            .into_iter()
-            .filter_map(
-                |DocumentToIndex {
-                     row,
-                     name,
-                     provider,
-                 }| {
-                    let mut facts = index_facts(&row, &provider);
-                    facts.places = places.remove(&row.document_uuid).unwrap_or_default();
-                    let key = index_key(&row, &facts.places)?;
-                    let pieces: Vec<_> = kept
-                        .remove(&row.document_uuid)
-                        .unwrap_or_default()
-                        .into_iter()
-                        .map(KeptSection::piece)
-                        .collect();
-                    Some(datalib_search_index::IndexDoc {
-                        source_id: source_id.to_string(),
-                        document_uuid: row.document_uuid,
-                        key,
-                        title: datalib_search_index::text::title(name, &facts),
-                        head: datalib_search_index::text::head(&pieces, &facts),
-                        sections: datalib_search_index::text::draw(&pieces, &facts),
-                    })
-                },
-            )
-            .collect())
+        let mut docs = Vec::with_capacity(rows.len());
+        for DocumentToIndex {
+            row,
+            name,
+            provider,
+        } in rows
+        {
+            let mut facts = index_facts(&row, &provider);
+            facts.places = places.remove(&row.document_uuid).unwrap_or_default();
+            let Some(key) = index_key(&row, &facts.places) else {
+                continue;
+            };
+            let pieces = kept
+                .remove(&row.document_uuid)
+                .unwrap_or_default()
+                .into_iter()
+                .map(KeptSection::piece)
+                .collect::<Result<Vec<_>>>()?;
+            docs.push(datalib_search_index::IndexDoc {
+                source_id: source_id.to_string(),
+                document_uuid: row.document_uuid,
+                key,
+                title: datalib_search_index::text::title(name, &facts),
+                head: datalib_search_index::text::head(&pieces, &facts),
+                sections: datalib_search_index::text::draw(&pieces, &facts),
+            });
+        }
+        Ok(docs)
     }
 
     /// Every document and every node in no document this store holds,
@@ -3423,7 +3424,10 @@ mod tests {
             Section::item(
                 uuid,
                 "msg".into(),
-                crate::item::Item::new(datalib_schema::sections::ItemForm::Message, said.into()),
+                crate::item::Item::new(
+                    datalib_schema::sections::ItemForm::Message,
+                    vec![crate::blocks::Block::Plain(said.into())],
+                ),
             )
         };
         st.put_document(&with(
@@ -3962,7 +3966,7 @@ mod tests {
                             heading: Some("Description".into()),
                             ..crate::item::Item::new(
                                 datalib_schema::sections::ItemForm::Message,
-                                "hi".into(),
+                                vec![crate::blocks::Block::Plain("hi".into())],
                             )
                         },
                     ),

@@ -1481,6 +1481,7 @@ impl RenderedDocument {
                 .and_then(|r| r.source_url.clone()),
         });
         crate::layout::lay_out(&self.document_uuid, heading.as_ref(), &self.sections)
+            .expect("the pieces a renderer handed read back")
     }
 
     /// Each row of the document as the node it is.
@@ -3774,6 +3775,7 @@ mod shape_tests {
             title: "Ten Forward".into(),
             head: None,
             sections: vec![datalib_search_index::IndexSection {
+                parts: Vec::new(),
                 uuid: Some("m1".into()),
                 text: "the warp core is stable".into(),
                 lead: None,

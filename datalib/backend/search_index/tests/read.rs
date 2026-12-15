@@ -19,6 +19,7 @@ fn doc(source: &str, uuid: &str, sections: &[(Option<&str>, &str)]) -> IndexDoc 
         sections: sections
             .iter()
             .map(|(uuid, text)| IndexSection {
+                parts: Vec::new(),
                 uuid: uuid.map(str::to_string),
                 text: text.to_string(),
                 lead: None,
@@ -546,6 +547,7 @@ async fn only_chunks_cut_from_the_indexed_rendering_count() {
 /// own.
 fn message(uuid: &str, text: &str) -> IndexSection {
     IndexSection {
+        parts: Vec::new(),
         uuid: Some(uuid.into()),
         text: format!("{text}\n"),
         lead: Some(format!("**{uuid}** wrote")),

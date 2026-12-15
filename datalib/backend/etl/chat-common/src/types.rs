@@ -1,6 +1,7 @@
 //! Normalized chat types. Each provider populates these from its own
 //! row model before handing off to [`crate::render::render_all`].
 
+use datalib_etl_render::blocks::Block;
 use datalib_etl_render::inputs::Input;
 use datalib_schema::problems::{Problem, Reason};
 use serde::Serialize;
@@ -223,9 +224,11 @@ pub struct NormalizedChatItem {
     /// names an instant with no clock of its own (a Unix stamp, a Slack
     /// `ts`); the header and the row's `created_at` are then UTC.
     pub date_offset_secs: Option<i32>,
-    /// Optional message body. Text items always carry this; attachment
+    /// What the item says, in the form its text came in
+    /// (`datalib_etl_render::blocks`): typed text, someone's markdown, or
+    /// blocks the provider built. Text items always carry this; attachment
     /// items use it as the caption; system items use it as the summary.
-    pub text: Option<String>,
+    pub text: Vec<Block>,
     pub kind: ItemKind,
     pub attachments: Vec<NormalizedAttachment>,
     pub reactions: Vec<NormalizedReaction>,

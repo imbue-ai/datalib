@@ -189,6 +189,14 @@ pub fn stamp_text_html(s: &str) -> String {
     }
 }
 
+/// What [`stamp_text_html`] shows of `s`.
+pub fn stamp_text(s: &str) -> String {
+    match datalib_time::parse_strict(s) {
+        Ok(t) => datalib_time::short_ts(&t),
+        Err(_) => datalib_time::short_day(s).unwrap_or_else(|| s.to_string()),
+    }
+}
+
 /// A message's time kept as text, in a message header's form, always
 /// marked `msg-ts`, which is how the viewer knows a header. A day is a
 /// day, and text that is neither an instant nor a day is shown as

@@ -1,4 +1,5 @@
 use super::*;
+use crate::blocks::Block;
 use crate::section::Kept;
 
 /// A chat message by `author` at `minute` past ten, with `facts`.
@@ -7,7 +8,10 @@ fn said(uuid: &str, author: &str, minute: u32, facts: ChatFacts) -> Section {
         author: Some(author.into()),
         author_handle: Some(format!("email:{}@enterprise.test", author.to_lowercase())),
         at: Some(format!("2364-03-01T10:{minute:02}:00+00:00")),
-        ..Item::new(ItemForm::Chat, format!("{author} at {minute}.\n"))
+        ..Item::new(
+            ItemForm::Chat,
+            vec![Block::Plain(format!("{author} at {minute}."))],
+        )
     };
     Section::item(uuid, "msg msg--chat".into(), item).in_chat(ChatFacts {
         author_named: true,
@@ -24,7 +28,7 @@ fn heading() -> Heading {
 }
 
 fn chat(sections: &[Section]) -> Vec<Node> {
-    lay_out("doc", Some(&heading()), sections)
+    lay_out("doc", Some(&heading()), sections).unwrap()
 }
 
 /// The nodes as lines: a boxed piece as its uuid and class, any other as
@@ -249,7 +253,7 @@ fn a_pages_folds_are_nodes_around_their_pieces() {
         Section::fold_close(),
         Section::boxed("c", "msg".into(), "Make it so.\n"),
     ];
-    let nodes = lay_out("doc", None, &sections);
+    let nodes = lay_out("doc", None, &sections).unwrap();
     let box_of = |uuid: &str, md: &str| Node::Piece {
         uuid: Some(uuid.into()),
         class: Some("msg".into()),
@@ -296,7 +300,8 @@ fn a_page_with_unmatched_marks_still_reads() {
             Section::fold_open("comment-thread", "💬 1 comment"),
             Section::boxed("a", "msg".into(), "Noted.\n"),
         ],
-    );
+    )
+    .unwrap();
     assert_eq!(
         shape(&nodes),
         ["# Log", "<comment-thread: 💬 1 comment>", "a [msg]", "</>"]
@@ -308,7 +313,7 @@ fn a_page_with_unmatched_marks_still_reads() {
 #[test]
 fn a_dash_rule_opening_the_document_is_kept() {
     let rule = "---\nnot: front\n---\nbody\n";
-    let nodes = lay_out("doc", None, &[Section::unkeyed(rule.into())]);
+    let nodes = lay_out("doc", None, &[Section::unkeyed(rule.into())]).unwrap();
     assert_eq!(
         nodes,
         [Node::Piece {

@@ -1,0 +1,27 @@
+use super::*;
+
+/// Someone's markdown reads as its words: a link its text, a mail link
+/// the address one would type, a tag its text, code as written.
+#[test]
+fn markdown_reads_as_its_words() {
+    let w = of_markdown(
+        "# Log\n\nAsk [Data](mailto:data@enterprise.starfleet) or see \
+         [the log](https://x.invalid).<br>Next line\n\n\
+         ```\n# a comment\n```\n\n| a | b |\n|---|---|\n| 1 | 2 |\n",
+    );
+    assert_eq!(
+        w.text,
+        "Log\n\nAsk Data <data@enterprise.starfleet> or see the log.\nNext line\n\n\
+         # a comment\n\na · b\n1 · 2"
+    );
+    assert_eq!(w.parts, vec![0]);
+}
+
+/// A second top heading starts a part at its own words.
+#[test]
+fn each_top_heading_starts_a_part() {
+    let w = of_markdown("intro\n\n## One\n\ntext\n\n### Deep\n\n## Two\n");
+    assert_eq!(w.text, "intro\n\nOne\n\ntext\n\nDeep\n\nTwo");
+    let starts: Vec<&str> = w.parts.iter().map(|&p| &w.text[p..p + 3]).collect();
+    assert_eq!(starts, ["One", "Two"]);
+}

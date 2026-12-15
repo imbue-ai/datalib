@@ -8,13 +8,15 @@ use datalib_schema::sections::SectionRow;
 
 use std::collections::HashMap;
 
+use crate::blocks::Block;
 use crate::item::{Item, RowFacts};
 
 /// One section of a rendered document, in document order. `uuid` is the
 /// section's `data-section-uuid` — a message, a contact — so a row of the
 /// grid names the section it came from; `None` for a section that belongs
-/// to no row: a page's text between its items. `md` is what the piece
-/// says: the box it is drawn in and the fold it opens are facts beside it
+/// to no row: a page's text between its items. `says` is what the piece
+/// says ([`crate::blocks`]): the box it is drawn in and the fold it opens
+/// are facts beside it
 /// (`class`, `fold`), drawn only when the document is read
 /// ([`Section::draw`], [`crate::layout`]), so nothing reads them back out
 /// of the text. A chat hands over only its messages: what is drawn between
@@ -22,7 +24,7 @@ use crate::item::{Item, RowFacts};
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Section {
     pub uuid: Option<String>,
-    pub md: String,
+    pub says: Vec<Block>,
     /// What the render store keeps of it (`sections`).
     pub kept: Kept,
     /// The class of the box `md` is drawn in ([`Section::boxed`]); `None`
@@ -59,8 +61,7 @@ pub struct ChatFacts {
 /// drawn when the document is read ([`draw_fold_open`], [`FOLD_CLOSE`]).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Fold {
-    /// Opens a fold drawn with `class` and `summary`, HTML the renderer
-    /// escaped.
+    /// Opens a fold drawn with `class` and `summary`, plain text.
     Open { class: String, summary: String },
     /// Closes the fold it is in.
     Close,
@@ -70,8 +71,8 @@ pub enum Fold {
 /// draws it again: the viewer, an export, the search index.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Kept {
-    /// The piece as written: from a renderer that has not handed its
-    /// items over as facts, or a piece of no item's that still says
+    /// The piece as what it says: from a renderer that has not handed
+    /// its items over as facts, or a piece of no item's that still says
     /// something (a PDF's text).
     Whole,
     /// An item, as the facts its piece is drawn from.
@@ -79,10 +80,11 @@ pub enum Kept {
 }
 
 impl Section {
-    pub fn keyed(uuid: &str, md: String) -> Self {
+    /// A piece saying `says`, the item `uuid` names where it is one's.
+    pub fn says(uuid: Option<&str>, says: Vec<Block>) -> Self {
         Self {
-            uuid: Some(uuid.to_string()),
-            md,
+            uuid: uuid.map(str::to_string),
+            says,
             kept: Kept::Whole,
             class: None,
             fold: None,
@@ -90,46 +92,47 @@ impl Section {
         }
     }
 
+    pub fn keyed(uuid: &str, md: String) -> Self {
+        Self::says(Some(uuid), vec![Block::Drawn(md)])
+    }
+
     /// An item's section in its box: the `<div>` naming the item, with
-    /// `class`, drawn around `inside` when it is read.
-    pub fn boxed(uuid: &str, class: String, inside: &str) -> Self {
+    /// `class`, drawn around what it says when it is read.
+    pub fn in_box(uuid: &str, class: String, says: Vec<Block>) -> Self {
         Self {
             class: Some(class),
-            ..Self::keyed(uuid, inside.to_string())
+            ..Self::says(Some(uuid), says)
         }
     }
 
-    /// An item in its box, drawn from its facts as whatever reads it back
-    /// draws it ([`Item::draw`]), and kept as those facts.
+    pub fn boxed(uuid: &str, class: String, inside: &str) -> Self {
+        Self::in_box(uuid, class, vec![Block::Drawn(inside.to_string())])
+    }
+
+    /// An item in its box, kept as its facts and drawn from them as
+    /// whatever reads it back draws it ([`Item::draw`]).
     pub fn item(uuid: &str, class: String, item: Item) -> Self {
         Self {
-            kept: Kept::Item(Box::new(item.clone())),
-            ..Self::boxed(uuid, class, &item.draw(false))
+            kept: Kept::Item(Box::new(item)),
+            ..Self::in_box(uuid, class, Vec::new())
         }
     }
 
     pub fn unkeyed(md: String) -> Self {
-        Self {
-            uuid: None,
-            md,
-            kept: Kept::Whole,
-            class: None,
-            fold: None,
-            chat: ChatFacts::default(),
-        }
+        Self::says(None, vec![Block::Drawn(md)])
     }
 
     /// Opens a fold around the sections after it, up to the
     /// [`Section::fold_close`] that ends it: a `<details>` of `class`, its
-    /// `<summary>` saying `summary`, HTML the caller escaped. What
-    /// [`Section::then`] adds is the fold's first piece.
+    /// `<summary>` saying `summary`, plain text. What [`Section::then`]
+    /// adds is the fold's first piece.
     pub fn fold_open(class: &str, summary: &str) -> Self {
         Self {
             fold: Some(Fold::Open {
                 class: class.to_string(),
                 summary: summary.to_string(),
             }),
-            ..Self::unkeyed(String::new())
+            ..Self::says(None, Vec::new())
         }
     }
 
@@ -137,7 +140,16 @@ impl Section {
     pub fn fold_close() -> Self {
         Self {
             fold: Some(Fold::Close),
-            ..Self::unkeyed(String::new())
+            ..Self::says(None, Vec::new())
+        }
+    }
+
+    /// What the piece says drawn as markdown, inside its box: an item's
+    /// from its facts.
+    pub fn md(&self) -> String {
+        match &self.kept {
+            Kept::Item(item) => item.draw(false),
+            Kept::Whole => crate::blocks::draw(&self.says),
         }
     }
 
@@ -147,15 +159,15 @@ impl Section {
         match &self.fold {
             Some(Fold::Open { class, summary }) => out.push_str(&draw_fold_open(class, summary)),
             Some(Fold::Close) => {
-                out.push_str(&self.md);
+                out.push_str(&self.md());
                 out.push_str(FOLD_CLOSE);
                 return;
             }
             None => {}
         }
         match (&self.uuid, &self.class) {
-            (Some(uuid), Some(class)) => out.push_str(&draw_box(uuid, class, &self.md)),
-            _ => out.push_str(&self.md),
+            (Some(uuid), Some(class)) => out.push_str(&draw_box(uuid, class, &self.md())),
+            _ => out.push_str(&self.md()),
         }
     }
 
@@ -171,7 +183,7 @@ impl Section {
     /// The section saying `more` after what it says: inside its box, or
     /// after a fold's summary as the fold's first piece.
     pub fn then(mut self, more: &str) -> Self {
-        self.md.push_str(more);
+        self.says.push(Block::Drawn(more.to_string()));
         self
     }
 }
@@ -184,13 +196,17 @@ pub fn stored(document_uuid: &str, sections: &[Section]) -> Vec<SectionRow> {
         .enumerate()
         .map(|(seq, s)| {
             let row = match &s.kept {
-                Kept::Whole => SectionRow {
-                    document_uuid: document_uuid.to_string(),
-                    seq: seq as i64,
-                    uuid: s.uuid.clone(),
-                    text: s.md.clone(),
-                    ..SectionRow::default()
-                },
+                Kept::Whole => {
+                    let (form, text) = crate::blocks::stored(&s.says);
+                    SectionRow {
+                        document_uuid: document_uuid.to_string(),
+                        seq: seq as i64,
+                        uuid: s.uuid.clone(),
+                        text,
+                        text_form: form.to_string(),
+                        ..SectionRow::default()
+                    }
+                }
                 Kept::Item(item) => item.row(document_uuid, seq as i64, s.uuid.clone()),
             };
             SectionRow {
@@ -229,7 +245,7 @@ pub fn folds(document_uuid: &str, sections: &[Section]) -> Vec<FoldRow> {
 
 /// The `.md` a list of sections spells, each drawn ([`Section::draw`]).
 pub fn join(sections: &[Section]) -> String {
-    let mut out = String::with_capacity(sections.iter().map(|s| s.md.len()).sum());
+    let mut out = String::new();
     for s in sections {
         s.draw(&mut out);
     }
@@ -376,14 +392,14 @@ mod tests {
         let riker = Item {
             author: Some("Riker".into()),
             labels: vec!["Bridge".into()],
-            ..Item::new(ItemForm::Message, "Engage.".into())
+            ..Item::new(ItemForm::Message, vec![Block::Plain("Engage.".into())])
         };
         let sections = vec![
             Section::item("m1", "msg".into(), riker),
             Section::item(
                 "m2",
                 "msg unread".into(),
-                Item::new(ItemForm::Event, "Worf joined".into()),
+                Item::new(ItemForm::Event, vec![Block::Plain("Worf joined".into())]),
             ),
             Section::keyed("p", "A page's own words.\n".into()),
         ];
@@ -424,7 +440,7 @@ mod tests {
                 handle: None,
             }],
             labels: vec!["Bridge".into()],
-            ..Item::new(ItemForm::Message, "hi".into())
+            ..Item::new(ItemForm::Message, vec![Block::Plain("hi".into())])
         };
         let sections = vec![
             Section::item("a", "msg".into(), item.clone()),
@@ -488,7 +504,7 @@ mod tests {
     fn a_box_is_kept_as_what_is_inside_it() {
         let inside = "## Riker\n\n<div>Engage.</div>\n";
         let s = Section::boxed("m1", msg_class(Provider::Slack, &[]), inside);
-        assert_eq!(s.md, inside);
+        assert_eq!(s.md(), inside);
         assert_eq!(stored("doc", std::slice::from_ref(&s))[0].text, inside);
         assert_eq!(
             join(&[s]),
@@ -503,7 +519,11 @@ mod tests {
         use datalib_schema::sections::ItemForm;
         let sections = vec![
             Section::unkeyed("# Title\n".into()),
-            Section::item("a", "msg".into(), Item::new(ItemForm::Message, "hi".into())),
+            Section::item(
+                "a",
+                "msg".into(),
+                Item::new(ItemForm::Message, vec![Block::Plain("hi".into())]),
+            ),
             Section::boxed("b", "msg".into(), "yes\n"),
         ];
         let rows = stored("doc", &sections);
@@ -543,6 +563,6 @@ mod tests {
     /// A page of `sections` as its reader lays it out from what the store
     /// keeps.
     fn kept(sections: &[Section]) -> Vec<Node> {
-        crate::layout::lay_out("doc", None, sections)
+        crate::layout::lay_out("doc", None, sections).unwrap()
     }
 }

@@ -3,7 +3,7 @@ use super::*;
 fn item(author: &str, created_at: &str, text: &str) -> Piece {
     Piece {
         uuid: Some(format!("m-{author}")),
-        text: text.into(),
+        words: text.into(),
         author: Some(author.into()).filter(|a: &String| !a.is_empty()),
         created_at: Some(created_at.into()).filter(|t: &String| !t.is_empty()),
         ..Piece::default()
@@ -55,7 +55,7 @@ fn golden() -> Vec<Piece> {
         item("", "", "A note with no author and no time."),
         Piece {
             uuid: None,
-            text: "<div>Page 2: the warp core schematic</div>\n".into(),
+            words: "<div>Page 2: the warp core schematic</div>\n".into(),
             framed: true,
             ..Piece::default()
         },
@@ -110,13 +110,13 @@ fn golden_page() -> (Vec<Piece>, Facts) {
     let page = vec![
         Piece {
             uuid: None,
-            text: text.into(),
+            words: text.into(),
             framed: true,
             ..Piece::default()
         },
         Piece {
             uuid: Some("m-2".into()),
-            text: "---\nnot: front matter\n---\n<div id=\"m-2\">Page 2 &lt;draft&gt;</div>\n"
+            words: "---\nnot: front matter\n---\n<div id=\"m-2\">Page 2 &lt;draft&gt;</div>\n"
                 .into(),
             framed: true,
             ..Piece::default()
@@ -185,12 +185,12 @@ fn the_facts_open_the_first_piece_with_words() {
     let (_, facts) = golden_page();
     let page = [
         Piece {
-            text: String::new(),
+            words: String::new(),
             framed: true,
             ..Piece::default()
         },
         Piece {
-            text: "# Senior staff\n".into(),
+            words: "# Senior staff\n".into(),
             framed: true,
             ..Piece::default()
         },
