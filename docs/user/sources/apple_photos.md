@@ -12,13 +12,16 @@ On macOS the library is `~/Pictures/Photos Library.photoslibrary` and
 it is a protected location: in the app, choose it with the picker
 rather than typing the path, and if a sync still reports "Operation not
 permitted", grant Datalib Full Disk Access in System Settings → Privacy
-& Security.
+& Security. `library.path` may also name the `database/Photos.sqlite`
+inside the bundle.
 
-What gets mirrored is `database/Photos.sqlite`, about ninety tables of
-Photos' own schema, table for table, with only changed rows stored on
-each run. The originals sit beside it at
-`<library>/originals/<X>/<UUID>.<ext>`; a [local media](media.md#media-local) source pointed
-at that folder gives you their EXIF and content hashes.
+`include_tables` (every table unless set), `exclude_tables` and
+`exclude_columns` take globs that narrow what is copied; `skip_history`
+(on) leaves out what Photos writes while nobody uses it;
+`stable_key_columns` (`["ZUUID"]`) and `primary_keys` choose each
+table's key; `snapshot` (on) reads a `VACUUM INTO` copy of the live
+file; `gc` (off) runs `dolt_gc()` at the start of each sync. The render
+step's `library_path` names the bundle again, for the pictures.
 
 ### Limitations
 
@@ -32,9 +35,9 @@ at that folder gives you their EXIF and content hashes.
 - **A photo shows no picture unless the render step names the
   library.** Cause: Datalib's implementation. The pictures are read
   live from the bundle, and the copy of the database does not say where
-  the bundle is, so the render step needs `library_path`. The "Add
-  source" form writes it; a config written by hand, or by an older
-  build, needs the line added to the `render_markdown` step's params.
+  the bundle is. The "Add source" form writes `library_path`; a config
+  written by hand, or by an older build, needs the line added to the
+  `render_markdown` step's params.
 - **Faces, place names and edits are not read.** Cause: Datalib's
   implementation. A person named in Photos is a `pictured:` term, but
   the card draws no box round their face; Photos' place names are not
@@ -47,7 +50,7 @@ at that folder gives you their EXIF and content hashes.
   `embed_images` is on, and at its edits only where Photos drew them.**
   Cause: Datalib's implementation. The step reads the JPEG Photos keeps
   in the library (the photo as Photos shows it, else a small picture of
-  the original), and needs the render step's `library_path`. Where
+  the original), found through the render step's `library_path`. Where
   Photos drew neither, it reads the original itself, as the file is, on
   a mac only. A photo with none of the three is a problem on its
   document.
@@ -59,12 +62,11 @@ at that folder gives you their EXIF and content hashes.
   commit. `when_deleted_upstream` is not offered. Nothing changes it.
 - **By default, Core Data's change log, the Photos daemons' work queue
   and counters, and every row's `Z_OPT` column are left out.**
-  `skip_history`, on unless set, leaves out the tables `ACHANGE`,
-  `ATRANSACTION`, `ATRANSACTIONSTRING`, `ZBACKGROUNDJOBWORKITEM`,
-  `Z_PRIMARYKEY`, `Z_METADATA`, `Z_MODELCACHE`. Cause: Datalib's
-  implementation; the daemons write these even when nobody uses Photos,
-  so with them in, every sync makes a commit and the store grows each
-  time. The store's own history records every change instead.
+  `skip_history` leaves out the tables listed under "The raw store".
+  Cause: Datalib's implementation; the daemons write these even when
+  nobody uses Photos, so with them in, every sync makes a commit and the
+  store grows each time. The store's own history records every change
+  instead. Turning `skip_history` off keeps them.
 - **The Memories and highlight columns of `ZASSET` change often without
   anyone touching a photo, so diffs of `ZASSET` are noisy.** Cause: the
   database format: Photos reshuffles them as it builds Memories. They
@@ -75,13 +77,12 @@ at that folder gives you their EXIF and content hashes.
   next, and the table count differs. A query written against one Mac's
   schema may fail on another's. Nothing changes it.
 - **A photo's identity is `ZUUID` only where every row of the table has
-  one.** Datalib keys a table on `ZUUID` when every row holds a distinct,
-  non-empty value, and otherwise on Photos' `Z_PK`, which Photos
-  renumbers on a library repair or an iCloud re-sync; a renumbering then
-  shows in that table's history as rows removed and added. The join
-  tables have no `ZUUID` and always key on `Z_PK` pairs. Cause: the file
-  format (Photos never declares `ZUUID` unique). `stable_key_columns`
-  (`["ZUUID"]` unless set) and `primary_keys` change it.
+  one.** Elsewhere a table keys on Photos' `Z_PK` (see "Keys" under "The
+  raw store"), which Photos renumbers on a library repair or an iCloud
+  re-sync; a renumbering then shows in that table's history as rows
+  removed and added. The join tables have no `ZUUID` and always key on
+  `Z_PK` pairs. Cause: the file format (Photos never declares `ZUUID`
+  unique). `stable_key_columns` and `primary_keys` change it.
 - **The R-tree location index is copied as rows; its storage tables are
   not, and a virtual table Datalib cannot read is skipped with only a log
   line.** Cause: Datalib's implementation. Such a skip is counted in the
@@ -98,9 +99,9 @@ at that folder gives you their EXIF and content hashes.
   the photo was taken in kept apart.** Cause: the file format. The zone
   is in `ZADDITIONALASSETATTRIBUTES.ZTIMEZONENAME` and `ZTIMEZONEOFFSET`;
   nothing combines them for you.
-- **An uncollected store grows on every sync.** `gc` (off unless set)
-  runs `dolt_gc()` at the start of each sync. Cause: the storage engine
-  (doltlite keeps garbage until collected).
+- **An uncollected store grows on every sync.** Cause: the storage
+  engine (doltlite keeps garbage until collected). Turning `gc` on
+  collects it.
 
 ### Reading the copy
 
@@ -109,23 +110,6 @@ source has (`keyword:`, `pictured:`, `collection:`, `caption:`,
 `title:`, `place:`), filed under the albums, keywords and people it has
 in the Library tree. Its card is the `photos` applet's. There is no
 markdown and no time series.
-
-The raw store, `<data_root>/<source id>/ingest/entities.doltlite_db`, is
-`Photos.sqlite` table for table, under Core Data's own names: `ZASSET`
-(one row per photo or video), its one-to-one side tables
-(`ZADDITIONALASSETATTRIBUTES` for the original file name, title and time
-zone, `ZEXTENDEDATTRIBUTES` for EXIF), `ZGENERICALBUM` for albums with a
-`Z_<n>ASSETS` join table, and `ZPERSON`, `ZDETECTEDFACE`, `ZFACECROP`
-for people and faces.
-
-- **A photo's identity** is `ZASSET.ZUUID`, which is also the name of
-  its file: `originals/<ZDIRECTORY>/<ZFILENAME>` under the bundle.
-  Other tables point at an asset by its `Z_PK`, which Photos can
-  renumber; join through `ZASSET.Z_PK` at the same commit.
-- **History** is the store's: `dolt_log()` lists the syncs that changed
-  something, `dolt_diff_ZASSET` and `dolt_history_ZASSET` show what each
-  changed.
-- There is no "me": the library is one person's.
 
 ## The raw store
 
@@ -139,15 +123,21 @@ change between macOS versions. `.tables` and `.schema <table>` in
 the row `Photos.sqlite` had. Besides the mirrored tables the store has
 only the shared `problems`, `sync_runs` and `sync_scope_state`.
 
+The tables that matter most: `ZASSET` (one row per photo or video), its
+one-to-one side tables (`ZADDITIONALASSETATTRIBUTES` for the original
+file name, title and time zone, `ZEXTENDEDATTRIBUTES` for EXIF),
+`ZGENERICALBUM` for albums with a `Z_<n>ASSETS` join table, and
+`ZPERSON`, `ZDETECTEDFACE`, `ZFACECROP` for people and faces. There is
+no "me": the library is one person's.
+
 What is not copied: indexes, triggers and views; the R-tree's backing
 tables (`Z_RT_Asset_boundedByRect_node`, `_parent`, `_rowid`), while
 `Z_RT_Asset_boundedByRect` itself is copied as a plain table of rows;
 any virtual table this build cannot read; generated columns; column
-defaults and CHECK or foreign key rules. With `skip_history` on (the
-default) the tables `ACHANGE`, `ATRANSACTION`, `ATRANSACTIONSTRING`,
+defaults and CHECK or foreign key rules. With `skip_history` on, the
+tables `ACHANGE`, `ATRANSACTION`, `ATRANSACTIONSTRING`,
 `ZBACKGROUNDJOBWORKITEM`, `Z_PRIMARYKEY`, `Z_METADATA`, `Z_MODELCACHE`
-and every `Z_OPT` column are left out. `include_tables`,
-`exclude_tables` and `exclude_columns` narrow it further.
+and every `Z_OPT` column are left out.
 
 **Each sync replaces the whole copy.** The mirror drops every table and
 fills it again from the library; the storage engine stores only what
@@ -170,7 +160,7 @@ how many tables were keyed on `ZUUID`.
 | you have | it is in the mirror as |
 |---|---|
 | a photo's or video's UUID (the name of its file in `originals/`) | `ZASSET.ZUUID` |
-| an asset's row number in Photos | `ZASSET.Z_PK`, which other tables reference (`ZADDITIONALASSETATTRIBUTES.ZASSET`, the join tables) |
+| an asset's row number in Photos | `ZASSET.Z_PK`, which other tables reference (`ZADDITIONALASSETATTRIBUTES.ZASSET`, the join tables); Photos can renumber it, so join through it at one commit |
 | the file | `originals/<ZASSET.ZDIRECTORY>/<ZASSET.ZFILENAME>` under the bundle |
 | its name when imported | `ZADDITIONALASSETATTRIBUTES.ZORIGINALFILENAME` |
 | an album | `ZGENERICALBUM.Z_PK`, its title `ZGENERICALBUM.ZTITLE` |
@@ -196,6 +186,15 @@ SELECT ZUUID, ZDIRECTORY || '/' || ZFILENAME AS file,
        ZFAVORITE, ZHIDDEN, ZTRASHEDSTATE
   FROM ZASSET
  ORDER BY ZDATECREATED;
+```
+
+Every album a photo has been in, ever (the join table's digits are
+those of a macOS 26 library):
+
+```sql
+SELECT h.commit_date, a.ZTITLE FROM dolt_history_Z_33ASSETS h
+  JOIN ZGENERICALBUM a ON a.Z_PK = h.Z_33ALBUMS
+ WHERE h.Z_3ASSETS = (SELECT Z_PK FROM ZASSET WHERE ZUUID = :uuid);
 ```
 
 A photo the library no longer has, as it last was:

@@ -13,9 +13,20 @@ access):
 latchkey auth set gitlab -H "PRIVATE-TOKEN: $(pbpaste)"
 ```
 
+An empty `api` table mirrors every merge request you opened, are
+assigned or are a reviewer on. `api.merge_requests` (empty unless set)
+names merge requests instead, each as `namespace/project!IID` or a
+`https://gitlab.com/<project>/-/merge_requests/<iid>` URL; while it is
+set, only those are fetched, on every run, whatever the store holds.
+`api.max_mrs` (no cap unless set) fetches at most that many merge
+requests a run and leaves the rest for the next.
+`api.refresh_window_days` (unset or `0`: no limit) is how many days
+back each run's lists must have looked; a run lists only the stretch no
+earlier list covered.
+
 ### Limitations
 
-- **Only merge requests are mirrored, and only the ones you created, are assigned to, or are a reviewer on.** GitLab's merge request list can only filter by author, assignee and reviewer. Datalib runs one list for each of these three. It does not read your to-do items. A merge request where you only commented or were @mentioned is therefore not in the copy. Issues, epics, snippets and wiki pages are never read. The cause is the service's API (GitLab has no "commented by" or "mentions" filter on `GET /merge_requests`) and Datalib's own implementation (the three lists are fixed in the code). No option changes them. The one way to add other merge requests is `api.merge_requests`, which names merge requests one by one. While that list is set, no list is run.
+- **Only merge requests are mirrored, and only the ones you created, are assigned to, or are a reviewer on.** GitLab's merge request list can only filter by author, assignee and reviewer. Datalib runs one list for each of these three. It does not read your to-do items (`/todos?action=mentioned`). A merge request where you only commented or were @mentioned is therefore not in the copy. Issues, epics, snippets and wiki pages are never read. The cause is the service's API (GitLab has no "commented by" or "mentions" filter on `GET /merge_requests`) and Datalib's own implementation (the three lists are fixed in the code). No option changes them. The one way to add other merge requests is `api.merge_requests`. While that list is set, no list is run, so merge requests found earlier are not refreshed.
 - **Only gitlab.com is reached; a self-managed GitLab is not supported.** The cause is Datalib's own implementation. The API address `https://gitlab.com/api/v4` is fixed in the code, and a merge request whose address is not on `https://gitlab.com/` is ignored. Nothing can change it.
 - **There is no `since`: the whole history is mirrored.** The first sync lists every matching merge request back to the start of the account and fetches each one. The cause is Datalib's own implementation: the source has no date option. `api.max_mrs` (no cap unless set) spreads the first fetch over several runs. It does not narrow what is mirrored.
 - **Merge requests are fetched one at a time, two requests each.** Each merge request costs one request for its record and one per 100 of its discussions. A large first sync therefore takes a while. When GitLab answers 429 (rate limited), 502, 503 or 504, the download waits for as long as GitLab's `Retry-After` header says, or backs off on its own when there is none. A 500 is sent up to twice more; a 501 is not sent again. The cause is Datalib's own implementation (one request at a time) and the service's rate limits. `common.download_params` decides when the download gives up waiting.
@@ -24,19 +35,15 @@ latchkey auth set gitlab -H "PRIVATE-TOKEN: $(pbpaste)"
 - **A merge request that GitLab no longer serves is kept as it was last fetched.** This happens when GitLab answers 404 or 410, for example because the project was deleted or the token lost access. The merge request leaves the list of merge requests to fetch, and no later sync asks for it again. The cause is Datalib's own implementation.
 - **GitLab's system notes are stored but not rendered.** These include approvals, pushed commits, label and draft changes, and "resolved" events. The raw store keeps every note GitLab returns. The rendered document leaves out every note GitLab marks `system`, so an approval does not show there. The cause is Datalib's own implementation (a deliberate choice: those notes are GitLab's audit log). To see them, read the raw store.
 - **The copy holds the conversation, not the code.** It keeps each merge request's record as `GET /projects/{id}/merge_requests/{iid}` returns it and its discussions. It does not keep the diff, the changed files, the commits, pipelines or the approval state. An image, audio or video file uploaded to GitLab in a description or note is downloaded with the merge request; an image on another host is downloaded only once you let it load in the app; any other uploaded file is not downloaded, and the text keeps its link. Unsubmitted draft review comments are not read. The cause is Datalib's own implementation (besides the uploads, only those two endpoints are read). Nothing changes it.
-- **Avatar links are not stored exactly as sent.** A numeric `v=` parameter is removed from every `avatar_url`, so that a changed avatar version alone is not counted as a change. The `local_time` field of your own user record is moved to `account_bookkeeping.volatile_payload`. The cause is Datalib's own implementation (deliberate).
+- **Avatar links are not stored exactly as sent.** A numeric `v=` parameter is removed from every `avatar_url`, so that a changed avatar version alone is not counted as a change. The cause is Datalib's own implementation (deliberate).
 
 ### Reading the copy
 
 One rendered document per merge request, with its description and its discussions unrolled into separate notes. The merge request's own node has `kind = "GitLab MR"` and carries the description. Each note a person wrote is a node of its own: `"GitLab Inline Note"` for a note on the diff, and `"GitLab Discussion Note"` for any other note. Every note after the first in a discussion is a reply to that first note. Every node of one merge request shares its `document_uuid`, and the merge request sits under its project, a node of kind `GitLab Project` that `project:` finds by its full path. Nothing is rendered as a time series or as occurrences.
 
-The raw store is `<data_root>/<source id>/ingest/entities.doltlite_db`. `merge_requests` holds one row per merge request. Its notes are not in a table of their own. Each `discussions` row is one thread, and the thread's notes are in the row's `payload` under `notes`, joined to the merge request on `(project_full_path, mr_iid)`. Use `json_each(payload, '$.notes')` to read them one by one, and skip notes whose `system` is true to get what a person wrote.
-
-To tell "you" from others, use the `account` row. Its payload's `username` is the account that synced, and each note's `author.username` in the payload is its author.
-
 ## The raw store
 
-GitLab's objects are kept as its REST API (v4) returned them, with two exceptions. A numeric `v=` parameter is removed from every `avatar_url`. Your own user record's `local_time` is moved to `account_bookkeeping.volatile_payload`. Each table's `payload` is one object from one endpoint:
+The store is `<data_root>/<source id>/ingest/entities.doltlite_db`. GitLab's objects are kept as its REST API (v4) returned them, with two exceptions. A numeric `v=` parameter is removed from every `avatar_url`. Your own user record's `local_time` is moved to `account_bookkeeping.volatile_payload`. Each table's `payload` is one object from one endpoint:
 
 - `account`: from `GET /user`;
 - `merge_requests`: from `GET /projects/{id}/merge_requests/{iid}`;
@@ -161,7 +168,7 @@ One row per merge request the download has fetched.
 
 ### `discussions`
 
-One row per discussion on a merge request: a thread of notes, or one standalone note.
+One row per discussion on a merge request: a thread of notes, or one standalone note. Notes have no table of their own; join a discussion to its merge request on `(project_full_path, mr_iid)`.
 
 | column | what it holds |
 |---|---|

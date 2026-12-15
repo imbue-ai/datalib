@@ -8,9 +8,11 @@ Chat, Slack and the rest Beeper bridges. The render step's `networks`
 picks which networks to show; unset, it shows them all.
 
 On macOS the directory is `~/Library/Application Support/BeeperTexts`;
-no credentials. Lightly used — expect rough edges. The app's cache is
-all it reads, and keeping what that cache lets go is the point of
-mirroring it, so nothing is ever deleted from the copy.
+no credentials. Install Beeper Texts, sign in, connect your networks
+and let it run long enough to fill its cache, then add the source
+under "On this computer" in "Add source", choosing the Beeper folder.
+`texts.media` (default on) also copies the files the app has cached.
+Lightly used — expect rough edges.
 
 ### Limitations
 
@@ -22,9 +24,9 @@ mirroring it, so nothing is ever deleted from the copy.
   files). Nothing in the config changes it; scrolling back in the app
   makes it cache more.
 - **There is no `since`: everything the cache holds is mirrored, from
-  every network.** The render step's `networks` list picks which
-  networks become documents (every network when unset); the download
-  copies all of them either way. Cause: Datalib's implementation.
+  every network.** `networks` limits only which networks become
+  documents; the download copies all of them either way. Cause:
+  Datalib's implementation.
 - **iMessage chats are not here, even when Beeper shows them.** The app
   reads iMessage live from `~/Library/Messages/chat.db` and does not
   keep it in its cache. Cause: how the app stores iMessage. Use the
@@ -62,9 +64,8 @@ mirroring it, so nothing is ever deleted from the copy.
 - **An attachment has bytes only if the app had cached the file.** The
   download copies every file under the app's `media/` folder into the
   blob store; an attachment whose file the app never downloaded draws
-  as a placeholder. Turning `texts.media` off (on unless set) skips the
-  copy, and every attachment draws without bytes. Cause: the app's
-  cache.
+  as a placeholder. With `texts.media` off, every attachment draws
+  without bytes. Cause: the app's cache.
 - **`blob_size_limit_bytes` is not applied: every cached file is copied
   whatever its size.** Cause: Datalib's implementation (the media copy
   never reads the limit).
@@ -108,23 +109,13 @@ mirroring it, so nothing is ever deleted from the copy.
   `People`), which has no record in Beeper. A person is known by a
   number, an address or a Slack user; one Beeper knows only by their
   Matrix id has no card. Your own card is marked as you.
-- **The raw store** is `<data_root>/<group>/ingest/entities.doltlite_db`.
-  It holds the app's own tables under the app's own names and columns
-  (`threads`, `participants`, `participant_identifiers`,
-  `mx_room_messages`, `mx_reactions`, and the on-device bridges'
-  `message`), plus `beeper_media_files`.
-- **"Me"** is the `participants` row with `is_self = 1` in each chat;
-  a message the account sent has `mx_room_messages.isSentByMe = 1`.
-- **A chat is assembled** from `mx_room_messages` rows whose `roomID` is
-  the chat's `threads.threadID`, in `timestamp` order, with reactions
-  from both `mx_reactions` and `mx_room_messages` rows of type
-  `REACTION`. A reply names the event it answers in `inReplyToID`.
 - A node's `upstream_id` is the Matrix id: the event id for a
   message, the thread id for a chat.
 
 ## The raw store
 
-The store is a copy of Beeper Texts' own cache, so it has no `payload`
+The store is `<data_root>/<group>/ingest/entities.doltlite_db`, a copy
+of Beeper Texts' own cache, so it has no `payload`
 column. Its main tables are the app's own SQLite tables, copied table
 for table by the shared SQLite mirror. They are not listed below because
 their columns are whatever the installed version of the app writes, and
@@ -177,6 +168,14 @@ The JSON columns (`threads.thread`, `mx_room_messages.message`) are
 stored as text, as the app wrote them, so `json_extract` reads them
 directly.
 
+**"Me"** is the `participants` row with `is_self = 1` in each chat; a
+message the account sent has `mx_room_messages.isSentByMe = 1`.
+
+**A chat** is the `mx_room_messages` rows whose `roomID` is its
+`threads.threadID`, in `timestamp` order, with reactions from both
+`mx_reactions` and `mx_room_messages` rows of type `REACTION`. A reply
+names the event it answers in `inReplyToID`.
+
 A chat's messages, oldest first, with who sent them:
 
 ```sql
@@ -215,7 +214,8 @@ SELECT scope_key, severity, sample, changed_at_utc
 ```
 
 - `phase:source`: the app's `index.db` held no table to copy (an empty
-  or wrong file). The copy kept what it had and took in nothing new.
+  or wrong file), or a table named like one the store keeps for itself.
+  The copy kept what it had and took in nothing new.
 - `phase:megabridge local-<bridge>`: that on-device bridge's database
   did not read; its earlier `message` rows stay. `phase:megabridge`
   alone: the app's data directory could not be listed.
@@ -224,7 +224,8 @@ SELECT scope_key, severity, sample, changed_at_utc
 - `beeper_media_files:<path>`: one cached file would not read.
 
 A row stays until a later run does the same thing without failing. A
-missing `index.db` fails the step outright and writes nothing. Chats
+missing `index.db` fails the step outright and writes nothing; one that
+will not read fails it too. Chats
 left out of the documents because their network is not recognized are
 reported by the render step (`unlisted_bridges:<bridge>`), in the
 render's problems, not in this store.

@@ -7,13 +7,10 @@ Obsidian vault. Mirrors every `.md` and `.markdown` file under it, one
 document per note, so notes show up in the grid and in search, and every
 image beside them, so a note shows the pictures it embeds.
 
-Nothing but a path. A note is its path under the folder: editing it
-updates its document, and renaming or moving it replaces the document
-with one at the new path, unless the note gives itself an id (below). Search knows where a note is filed, the same
-way it does for a PDF. Folders whose names start with a dot
-(`.obsidian`, `.trash`, `.git`) are skipped. Each sync keeps the text
-it read, so the copy holds earlier versions of a note even after the
-file has changed or gone.
+Nothing but a path. `ignore` adds gitignore-shaped patterns of files
+to skip (none unless set), and `max_bytes` (16 MiB unless set) is the
+largest file read. Search knows where a note is filed, the same way it
+does for a PDF.
 
 ### When and where a heading is about
 
@@ -98,8 +95,7 @@ link made before then stops working; one made after keeps working.
   opened. A dot-*file* such as `.draft.md` outside them is read. Files
   matched by `ignore`, by a `.gitignore` inside a git repository, or by
   an `.ignore` file are skipped too. Cause: Datalib's implementation.
-  `ignore` (empty unless set) adds patterns; nothing un-skips a
-  dot-folder.
+  `ignore` adds patterns; nothing un-skips a dot-folder.
 - **A link to a folder is not followed; a link to a file is read as
   that file.** Notes reached only through a symlinked folder are not in
   the copy. Cause: Datalib's implementation.
@@ -108,7 +104,7 @@ link made before then stops working; one made after keeps working.
 - **A file over 16 MiB is not read, and keeps the text an earlier sync
   stored for it.** A note that grows past the limit stops updating,
   with a warning, and its document shows the old text. Cause: Datalib's
-  implementation. `max_bytes` (16 MiB unless set) changes the limit.
+  implementation. `max_bytes` changes the limit.
 - **An edit is seen at the next sync; a deleted file's note leaves the
   copy at the next sync.** The previous text stays in the store's
   history, but the current tables and the documents no longer show it.
@@ -116,7 +112,8 @@ link made before then stops working; one made after keeps working.
   implementation.
 - **A rename or move is a new note.** The note is its path: moving a
   file gives it a new document id and drops the old one, so links to
-  the old document break. Cause: Datalib's implementation.
+  the old document break, unless the note gives itself an `id:` (see
+  "Ids that keep a link working"). Cause: Datalib's implementation.
 - **Nothing is deleted after a scan that could not list a folder**, or
   while a changed file could not be read. A note deleted at the same
   time stays until a scan completes. Cause: Datalib's implementation
@@ -128,8 +125,9 @@ link made before then stops working; one made after keeps working.
   copy holds it.** `[[Note]]`, `[text](Note.md)`, `![[image.png]]` and
   `![alt](image.png)` are found under the note's folder, then under the
   top folder, then by name anywhere; one that finds nothing, or points
-  outside the folder, stays as written. Two files of one name: the one
-  in the note's own folder wins, then the one nearest the top. A link
+  outside the folder or to the web, stays as written. Two files of one
+  name: the one in the note's own folder wins, then the one nearest the
+  top. A link
   to a heading (`[[Note#Heading]]`, `[text](Note.md#heading)`) opens the
   note at that heading; one to a heading the note does not have, or to
   a block (`[[Note#^id]]`), opens it at its top. An embed's size
@@ -173,19 +171,10 @@ link made before then stops working; one made after keeps working.
   `/data/<group>/ingest/ref/markdown_attachments/<path>`. Both name
   paths under the folder, so moving the folder or the library changes
   no page.
-- **The raw store** is `<data_root>/<group>/ingest/entities.doltlite_db`.
-  `markdown_files` holds each note's whole text under its path;
-  `markdown_attachments` holds each image's path and the hash its bytes
-  are under in `blobs.sqlite` beside it; `markdown_scan_meta` holds the
-  folder the paths are under.
-- **A note's path is its identity in the raw store**: `markdown_files.id`
-  and the `rel_path` of its `ingested_files` row. The rendered uuid is
-  minted from the note's `id:` where it gives one, otherwise from its
-  path, so an edit keeps it and a move keeps it only with an `id:`. A
-  problem the scan reports on a file that gives an `id:` is on no
-  note's row: the scan names the file only by its path.
-- A note's text in the store is the file's whole content, properties
-  block included; the store's history holds every version a sync read.
+- **A note's uuid** is minted from the note's `id:` where it gives one,
+  otherwise from its path, so an edit keeps it and a move keeps it only
+  with an `id:`. A problem the scan reports on a file that gives an
+  `id:` is on no note's row: the scan names the file only by its path.
 
 ## The raw store
 
@@ -233,7 +222,7 @@ SELECT scope_key, severity, outcome, sample
   FROM problems
  WHERE scope_key = 'listing:files'
     OR scope_key LIKE 'files:%'
-    OR scope_key LIKE 'file:markdown/files:%';
+    OR scope_key LIKE 'ingested_files:markdown/files:%';
 ```
 
 - `listing:files`: a folder would not list. That scan deleted nothing,
@@ -266,14 +255,14 @@ and deletes the old one.
 | `blake3` | the hash of the bytes read, lowercase hex |
 | `size_bytes` | how many bytes were read |
 | `modified_at` | the file's modification time, to the second, ending `Z` (a file system names no time zone) |
-| `text` | the whole file, as UTF-8; a byte that was not UTF-8 is U+FFFD |
+| `text` | the whole file, properties block included, as UTF-8; a byte that was not UTF-8 is U+FFFD |
 
 ### `markdown_attachments`
 
-One row per image under the folder: a `.png`, `.jpg`, `.jpeg`, `.gif`,
-`.webp`, `.avif`, `.bmp` or `.svg` file, keyed like every blob edge
-table. Its bytes are in `blobs.sqlite`, in `cas_objects`, under
-`blake3`; they stay there after the file is gone.
+One row per image under the folder (the file types are under
+"Limitations"), keyed like every blob edge table. Its bytes are in
+`blobs.sqlite`, in `cas_objects`, under `blake3`; they stay there after
+the file is gone.
 
 | column | what it holds |
 |---|---|

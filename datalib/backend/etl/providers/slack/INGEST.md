@@ -2,15 +2,14 @@
 
 The ingest step of a `slack` group mirrors a Slack workspace into
 `<data_root>/<group>/ingest/entities.doltlite_db`, with the blob CAS
-beside it. The
-tables (`src/ingest/schema_raw.rs`) are `workspaces`, `users`,
-`channels`, `messages`, `threads` (one id per thread whose replies have
-been asked for), `slack_attachments` (the edges to file bytes in the
-CAS), and the account's own state: `channel_read_states`, `read_marks`,
-`saved_items` and `bookmarks`. Each row is keyed by its upstream Slack identifier — a
-message and a thread by `{team}#{channel}#{ts}` — with the response
-stored as JSONB in `payload` and a `<table>_bookkeeping` sidecar beside
-each table. What becomes of them is in
+beside it. The tables are in `src/ingest/schema_raw.rs`; each row is
+keyed by its upstream Slack identifier, with the response stored as
+JSONB in `payload` and a `<table>_bookkeeping` sidecar beside each
+table. How to sign in, the options, what is left out, and each table's
+columns are on the source's page,
+[`docs/user/sources/slack.md`](../../../../../docs/user/sources/slack.md)
+(`datalib-step help slack`); this file is how the download works. What
+becomes of the rows is in
 [`../slack_render/TRANSLATE.md`](../slack_render/TRANSLATE.md).
 
 ## Auth
@@ -80,15 +79,12 @@ param. We send `public_channel,private_channel` by default and append
 never asking**, not by filtering a response that already contains your
 DMs.
 
-The two scopes are independent namespaces and neither filters the
-other: `channels` names channels by name, `dm_conversations` names DMs
-by Slack's conversation id (`D…` for a 1:1, `G…`/`C…` for a group DM),
-either bare or inside a pasted link — `Copy link` on a DM gives
-`https://<ws>.slack.com/archives/<id>`, and `conversation_id` in
-`ingest/mod.rs` reads the id out of any of Slack's link shapes. A DM
-has no channel name to match, so folding both into one list would
-silently drop every DM. `dm_conversations` set with `dms = false` is a
-config error, because both silent readings of it are wrong.
+`channels` and `dm_conversations` are independent namespaces and
+neither filters the other. `conversation_id` in `ingest/mod.rs` reads a
+DM's id out of any of Slack's link shapes. A DM has no channel name to
+match, so folding both into one list would silently drop every DM.
+`dm_conversations` set with `dms = false` is refused at config load
+because both silent readings of it are wrong (`SlackApiSync::validate`).
 
 What the surfaces actually look like on the wire (checked against the
 live API; the differences are what the code is shaped around):
@@ -129,16 +125,11 @@ never say that a channel mirrored while open had since been archived,
 and the run would go on walking it. At 1000 channels a page, listing them
 costs next to nothing.
 
-Which of them a run walks is `channels_for_fetch`'s choice: archived
-ones only when the source sets `archived = true`, or names them in
-`channels` (a named channel is mirrored archived or not). Without
-`all_channels` the member filter above still applies, and Slack mostly
-drops membership when it archives a channel. So **`archived` is meant with
-`all_channels`**; on its own it adds next to nothing.
-
-The flag covers every conversation the run mirrors, so with `dms` it
-also brings in a DM Slack marks archived. With `scope = "involves_me"`
-an archived channel is one more channel search can choose.
+Which of them a run walks is `channels_for_fetch`'s choice. Without
+`all_channels` the member filter above still applies to an archived
+channel, which is why `archived` is meant with `all_channels`. With
+`scope = "involves_me"` an archived channel is one more channel search
+can choose.
 
 **An archived channel is read once.** It takes no new messages and no
 edits, but `client.counts` rarely lists one, so each would cost a history
@@ -154,26 +145,14 @@ Slack archives it again, what was posted in between is read once more.
 
 ### A channel the config stops covering
 
-A channel the run has been mirroring can stop matching what the config
-walks between two syncs, in two ways:
-
-1. Slack archives it, and `archived` is off.
-2. The account leaves it, and `all_channels` is off, so only channels
-   the account is a member of are walked.
-
-The next run's listing records the change (`is_archived`, `is_member`),
-keeps what the copy holds of the channel, and does not walk it again.
-So what was posted in it after the last sync and before the change is
-never mirrored. For a channel the account left, that includes what was
-posted while the account could still read it.
+The page's Limitations say what happens to a channel Slack archives
+with `archived` off, or the account leaves with `all_channels` off, and
+that it is intended. The next run's listing records the change
+(`is_archived`, `is_member`) and `channels_for_fetch` drops the
+channel.
 `a_channel_archived_between_syncs_is_marked_and_its_last_messages_are_not_read`
 and `a_channel_the_account_left_keeps_its_copy_and_is_no_longer_walked`
 in `datalib/backend/etl/fake_services/` hold the run to this.
-
-**This is intended.** The config says which channels to read now, and a
-channel that no longer matches it is not read, even to finish what was
-posted before the change. (Slack stops serving a private channel's
-history to an account that left it anyway.)
 
 ### Which conversations a run walks
 
@@ -280,10 +259,9 @@ those mentions and nothing else, while `<!here>` and `<!channel>`
 match the words. A user group's `<!subteam^…>` and `@handle` matched
 no message carrying the mention, so user groups are not searched for.
 
-**What it misses.** Compared with a full mirror of 14 days on one real
-account, only a "joined the channel" notice (`subtype: channel_join`):
-search does not list those, so a channel the account only joined is not
-walked.
+**What it misses** (measured; the page has the numbers): a "joined
+the channel" notice (`subtype: channel_join`), which search does not
+list, so a channel the account only joined is not walked.
 
 A search match is never stored as the message. It lacks `reactions`,
 `edited` and a broadcast's `subtype`, and its `text` loses mrkdwn
@@ -300,11 +278,8 @@ starting at its floor, so the next run walks down to `since`.
 ## What bounds how far back we mirror
 
 `since` — and only `since`. It is the oldest message any pass will ask
-for (a day, an RFC 3339 instant or an offset from the run's start,
-unset: the whole history, `DEFAULT_SINCE` = 1970-01-01), so "mirror just the last week"
-is `since = "-7d"`. The processor resolves an offset against the run's
-`now` and hands the download an instant, so the window slides; what it
-slides past stays stored.
+for (unset: `DEFAULT_SINCE`, 1970-01-01). The processor resolves an
+offset against the run's `now` and hands the download an instant.
 
 A `since` earlier than the epoch is fine to write — `1900-01-01`, or
 `0000-01-01` — and means the same as the epoch, because no Slack message
@@ -329,16 +304,11 @@ This is worth knowing because the epoch is not an edge case here: it is
 what a source with no `since` asks from, so getting it wrong means a
 source mirrors no messages at all.
 
-`refresh_window_days` is *not* that knob, despite reading like one. It
-re-reads the trailing days of what is already mirrored, so edits and
-reactions on stored messages get picked up; it never narrows a run's
-range. Setting it to 7 on a fresh store still walks everything from
-`since`, and setting it on an existing store only adds API calls. The
-window is counted back from the run's own clock (`FetchOptions::now`,
-which the step pins), as the age of a listing sweep is.
-
-Unset, it is `DEFAULT_REFRESH_WINDOW_DAYS` (30). `0` turns the pass
-off.
+`refresh_window_days` is *not* that knob, despite reading like one: it
+only adds re-reads of what is already mirrored. The window is counted
+back from the run's own clock (`FetchOptions::now`, which the step
+pins), as the age of a listing sweep is. Unset, it is
+`DEFAULT_REFRESH_WINDOW_DAYS`.
 
 ## What a run still owes
 
@@ -537,8 +507,8 @@ and that is worth knowing before you rely on it.
 ### Top-level messages: inside the refresh window, and only there
 
 `refresh_window_days` makes a run re-read the last N days of what each
-conversation has covered, at most once every `refresh_every_minutes`
-(60 unless set; `0` re-reads on every run). The last re-read of each
+conversation has covered, at most once every `refresh_every_minutes`.
+The last re-read of each
 conversation that finished is stamped in the store (`sync_scope_state`,
 scope `slack:sweep:refresh:<channel>`), so one cut off or failed part
 way is due again on the next run. An app that syncs every few minutes
@@ -556,23 +526,9 @@ ever ask for that thread again. A reply that was also sent to the
 channel (`thread_broadcast`) does appear in history, but it is stored as
 a reply and treated as one here.
 
-It defaults to 30 days. Without it we would notice no deleted message
-and no edit. (A new reply on a thread is found by the reply search
-instead; see "Threads" above.) Set it to how far back you want those
-caught, or to `0` to turn the pass off:
-
-```toml
-[steps.params.api]
-refresh_window_days = 7
-refresh_every_minutes = 360
-```
-
-The window costs one extra pass over that many days of every channel each
-time it is due, so `refresh_window_days` and `refresh_every_minutes`
-trade API calls against how far back, and how soon, a deletion is
-spotted.
-Nothing older than the window is ever looked at again — a message deleted
-from last year stays in our copy indefinitely.
+Without it we would notice no deleted message and no edit. (A new
+reply on a thread is found by the reply search instead; see "Threads"
+above.)
 
 ### Thread replies: when the thread is re-fetched anyway
 
@@ -635,8 +591,8 @@ or users, so each is found its own way.
   created a minute ago, or the DMs `dms = true` just asked for, are
   walked by the next run. It asks for 1000 a page, archived channels
   included ([Archived channels](#archived-channels)).
-- **Users.** `users.list` is listed at most once per `list_every_hours`
-  (six by default), since its rows change only when someone edits a
+- **Users.** `users.list` is listed at most once per `list_every_hours`,
+  since its rows change only when someone edits a
   profile. A
   person who posts for the first time does not wait for it: storing a
   message adds a `users` row with no payload for an author not already
@@ -776,10 +732,9 @@ and a playback tree answers it. One that fails is a `problems` row and
 is owed again next run. If the address of an emoji changes, the old
 edge goes and the new one is owed.
 
-`custom_emoji = false` turns both off: the run asks no `emoji.list` and
-fetches no image; what an earlier run holds stays. A workspace can have
-thousands of emoji, so a source that only wants a few channels may not
-want them all.
+`custom_emoji = false` turns both off. A workspace can have thousands
+of emoji, so a source that only wants a few channels may not want them
+all.
 
 The TNG capture lists four emoji (`raw_api/emoji.list/`), two of them
 aliases, and keeps the two images under `emoji_images/<name>.<ext>`,
@@ -842,7 +797,7 @@ and is an `info` row instead
   so it is the conversation's whole set, and a bookmark it no longer
   names is deleted.
 
-**Slack Lists are not mirrored.** `slackLists.*` answers the session
+Slack Lists are not mirrored: `slackLists.*` answers the session
 token with `not_allowed_token_type`, and no List turned up through
 `files.list` or search on the workspace we checked.
 

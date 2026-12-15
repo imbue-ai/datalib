@@ -4,7 +4,11 @@ A backup of a Google account's Docs, Sheets and Slides. The store keeps
 each file in Google's own native form at every version a run saw. Beside
 it are the file's comments, its revision list and the images it shows,
 and, when the config asks, an export LibreOffice can open (`exports`,
-`revision_exports`, both off by default). What becomes of them is in
+`revision_exports`, both off by default). How to sign in, what is left
+out, and each table's columns are on the source's page,
+[`docs/user/sources/google_drive.md`](../../../../../docs/user/sources/google_drive.md)
+(`datalib-step help google_drive`); this file is how the download works.
+What becomes of the rows is in
 [`../google_drive_render/TRANSLATE.md`](../google_drive_render/TRANSLATE.md).
 Why it is shaped this way, what Google offers and what is still to come:
 [`docs/dev/plans/google_drive.md`](../../../../../docs/dev/plans/google_drive.md).
@@ -49,7 +53,7 @@ loops run at the same time.
 1. **List.** `files.list` over the configured kinds, not trashed, shared
    drives included, 1,000 a page (`api::list_url`). With `file_ids` set,
    one `files.get` per named file instead; a missing one is a config
-   problem (`file_ids:<id>`).
+   problem (`config:file_ids:<id>`).
    Then where the files sit (`list_places`):
    - every folder not trashed, whoever owns it and whatever the config
      names, 1,000 a page, with only `id, name, parents, driveId`
@@ -109,10 +113,8 @@ loops run at the same time.
      part names the held blob, and the run counts it in `images_held`.
      Google signs each link afresh on every read, so only the revision
      can say the image is unchanged; when Google names the same revision
-     another way, the images are fetched again. Drive often
-     moves a file's `version` with nothing in it edited, above all for
-     files shared with the account. Sheets have no `revisionId`, so a
-     Sheet's images are always fetched;
+     another way, the images are fetched again. Sheets have no
+     `revisionId`, so a Sheet's images are always fetched;
    - one export per format `exports` names for the file's kind: a list
      for every kind, `[]` for none, or a table per kind. None is asked
      for when the owner has turned off download for those who may not
@@ -149,13 +151,10 @@ loops run at the same time.
 
    A `404` means Drive no longer has that revision's content: the edge
    is kept with no bytes and a warning, and not asked for again. A
-   deck's revisions are never fetched: its export link ignores
-   `revision=` and exports the deck as it is now. Docs and Sheets
-   honour it.
+   deck's export link ignores `revision=`; Docs' and Sheets' honour it.
 
-**A second run** with nothing edited costs the listings alone: one
-request per 1,000 files, one per 1,000 folders, one for My Drive's root,
-one per 100 shared drives and one per 1,000 shortcuts.
+**A second run** with nothing edited costs the listings alone, which
+the page counts.
 
 The shortcut listing was checked on a real account. A shortcut kept
 inside a shared drive was not tried.
@@ -170,34 +169,13 @@ request but the held images included.
 
 ## The store
 
-`entities.doltlite_db`, beside the CAS `blobs.sqlite`. Every key is
-Drive's:
-
-| table | key | holds |
-|---|---|---|
-| `files` | file id | the listing entry, as of the newest capture. `permissionIds`, `permissions`, `owners`, `parents` and `spaces` are sorted (`shape::order_file_entry`); `thumbnailLink`, `isAppAuthorized` and every `photoLink` go to the sidecar's `volatile_payload` |
-| `revisions` | `{file}#{revision}` | each revision Drive listed: number, time, author, its `exportLinks` |
-| `comments` | `{file}#{comment}` | each thread with its replies inline, deleted ones marked `deleted` |
-| `captures` | `{file}#{version}` | one row per version captured: the listing's `modifiedTime` and the newest Drive revision listed. The native JSON's own `revisionId` (Docs and Slides) and its image links are in the sidecar's `volatile_payload` |
-| `capture_parts` | `{capture}#{part}` | a CAS edge per part: `native:<file id>`, `export:<file id>.<ext>`, `image:<file id><JSON pointer>`. A part is also its key in the blob store (`…/ref/capture_parts/<part>`), so each names its file. Two captures of one file share each key, which a sync points at the newer capture's bytes |
-| `revision_exports` | `{file}#{revision}#export:{file}:{revision}.<ext>` | a CAS edge per old revision's export, NULL `blake3` for one Drive no longer has. The part, `export:<file id>:<revision>.<ext>`, is its key in the blob store |
-| `folders` | folder id | `{id, name, parents, driveId}` as listed, `parents` sorted; My Drive's root among them |
-| `drives` | drive id | `{id, name}`, each shared drive the account belongs to |
-| `file_parents` | file id | `{id, parents, shortcuts}` from the newest listing, `parents` sorted, since Drive gives them in no fixed order; `shortcuts` is each shortcut to the file as `{id, parents}`, sorted by id, left out for none. `files` holds the entry as of the newest capture, and a move is not worth a capture |
-
-Every table has its `_bookkeeping` sidecar. `files_bookkeeping.held_version`
-is the one held version in the store.
-
-**What is never deleted.**
-- **Files.** A file that leaves the listing (trashed, unshared, deleted)
-  keeps everything it had.
-- **Folders and drives.** One that leaves the listing keeps its row.
-- **Revisions and comments** are upserted on each capture, so one Google
-  later merges away or drops stays.
-- **Captures** are append-only.
-
-The history of a file is its `captures` rows, never this store's commit
-log.
+Every key is Drive's, and every table has its `_bookkeeping` sidecar.
+A file entry's lists are sorted by `shape::order_file_entry`, since
+Drive gives them in no fixed order. `file_parents` exists because
+`files` holds the entry as of the newest capture, and a move is not
+worth a capture. Revisions and comments are upserted on each capture,
+and captures are append-only, so the history of a file is its
+`captures` rows, never this store's commit log.
 
 **Why the native JSON is in the CAS** and not a JSONB payload:
 - doltlite stores a large value whole, so a one-cell edit to a 5 MB
@@ -206,50 +184,7 @@ log.
 - the gzip header carries no time, so an unchanged file packs to the
   same blob, and the CAS stores it once.
 
-**Exports are big** (3 to 4 MB each in one measurement, most of the
-store), because Google embeds the document's fonts in each.
-
-## What it does not do
-
-- **No native JSON before the first sync.** Google's native APIs read
-  only the current version, so a version from before the first sync is
-  kept only as its export, and a deck's not at all.
-- **No delta listing.** Drive's `changes` API is not used; the whole
-  listing is read every run.
-- **Only native files.** Other Drive files (PDFs, images, uploaded
-  Office files) are not listed. Folders are, but only for their names
-  and where they sit.
-- **A capture can be newer than its version.** It is keyed by the
-  `version` the listing named. If the file was edited while it was being
-  fetched, the content is newer, and the next listing captures it again
-  under its new version.
-
-## Inspecting a store
-
-Stock `sqlite3` cannot open a `.doltlite_db`; use the doltlite shell
-(`bazelisk build //third-party/doltlite:doltlite`), or turn the store
-into plain SQLite:
-`datalib-doltlite -readonly entities.doltlite_db .dump | sqlite3 out.sqlite`.
-
-```sh
-DL=bazel-bin/third-party/doltlite/doltlite
-# Each file's versions, newest first, and what each capture holds
-$DL -readonly entities.doltlite_db "
-  SELECT c.file_id, c.version, c.modified_time,
-         (SELECT group_concat(p.name, ' ') FROM capture_parts p
-           WHERE p.owner_id = c.id AND p.name NOT LIKE 'image:%') AS parts
-  FROM captures c ORDER BY c.file_id, CAST(c.version AS INTEGER) DESC"
-# Files by kind and name
-$DL -readonly entities.doltlite_db "
-  SELECT payload->>'\$.mimeType', payload->>'\$.name' FROM files ORDER BY 1, 2"
-# Open comment threads
-$DL -readonly entities.doltlite_db "
-  SELECT file_id, payload->>'\$.content' FROM comments
-  WHERE payload->>'\$.resolved' = 0 AND payload->>'\$.deleted' = 0"
-# Pull one version's native JSON out of the CAS (its part is `native:<file id>`)
-sqlite3 blobs.sqlite "SELECT writefile('native.json.gz', bytes) FROM cas_objects
-  WHERE blake3 = '<blake3 from capture_parts>'" && gunzip native.json.gz
-```
+## Tests
 
 The hermetic tests are `//datalib/backend/etl/providers/google_drive:google_drive_tests`,
 on a TNG tape (`tests/google_drive_tests/tape.rs`). The TNG fixture

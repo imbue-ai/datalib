@@ -1,11 +1,14 @@
 # Baby Connect: how the download works
 
 The `baby_connect` source copies one Baby Connect account: every entry
-logged for each child (a feed, a sleep, a diaper, a dose of medicine, a
-weight, a milestone, a diary entry), the note typed with it, and who
-logged it. Each kind of object gets its own table of `(id, payload)`
-rows, keyed by Baby Connect's id; the payload is the object as the web
-app was sent it. How a child's entries read is in
+logged for each child, the note typed with it, and who logged it. Each
+kind of object gets its own table of `(id, payload)` rows, keyed by Baby
+Connect's id; the payload is the object as the web app was sent it.
+How to sign in, what is left out, and each table's columns are on the
+source's page,
+[`docs/user/sources/baby_connect.md`](../../../../../docs/user/sources/baby_connect.md)
+(`datalib-step help baby_connect`); this file is how the download
+works. How a child's entries read is in
 [`TRANSLATE.md`](../baby_connect_render/TRANSLATE.md).
 
 Baby Connect publishes no API. The download makes the two requests the
@@ -20,30 +23,21 @@ double-submit check: a list request carries a token from the home page
 (`__srf_token__`), and the server answers `{"Code":401}` unless the
 `srf` cookie sent with it is the one that token was made for. Neither
 `JSESSIONID` nor anything else matters. So latchkey keeps both cookies,
-through a registered service with a cookie-capture login:
-
-```sh
-latchkey services register babyconnect \
-  --base-api-url="https://app.babyconnect.com/" \
-  --login-url="https://app.babyconnect.com/login" \
-  --login-flow=cookie-capture \
-  --login-flow-params='{"cookieKeys": ["seacloud1", "srf"]}'
-latchkey auth browser babyconnect
-```
-
-The wizard registers it the same way from the catalog entry's
+through a registered service with a cookie-capture login (`latchkey
+services register babyconnect`, the page has the command). The wizard
+registers it the same way from the catalog entry's
 `credentialRegister`. Capture waits until both cookies are set; `srf`
 is set when the login page loads and `seacloud1` only once the sign-in
 succeeds, so it never keeps a signed-out session. The login page does
 not send a signed-in browser elsewhere, so signing in again once the
 session has ended needs a person.
 
-**Tick Remember Me when signing in.** The form posts it as
-`remember=on`, and the server then sets `seacloud1` to expire a year
-later (measured November 2026). A session captured without it ended
-within a day: the next morning's `/home2` was a 302 to the login
-page. latchkey keeps only the cookies' values, not their expiry, so
-nothing says which kind of session was captured.
+**Remember Me.** The form posts it as `remember=on`, and the server
+then sets `seacloud1` to expire a year later (measured November 2026).
+A session captured without it ended within a day: the next morning's
+`/home2` was a 302 to the login page. latchkey keeps only the cookies'
+values, not their expiry, so nothing says which kind of session was
+captured.
 
 ## What one run does
 
@@ -87,48 +81,17 @@ three requests: the home page and the last two days.
 
 ## The store's shape
 
-| table | key | written from | notes |
-|---|---|---|---|
-| `kids` | child id | the home page's `myKids` | name, birthday, parents. `url_t`, a signed picture address that changes every load, goes to the sidecar. |
-| `users` | person id | each day's `users` | name and email of whoever logged; `url_t` to the sidecar |
-| `entries` | entry id | each day's `list` | `Pdt` the day, `Utm` the clock time (`HHMM`), `Cat` the kind, `By` who logged it, `Txt` the app's sentence for it, `n` the typed note, `d` a duration in minutes. `readby`, which grows as people open the app, goes to the sidecar. |
-| `coverage` | `(scope, lo)` | the walk | the days read for good |
-
 Every row is stamped the first time it is seen
 (`bulk_upsert_first_seen_in_tx`), so a day read again with nothing
-changed commits nothing; an edited entry's payload is replaced.
+changed commits nothing.
 
 Ids are JSON numbers past 2^53; serde_json keeps their digits, and the
-table keys them as text.
+table keys them as text. The volatile fields are listed in
+`src/ingest/schema_raw.rs`, and the page names them.
 
-## What it does not do
-
-- **Times.** An entry's `Pdt` and `Utm` are a clock reading with no
-  zone, and nothing Baby Connect sends names one: not the account, not
-  the people, not the entry. `ms` is not the entry's moment, and `e` is
-  when it was typed, often hours later.
-- **Photos.** An entry's `photos` list is stored as sent; the pictures
-  (`/GetCmd?cmd=PhotoGet&id=…`) are not downloaded.
-- **Deletions.** A day's `deleted` list is not read, so an entry deleted
-  in the app after its day was read stays in the store.
-- **Comments.** An entry's `comments` are stored as sent; none turned up
-  in the account this was built against.
-- **Years.** A day is two digits of year counted from 2000, as the web
-  page counts them.
-
-## How to inspect the result
-
-Stock `sqlite3` cannot open a `.doltlite_db`; use the doltlite shell
-([`doltlite.md`](/docs/dev/doltlite.md)):
-
-```sh
-datalib-doltlite -readonly <root>/<group>/ingest/entities.doltlite_db \
-  "SELECT json_extract(payload,'$.Cat') AS cat, count(*) FROM entries GROUP BY cat ORDER BY 2 DESC"
-datalib-doltlite -readonly <root>/<group>/ingest/entities.doltlite_db \
-  "SELECT scope, lo, hi FROM coverage"
-datalib-doltlite -readonly <root>/<group>/ingest/entities.doltlite_db \
-  "SELECT id, json_extract(payload,'$.n') FROM entries WHERE json_extract(payload,'$.n') IS NOT NULL LIMIT 20"
-```
+Not fetched: an entry's pictures (`/GetCmd?cmd=PhotoGet&id=…`) and a
+day's `deleted` list. An entry's `comments` are stored as sent; none
+turned up in the account this was built against.
 
 ## Tests
 
