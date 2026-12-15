@@ -294,7 +294,7 @@ async fn delete(
 
 /// Make the problems the index files be what the steps' rows say now, in
 /// one transaction that raises the generation when one changed. `entries`
-/// is the config, whose rows ([`super::config_nodes::put`]) are there
+/// is the config, whose rows ([`super::config_nodes::write`]) are there
 /// already; without it every step's are filed.
 pub async fn file(pool: &SqlitePool, entries: Option<&ConfigEntries>) -> Result<Filed> {
     let write_lock = &WriteLock::for_index(pool.clone());
@@ -493,8 +493,11 @@ mod tests {
 
     /// What the index step does.
     async fn pass(pool: &SqlitePool, root: &Path, entries: &ConfigEntries) -> Filed {
+        super::super::config_nodes::write(pool, entries, &|_: &str| {})
+            .await
+            .unwrap();
         read_renders(pool, root).await;
-        super::super::config_nodes::put(pool, entries)
+        super::super::config_nodes::drop_gone(pool, entries)
             .await
             .unwrap();
         file(pool, Some(entries)).await.unwrap()
