@@ -369,6 +369,8 @@ fn ingests_the_export_and_renders_every_feed() -> Result<()> {
                 "info sender_name - = a sender the conversation's participants do not \
                  list (left the conversation?)",
                 "info title - = a group post whose group the membership file does not name",
+                "warning backup_uri /message/photos/0/backup_uri = string(44 chars)",
+                "warning backup_uri /message/photos/1/backup_uri = string(44 chars)",
                 "warning call_duration /message/call_duration = int",
             ]
         );
