@@ -192,6 +192,8 @@ fn stores() -> Vec<(&'static str, Vec<String>)> {
                 datalib_schema::render_inputs::DDL,
                 datalib_schema::source_photos::DDL,
                 datalib_schema::row_images::DDL,
+                datalib_schema::problem_nodes::DDL,
+                datalib_schema::kept_documents::DDL,
             ]),
         ),
         ("system", portable(&[app_schema::DISK_STATS_DDL])),

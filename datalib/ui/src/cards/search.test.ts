@@ -82,4 +82,13 @@ describe("a result's title in a place", () => {
     }
     expect(titleWithin({ ...row, name: null }, "#bridge").title).toBe("Thread");
   });
+
+  it("is not said again under itself, where the row is only a name", () => {
+    const named = { ...row, name: "Shields down", snippet: "Shields down" };
+    expect(titleWithin(named, null)).toEqual({
+      title: "Shields down",
+      snippet: "",
+      repeats: false,
+    });
+  });
 });

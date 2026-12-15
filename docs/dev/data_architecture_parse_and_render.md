@@ -181,6 +181,16 @@ database per source, at
     ([`contacts.md`](contacts.md)), answers "who is this handle" from it
     (`unified_grid_and_search_index`'s `POST /people`).
   - `problems` — what render could not do getting there (§4).
+  - `problem_nodes` — the same problems as nodes: each has a row in
+    `datalib_nodes`, under the item it names, else its document, else
+    the source's data, and here what only a problem has
+    ([`datalib_nodes.md`](datalib_nodes.md) §"What only one kind of row
+    has"). The store files them itself, in the write that stores a
+    document or a problem, for what that write was about
+    (`IndexedMarkdownStore::file_problems`), so a renderer only hands
+    over `RenderedDocument::problems`.
+  - `kept_documents` — the documents a run could not render again and
+    kept as they were.
   - `render_inputs` and `render_cursor` — what each render unit was rendered
     from, and how far into the raw store the last run got (§5).
 

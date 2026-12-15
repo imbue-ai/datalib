@@ -211,7 +211,8 @@ mod tests {
     fn stored(md: RenderedDocument) -> RenderedDocument {
         let td = tempfile::tempdir().unwrap();
         let dir = td.path();
-        let st = IndexedMarkdownStore::open(dir).unwrap();
+        let st =
+            IndexedMarkdownStore::open(dir, datalib_schema::providers::Provider::Test).unwrap();
         st.put_document(&md).unwrap();
         st.commit("one document").unwrap();
         st.close();
