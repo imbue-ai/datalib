@@ -103,7 +103,8 @@ true` the run does that for every chat, before it copies `index.db`,
 sending the token in the environment variable `token_env_var` names
 (`BEEPER_API_TOKEN` when it names none) as `Authorization: Bearer`:
 
-1. It sends `GET /v1/info` once. If no token is set, Beeper is not
+1. It sends `GET /v1/accounts` once (not `/v1/info`, which Beeper
+   answers without a token). If no token is set, Beeper is not
    answering, or it refuses the token, the pass ends with one
    `phase:history` row saying which, and the copy runs as usual.
 2. For each chat in `index.db`'s `threads` (but Beeper's own spaces,

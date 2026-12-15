@@ -41,8 +41,9 @@ const FETCHING: &str = r#"{"items":[],"hasMore":true}"#;
 type Answer = dyn Fn(&str, usize) -> (StatusCode, &'static str) + Send + Sync;
 
 /// The Beeper Client API as the pass uses it, on a port of its own:
-/// `/v1/info`, and each chat's pages as `answer` says. A request without
-/// the token is refused, as Beeper refuses it.
+/// `/v1/accounts`, and each chat's pages as `answer` says. As in Beeper,
+/// `/v1/info` answers anyone, and every other request without the token
+/// is refused.
 struct FakeBeeper {
     url: String,
     calls: Arc<Mutex<Vec<String>>>,
@@ -68,12 +69,15 @@ impl FakeBeeper {
                     calls.push(call.clone());
                     before
                 };
+                if uri.path() == "/v1/info" {
+                    return (StatusCode::OK, r#"{"app":{"name":"Beeper"}}"#);
+                }
                 let bearer = headers.get("authorization").and_then(|v| v.to_str().ok());
                 if bearer != Some(&format!("Bearer {TOKEN}")) {
                     return (StatusCode::UNAUTHORIZED, r#"{"message":"Unauthorized"}"#);
                 }
-                if uri.path() == "/v1/info" {
-                    return (StatusCode::OK, r#"{"app":{"name":"Beeper"}}"#);
+                if uri.path() == "/v1/accounts" {
+                    return (StatusCode::OK, "[]");
                 }
                 answer(&call, before)
             }
@@ -303,7 +307,8 @@ async fn a_page_beeper_is_still_fetching_is_asked_for_again() -> Result<()> {
 }
 
 /// A token Beeper refuses fails the pass, once, saying where to make a new
-/// one, before any chat is asked for.
+/// one, before any chat is asked for. Asking `/v1/info` cannot tell: Beeper
+/// answers it without a token.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_refused_token_fails_the_pass() -> Result<()> {
     let f = Fixture::new();
@@ -313,7 +318,7 @@ async fn a_refused_token_fails_the_pass() -> Result<()> {
         .await?
         .expect_err("refused");
     assert!(format!("{err:#}").contains("Beeper Desktop API"), "{err:#}");
-    assert_eq!(beeper.calls(), ["/v1/info"]);
+    assert_eq!(beeper.calls(), ["/v1/accounts"]);
     assert!(f.starts().await?.is_empty());
     Ok(())
 }

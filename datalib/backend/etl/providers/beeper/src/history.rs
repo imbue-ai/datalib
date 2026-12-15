@@ -248,8 +248,9 @@ pub async fn fetch(
     stop: &StopFlag,
 ) -> Result<Summary> {
     // Fails the whole pass, once, when Beeper is not answering or refuses
-    // the token: every chat would fail the same way.
-    let _: serde_json::Value = api.get("/v1/info").await?;
+    // the token: every chat would fail the same way. Not `/v1/info`, which
+    // Beeper answers without a token.
+    let _: serde_json::Value = api.get("/v1/accounts").await?;
 
     let rooms = rooms(index_db).await?;
     let started = started_rooms(db).await?;
