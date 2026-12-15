@@ -133,8 +133,8 @@ async fn star_trek_mbox_lands_envelope_rows_and_joins() {
     let mailboxes = db.load_mailboxes().await.unwrap();
     let joins = db.load_email_joins().await.unwrap();
 
-    assert_eq!(emails.len(), 8);
-    assert_eq!(threads.len(), 6);
+    assert_eq!(emails.len(), 9);
+    assert_eq!(threads.len(), 7);
 
     let briefing = threads
         .iter()
@@ -144,7 +144,8 @@ async fn star_trek_mbox_lands_envelope_rows_and_joins() {
 
     // Rows are keyed by Gmail's id from each `From ` line, which sorts in
     // arrival order, so a sync's new mail lands together in the store.
-    let mut by_key: Vec<_> = emails.iter().collect();
+    // A Google Talk chat has no `Date:`; it is left out of the comparison.
+    let mut by_key: Vec<_> = emails.iter().filter(|e| e.received_at.is_some()).collect();
     by_key.sort_by(|a, b| a.id.cmp(&b.id));
     let mut by_arrival = by_key.clone();
     // Every `Date:` in the fixture is +0000, so text order is time order.
@@ -439,7 +440,7 @@ async fn star_trek_mbox_renders_through_render_all() {
     );
 
     // One rendered document per thread.
-    assert_eq!(docs.len(), 6);
+    assert_eq!(docs.len(), 7);
 
     // Each thread's page, found by its document_uuid (= thread_uuid).
     let page_for = |tuid: &str| -> String {

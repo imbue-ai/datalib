@@ -4,8 +4,8 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
-use super::ids;
 use super::parse::{render_unit_key, EmailStore, EmailThreadRenderUnit, Shared};
+use super::{google_talk, ids};
 use anyhow::{Context, Result};
 use datalib_blob_store::ref_address;
 use datalib_etl::blob_cas::{blake3_hex, BlobBundle, Described};
@@ -15,8 +15,8 @@ use datalib_etl::remote_media::{self, Text};
 use datalib_etl_chat_common::normalize::iso_to_ms;
 use datalib_etl_chat_common::render::{Carried, ChatRenderer, RenderProfile, RenderUnits};
 use datalib_etl_chat_common::types::{
-    own_stamp_ms, AuthorKind, ItemKind, NormalizedChat, NormalizedChatItem, NormalizedDoc,
-    Recipient, RecipientRole, UpstreamRef,
+    own_stamp_ms, AuthorKind, ItemKind, NamedPerson, NormalizedChat, NormalizedChatItem,
+    NormalizedDoc, Recipient, RecipientRole, UpstreamRef,
 };
 use datalib_etl_chat_common::unread::{is_unread, Marks};
 use datalib_etl_email::ingest::db::{LoadedAttachment, LoadedEmail};
@@ -37,7 +37,10 @@ use mail_parser::{AddressList, MessageParser, MessagePart, PartKind};
 
 /// Bump when what this crate writes for a document changes, so that the
 /// documents already stored are rendered again.
-pub const RENDER_VERSION: u32 = 30;
+pub const RENDER_VERSION: u32 = 32;
+
+/// The title of a thread whose first email has no subject.
+const NO_SUBJECT: &str = "(no subject)";
 
 /// Which webmail to build each email's `↗` outlink for. Mirrors
 /// `datalib_etl_email_config::EmailOutlink`; `outlink_format` in this
@@ -436,11 +439,13 @@ fn build_chat(
         .first()
         .and_then(|e| e.subject.clone())
         .filter(|s| !s.is_empty())
-        .unwrap_or_else(|| "(no subject)".to_string());
+        .unwrap_or_else(|| NO_SUBJECT.to_string());
 
     // The parts each page links, inside the `.eml` that holds them.
     let mut render_bundle = BlobBundle::new();
     let mut items: Vec<NormalizedChatItem> = Vec::with_capacity(render_unit.emails.len());
+    // The lines of the Google Talk chat each email holds, drawn after it.
+    let mut talks: Vec<Vec<NormalizedChatItem>> = Vec::with_capacity(render_unit.emails.len());
     // The parts each email carries, which its text links and no
     // attachment of its item lists.
     let mut carried: Vec<Carried> = Vec::new();
@@ -625,6 +630,24 @@ fn build_chat(
             message_uuid: email_id.uuid.clone(),
             ref_id,
         }));
+        // A Google Talk chat is drawn as its lines; the email's own body
+        // is a copy of them in HTML.
+        let talk = match &parsed_eml.talk {
+            Some(Ok(lines)) => {
+                text = vec![blocks::note(format!(
+                    "A Google Talk chat of {} message{}.",
+                    lines.len(),
+                    if lines.len() == 1 { "" } else { "s" }
+                ))];
+                talk_items(source_id, em, date_ms, lines)
+            }
+            Some(Err(why)) => {
+                problems.push(Problem::field("text/xml", Reason::CoercionFailed, why));
+                Vec::new()
+            }
+            None => Vec::new(),
+        };
+        talks.push(talk);
         // Every download path keeps a `Read` mark per email. Mail the
         // account sent is not exempted: it is unread only when upstream
         // says so, which a mail server rarely does.
@@ -666,6 +689,11 @@ fn build_chat(
             kind_label: None,
             source_ref: Some(UpstreamRef::new(email_id.entity_kind, email_id.natural_key)),
             is_aside: false,
+            message_id_header: em
+                .message_id
+                .as_deref()
+                .and_then(message_id_key)
+                .map(String::from),
             branch: Vec::new(),
             unread,
             replies: None,
@@ -679,6 +707,18 @@ fn build_chat(
     for (item, to) in items.iter_mut().zip(replies) {
         item.reply_to = to;
     }
+    // A thread of chats alone, which Gmail gave no subject, is named
+    // after who the account talked with.
+    let named_after: Vec<NamedPerson> = if is_untitled_chat(&subject, &talks) {
+        chat_partners(&items)
+    } else {
+        Vec::new()
+    };
+    let items: Vec<NormalizedChatItem> = items
+        .into_iter()
+        .zip(talks)
+        .flat_map(|(email, talk)| std::iter::once(email).chain(talk))
+        .collect();
     let account = account_node(
         source_id,
         account_id,
@@ -696,8 +736,17 @@ fn build_chat(
 
     // The thread's title `↗` points at the root (first) email's outlink.
     let thread_source_url = items.first().and_then(|i| i.source_url.clone());
+    let title = named_after.is_empty().then(|| subject.clone());
+    let display = match named_after.as_slice() {
+        [] => subject,
+        people => people
+            .iter()
+            .map(|p| p.shown.as_str())
+            .collect::<Vec<_>>()
+            .join(", "),
+    };
     let mut chat = NormalizedChat {
-        named_after: Vec::new(),
+        named_after,
         account_handles: account_handles(account_label.get(account_id)),
         inputs: Vec::new(),
         id: render_unit_key(account_id, &render_unit.thread_id),
@@ -705,8 +754,8 @@ fn build_chat(
         filed_under,
         kind: None,
         chat_uuid: tuid.clone(),
-        display: subject.clone(),
-        title: Some(subject),
+        display,
+        title,
         author: None,
         external_id: Some(thread_id.natural_key),
         source_url: thread_source_url,
@@ -721,6 +770,94 @@ fn build_chat(
     // After the account lookup above, so it is declared too.
     chat.inputs = render_unit.inputs.declared();
     (chat, render_bundle, carried)
+}
+
+/// The lines of a Google Talk chat as messages of its email's thread:
+/// each said by its sender to its recipient, at Google's stamp, or at the
+/// email's own where a line has none. Google's stamp is an instant with
+/// no clock of its own.
+fn talk_items(
+    source_id: &str,
+    em: &LoadedEmail,
+    email_ms: Option<i64>,
+    lines: &[google_talk::Line],
+) -> Vec<NormalizedChatItem> {
+    lines
+        .iter()
+        .enumerate()
+        .map(|(index, line)| {
+            let mut problems = Vec::new();
+            let date_ms = own_stamp_ms(
+                line.ms.as_deref(),
+                "time",
+                |ms| ms.parse().ok(),
+                &mut problems,
+            )
+            .or(email_ms);
+            let id = ids::talk_message(source_id, &em.account_id, &em.id, index, date_ms);
+            let recipient = (!line.to.is_empty()).then(|| Recipient {
+                role: RecipientRole::To,
+                display: line.to.clone(),
+                handle: Handle::email(&line.to),
+                drawn: true,
+            });
+            NormalizedChatItem {
+                place: None,
+                reply_to: None,
+                message_uuid: id.uuid.clone(),
+                author_handle: Handle::email(&line.from),
+                author_kind: AuthorKind::Named,
+                author_display: if line.from.is_empty() {
+                    "(unknown sender)".to_string()
+                } else {
+                    line.from.clone()
+                },
+                date_ms,
+                date_offset_secs: None,
+                text: blocks::typed(&line.text),
+                kind: ItemKind::Text,
+                attachments: Vec::new(),
+                reactions: Vec::new(),
+                labels: Vec::new(),
+                system_note: None,
+                source_url: None,
+                kind_label: Some(crate::kinds::GOOGLE_TALK_MESSAGE),
+                source_ref: Some(UpstreamRef::new(id.entity_kind, id.natural_key)),
+                is_aside: false,
+                message_id_header: None,
+                branch: Vec::new(),
+                unread: false,
+                replies: None,
+                recipients: recipient.into_iter().collect(),
+                mentions: Vec::new(),
+                problems,
+            }
+        })
+        .collect()
+}
+
+/// A thread whose emails are all Google Talk chats, with no subject.
+fn is_untitled_chat(subject: &str, talks: &[Vec<NormalizedChatItem>]) -> bool {
+    subject == NO_SUBJECT && !talks.is_empty() && talks.iter().all(|t| !t.is_empty())
+}
+
+/// Who sent the chats: Gmail writes a chat's `From` as the other person
+/// and its `To` as the account.
+fn chat_partners(emails: &[NormalizedChatItem]) -> Vec<NamedPerson> {
+    let mut seen = HashSet::new();
+    emails
+        .iter()
+        .filter(|e| seen.insert(e.author_display.clone()))
+        .map(|e| NamedPerson {
+            shown: e
+                .author_handle
+                .as_ref()
+                .map(Handle::value)
+                .unwrap_or(&e.author_display)
+                .to_string(),
+            handle: e.author_handle.clone(),
+        })
+        .collect()
 }
 
 /// What each email answers: the email in the thread whose `Message-ID`
@@ -1137,6 +1274,9 @@ struct ParsedEml {
     text_body: Vec<BodyPart>,
     html_body: Vec<BodyPart>,
     inline_parts: Vec<InlinePart>,
+    /// The lines of the Google Talk chat the email holds, where it is one
+    /// (`google_talk`), or why they could not be read.
+    talk: Option<Result<Vec<google_talk::Line>, String>>,
 }
 
 /// One text part of a body list, as its Content-Type says it is.
@@ -1223,6 +1363,15 @@ impl ParsedEml {
                 bytes,
             });
         }
+        let talk = msg
+            .parts()
+            .filter(|part| {
+                part.content_type()
+                    .is_some_and(|ct| ct.ctype() == "text" && ct.subtype() == Some("xml"))
+            })
+            .filter_map(|part| part.text())
+            .find(|xml| google_talk::is_chat(xml))
+            .map(|xml| google_talk::lines(&xml));
         Self {
             from_display,
             from_handle,
@@ -1230,6 +1379,7 @@ impl ParsedEml {
             text_body,
             html_body,
             inline_parts,
+            talk,
         }
     }
 }
@@ -1244,7 +1394,8 @@ fn format_address(addr: Option<AddressList<'_>>) -> String {
     for a in addr.mailboxes() {
         let email = a.address().unwrap_or_default();
         let name = a.name().unwrap_or_default();
-        if !name.is_empty() {
+        // Gmail writes a Google Talk chat's sender as `"addr" <addr>`.
+        if !name.is_empty() && !name.eq_ignore_ascii_case(email) {
             parts.push(name.to_string());
         } else if !email.is_empty() {
             parts.push(email.to_string());
@@ -1890,12 +2041,30 @@ mod tree_tests {
         emails: Vec<LoadedEmail>,
         filed: &[(&str, &[&str])],
     ) -> RenderedDocument {
+        render_with_emls(mailboxes, emails, filed, &[])
+    }
+
+    /// [`render`], each email in `emls` (email id, its `.eml`) held.
+    fn render_with_emls(
+        mailboxes: Vec<serde_json::Value>,
+        emails: Vec<LoadedEmail>,
+        filed: &[(&str, &[&str])],
+        emls: &[(&str, &str)],
+    ) -> RenderedDocument {
         let mut render_unit = EmailThreadRenderUnit {
             account_id: ACCT.into(),
             thread_id: "T1".into(),
             emails,
             ..Default::default()
         };
+        for (email, eml) in emls {
+            render_unit.blobs.add_stored_with_bytes(
+                format!("B{email}"),
+                "mail/ingest",
+                eml.replace('\n', "\r\n").into_bytes(),
+                Some("message/rfc822".into()),
+            );
+        }
         for (email, in_mailboxes) in filed {
             render_unit.joins.mailboxes.insert(
                 email.to_string(),
@@ -2082,5 +2251,104 @@ mod tree_tests {
         assert_eq!(message_id_key("a@x"), Some("a@x"));
         assert_eq!(message_id_key("<>"), None);
         assert_eq!(message_id_key(""), None);
+    }
+
+    /// A Google Talk chat Gmail kept as an email: Gmail's `From` is the
+    /// other person and its `To` the account, the email has no subject,
+    /// and its `text/xml` part holds the chat beside an HTML copy.
+    const TALK_EML: &str = "X-Gmail-Labels: Chat
+Message-ID: <1701.0042.chat@gmail.example>
+From: \"riker@enterprise.example\" <riker@enterprise.example>
+To: picard@enterprise.example
+MIME-Version: 1.0
+Content-Type: multipart/alternative; boundary=\"part\"
+
+--part
+Content-Type: text/xml; charset=utf-8
+
+<con:conversation xmlns:con=\"google:archive:conversation\"><cli:message to=\"riker@enterprise.example\" from=\"picard@enterprise.example\" xmlns:cli=\"jabber:client\"><cli:body>Number One, to my ready room.</cli:body><time ms=\"1711344327900\" xmlns=\"google:timestamp\"/></cli:message><cli:message to=\"picard@enterprise.example/gmail.1701\" from=\"riker@enterprise.example\" xmlns:cli=\"jabber:client\"><cli:body>On my way.</cli:body><time ms=\"1711344337824\" xmlns=\"google:timestamp\"/></cli:message></con:conversation>
+--part
+Content-Type: text/html; charset=utf-8
+
+<SPAN><b>riker</b>: On my way.</SPAN><BR><SPAN><b>me</b>: Number One, to my ready room.</SPAN>
+--part--
+";
+
+    /// A row as the Google Talk test reads it: kind, author, time, upstream id.
+    type RowSeen<'a> = (&'a str, Option<&'a str>, Option<&'a str>, Option<&'a str>);
+
+    /// Each line of a Google Talk chat is a message of the email's
+    /// thread, said by its sender to its recipient at Google's stamp; the
+    /// email's own row keeps its ids and a note, not the HTML copy; the
+    /// thread, which has no subject, is named after the other person.
+    #[test]
+    fn a_google_talk_chat_is_drawn_as_its_lines() {
+        let mut chat = email("G1", "<1701.0042.chat@gmail.example>", None);
+        chat.subject = None;
+        let doc = render_with_emls(Vec::new(), vec![chat], &[], &[("G1", TALK_EML)]);
+        let rows: Vec<RowSeen> = doc
+            .rows
+            .iter()
+            .map(|r| {
+                (
+                    r.kind.as_str(),
+                    r.author_handle.as_deref(),
+                    r.created_at.as_deref(),
+                    r.upstream_id.as_deref(),
+                )
+            })
+            .collect();
+        let line = |i: usize| ids::talk_message("mail", ACCT, "G1", i, None).natural_key;
+        let (first, second) = (line(0), line(1));
+        assert_eq!(
+            rows[1..],
+            [
+                (
+                    "Email",
+                    Some("email:riker@enterprise.example"),
+                    Some("2364-03-01T09:00:00+00:00"),
+                    Some("G1"),
+                ),
+                (
+                    "Google Talk Message",
+                    Some("email:picard@enterprise.example"),
+                    Some("2024-03-25T05:25:27Z"),
+                    Some(first.as_str()),
+                ),
+                (
+                    "Google Talk Message",
+                    Some("email:riker@enterprise.example"),
+                    Some("2024-03-25T05:25:37Z"),
+                    Some(second.as_str()),
+                ),
+            ]
+        );
+        assert_eq!(
+            doc.rows[0].name.as_deref(),
+            Some("riker@enterprise.example")
+        );
+        let body: String = doc.sections.iter().map(|s| s.md()).collect();
+        assert!(body.contains("Number One, to my ready room."), "{body}");
+        assert!(body.contains("A Google Talk chat of 2 messages."), "{body}");
+        assert!(!body.contains("<b>riker</b>"), "{body}");
+    }
+
+    /// A sender is shown by name, and a sender whose name is their
+    /// address, as Gmail writes a chat's `From`, by the address once.
+    #[test]
+    fn a_sender_is_shown_by_name_else_once_by_address() {
+        let shown = |header: &str| {
+            let raw = format!("From: {header}\r\n\r\nbody");
+            let msg = MessageParser::default().parse(raw.as_bytes()).unwrap();
+            format_address(msg.from())
+        };
+        assert_eq!(
+            shown("\"riker@enterprise.example\" <riker@enterprise.example>"),
+            "riker@enterprise.example"
+        );
+        assert_eq!(
+            shown("William Riker <riker@enterprise.example>"),
+            "William Riker"
+        );
     }
 }

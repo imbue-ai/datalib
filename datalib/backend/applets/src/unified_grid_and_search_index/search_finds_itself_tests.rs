@@ -677,11 +677,31 @@ async fn by_each_number_however_written(f: Arc<Fixture>) -> Findings {
 }
 
 /// A term that is an id or a handle finds its row when pasted as free
-/// text, among whatever else names it.
+/// text, among whatever else names it. An email's `Message-ID` is found
+/// by `id:` instead, and never pasted.
 async fn by_each_id_pasted(f: Arc<Fixture>) -> Findings {
     let s = index_over(&f.root).await;
     let mut found = Findings::default();
     for ((kind, value), holding) in terms_of(&f.root).await {
+        if kind == SearchTermKind::MessageId.as_str() {
+            let query = format!("id:{value}");
+            let got: BTreeSet<String> = every_uuid(&s, &query, None)
+                .await
+                .into_iter()
+                .map(|r| r.uuid)
+                .collect();
+            if got != holding {
+                found
+                    .failures
+                    .push(format!("`{query}` found {got:?}, not {holding:?}"));
+            }
+            for uuid in &holding {
+                found
+                    .coverage
+                    .checked("id: its message_id", &f.source_of(uuid));
+            }
+            continue;
+        }
         // A person pastes an address or a number as written, not as the
         // handle it is filed under. A handle spelled with another namespace
         // (`slack:T/U`) reads as a key, and one with a space as two words:

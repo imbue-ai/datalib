@@ -180,6 +180,7 @@ pub fn chat_item(
         kind_label: None,
         source_ref: Some(UpstreamRef::new(item_id.entity_kind, item_id.natural_key)),
         is_aside: false,
+        message_id_header: None,
         branch: Vec::new(),
         unread: false,
         replies: None,

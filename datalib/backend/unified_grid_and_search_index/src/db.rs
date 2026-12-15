@@ -138,6 +138,21 @@ pub fn build_where<C: Column>(q: &ParsedQuery<C>) -> (String, Vec<String>) {
             continue;
         }
         let value = uuid.unwrap_or_else(|| term.value.clone());
+        // `id:` also takes the id an email's sender stamped on it.
+        if col == DatalibNodeColumn::UpstreamId.as_str() {
+            let by_message_id = format!(
+                "rowid IN (SELECT t.row_id FROM terms t WHERE t.kind = {} \
+                 AND t.val_id IN (SELECT val_id FROM vals WHERE value = ?))",
+                SearchTermKind::MessageId.code()
+            );
+            clauses.push(if term.negate {
+                format!("(({col} IS NULL OR {col} != ?) AND NOT {by_message_id})")
+            } else {
+                format!("({col} = ? OR {by_message_id})")
+            });
+            params.extend([value.clone(), value]);
+            continue;
+        }
         if term.negate {
             // Nullable columns: NULL would pass `col != ?` as unknown
             // and be dropped, which surprises users who didn't ask to
@@ -341,7 +356,11 @@ fn names_clause<C>(set: &str, term: &FilterTerm<C>) -> (String, Vec<String>) {
         values.push(id);
     }
     let any = vec!["value = ? COLLATE NOCASE"; values.len()].join(" OR ");
-    let named = format!("t.val_id IN (SELECT val_id FROM vals WHERE {any})");
+    // A `Message-ID` is found by `id:` alone.
+    let named = format!(
+        "t.kind != {} AND t.val_id IN (SELECT val_id FROM vals WHERE {any})",
+        SearchTermKind::MessageId.code()
+    );
     let mut bound: Vec<String> = values.iter().chain(&values).cloned().collect();
     let by_uuid = match datalib_uuid_text::at_end(&term.value) {
         Some(uuid) => {
@@ -827,8 +846,25 @@ mod tests {
         let (sql, _) = build_where(&parse_query("-id:1701d000-abcd-4e00-a000-0000000000ef"));
         assert!(sql.starts_with(" WHERE rowid NOT IN ("), "{sql}");
         let (sql, params) = build_where(&parse_query("id:M-ncc1701-0042"));
-        assert_eq!(sql, " WHERE upstream_id = ?");
-        assert_eq!(params, ["M-ncc1701-0042"]);
+        assert_eq!(
+            sql,
+            " WHERE (upstream_id = ? OR rowid IN (SELECT t.row_id FROM terms t \
+             WHERE t.kind = 26 AND t.val_id IN (SELECT val_id FROM vals WHERE value = ?)))"
+        );
+        assert_eq!(params, ["M-ncc1701-0042"; 2]);
+    }
+
+    /// `id:` finds an email by the `Message-ID` its sender stamped on it,
+    /// and a pasted one, typed as free text, does not.
+    #[test]
+    fn a_message_id_is_found_by_id_alone() {
+        let id = "1701.0042@enterprise.example";
+        let (sql, _) = build_where(&parse_query(&format!("id:{id}")));
+        assert!(sql.contains("t.kind = 26 "), "{sql}");
+        let (pasted, _) = build_where(&parse_query(id));
+        assert!(pasted.contains("t.kind != 26 AND"), "{pasted}");
+        let (sql, _) = build_where(&parse_query(&format!("-id:{id}")));
+        assert!(sql.contains("AND NOT rowid IN ("), "{sql}");
     }
 
     /// `under:` takes a Notion page's id at the end of its slug or link,
@@ -855,10 +891,10 @@ mod tests {
         let (sql, params) = build_where(&parse_query(uuid));
         assert_eq!(
             sql,
-            " WHERE rowid IN (SELECT t.row_id FROM terms t WHERE t.val_id IN \
+            " WHERE rowid IN (SELECT t.row_id FROM terms t WHERE t.kind != 26 AND t.val_id IN \
              (SELECT val_id FROM vals WHERE value = ? COLLATE NOCASE) \
              UNION SELECT r.row_id FROM terms t JOIN rows r ON r.doc_row_id = t.row_id \
-             WHERE t.kind IN (4) AND t.val_id IN \
+             WHERE t.kind IN (4) AND t.kind != 26 AND t.val_id IN \
              (SELECT val_id FROM vals WHERE value = ? COLLATE NOCASE) \
              UNION SELECT row_id FROM rows WHERE uuid = ? \
              UNION SELECT r.row_id FROM rows d JOIN rows r ON r.doc_row_id = d.row_id \

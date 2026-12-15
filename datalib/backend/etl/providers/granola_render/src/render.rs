@@ -309,6 +309,7 @@ fn item(
         kind_label: Some(kind_label),
         source_ref: Some(UpstreamRef::new(id.entity_kind, id.natural_key)),
         is_aside: false,
+        message_id_header: None,
         branch: Vec::new(),
         unread: false,
         replies: None,

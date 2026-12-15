@@ -654,6 +654,12 @@ const SCANS: &[&str] = &[
     "phone",
 ];
 
+/// The keys that keep a handful of rows from two indexes and sort them:
+/// `id:` matches a row's own id or the `Message-ID` an email's sender
+/// stamped on it, and each names one record. They must still read
+/// `datalib_nodes` by an index, never by a scan.
+const FEW: &[&str] = &["id"];
+
 /// A key the search bar offers must be served by an index in the order
 /// the grid sorts by, with no sort of its own, or be one of [`SCANS`]: a
 /// new key does not pass until someone decides which. Beside `is:document`
@@ -688,6 +694,7 @@ async fn every_filter_key_is_served_by_an_index() {
     }
     let key_queries: Vec<(String, bool)> = DatalibNode::KEYS
         .iter()
+        .filter(|k| !FEW.contains(&k.key))
         .map(|k| (format!("{}:x", k.key), SCANS.contains(&k.key)))
         .collect();
     let queries = key_queries
@@ -697,6 +704,20 @@ async fn every_filter_key_is_served_by_an_index() {
         .chain([("", false), ("is:document", false), ("-is:document", false)]);
     let mut unserved: Vec<String> = Vec::new();
     let mut used: std::collections::BTreeSet<String> = Default::default();
+    for key in FEW {
+        for q in [format!("{key}:x"), format!("{key}:x is:document")] {
+            let plan = plan_of(&writer, &q).await;
+            if plan.iter().any(|d| d.starts_with("SCAN datalib_nodes")) {
+                unserved.push(format!("{q:?} (reads every row): {plan:?}"));
+            }
+            match searched_index(&plan) {
+                Some(index) => {
+                    used.insert(index.to_string());
+                }
+                None => unserved.push(format!("{q:?} (not served): {plan:?}")),
+            }
+        }
+    }
     for (q, scans) in queries {
         let plan = plan_of(&writer, q).await;
         // A filter must SEARCH an index on its own column. SCANning the
@@ -1113,7 +1134,9 @@ async fn a_narrowing_to_documents_reads_their_index_alone() {
             );
         }
     }
-    for q in ["source:x", "kind:x", "id:x", "from:riker source:x"] {
+    // `id:` also reads the few rows an email's `Message-ID` names by
+    // their row id ([`FEW`]).
+    for q in ["source:x", "kind:x", "from:riker source:x"] {
         let (sql, params) = matching_sql("datalib_nodes", KEPT_ROWS, &parse_query(q));
         let plan = plan_of(sql, params).await;
         let reads_the_table = plan

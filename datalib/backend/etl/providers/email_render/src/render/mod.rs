@@ -3,6 +3,7 @@
 //! are linked inside the stored `.eml`s, never copied beside the page.
 
 pub use datalib_etl_email::ingest::ids;
+mod google_talk;
 pub mod mentions;
 mod padding;
 pub mod parse;
