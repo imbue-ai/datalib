@@ -168,7 +168,8 @@ pub fn parse_play_books_stamp(s: &str) -> Option<String> {
     };
     let naive = rest.iter().find_map(|l| parse(l))?;
     if let Some(tz) = zone_named(zone) {
-        return Some(tz.from_local(naive).single()?.to_rfc3339());
+        let at = tz.from_local(naive).unambiguous().ok()?;
+        return Some(tz.at(at).to_rfc3339());
     }
     finalize(naive, tz_abbrev_offset_minutes(zone)?)
 }

@@ -70,7 +70,7 @@ async fn the_default_window_stays_where_the_first_run_put_it() {
     a.spec["since"] = first_day.into();
     a.resynthesize();
     a.api.since = None;
-    a.api.until = Some(datalib_time::format_day(TODAY));
+    a.api.until = Some(TODAY.to_string());
     a.api.metrics = Some(vec!["sleep".into()]);
     a.answer(
         &daily_path("sleep", DISPLAY_NAME, first_day),

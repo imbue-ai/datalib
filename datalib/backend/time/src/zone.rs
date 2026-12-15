@@ -10,7 +10,7 @@ mod windows;
 
 use crate::IsoOffsetTimestamp;
 use jiff::civil::DateTime;
-use jiff::tz::{AmbiguousOffset, Offset, TimeZoneDatabase};
+use jiff::tz::{AmbiguousTimestamp, Offset, TimeZoneDatabase};
 use jiff::Timestamp;
 use std::sync::LazyLock;
 
@@ -20,42 +20,6 @@ static BUNDLED: LazyLock<TimeZoneDatabase> = LazyLock::new(TimeZoneDatabase::bun
 /// `GMT-0700`.
 #[derive(Clone, Debug)]
 pub struct NamedZone(jiff::tz::TimeZone);
-
-/// The instants a wall-clock time can mean in a zone.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum LocalResult {
-    /// The hour the clocks skip.
-    None,
-    Single(IsoOffsetTimestamp),
-    /// The hour the clocks go back: the earlier instant first.
-    Ambiguous(IsoOffsetTimestamp, IsoOffsetTimestamp),
-}
-
-impl LocalResult {
-    /// The one instant, `None` where there are none or two.
-    pub fn single(self) -> Option<IsoOffsetTimestamp> {
-        match self {
-            LocalResult::Single(t) => Some(t),
-            _ => None,
-        }
-    }
-
-    /// The earlier instant where there are two.
-    pub fn earliest(self) -> Option<IsoOffsetTimestamp> {
-        match self {
-            LocalResult::None => None,
-            LocalResult::Single(t) | LocalResult::Ambiguous(t, _) => Some(t),
-        }
-    }
-
-    /// The later instant where there are two.
-    pub fn latest(self) -> Option<IsoOffsetTimestamp> {
-        match self {
-            LocalResult::None => None,
-            LocalResult::Single(t) | LocalResult::Ambiguous(_, t) => Some(t),
-        }
-    }
-}
 
 impl NamedZone {
     /// An IANA name, else a Windows name (CLDR's mapping), else `GMT` or
@@ -101,20 +65,10 @@ impl NamedZone {
         on_clock(instant, self.offset_at(instant))
     }
 
-    /// The instants a wall-clock time here can mean: one, two in the hour
-    /// the clocks go back (earlier first), none in the hour they skip.
-    pub fn from_local(&self, local: DateTime) -> LocalResult {
-        let with = |o: Offset| o.to_timestamp(local).ok().map(|at| on_clock(at, o));
-        match self.0.to_ambiguous_timestamp(local).offset() {
-            AmbiguousOffset::Unambiguous { offset } => {
-                with(offset).map_or(LocalResult::None, LocalResult::Single)
-            }
-            AmbiguousOffset::Gap { .. } => LocalResult::None,
-            AmbiguousOffset::Fold { before, after } => match (with(before), with(after)) {
-                (Some(a), Some(b)) => LocalResult::Ambiguous(a, b),
-                _ => LocalResult::None,
-            },
-        }
+    /// What a wall-clock time here means: one instant, two in the hour
+    /// the clocks go back, none in the hour they skip.
+    pub fn from_local(&self, local: DateTime) -> AmbiguousTimestamp {
+        self.0.to_ambiguous_timestamp(local)
     }
 }
 
@@ -168,11 +122,12 @@ mod tests {
 
     /// British Columbia stayed at -07:00 from 2026 on (tzdata 2026b); a
     /// database from before it falls back to -08:00 on 1 Nov 2026.
+    /// British Columbia stayed at -07:00 from 2026 on (tzdata 2026b); a
+    /// database from before it falls back to -08:00 on 1 Nov 2026.
     #[test]
     fn vancouver_keeps_minus_seven_after_november_2026() {
         let van = NamedZone::get("America/Vancouver").unwrap();
-        let at = van.from_local(local("2026-11-18T11:30")).single().unwrap();
-        assert_eq!(at.to_rfc3339(), "2026-11-18T11:30:00-07:00");
+        assert_eq!(wall(&van, "2026-11-18T11:30"), "2026-11-18T11:30:00-07:00");
         let noon_utc = "2026-12-01T19:00:00Z".parse().unwrap();
         assert_eq!(van.at(noon_utc).to_rfc3339(), "2026-12-01T12:00:00-07:00");
     }
@@ -180,54 +135,32 @@ mod tests {
     #[test]
     fn daylight_rules_run_past_the_listed_transitions() {
         let la = NamedZone::get("America/Los_Angeles").unwrap();
-        let at = la.from_local(local("2061-07-04T09:00")).single().unwrap();
-        assert_eq!(at.to_rfc3339(), "2061-07-04T09:00:00-07:00");
-    }
-
-    #[test]
-    fn the_hour_the_clocks_go_back_has_two_instants_earlier_first() {
-        let la = NamedZone::get("America/Los_Angeles").unwrap();
-        match la.from_local(local("2026-11-01T01:30")) {
-            LocalResult::Ambiguous(a, b) => {
-                assert_eq!(a.to_rfc3339(), "2026-11-01T01:30:00-07:00");
-                assert_eq!(b.to_rfc3339(), "2026-11-01T01:30:00-08:00");
-            }
-            other => panic!("expected two instants, got {other:?}"),
-        }
-    }
-
-    #[test]
-    fn the_hour_the_clocks_skip_has_none() {
-        let la = NamedZone::get("America/Los_Angeles").unwrap();
-        assert_eq!(la.from_local(local("2026-03-08T02:30")), LocalResult::None);
+        assert_eq!(wall(&la, "2061-07-04T09:00"), "2061-07-04T09:00:00-07:00");
     }
 
     #[test]
     fn a_fixed_zone_has_no_daylight_saving() {
         let z = NamedZone::fixed(-7 * 3600).unwrap();
-        let winter = z.from_local(local("2026-01-05T09:00")).single().unwrap();
-        let summer = z.from_local(local("2026-07-06T09:00")).single().unwrap();
-        assert_eq!(winter.to_rfc3339(), "2026-01-05T09:00:00-07:00");
-        assert_eq!(summer.to_rfc3339(), "2026-07-06T09:00:00-07:00");
+        assert_eq!(wall(&z, "2026-01-05T09:00"), "2026-01-05T09:00:00-07:00");
+        assert_eq!(wall(&z, "2026-07-06T09:00"), "2026-07-06T09:00:00-07:00");
         assert!(NamedZone::fixed(30 * 3600).is_none());
     }
 
     #[test]
     fn an_iana_name_is_found_whatever_its_case() {
         assert!(NamedZone::get("UTC").is_some());
-        assert_eq!(
-            at("america/los_angeles", "2026-01-05T09:00"),
-            "2026-01-05T09:00:00-08:00"
-        );
+        let la = NamedZone::get("america/los_angeles").unwrap();
+        assert_eq!(wall(&la, "2026-01-05T09:00"), "2026-01-05T09:00:00-08:00");
     }
 
-    fn at(name: &str, wall: &str) -> String {
-        NamedZone::get(name)
-            .unwrap_or_else(|| panic!("{name} did not resolve"))
-            .from_local(local(wall))
-            .single()
-            .unwrap()
-            .to_rfc3339()
+    fn wall(zone: &NamedZone, local_time: &str) -> String {
+        let at = zone.from_local(local(local_time)).unambiguous().unwrap();
+        zone.at(at).to_rfc3339()
+    }
+
+    fn at(name: &str, local_time: &str) -> String {
+        let zone = NamedZone::get(name).unwrap_or_else(|| panic!("{name} did not resolve"));
+        wall(&zone, local_time)
     }
 
     #[test]

@@ -33,7 +33,7 @@ pub fn day(s: &str) -> Option<Date> {
 }
 
 pub fn key(d: Date) -> String {
-    datalib_time::format_day(d)
+    d.to_string()
 }
 
 /// The day as Baby Connect writes it. Its years are two digits, counted

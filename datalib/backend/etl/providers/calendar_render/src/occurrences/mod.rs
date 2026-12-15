@@ -323,7 +323,7 @@ fn google_instance(
 
 fn google_time(t: &EventTime, zone: Option<Value>) -> Value {
     let mut v = match t {
-        EventTime::Date(d) => json!({ "date": datalib_time::format_day(*d) }),
+        EventTime::Date(d) => json!({ "date": d.to_string() }),
         EventTime::At { .. } => json!({ "dateTime": time_text(t, None) }),
     };
     if let (Some(zone), EventTime::At { .. }) = (zone, t) {
@@ -616,7 +616,7 @@ fn occurrence_row(
 /// instant with the offset its own zone has then.
 fn time_text(t: &EventTime, zone: Option<&str>) -> String {
     match t {
-        EventTime::Date(d) => datalib_time::format_day(*d),
+        EventTime::Date(d) => d.to_string(),
         EventTime::At { local, .. } => match t.instant(zone) {
             Ok(i) => i.at.to_rfc3339_secs(),
             Err(_) => local.strftime("%Y-%m-%dT%H:%M:%S").to_string(),

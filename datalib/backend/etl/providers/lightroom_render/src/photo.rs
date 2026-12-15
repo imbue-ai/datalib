@@ -11,7 +11,7 @@ use datalib_photo_schema::{
 use datalib_schema::providers::Provider;
 use datalib_time::{parse_strict, NamedZone};
 use jiff::civil::DateTime;
-use jiff::tz::Offset;
+use jiff::tz::{AmbiguousOffset, Offset};
 
 use crate::read::ImageRow;
 use crate::xmp::{self, XmpFields};
@@ -232,9 +232,11 @@ fn offset_of(stamp: &str) -> Option<String> {
 /// the clocks go back, and in the hour they skip, the one in force just
 /// before it.
 fn zone_offset(zone: &NamedZone, wall: &DateTime) -> String {
-    let offset = match zone.from_local(*wall).earliest() {
-        Some(t) => t.offset(),
-        None => Offset::UTC
+    let offset = match zone.from_local(*wall).offset() {
+        AmbiguousOffset::Unambiguous { offset } | AmbiguousOffset::Fold { before: offset, .. } => {
+            offset
+        }
+        AmbiguousOffset::Gap { .. } => Offset::UTC
             .to_timestamp(*wall)
             .map_or(Offset::UTC, |at| zone.offset_at(at)),
     };

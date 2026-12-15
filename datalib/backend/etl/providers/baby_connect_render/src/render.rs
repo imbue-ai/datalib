@@ -20,10 +20,9 @@ use datalib_schema::data_nodes::{DataNodeRow, Lineage};
 use datalib_schema::datalib_nodes::DatalibNode;
 use datalib_schema::problems::{Outcome, Problem, ProblemRow, Scope, Severity, Stage};
 use datalib_schema::providers::Provider;
-use datalib_time::{IsoOffsetTimestamp, LocalResult, NamedZone};
+use datalib_time::{IsoOffsetTimestamp, NamedZone};
 use jiff::civil::{Date, DateTime, Time};
 use jiff::tz::Offset;
-use jiff::SignedDuration;
 use serde_json::Value;
 
 use crate::categories;
@@ -52,15 +51,14 @@ pub fn wall_clock(entry: &Value) -> Option<DateTime> {
 }
 
 /// The moment a clock reading names in `zone`. In the hour the clocks
-/// go back it is the first of the two; in the hour they skip, the reading
-/// an hour later, which is what the clock on the wall showed.
+/// go back it is the first of the two; in a span they skip, the reading
+/// as far past it as the clocks jumped, which is what the clock on the
+/// wall showed.
 pub fn in_zone(wall: &DateTime, zone: &NamedZone) -> Option<IsoOffsetTimestamp> {
-    match zone.from_local(*wall) {
-        LocalResult::None => zone
-            .from_local(wall.checked_add(SignedDuration::from_hours(1)).ok()?)
-            .earliest(),
-        found => found.earliest(),
-    }
+    zone.from_local(*wall)
+        .compatible()
+        .ok()
+        .map(|at| zone.at(at))
 }
 
 /// An entry's time. With no zone the reading is taken as UTC and written
@@ -155,7 +153,7 @@ pub fn build(
     }
     for (day, list) in by_day {
         let heading = match day {
-            Some(d) => Inline::Time(datalib_time::format_day(d)),
+            Some(d) => Inline::Time(d.to_string()),
             None => plain("Undated"),
         };
         let heading = Block::Heading(2, vec![heading]);
@@ -347,6 +345,18 @@ mod tests {
         assert_eq!(
             in_zone(&skipped, &la()).unwrap().to_rfc3339_secs(),
             "2014-03-09T03:30:00-07:00"
+        );
+    }
+
+    /// Lord Howe Island's clocks skip half an hour, 02:00 to 02:30: a
+    /// reading of 2:15 that night is 2:45 on the wall, not 3:15.
+    #[test]
+    fn a_reading_in_a_skipped_half_hour_moves_past_it_by_half_an_hour() {
+        let skipped = wall_clock(&json!({"Pdt": 141005, "Utm": 215})).unwrap();
+        let lord_howe = NamedZone::get("Australia/Lord_Howe").unwrap();
+        assert_eq!(
+            in_zone(&skipped, &lord_howe).unwrap().to_rfc3339_secs(),
+            "2014-10-05T02:45:00+11:00"
         );
     }
 

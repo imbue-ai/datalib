@@ -171,7 +171,7 @@ fn connected_on_to_stamp(s: &str) -> Option<String> {
     }
     jiff::civil::Date::strptime("%d %b %Y", s)
         .ok()
-        .map(|d| format!("{}T00:00:00+00:00", datalib_time::format_day(d)))
+        .map(|d| format!("{d}T00:00:00+00:00"))
 }
 
 fn full_name(p: &Value) -> String {

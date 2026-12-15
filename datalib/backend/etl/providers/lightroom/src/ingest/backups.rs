@@ -7,6 +7,7 @@ use std::collections::BTreeMap;
 use anyhow::{Context, Result};
 use datalib_time::NamedZone;
 use jiff::civil::DateTime;
+use jiff::tz::AmbiguousOffset;
 use sqlx::sqlite::SqlitePool;
 
 use datalib_etl_files::file_changes_scan::{self, ScannedFile};
@@ -159,10 +160,16 @@ fn taken_at(name: &str) -> Option<DateTime> {
 /// The commit date for a backup: its folder's time, read in this
 /// machine's time zone, which is the one Lightroom named it in.
 pub fn commit_date(taken_at: DateTime) -> Option<String> {
-    let date = NamedZone::system()
-        .from_local(taken_at)
-        .earliest()
-        .map(|t| t.to_rfc3339());
+    let zone = NamedZone::system();
+    let date = match zone.from_local(taken_at).offset() {
+        AmbiguousOffset::Unambiguous { offset } | AmbiguousOffset::Fold { before: offset, .. } => {
+            offset
+                .to_timestamp(taken_at)
+                .ok()
+                .map(|at| zone.at(at).to_rfc3339())
+        }
+        AmbiguousOffset::Gap { .. } => None,
+    };
     if date.is_none() {
         tracing::warn!(
             %taken_at,

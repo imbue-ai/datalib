@@ -216,10 +216,6 @@ pub fn date(s: &str) -> Result<Date> {
     datalib_time::parse_day(s).with_context(|| format!("date {s:?}"))
 }
 
-fn ymd(d: Date) -> String {
-    datalib_time::format_day(d)
-}
-
 pub const fn days(n: i64) -> SignedDuration {
     SignedDuration::from_hours(24 * n)
 }
@@ -237,7 +233,7 @@ fn window_start(configured: Option<&str>, recorded: Option<&str>, today: Date) -
     configured
         .or(recorded)
         .map(str::to_string)
-        .unwrap_or_else(|| ymd(today - days(DEFAULT_SINCE_DAYS)))
+        .unwrap_or_else(|| (today - days(DEFAULT_SINCE_DAYS)).to_string())
 }
 
 /// Today, or the configured `until` when it is earlier: a window that
@@ -279,7 +275,7 @@ fn calendar(
     };
     for day in since.series(1.day()).take_while(|day| *day <= end) {
         let settles = settles_on(day, refresh);
-        let listed = Listed::new(id(&ymd(day)), Some(ymd(settles.min(today))));
+        let listed = Listed::new(id(&day.to_string()), Some(settles.min(today).to_string()));
         if settles <= today {
             out.settled.push(listed);
         } else {
@@ -741,10 +737,10 @@ impl Walk<'_> {
     async fn daily(&self, s: &mut FetchSummary) -> Result<()> {
         let forgotten = self
             .db
-            .delete_daily_problems_outside(&ymd(self.since), &ymd(self.end))
+            .delete_daily_problems_outside(&self.since.to_string(), &self.end.to_string())
             .await?;
         if forgotten > 0 {
-            info!(event = "garmin_failed_days_forgotten", forgotten, since = %ymd(self.since), end = %ymd(self.end), "failed days outside the window no longer count as problems");
+            info!(event = "garmin_failed_days_forgotten", forgotten, since = %self.since, end = %self.end, "failed days outside the window no longer count as problems");
         }
         let mut walks = Vec::new();
         for metric in self.api.metrics() {
@@ -788,11 +784,8 @@ impl Walk<'_> {
         let mut complete = true;
         while chunk_start <= self.end && !self.stopping() {
             let chunk_end = (chunk_start + days(WEIGHT_CHUNK_DAYS - 1)).min(self.end);
-            let path = format!(
-                "/weight-service/weight/range/{}/{}?includeAll=true",
-                ymd(chunk_start),
-                ymd(chunk_end)
-            );
+            let path =
+                format!("/weight-service/weight/range/{chunk_start}/{chunk_end}?includeAll=true");
             let listed = match self.client.get_json(&path).await {
                 Ok(Fetched::Some(v)) => match v["dailyWeightSummaries"].as_array() {
                     Some(summaries) => Ok(weigh_in_rows(summaries, &mut no_id)),
@@ -816,7 +809,7 @@ impl Walk<'_> {
                 }
                 Err(why) => {
                     complete = false;
-                    let why = format!("{}..{}: {why}", ymd(chunk_start), ymd(chunk_end));
+                    let why = format!("{chunk_start}..{chunk_end}: {why}");
                     self.listing_failed(s, "weight", &why);
                 }
             }
@@ -831,7 +824,7 @@ impl Walk<'_> {
         let keep: HashSet<&str> = seen.iter().map(String::as_str).collect();
         s.weigh_ins_pruned = self
             .db
-            .prune_weigh_ins(&ymd(self.since), &ymd(self.end), &keep)
+            .prune_weigh_ins(&self.since.to_string(), &self.end.to_string(), &keep)
             .await?;
         Ok(())
     }
@@ -839,11 +832,11 @@ impl Walk<'_> {
     // ── activities ───────────────────────────────────────────────────
 
     async fn activities(&self, s: &mut FetchSummary) -> Result<()> {
-        let want = Span::new(ymd(self.since), ymd(self.end));
+        let want = Span::new(self.since.to_string(), self.end.to_string());
         let held = coverage::held(self.db.pool(), ACTIVITIES_SCOPE).await?;
         let refresh_from = self.end.checked_sub(self.refresh).unwrap_or(Date::MIN);
         let start = listing_start(&want, &held, refresh_from)?;
-        let start_date = ymd(start);
+        let start_date = start.to_string();
         let Listing {
             rows: listed,
             incomplete,
@@ -890,8 +883,8 @@ impl Walk<'_> {
         // out of it. One that stopped short still stores the pages it
         // got, and neither prunes nor counts as having looked.
         let enumerated = incomplete.is_none().then(|| Enumerated {
-            covered: Span::new(start_date.clone(), ymd(self.end)),
-            prune_from: format!("{} 00:00:00", ymd(start + days(1))),
+            covered: Span::new(start_date.clone(), self.end.to_string()),
+            prune_from: format!("{} 00:00:00", start + days(1)),
         });
         s.activities_pruned = self
             .db

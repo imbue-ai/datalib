@@ -5,6 +5,7 @@
 //! the point of this module: `Z` and `-00:00` read as a clock nobody
 //! named ([`Clock::Unknown`]), `+00:00` as UTC's.
 
+use jiff::fmt::strtime::BrokenDownTime;
 use jiff::{civil, tz::Offset, SignedDuration, Timestamp};
 
 /// The clock a stamp was written on (RFC 9557 §2).
@@ -227,26 +228,9 @@ pub(crate) fn offset_text(offset: Offset) -> String {
 /// A `tz_offset` column read back: `±HH:MM` or `±HHMM`, to the minute
 /// RFC 3339 writes; the seconds of `+05:53:28` are dropped.
 pub(crate) fn offset_from_text(s: &str) -> Option<Offset> {
-    let (sign, rest) = match s.as_bytes().first()? {
-        b'+' => (1, &s[1..]),
-        b'-' => (-1, &s[1..]),
-        _ => return None,
-    };
-    let digits = |t: &str| t.len() == 2 && t.bytes().all(|b| b.is_ascii_digit());
-    let (h, m, secs) = match rest.as_bytes() {
-        [_, _, b':', _, _] => (&rest[..2], &rest[3..5], None),
-        [_, _, b':', _, _, b':', _, _] => (&rest[..2], &rest[3..5], Some(&rest[6..])),
-        [_, _, _, _] => (&rest[..2], &rest[2..4], None),
-        _ => return None,
-    };
-    if !(digits(h) && digits(m) && secs.is_none_or(digits)) {
-        return None;
-    }
-    let (h, m): (i32, i32) = (h.parse().ok()?, m.parse().ok()?);
-    if h > 23 || m > 59 {
-        return None;
-    }
-    offset_from_secs(sign * (h * 3600 + m * 60))
+    let format = if s.contains(':') { "%:z" } else { "%z" };
+    let offset = BrokenDownTime::parse(format, s).ok()?.offset()?;
+    offset_from_secs(offset.seconds() / 60 * 60)
 }
 
 #[cfg(test)]

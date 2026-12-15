@@ -48,7 +48,7 @@ mod window;
 mod zone;
 pub use run_clock::{closed_now, RunClock};
 pub use window::{widest_start, TimeBound, TimeWindow, WindowError};
-pub use zone::{LocalResult, NamedZone};
+pub use zone::NamedZone;
 
 /// An instant and the clock it was written on: an explicit offset, or
 /// none known (a stamp in `Z`, a Unix stamp). Every spelling it writes
@@ -419,11 +419,6 @@ pub fn parse_day(s: &str) -> Option<Date> {
     Date::strptime("%Y-%m-%d", s).ok()
 }
 
-/// A day as `YYYY-MM-DD`, the year padded to four digits.
-pub fn format_day(d: Date) -> String {
-    d.strftime("%Y-%m-%d").to_string()
-}
-
 /// How much of an upstream epoch-millis stamp a provider keeps in the
 /// `created_at` it stores.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -573,7 +568,7 @@ pub fn short_date(d: Date) -> String {
 /// anything else.
 pub fn short_day(s: &str) -> Option<String> {
     let d = parse_day(s)?;
-    (format_day(d) == s).then(|| short_date(d))
+    (d.to_string() == s).then(|| short_date(d))
 }
 
 fn ordinal_suffix(day: i8) -> &'static str {

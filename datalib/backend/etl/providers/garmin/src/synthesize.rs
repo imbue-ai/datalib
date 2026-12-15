@@ -132,7 +132,7 @@ impl Synthesizer for GarminSynth {
             let by_day = spec.daily.get(*metric);
             let mut day = since;
             while day <= today {
-                let d = datalib_time::format_day(day);
+                let d = day.to_string();
                 let body = by_day
                     .and_then(|m| m.get(&d))
                     .cloned()
@@ -152,8 +152,8 @@ impl Synthesizer for GarminSynth {
             put(
                 get(&format!(
                     "/weight-service/weight/range/{}/{}?includeAll=true",
-                    datalib_time::format_day(chunk_start),
-                    datalib_time::format_day(chunk_end)
+                    chunk_start.to_string(),
+                    chunk_end.to_string()
                 )),
                 json_response(&body),
             )?;
@@ -191,7 +191,7 @@ impl Synthesizer for GarminSynth {
                     get(&format!(
                         "/activitylist-service/activities/search/activities?start={}&limit={ACTIVITY_PAGE}&startDate={}",
                         page * ACTIVITY_PAGE,
-                        datalib_time::format_day(start)
+                        start.to_string()
                     )),
                     json_response(&Value::Array(chunk)),
                 )?;
@@ -229,7 +229,7 @@ impl Synthesizer for GarminSynth {
         if let Some(bundles) = &spec.wellness {
             let mut day = since;
             while day <= today {
-                let d = datalib_time::format_day(day);
+                let d = day.to_string();
                 put(
                     req_get_bytes(&format!("{base}/download-service/files/wellness/{d}")),
                     match bundles.get(&d) {

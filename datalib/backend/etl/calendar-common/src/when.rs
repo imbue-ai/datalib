@@ -6,7 +6,6 @@
 use datalib_time::{IsoOffsetTimestamp, NamedZone};
 use jiff::civil::{Date, DateTime, Time};
 use jiff::tz::Offset;
-use jiff::SignedDuration;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum EventTime {
@@ -198,14 +197,11 @@ fn in_named_zone(local: &DateTime, name: &str) -> Result<IsoOffsetTimestamp, Unr
     in_zone(&tz, *local).ok_or_else(|| Unresolved::UnknownZone(name.to_string()))
 }
 
-/// The instant `local` is in `tz`. A time in the spring-forward gap does
-/// not exist; RFC 5545 §3.3.5 reads it as the same span after the gap,
-/// which one hour covers for every zone that has one.
+/// The instant `local` is in `tz`. A time the clocks skip does not exist;
+/// RFC 5545 §3.3.5 reads it on the offset before the gap, which moves it
+/// past the gap by the gap's length. A time they pass twice is the first.
 pub(crate) fn in_zone(tz: &NamedZone, local: DateTime) -> Option<IsoOffsetTimestamp> {
-    tz.from_local(local).earliest().or_else(|| {
-        let later = local.checked_add(SignedDuration::from_hours(1)).ok()?;
-        tz.from_local(later).earliest()
-    })
+    tz.from_local(local).compatible().ok().map(|at| tz.at(at))
 }
 
 /// A clock `seconds` east of UTC; `None` for a day or more.
@@ -291,6 +287,17 @@ mod tests {
         assert_eq!(
             gap.instant(None).unwrap().at.to_rfc3339(),
             "2026-03-08T03:30:00-07:00"
+        );
+    }
+
+    /// Lord Howe Island's clocks skip half an hour, 02:00 to 02:30: a time
+    /// in it moves half an hour, not the hour most zones skip.
+    #[test]
+    fn a_time_in_a_half_hour_gap_moves_past_it_by_half_an_hour() {
+        let gap = at("20261004T021500", Some("Australia/Lord_Howe"));
+        assert_eq!(
+            gap.instant(None).unwrap().at.to_rfc3339(),
+            "2026-10-04T02:45:00+11:00"
         );
     }
 

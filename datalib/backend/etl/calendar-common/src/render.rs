@@ -204,7 +204,7 @@ fn when_line(event: &NormalizedEvent) -> Option<Vec<Inline>> {
 /// `zone` is the calendar's, for a floating time.
 fn time(t: &EventTime, zone: Option<&str>) -> Inline {
     match t {
-        EventTime::Date(d) => Inline::Time(datalib_time::format_day(*d)),
+        EventTime::Date(d) => Inline::Time(d.to_string()),
         EventTime::At { .. } => match t.instant(zone) {
             Ok(i) => Inline::Time(i.at.to_rfc3339()),
             Err(_) => text(t.display()),

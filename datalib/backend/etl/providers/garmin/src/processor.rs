@@ -62,8 +62,8 @@ impl DataProcessor for GarminIngest {
             datalib_time::TimeWindow::parse(api.since.as_deref(), api.until.as_deref())?
                 .days(&run_at)
                 .context("garmin: api")?;
-        api.since = since.map(datalib_time::format_day);
-        api.until = until.map(datalib_time::format_day);
+        api.since = since.map(|d| d.to_string());
+        api.until = until.map(|d| d.to_string());
         let db = ingest::RawDb::open(&ingest::db_path_for(&self.raw_path)).await?;
         let (pool, cas_pool) = (db.pool().clone(), db.cas().pool().clone());
         ctx.run_store(pool, Some(cas_pool), |sealer| async {

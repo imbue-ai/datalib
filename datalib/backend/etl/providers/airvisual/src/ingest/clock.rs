@@ -6,8 +6,8 @@
 
 use std::collections::BTreeMap;
 
-use datalib_time::{LocalResult, NamedZone};
-use jiff::tz::Offset;
+use datalib_time::NamedZone;
+use jiff::tz::{AmbiguousOffset, Offset};
 use jiff::Timestamp;
 use serde_json::Value;
 
@@ -86,19 +86,19 @@ pub struct ClockModel {
 
 fn local_offset_s(zone: &NamedZone, wall_s: i64, went_back: bool) -> Option<i32> {
     let local = Offset::UTC.to_datetime(Timestamp::from_second(wall_s).ok()?);
-    let at = match zone.from_local(local) {
-        LocalResult::Single(at) => at,
+    let offset = match zone.from_local(local).offset() {
+        AmbiguousOffset::Unambiguous { offset } => offset,
         // The clocks going back: a change landing here is on its second pass.
-        LocalResult::Ambiguous(earlier, later) => {
+        AmbiguousOffset::Fold { before, after } => {
             if went_back {
-                later
+                after
             } else {
-                earlier
+                before
             }
         }
-        LocalResult::None => return None,
+        AmbiguousOffset::Gap { .. } => return None,
     };
-    Some(at.offset_secs())
+    Some(offset.seconds())
 }
 
 /// The model for a device's changes, and a sentence for each thing that

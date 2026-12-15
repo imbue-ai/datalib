@@ -40,11 +40,7 @@ fn day_of(key: &str) -> Date {
 pub(super) fn days_clause(span: &Span) -> String {
     let after = day_of(&span.lo).saturating_sub(2.days());
     let before = day_of(&span.hi).saturating_add(2.days());
-    format!(
-        "after:{} before:{}",
-        datalib_time::format_day(after),
-        datalib_time::format_day(before)
-    )
+    format!("after:{} before:{}", after.to_string(), before.to_string())
 }
 
 /// One page of a [`SearchWalk`]: every match it returned, and the span
