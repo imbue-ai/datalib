@@ -403,6 +403,16 @@ files = ["*/render_markdown/indexed_markdown.doltlite_db"]
 why = "Once at the sweep after a full walk, which reads every node the store holds: the problems are the store's own and no walk produces them, so the sweep passes them over."
 
 [[scan]]
+statement = "/* sql:etl.render.store.read_problem_nodes_of_step */ SELECT * FROM problem_nodes WHERE step_id = ?"
+files = ["*/render_markdown/indexed_markdown.doltlite_db"]
+why = "Once per render pass: what the download's problems were filed as, compared whole with what they are now so that only what differs is written. The rest of the table is the render's own problems, so an index would save little."
+
+[[scan]]
+statement = "/* sql:datalib_step.render.read_download_problems */ SELECT * FROM problems ORDER BY problem_uuid"
+files = ["*/ingest/entities.doltlite_db"]
+why = "Once per render pass, to file each as a node. Every one is asked again: what would hold a record may have rendered, or gone, since the last pass, which no change to the problem itself shows."
+
+[[scan]]
 statement = "/* sql:etl.render.store.read_problem_nodes */ SELECT * FROM problem_nodes ORDER BY uuid"
 files = ["*/render_markdown/indexed_markdown.doltlite_db"]
 why = "The index reads a source's problems whole only in a pass that reads its store whole (a first index, or a rebuild); a later pass reads the ones that changed, by uuid."

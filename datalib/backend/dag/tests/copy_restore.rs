@@ -514,11 +514,40 @@ fn the_config_raw_and_curated_stores_are_the_backup() {
         !failed.is_empty() && failed.iter().all(|s| gone.contains(s)),
         "only downloads whose inputs are gone fail: {outcomes:#?}"
     );
+    let mut after = without_disk_use(answers(&kept));
+    let said = take_problems_under_steps(&mut after);
+    assert!(
+        !said.is_empty() && said.iter().all(|step| gone.contains(step)),
+        "only downloads whose inputs are gone say so, under their own steps: {said:?}"
+    );
     assert_same(
         &without_disk_use(before),
-        &without_disk_use(answers(&kept)),
+        &after,
         "the library put back from its stores",
     );
+}
+
+/// Take the problems about a step's run out of the answers. Returns the
+/// name of the step each was under.
+fn take_problems_under_steps(answers: &mut Value) -> Vec<String> {
+    let mut steps = Vec::new();
+    for rows in answers["found"]
+        .as_object_mut()
+        .expect("found")
+        .values_mut()
+    {
+        rows.as_object_mut().expect("rows by key").retain(|_, row| {
+            let parent = row["above"].as_array().and_then(|above| above.last());
+            match parent {
+                Some(parent) if row["kind"] == "Problem" && parent["kind"] == "Step" => {
+                    steps.push(parent["name"].as_str().expect("a step's name").to_string());
+                    false
+                }
+                _ => true,
+            }
+        });
+    }
+    steps
 }
 
 /// Delete every source's inputs but `keep`'s.
