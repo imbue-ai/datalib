@@ -6,6 +6,7 @@
 
 use futures::future::BoxFuture;
 use std::path::Path;
+use std::time::Instant;
 
 use anyhow::{Context, Result};
 use datalib_etl::progress::Progress;
@@ -30,6 +31,11 @@ pub fn out_rel() -> String {
         datalib_core::layout::INDEX_STEP_DIR
     )
 }
+
+/// The step's status during each pass after the sources' keywords.
+const REMOVING: &str = "search index: removing sources no longer searched";
+const SWEEPING: &str = "search index: deleting vectors no longer used";
+const COUNTING: &str = "search index: counting each source's documents";
 
 /// What a config may say to `unified_grid_and_search_index`.
 #[derive(Debug, Default, Deserialize)]
@@ -211,7 +217,7 @@ pub(crate) async fn run_with_config(
     }
     // After the config's rows, which a problem about a run is under.
     if !stop.requested() {
-        let started = std::time::Instant::now();
+        let started = Instant::now();
         let filed = datalib_etl_render::grid_index::problem_filing::file(&pool, entries)
             .await
             .context("file the steps' problems under what they are about")?;
@@ -263,20 +269,32 @@ pub(crate) async fn run_with_config(
         }
     }
     if !stop.requested() {
+        let started = Instant::now();
+        progress.set_message(REMOVING);
         let dropped = crate::search_index::keep_searched(data_root, &searched).await?;
-        if dropped > 0 {
-            tracing::info!(
-                dropped,
-                "documents of sources no longer searched left the search index"
-            );
-        }
+        tracing::info!(
+            dropped,
+            took_ms = started.elapsed().as_millis() as u64,
+            "documents of sources no longer searched left the search index"
+        );
         // No embed runs beside this step: each reads it, off disk, so the
         // runner keeps this step waiting while one does.
+        let started = Instant::now();
+        progress.set_message(SWEEPING);
         let swept = crate::search_index::sweep(data_root, &searched).await?;
-        if swept > 0 {
-            tracing::info!(swept, "vectors no chunk names left the inference cache");
-        }
+        tracing::info!(
+            swept,
+            took_ms = started.elapsed().as_millis() as u64,
+            "vectors no chunk names left the inference cache"
+        );
+        let started = Instant::now();
+        progress.set_message(COUNTING);
         let held = datalib_search_index::holdings(data_root, &searched).await?;
+        tracing::info!(
+            sources = held.len(),
+            took_ms = started.elapsed().as_millis() as u64,
+            "counted what search holds of each source"
+        );
         for h in &held {
             let labels = [("source", h.source.as_str())];
             progress.metric("search_documents", &labels, h.documents as i64);
@@ -366,6 +384,7 @@ pub async fn version(data_root: &Path) -> Result<Option<String>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::{Arc, Mutex};
 
     /// What the step's Manage row says about the whole search index.
     #[test]
@@ -378,6 +397,70 @@ mod tests {
         assert_eq!(
             holdings_summary(&[h("mail", 12, 0), h("notes", 3, 7)]),
             "15 documents in 2 searched sources; 7 not embedded"
+        );
+    }
+
+    #[derive(Clone, Default)]
+    struct Printed(Arc<Mutex<Vec<u8>>>);
+
+    impl std::io::Write for Printed {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            self.0.lock().unwrap().extend_from_slice(bytes);
+            Ok(bytes.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    /// Guards an upgrade whose sweep ran for half an hour under the status
+    /// the last source's keyword pass had set.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn each_pass_after_the_keywords_has_a_status_of_its_own() {
+        let td = tempfile::tempdir().unwrap();
+        let printed = Printed::default();
+        let env = StepEnv {
+            step: out_rel(),
+            group: datalib_core::layout::UNIFIED_GRID_AND_SEARCH_INDEX_DIR.into(),
+            group_type: None,
+            diff_source_type: None,
+            function: Function::UnifiedGridAndSearchIndex,
+            inputs: vec![
+                "sickbay/render_markdown".into(),
+                "ten-forward/render_markdown".into(),
+            ],
+        };
+        run_with_config(
+            td.path(),
+            &env,
+            &Params::default(),
+            None,
+            None,
+            &Emitter::to_writer("test".into(), printed.clone()),
+            &StopFlag::new(),
+        )
+        .await
+        .unwrap();
+
+        let printed = String::from_utf8(printed.0.lock().unwrap().clone()).unwrap();
+        let said: Vec<String> = printed
+            .lines()
+            .map(|l| serde_json::from_str::<serde_json::Value>(l).unwrap())
+            .filter(|e| e["event"] == "progress_message")
+            .map(|e| e["msg"].as_str().unwrap().to_string())
+            .collect();
+        let keywords = said
+            .iter()
+            .rposition(|m| m == "search index: keywords for ten-forward")
+            .unwrap_or_else(|| panic!("no keyword pass in {said:#?}"));
+        assert_eq!(
+            said[keywords + 1..],
+            [
+                REMOVING,
+                SWEEPING,
+                COUNTING,
+                "0 documents in 2 searched sources; 0 not embedded"
+            ]
         );
     }
 }

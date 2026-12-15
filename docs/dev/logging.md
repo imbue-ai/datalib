@@ -238,6 +238,28 @@ value can be anything, a secret included, so the line names its shape;
 one's own library; add `DATALIB_CHILD_ENV=DATALIB_SQL_VALUES` for it to
 reach the steps and applets too.
 
+**A statement that is still running says so.** The lines above are
+written when a statement ends, so one that takes half an hour would
+leave the log silent for all of it. Once a statement has run for thirty
+seconds, its process writes an `info` line, `a statement is still
+running`, under `datalib::sql_work`, and again each time it has run
+twice as long as when it was last said: at 30 s, one minute, two, four
+and so on. The line has `sql` (the statement's name, below), the `file`
+and `elapsed_secs`, and neither its text nor its values. The time counts
+what the statement waits for, so a lock another process holds, or code
+that is slow to take its rows, shows here too. Every process that counts
+its statements does this, from a thread of its own
+(`datalib/backend/sql_work/src/running.rs`, whose header says which runs
+it misses). What is stuck now:
+
+```sh
+sqlite3 -readonly <root>/system/runs/runs.sqlite \
+  "SELECT ts_utc, step, json_extract(fields, '$.sql') AS statement,
+          json_extract(fields, '$.elapsed_secs') AS seconds
+     FROM log WHERE target = 'datalib::sql_work' AND msg = 'a statement is still running'
+    ORDER BY seq DESC LIMIT 20"
+```
+
 **What every statement did is counted under its name.** Every statement
 Datalib runs carries a name (`sql!("runs.count_tables", …)`,
 `datalib/backend/sql`; AGENTS.md §"Every statement is a named `Sql`"),
@@ -293,6 +315,13 @@ of its `total_ms` and `write_ms`. A Claude Code or Codex render also
 says `where the render's time went`, in `load_ms` (the store's answer),
 `parse_ms` (that answer into values), `render_ms` (all the rest) and
 `write_ms`, with a `debug` line for each page.
+
+**The index step says which pass it is in.** After each source's
+keywords, `unified_grid_and_search_index` makes three passes over the
+whole search index: it removes the sources no longer searched, deletes
+the vectors no chunk names, and counts what search holds. Each is the
+step's status while it runs, and each ends with a line of its own with
+its `took_ms`, whether or not it changed anything.
 
 ## What is not a log line
 

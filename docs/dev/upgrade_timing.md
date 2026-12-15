@@ -164,8 +164,13 @@ start, end and peak RSS) and from the lines each step logs to `log`.
   | read+write rows | the process's start | `the index is built`, less the next phase |
   | search indexes | | the `took_ms` of every `built the search indexes over the new index` and `remade the search indexes` line: building the SQL indexes over the rows (`x2` when it built them twice) |
   | keywords | `the index is built` | the last `the source's keywords are done` |
-  | sweep | the last keywords line | `vectors no chunk names left the inference cache` |
-  | close | the last of those lines | the process's end (the WAL checkpoint and close) |
+  | sweep | the last keywords line | `vectors no chunk names left the inference cache`; the pass that removes the sources no longer searched is in here too |
+  | close | the last of those lines | the process's end (counting what search holds, then the WAL checkpoint and close) |
+
+  The index step's lines for its passes after the keywords each carry
+  their own `took_ms` ([`logging.md`](logging.md)), which splits these
+  two further. An older build writes the sweep's line only when the
+  sweep deleted something, and then its time is under "close".
 
   A phase whose line is missing shows `-`. A build that rewords one of
   these lines leaves it blank, so a change to one of them should change

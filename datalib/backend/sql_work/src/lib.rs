@@ -5,7 +5,8 @@
 //! answered: the statement, the file, the shape of its parameters and
 //! SQLite's own counters. A line names work, not seconds, so a cold disk, a
 //! lock or a busy machine cannot make a good plan look bad or a bad plan
-//! look good (docs/dev/logging.md).
+//! look good (docs/dev/logging.md). A statement that runs for tens of
+//! seconds is logged while it runs, by its name and its file ([`running`]).
 //!
 //! [`install`] once, before the first connection opens, and every
 //! connection this process opens afterwards is counted. [`totals`] is what
@@ -19,6 +20,7 @@ pub mod judge;
 pub mod params;
 mod recording;
 mod rows_read;
+mod running;
 mod stmt;
 mod totals;
 
@@ -37,9 +39,11 @@ pub use recording::{record_under, Ran, Recording};
 pub use rows_read::{
     counted, counted_blocking, header_value, with_count, Counted, ROWS_READ_HEADER, SQL_WORK_HEADER,
 };
+pub use running::FIRST_SAID_AFTER;
 pub use totals::{merge_into, series, since, totals, ByTag, OneRun, Series, TagWork};
 
-/// The target of every line this writes, which the runner sums per attempt.
+/// The target of every line this writes. The runner sums the heavy
+/// statements, which are the ones at `warn`, per attempt.
 pub const TARGET: &str = "datalib::sql_work";
 
 /// Set to anything but empty to log each heavy statement with its values
@@ -73,8 +77,15 @@ pub(crate) fn installed() -> bool {
 /// Counts every statement of every connection this process opens from now
 /// on. Calling it again does nothing.
 pub fn install() {
+    install_saying_after(FIRST_SAID_AFTER);
+}
+
+/// [`install`], with how long a statement runs before it is first logged as
+/// still running.
+pub fn install_saying_after(first: std::time::Duration) {
     static ONCE: Once = Once::new();
     ONCE.call_once(|| {
+        running::watch(first);
         // Safety: `on_open` is an entry point SQLite may call for every
         // connection, from any thread, for the process's life.
         let rc = unsafe { ffi::sqlite3_auto_extension(Some(on_open)) };
@@ -135,17 +146,25 @@ unsafe extern "C" fn on_trace(
         // statement made at the same address would take their count. A
         // trigger starting inside a run says so with a `--` comment, and
         // the run's rows go on.
-        // Safety: for a start SQLite passes the statement's text.
-        ffi::SQLITE_TRACE_STMT if !unsafe { borrowed(x as *const c_char) }.starts_with("--") => {
-            ROWS.with(|rows| rows.borrow_mut().remove(&stmt.key()));
-            STARTED.with(|s| s.borrow_mut().insert(stmt.key(), std::time::Instant::now()));
+        ffi::SQLITE_TRACE_STMT => {
+            // Safety: for a start SQLite passes the statement's text.
+            let sql = unsafe { borrowed(x as *const c_char) };
+            if !sql.starts_with("--") {
+                let now = std::time::Instant::now();
+                ROWS.with(|rows| rows.borrow_mut().remove(&stmt.key()));
+                STARTED.with(|s| s.borrow_mut().insert(stmt.key(), now));
+                running::began(stmt.key(), &sql, || stmt.file(), now);
+            }
         }
         ffi::SQLITE_TRACE_ROW => {
             ROWS.with(|rows| *rows.borrow_mut().entry(stmt.key()).or_default() += 1)
         }
-        // Safety: for a profile event SQLite passes a pointer to the run's
-        // time in nanoseconds.
-        ffi::SQLITE_TRACE_PROFILE => finished(stmt, unsafe { *(x as *const i64) }),
+        ffi::SQLITE_TRACE_PROFILE => {
+            running::ended(stmt.key());
+            // Safety: for a profile event SQLite passes a pointer to the
+            // run's time in nanoseconds.
+            finished(stmt, unsafe { *(x as *const i64) })
+        }
         _ => {}
     });
     if r.is_err() {
