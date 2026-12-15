@@ -396,7 +396,7 @@ fn manual_e2e_live_sync_golden() {
     datalib_curated_overlay::copy_in(&curated_src, &data_root);
     copy_sources_in(&src_config.with_file_name(SOURCES_DIR), &data_root);
 
-    let now = "2026-05-21T18:00:00Z";
+    let now = &real_now();
     let run1 = run_pipeline(&bin, &cfg_path, &run_root, now, &["sync"]);
     assert!(
         run1.status.success(),
@@ -620,7 +620,7 @@ fn manual_e2e_live_sync_golden() {
     };
     let stores_before_run2 = ingest_stores_at(&data_root);
 
-    let now2 = "2026-05-21T18:05:00Z";
+    let now2 = &real_now();
     let run2 = run_pipeline(&bin, &cfg_path, &run_root, now2, &["sync"]);
     assert!(
         run2.status.success(),
@@ -674,7 +674,7 @@ fn manual_e2e_live_sync_golden() {
     // is per-fetch bookkeeping leaking into a content payload.
     let stores_before = ingest_stores_at(&data_root);
 
-    let now3 = "2026-05-21T18:10:00Z";
+    let now3 = &real_now();
     let reset_all = ingest_steps.join(",");
     let sync_all = ingest_steps.join(",");
     let reset = run_pipeline(&bin, &cfg_path, &run_root, now3, &["reset", &reset_all]);
@@ -799,6 +799,12 @@ impl PipelineRun {
     }
 }
 
+/// Each pass runs at the real time: Google Chat keeps a space's changes
+/// for 28 days, and answers 400 when a pass asks further back.
+fn real_now() -> String {
+    chrono::Local::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, false)
+}
+
 fn run_pipeline(
     bin: &Path,
     cfg_path: &Path,
@@ -811,6 +817,14 @@ fn run_pipeline(
         bin.display()
     );
     let (verb, extra_args) = verb_and_args.split_first().expect("a verb");
+    // Added to the names this test was given: `manual_e2e_run.sh` names
+    // the runtime latchkey runs from there.
+    let mut child_env = datalib_env::child_env_names(
+        std::env::var(datalib_env::DATALIB_CHILD_ENV)
+            .ok()
+            .as_deref(),
+    );
+    child_env.push("DATALIB_CACHE_DIR".to_string());
     let out = Command::new(bin)
         .arg(verb)
         .arg(cfg_path)
@@ -820,7 +834,7 @@ fn run_pipeline(
         // The run's own fingerprint cache, so run 1 is cold on every host
         // and the host cache never sees this test.
         .env("DATALIB_CACHE_DIR", run_root.join("fingerprint_cache"))
-        .env("DATALIB_CHILD_ENV", "DATALIB_CACHE_DIR")
+        .env(datalib_env::DATALIB_CHILD_ENV, child_env.join(","))
         .stdin(std::process::Stdio::null())
         .output()
         .expect("spawn datalib-pipeline");

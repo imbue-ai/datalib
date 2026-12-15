@@ -52,10 +52,9 @@ pub const VOLATILE_KEYS: &[&str] = &[
     "first_seen_at_utc",
     "changed_at_utc",
     // Resume-cursor / bookkeeping wall-clock stamps: `sync_scope_state`'s
-    // `last_finished_at_utc` + `after` (real now when the scope ran, not the
-    // `--now` arg), and `last_seen_at_utc` (when a row was last fetched). The
-    // cursor `before` is a `--now`-relative window start and stays put, as do
-    // genuine upstream content times (`last_sign_in_at`, `latest_build_*`).
+    // `last_finished_at_utc` + `after` (when the scope ran), and
+    // `last_seen_at_utc` (when a row was last fetched). Genuine upstream
+    // content times (`last_sign_in_at`, `latest_build_*`) stay.
     "last_finished_at_utc",
     "after",
     "last_seen_at_utc",
@@ -82,8 +81,7 @@ pub const VOLATILE_KEYS: &[&str] = &[
     "bytes_after",
     "bytes_delta",
     // Per-source fetch wall-clock timing recorded in `sync_runs` (every
-    // provider's raw db carries it). Pure jitter; the `--now`-derived
-    // start/stop timestamps and content fields stay put.
+    // provider's raw db carries it). Pure jitter.
     "elapsed_ms",
     "network_seconds",
     // file_inventory's `scan_meta` columns. `last_scan_at_utc` is wall-clock, so it
@@ -145,6 +143,8 @@ pub const TABLE_VOLATILE_KEYS: &[(&str, &[&str])] = &[
     // clock, and the `git_hash` row (redacted below, by key) is a new
     // commit on every bake. The versions and the schema hash stay.
     ("_datalib_meta", &["written_at_utc"]),
+    // When the last render of a source finished.
+    ("render_cursor", &["rendered_at_utc"]),
 ];
 
 /// A dumped row of `table`, its per-table volatile columns redacted, and
