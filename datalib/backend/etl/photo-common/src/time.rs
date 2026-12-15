@@ -1,27 +1,28 @@
 //! Times as photo libraries keep them. Lightroom and Apple Photos both
 //! count seconds from 2001-01-01 UTC, Apple's reference date.
 
-use chrono::{DateTime, FixedOffset, Utc};
+use datalib_time::IsoOffsetTimestamp;
+use jiff::tz::Offset;
+use jiff::Timestamp;
 
 /// Seconds from the unix epoch to 2001-01-01.
 const APPLE_EPOCH: i64 = 978_307_200;
 
 /// An instant counted from 2001, in UTC, to the second.
 pub fn apple_seconds_utc(seconds: f64) -> Option<String> {
-    let unix = APPLE_EPOCH.checked_add(seconds.floor() as i64)?;
-    DateTime::<Utc>::from_timestamp(unix, 0)
-        .map(|t| t.to_rfc3339_opts(chrono::SecondsFormat::Secs, false))
+    Some(IsoOffsetTimestamp::utc(apple_instant(seconds)?).to_rfc3339_secs())
 }
 
 /// An instant counted from 2001, on the clock `offset_seconds` east of
 /// UTC, to the second; `None` for an offset no clock has.
 pub fn apple_seconds_at(seconds: f64, offset_seconds: i32) -> Option<String> {
-    let offset = FixedOffset::east_opt(offset_seconds)?;
+    let offset = Offset::from_seconds(offset_seconds).ok()?;
+    Some(IsoOffsetTimestamp::new(apple_instant(seconds)?, offset)?.to_rfc3339_secs())
+}
+
+fn apple_instant(seconds: f64) -> Option<Timestamp> {
     let unix = APPLE_EPOCH.checked_add(seconds.floor() as i64)?;
-    DateTime::<Utc>::from_timestamp(unix, 0).map(|t| {
-        t.with_timezone(&offset)
-            .to_rfc3339_opts(chrono::SecondsFormat::Secs, false)
-    })
+    Timestamp::from_second(unix).ok()
 }
 
 #[cfg(test)]

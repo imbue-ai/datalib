@@ -103,8 +103,20 @@ cp -L "$bin/datalib/ui/dist/THIRD_PARTY_NOTICES.md" "$dest/ui-bundle.md"
 chmod -R u+w "$dest"
 
 log "cargo about generate (datalib/backend)"
+about_log="$(mktemp)"
+trap 'rm -f "$about_log"' EXIT
+about_status=0
 (cd "$repo_root/datalib/backend" && "$cargo_about" about generate --locked --workspace \
-    --fail -c about.toml about.hbs -o "$dest/rust-crates.md" >&2)
+    --fail -c about.toml about.hbs -o "$dest/rust-crates.md" >&2) 2>"$about_log" \
+    || about_status=$?
+cat "$about_log" >&2
+(( about_status == 0 )) || fail "cargo about exited ${about_status}"
+# A crate's file that no longer matches its clarification in about.toml
+# is only a warning to cargo-about, which then prints the bare license
+# templates in place of that crate's notices.
+if grep -q 'failed to validate all files specified in clarification' "$about_log"; then
+    fail "a clarification in datalib/backend/about.toml no longer matches its crate's files: read the new file, then update its checksum"
+fi
 
 cat > "$dest/README.md" <<'EOF'
 # Third-party notices

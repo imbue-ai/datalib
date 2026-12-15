@@ -55,10 +55,11 @@ pub(crate) mod contact_records;
 mod descendants;
 mod nodes;
 mod page;
-pub(crate) use page::replace_problem_nodes;
 #[cfg(test)]
-pub(crate) use page::{DELETE_PROBLEM_NODES, PROBLEM_NODES_OF_SCOPES};
+pub(crate) use page::DELETE_PROBLEM_NODES;
+pub(crate) use page::{replace_problem_nodes, PROBLEM_NODES_OF_SCOPES};
 mod planner_ranks;
+pub mod problem_filing;
 pub mod step_problems;
 
 /// Serializes concurrent writers against one store's pool, and optionally
@@ -758,6 +759,7 @@ fn grid_ddl() -> impl Iterator<Item = &'static str> {
                 .iter()
                 .map(|(_table, ddl)| *ddl),
         )
+        .chain(std::iter::once(problem_filing::DDL))
         .chain(PROBLEMS_DDL.iter().map(|(_table, ddl)| *ddl))
         .chain(SOURCE_CURSORS_DDL.iter().map(|(_table, ddl)| *ddl))
         .chain(std::iter::once(datalib_etl::pin::GENERATION_DDL))
@@ -2500,6 +2502,17 @@ async fn apply_source(
             }
             _ => None,
         };
+        let only = match &problems {
+            page::ProblemsRead::Whole => None,
+            page::ProblemsRead::Of(uuids) => Some(uuids.as_slice()),
+        };
+        let problem_rows = store.problem_nodes(only)?;
+        problem_filing::give_to_the_render(
+            write_lock.acquire().await?.conn(),
+            write_lock,
+            &problem_rows,
+        )
+        .await?;
         let loaded = load_source(
             write_lock,
             stanza,
@@ -2548,12 +2561,7 @@ async fn apply_source(
         let problems_moved = clear_source_problems(conn, stanza)
             .await
             .with_context(|| format!("clear {stanza}'s problems from the index"))?;
-        let only = match &problems {
-            page::ProblemsRead::Whole => None,
-            page::ProblemsRead::Of(uuids) => Some(uuids.as_slice()),
-        };
-        let rows = store.problem_nodes(only)?;
-        let problems_moved = page::copy_problem_nodes(conn, stanza, &problems, &rows)
+        let problems_moved = page::copy_problem_nodes(conn, stanza, &problems, &problem_rows)
             .await
             .with_context(|| format!("copy {stanza}'s problems to the index"))?
             || problems_moved;
@@ -2875,15 +2883,17 @@ async fn load_source(
 
 /// Every document and every node in no document the index holds, read
 /// once a pass: the work grows with the whole index, not with what
-/// changed. Not the rows made from the config (provider `?1`), which no
-/// render store holds ([`config_nodes`]).
+/// changed. Not the rows made from the config (provider `?1`), nor the
+/// problems the index filed, which no render store holds
+/// ([`config_nodes`], [`problem_filing`]).
 const INDEXED_DOCUMENTS: Sql = sql!(
     "etl.render.grid.list_documents_by_source",
     "SELECT source_id, uuid AS document_uuid FROM datalib_nodes INDEXED BY documents_by_source \
       WHERE is_document = 1 \
      UNION ALL SELECT n.source_id, n.uuid AS document_uuid \
       FROM datalib_nodes n INDEXED BY nodes_by_document \
-      WHERE n.document_uuid IS NULL AND n.provider <> ?1"
+      WHERE n.document_uuid IS NULL AND n.provider <> ?1 \
+        AND n.uuid NOT IN (SELECT uuid FROM problems_filed_here)"
 );
 
 async fn load_document_uuids_by_source(

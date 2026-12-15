@@ -238,9 +238,9 @@ and in reading order. Each volume's front matter has an empty
 note's `geo:` links.
 
 Datalib's Markdown render reads the same two lines
-([`getting_your_data.md`](../../docs/user/getting_your_data.md) §"When
-and where a heading is about"): each heading's node gets the date and
-the place, and each scene's sits under its chapter's. So a search with
+([When and where a heading is
+about](../../docs/user/sources/markdown.md#when-and-where-a-heading-is-about)):
+each heading's node gets the date and the place, and each scene's sits under its chapter's. So a search with
 no words, sorted by date, puts each chapter and scene among the messages
 of its day, and the note still reads as one book from beginning to end.
 `place:` and `near:` find the chapters set at a place. `novel/` itself

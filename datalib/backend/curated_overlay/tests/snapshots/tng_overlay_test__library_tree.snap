@@ -211,6 +211,7 @@ Data  [area]
       - Hull Integrity Survey  (PDF Document)
       - warp_core_manual.pdf  (PDF Document)
     holodeck  [Folder]
+      - A record of pdf_paths could not be fetched from the source: classify: Invalid PDF structure (holodeck/corrupt.pdf)  (Problem)
   garmin  [data]
   ship-air  [data]
   facebook  [data]
@@ -258,6 +259,7 @@ Data  [area]
     Bridge  [Calendar]
       - Senior staff briefing — Borg incursion  (Changed Occurrence)
       - Starfleet Academy guest lecture: first contact protocols  (Changed Occurrence)
+      - Away team: Lord Howe Island tide survey  (Event)
       - Reception for the Klingon delegation  (Event)
       - Shore leave on Risa  (Event)
       - Officers' poker night  (Recurring Event)

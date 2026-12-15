@@ -65,6 +65,75 @@ fn the_words_are_what_a_person_reads() {
     assert_eq!(w.parts, vec![0]);
 }
 
+/// The embedding model was given words alone, so a heading read as a line,
+/// code had no language, and a nested item sat beside the one it is under.
+#[test]
+fn structured_words_keep_what_a_line_is() {
+    let nested = Block::List {
+        start: None,
+        items: vec![vec![
+            para("Coolant"),
+            Block::List {
+                start: Some(1),
+                items: vec![vec![para("Vent")], vec![para("Refill")]],
+            },
+        ]],
+    };
+    let built = [
+        Block::Heading(2, vec![name("Warp core"), source_link("https://e.test")]),
+        Block::Para(vec![
+            strong("Now"),
+            text(": run "),
+            Inline::Code("purge".into()),
+        ]),
+        nested,
+        Block::Quote(vec![para("Aye."), para("Sir.")]),
+        Block::Table(vec![
+            vec![vec![text("Deck")], vec![text("Who")]],
+            vec![vec![text("36")], vec![text("La Forge")]],
+        ]),
+        Block::Code {
+            lang: "python".into(),
+            text: "if hot:\n    vent()".into(),
+        },
+        Block::Plain("typed *as is*".into()),
+    ];
+    let fields = element(
+        "dl",
+        &[],
+        vec![
+            line("dt", &[], vec![text("Phone")]),
+            line("dd", &[], vec![text("+1-555-FUTILE")]),
+        ],
+    );
+    assert_eq!(structured_words(&[fields]).text, "Phone: +1-555-FUTILE");
+    let said = "## Warp core\n\n**Now**: run `purge`\n\n\
+                - Coolant\n  1. Vent\n  2. Refill\n\n\
+                > Aye.\n\n> Sir.\n\n\
+                | Deck | Who |\n| 36 | La Forge |\n\n\
+                ```python\nif hot:\n    vent()\n```\n\n";
+    let w = structured_words(&built);
+    assert_eq!(w.text, format!("{said}typed *as is*"));
+    assert_eq!(w.parts, vec![0]);
+    // Someone else's markdown comes out the same way: no link targets, no
+    // tags, no escapes.
+    let theirs = "## Warp core\n\n**Now**: run `purge`\n\n- Coolant\n  1. Vent\n  2. Refill\n\n\
+                  > Aye.\n>\n> Sir.\n\n| Deck | Who |\n|---|---|\n| 36 | La Forge |\n\n\
+                  ```python\nif hot:\n    vent()\n```\n\n\
+                  <b>typed</b> \\*as [is](https://e.test)\\*";
+    assert_eq!(structured_words(&markdown(theirs)).text, w.text);
+}
+
+/// A mark goes against the words it is around, and around none is none.
+#[test]
+fn a_mark_around_no_words_is_not_written() {
+    let runs = [
+        Block::Heading(1, Vec::new()),
+        Block::Para(vec![strong("Red "), em(""), text("alert")]),
+    ];
+    assert_eq!(structured_words(&runs).text, "**Red** alert");
+}
+
 /// What the page draws and a reader does not read as words: the ↗ beside a
 /// heading, a table's empty header, and a name's bidi controls.
 #[test]

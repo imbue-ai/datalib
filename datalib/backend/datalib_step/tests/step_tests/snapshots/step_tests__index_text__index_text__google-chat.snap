@@ -7,22 +7,18 @@ expression: text
 title: Deleted User | text: Source: Google Chat
 In: People
 
-Deleted User
+# Deleted User
 
 === google-chat 00000000-0000-80ed-b25f-9646d30a64aa Beverly Crusher
 --- chunk 0
 title: Beverly Crusher | text: Source: Google Chat
 In: People
 
-Beverly Crusher <crusher@enterprise.starfleet>
+# Beverly Crusher <crusher@enterprise.starfleet>
 
-Email
+Email: crusher@enterprise.starfleet
 
-crusher@enterprise.starfleet
-
-google
-
-id/110000000000000001706
+google: id/110000000000000001706
 
 === google-chat 00000000-0000-8110-a106-17f2d0b627d2 William Riker
 --- chunk 0
@@ -42,22 +38,18 @@ My ready room, Number One.
 title: William Riker | text: Source: Google Chat
 In: People
 
-William Riker <riker@enterprise.starfleet>
+# William Riker <riker@enterprise.starfleet>
 
-Email
+Email: riker@enterprise.starfleet
 
-riker@enterprise.starfleet
-
-google
-
-id/110000000000000001702
+google: id/110000000000000001702
 
 === google-chat 00000000-0000-8233-b150-331a074edff7 Guinan
 --- chunk 0
 title: Guinan | text: Source: Google Chat
 In: People
 
-Guinan
+# Guinan
 
 === google-chat 00000000-0000-82f5-9a07-7e4db469f8e5 Senior Staff
 --- chunk 0
@@ -69,7 +61,7 @@ Senior staff, the Cardassian border report is due at 1400.
 --- chunk 1
 title: Senior Staff | text: William Riker <riker@enterprise.starfleet> — Wed 2 Apr 2369 08:05
 
-↪ In the thread Jean-Luc Picard started
+↪ *In the thread Jean-Luc Picard started*
 
 Away team rotations are posted.
 
@@ -77,7 +69,7 @@ Away team rotations are posted.
 --- chunk 2
 title: Senior Staff | text: Deanna Troi <troi@enterprise.starfleet> — Wed 2 Apr 2369 08:09
 
-↪ In the thread Jean-Luc Picard started
+↪ *In the thread Jean-Luc Picard started*
 
 Several of the crew are anxious about the patrol.
 
@@ -103,13 +95,13 @@ Sickbay needs the cargo bay 2 schematics before the drill.
 
 📎 Cargo bay 2 schematics — size unknown, not downloaded
 
-(source: https://drive.google.com/open?id=1CargoBayTwoSchematics)
+*(source: https://drive.google.com/open?id=1CargoBayTwoSchematics)*
 
 
 --- chunk 6
 title: Senior Staff | text: Jean-Luc Picard <picard@enterprise.starfleet> — Wed 2 Apr 2369 09:01
 
-@Data <data@enterprise.starfleet> please prepare the stellar cartography briefing.
+@Data <data@enterprise.starfleet> please prepare the **stellar cartography** briefing.
 
 
 --- chunk 7
@@ -127,7 +119,7 @@ Poker game moved to Thursday.
 --- chunk 9
 title: Senior Staff | text: Data <data@enterprise.starfleet> — Thu 3 Apr 2369 08:03
 
-↪ In the thread William Riker started
+↪ *In the thread William Riker started*
 
 I shall bring the cards.
 
@@ -135,7 +127,7 @@ I shall bring the cards.
 --- chunk 10
 title: Senior Staff | text: Geordi La Forge <laforge@enterprise.starfleet> — Thu 3 Apr 2369 08:04
 
-↪ In the thread William Riker started
+↪ *In the thread William Riker started*
 
 Last time you counted every one of them.
 
@@ -145,30 +137,22 @@ Last time you counted every one of them.
 title: Jean-Luc Picard | text: Source: Google Chat
 In: People
 
-Jean-Luc Picard <picard@enterprise.starfleet>
+# Jean-Luc Picard <picard@enterprise.starfleet>
 
-Email
+Email: picard@enterprise.starfleet
 
-picard@enterprise.starfleet
-
-google
-
-id/110000000000000001701
+google: id/110000000000000001701
 
 === google-chat 00000000-0000-8402-ba8d-608b2a79dc99 Data
 --- chunk 0
 title: Data | text: Source: Google Chat
 In: People
 
-Data <data@enterprise.starfleet>
+# Data <data@enterprise.starfleet>
 
-Email
+Email: data@enterprise.starfleet
 
-data@enterprise.starfleet
-
-google
-
-id/110000000000000001704
+google: id/110000000000000001704
 
 === google-chat 00000000-0000-8421-8b3a-c47c3c5c0ad7 Ship's Computer
 --- chunk 0
@@ -196,15 +180,11 @@ Make it a surprise, Lieutenant! *Not* a drill.
 title: Geordi La Forge | text: Source: Google Chat
 In: People
 
-Geordi La Forge <laforge@enterprise.starfleet>
+# Geordi La Forge <laforge@enterprise.starfleet>
 
-Email
+Email: laforge@enterprise.starfleet
 
-laforge@enterprise.starfleet
-
-google
-
-id/110000000000000001705
+google: id/110000000000000001705
 
 === google-chat 00000000-0000-89a0-ae1c-b8cb35351b3d Beverly Crusher, Deanna Troi, Guinan
 --- chunk 0
@@ -243,19 +223,15 @@ Mr. Data, are you receiving?
 title: Deanna Troi | text: Source: Google Chat
 In: People
 
-Deanna Troi <troi@enterprise.starfleet>
+# Deanna Troi <troi@enterprise.starfleet>
 
-Email
+Email: troi@enterprise.starfleet
 
-troi@enterprise.starfleet
-
-google
-
-id/110000000000000001703
+google: id/110000000000000001703
 
 === google-chat 00000000-0000-8ea6-b3d2-8c8b83da1bbe Ship's Computer
 --- chunk 0
 title: Ship's Computer | text: Source: Google Chat
 In: People
 
-Ship's Computer
+# Ship's Computer

@@ -6,15 +6,11 @@
 
 use std::collections::BTreeSet;
 
-use datalib_agent_docs::{fenced_blocks, Kind, DOCS};
+use datalib_agent_docs::{fenced_blocks, markdown_docs};
 
 /// The info-string word that marks a TOML block as part of a config (a
 /// params table, a top-level setting) rather than one that loads alone.
 const FRAGMENT: &str = "fragment";
-
-fn markdown_docs() -> impl Iterator<Item = &'static datalib_agent_docs::Doc> {
-    DOCS.iter().filter(|d| d.kind != Kind::Config)
-}
 
 // The config a block is, with a stand-in step for every input it names and
 // does not declare, so a stanza that reads a source (`inputs =

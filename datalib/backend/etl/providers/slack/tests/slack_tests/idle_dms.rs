@@ -133,11 +133,9 @@ async fn a_closed_dm_is_walked_on_the_first_sync() {
 }
 
 /// The run's clock, `hours` after the first sync's.
-fn at(hours: i64) -> chrono::DateTime<chrono::Utc> {
-    "2026-10-27T12:00:00Z"
-        .parse::<chrono::DateTime<chrono::Utc>>()
-        .unwrap()
-        + chrono::Duration::hours(hours)
+fn at(hours: i64) -> jiff::Timestamp {
+    "2026-10-27T12:00:00Z".parse::<jiff::Timestamp>().unwrap()
+        + jiff::SignedDuration::from_hours(hours)
 }
 
 /// A closed DM walked once is checked again a day later, not on every

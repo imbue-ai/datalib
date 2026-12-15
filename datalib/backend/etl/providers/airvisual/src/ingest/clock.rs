@@ -6,8 +6,9 @@
 
 use std::collections::BTreeMap;
 
-use chrono::{DateTime, LocalResult};
 use datalib_time::NamedZone;
+use jiff::tz::{AmbiguousOffset, Offset};
+use jiff::Timestamp;
 use serde_json::Value;
 
 /// What a clock change moves by when a time zone moved it.
@@ -84,20 +85,20 @@ pub struct ClockModel {
 }
 
 fn local_offset_s(zone: &NamedZone, wall_s: i64, went_back: bool) -> Option<i32> {
-    let local = DateTime::from_timestamp(wall_s, 0)?.naive_utc();
-    let at = match zone.from_local(&local) {
-        LocalResult::Single(at) => at,
+    let local = Offset::UTC.to_datetime(Timestamp::from_second(wall_s).ok()?);
+    let offset = match zone.from_local(local).offset() {
+        AmbiguousOffset::Unambiguous { offset } => offset,
         // The clocks going back: a change landing here is on its second pass.
-        LocalResult::Ambiguous(earlier, later) => {
+        AmbiguousOffset::Fold { before, after } => {
             if went_back {
-                later
+                after
             } else {
-                earlier
+                before
             }
         }
-        LocalResult::None => return None,
+        AmbiguousOffset::Gap { .. } => return None,
     };
-    Some(at.offset().local_minus_utc())
+    Some(offset.seconds())
 }
 
 /// The model for a device's changes, and a sentence for each thing that
@@ -223,10 +224,8 @@ mod tests {
 
     fn change(archive: i64, previous: &str, after: &str, zone: &str) -> ClockChange {
         let wall = |s: &str| {
-            chrono::NaiveDateTime::parse_from_str(s, "%Y-%m-%d %H:%M:%S")
-                .unwrap()
-                .and_utc()
-                .timestamp()
+            let wall = jiff::civil::DateTime::strptime("%Y-%m-%d %H:%M:%S", s).unwrap();
+            Offset::UTC.to_timestamp(wall).unwrap().as_second()
         };
         ClockChange {
             archive,

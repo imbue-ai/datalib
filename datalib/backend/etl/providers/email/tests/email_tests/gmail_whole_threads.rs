@@ -54,8 +54,8 @@ async fn a_kept_messages_thread_reaches_back_past_since() {
     let since = "2026-09-01T00:00:00+00:00";
     let secs = datalib_time::parse_strict(since)
         .unwrap()
-        .inner()
-        .timestamp();
+        .to_unix_millis()
+        .div_euclid(1000);
     put_gmail(
         &h.0.playback,
         &format!("{}&q=after%3A{secs}", gmail_list_url(&["INBOX"])),

@@ -29,7 +29,9 @@ Chroniton flux is climbing. Readings attached.
 --- chunk 2
 title: The temporal rift | text: Data — Wed 1 May 2024 09:18
 
+```python
 flux = [r for r in readings if r > 0.1]
+```
 
 Three of twelve readings exceed the threshold.
 
@@ -72,11 +74,9 @@ earth_from_orbit.jpg
 title: Deanna Troi | text: Source: Discord
 In: People
 
-Deanna Troi
+# Deanna Troi
 
-Photo
-
-https://cdn.discordapp.com/avatars/170100000000000004/40a4faa80186b02f6e0abac6538ada96.png
+Photo: https://cdn.discordapp.com/avatars/170100000000000004/40a4faa80186b02f6e0abac6538ada96.png
 
 === discord 00000000-0000-8387-a510-ccc8e6476ff4 Barclay's project
 --- chunk 0
@@ -137,7 +137,7 @@ Captain, your physical is overdue.
 --- chunk 1
 title: Deanna Troi, Beverly Crusher | text: Deanna Troi — Tue 30 Apr 2024 09:01
 
-Very overdue.
+*Very* overdue.
 
 
 --- chunk 2
@@ -158,22 +158,18 @@ Do not go back through it.
 title: Lwaxana Troi 💐 | text: Source: Discord
 In: People
 
-Lwaxana Troi 💐
+# Lwaxana Troi 💐
 
-Photo
-
-https://cdn.discordapp.com/avatars/170100000000000014/3f225d008b37e7f0ecb2e83a90d7a8d8.png
+Photo: https://cdn.discordapp.com/avatars/170100000000000014/3f225d008b37e7f0ecb2e83a90d7a8d8.png
 
 === discord 00000000-0000-85e8-967f-c7b5da7d9cbd William T. Riker
 --- chunk 0
 title: William T. Riker | text: Source: Discord
 In: People
 
-William T. Riker
+# William T. Riker
 
-Photo
-
-https://cdn.discordapp.com/avatars/170100000000000002/33773d7327aca456ed2803d0edd92a20.png
+Photo: https://cdn.discordapp.com/avatars/170100000000000002/33773d7327aca456ed2803d0edd92a20.png
 
 === discord 00000000-0000-870e-abe4-247f6190bf94 ten-forward
 --- chunk 0
@@ -185,7 +181,7 @@ Poker, 2100, my quarters. Bring replicator credits.
 --- chunk 1
 title: ten-forward | text: Data — Wed 1 May 2024 23:40
 
-A full house. I am told that I should have concealed my satisfaction.
+A full house. I am told that I should have *concealed my satisfaction*.
 
 full_house.png
 
@@ -193,7 +189,7 @@ full_house.png
 --- chunk 2
 title: ten-forward | text: Worf — Wed 1 May 2024 23:41
 
-↪ Data A full house. I am told that I should have concealed my satisfaction.
+> ↪ Data A full house. I am told that I should have *concealed my satisfaction*.
 
 I demand a rematch.
 
@@ -223,7 +219,7 @@ Sticker: Facepalm
 --- chunk 6
 title: ten-forward | text: William T. Riker — Thu 2 May 2024 18:07
 
-This is a trombone.
+*This* is a trombone.
 
 🔊 trombone_practice.mp3 — 16.8 KiB
 
@@ -261,7 +257,7 @@ title: ten-forward | text: Worf — Thu 2 May 2024 18:30
 --- chunk 12
 title: ten-forward | text: Data — Fri 3 May 2024 08:00
 
-Ode to Spot
+**Ode to Spot**
 Felis catus is your taxonomic nomenclature,
 an endothermic quadruped, carnivorous by nature.
 
@@ -271,7 +267,7 @@ Sticker: Cat
 --- chunk 13
 title: ten-forward | text: Geordi La Forge — Fri 3 May 2024 08:05
 
-↪ Data Ode to Spot
+> ↪ Data **Ode to Spot**
 
 It's… long, Data.
 
@@ -279,21 +275,21 @@ It's… long, Data.
 --- chunk 14
 title: ten-forward | text: Ship's Computer — Fri 3 May 2024 08:06
 
-↪ Data Ode to Spot
+> ↪ Data **Ode to Spot**
 
-Translated: meow.
+Translated: *meow.*
 
 
 --- chunk 15
 title: ten-forward | text: Wesley Crusher — Fri 3 May 2024 08:10
 
-Forwarded:
+> Forwarded:
 
-The local date is Wed May 1st, 2024 at 09:05, a Wednesday. The rift opened Wed May 1st, 2024 at 08:00.
+> The local date is Wed May 1st, 2024 at 09:05, a Wednesday. The rift opened Wed May 1st, 2024 at 08:00.
 
-Captain's query: can we return?
+> > Captain's query: can we return?
 
-The probability is 0.0127.
+> The probability is `0.0127`.
 
 
 === discord 00000000-0000-8715-8f34-f07f627de40e Geordi La Forge
@@ -301,52 +297,40 @@ The probability is 0.0127.
 title: Geordi La Forge | text: Source: Discord
 In: People
 
-Geordi La Forge
+# Geordi La Forge
 
-Photo
-
-https://cdn.discordapp.com/avatars/170100000000000006/56d547e10e34985139e56ef160086a6d.png
+Photo: https://cdn.discordapp.com/avatars/170100000000000006/56d547e10e34985139e56ef160086a6d.png
 
 === discord 00000000-0000-872b-87a6-31d26b53c4d2 AutoMod
 --- chunk 0
 title: AutoMod | text: Source: Discord
 In: People
 
-AutoMod
+# AutoMod
 
-Photo
-
-https://cdn.discordapp.com/avatars/170100000000000017/a3ed97174f90d79eb4147db21c1c1a1a.png
+Photo: https://cdn.discordapp.com/avatars/170100000000000017/a3ed97174f90d79eb4147db21c1c1a1a.png
 
 === discord 00000000-0000-87d8-bb8f-d8b4a89dd5cc Jean-Luc Picard
 --- chunk 0
 title: Jean-Luc Picard | text: Source: Discord
 In: People
 
-Jean-Luc Picard <picard@enterprise.starfleet>
+# Jean-Luc Picard <picard@enterprise.starfleet>
 
-discord
+discord: 170100000000000001
 
-170100000000000001
+Email: picard@enterprise.starfleet
 
-Email
-
-picard@enterprise.starfleet
-
-Photo
-
-https://cdn.discordapp.com/avatars/170100000000000001/45c65ee79e6fdc819a4a1760bb2cd0e6.png
+Photo: https://cdn.discordapp.com/avatars/170100000000000001/45c65ee79e6fdc819a4a1760bb2cd0e6.png
 
 === discord 00000000-0000-8817-bb5a-f54b45f5bca1 Beverly Crusher
 --- chunk 0
 title: Beverly Crusher | text: Source: Discord
 In: People
 
-Beverly Crusher
+# Beverly Crusher
 
-Photo
-
-https://cdn.discordapp.com/avatars/170100000000000007/4a468c22c3916d5b43353d4ba9af8240.png
+Photo: https://cdn.discordapp.com/avatars/170100000000000007/4a468c22c3916d5b43353d4ba9af8240.png
 
 === discord 00000000-0000-882f-8e1b-4f2c65dd2cfe Ship's Computer
 --- chunk 0
@@ -354,9 +338,9 @@ title: Ship's Computer | text: Ship's Computer — Tue 30 Apr 2024 12:00
 
 Please state the nature of your inquiry.
 
-Help
+> **Help**
 
-Say locate, then a name.
+> Say `locate`, then a name.
 
 
 === discord 00000000-0000-8868-b9d9-f05c75539b1c Ship's Computer
@@ -364,22 +348,18 @@ Say locate, then a name.
 title: Ship's Computer | text: Source: Discord
 In: People
 
-Ship's Computer
+# Ship's Computer
 
-Photo
-
-https://cdn.discordapp.com/avatars/170100000000000012/ea471395d418a2b66450ad61c50a39dd.png
+Photo: https://cdn.discordapp.com/avatars/170100000000000012/ea471395d418a2b66450ad61c50a39dd.png
 
 === discord 00000000-0000-8888-bf9f-145be8c3cf31 Wesley Crusher
 --- chunk 0
 title: Wesley Crusher | text: Source: Discord
 In: People
 
-Wesley Crusher
+# Wesley Crusher
 
-Photo
-
-https://cdn.discordapp.com/avatars/170100000000000009/66ded1c29c593f5a964f10417edd0d14.png
+Photo: https://cdn.discordapp.com/avatars/170100000000000009/66ded1c29c593f5a964f10417edd0d14.png
 
 === discord 00000000-0000-88dc-9673-98f058735e2a bridge
 --- chunk 0
@@ -403,10 +383,10 @@ Worf joined the server
 --- chunk 3
 title: bridge | text: Jean-Luc Picard — Wed 1 May 2024 09:00
 
-Standing orders
-We are in orbit of Earth, in 2024. Until the rift is understood:
+**Standing orders**
+We are in orbit of Earth, in **2024**. Until the rift is understood:
 
-1. No subspace traffic. None.
+1. No subspace traffic. *None.*
 2. No technology leaves the ship.
 3. @Data has the calendar; @Deanna Troi has the crew.
 
@@ -422,7 +402,7 @@ Jean-Luc Picard pinned a message
 --- chunk 5
 title: bridge | text: William T. Riker — Wed 1 May 2024 09:02
 
-↪ Jean-Luc Picard Standing orders
+> ↪ Jean-Luc Picard **Standing orders**
 
 Understood. Away teams are grounded.
 
@@ -432,25 +412,25 @@ title: bridge | text: Data — Wed 1 May 2024 09:05
 
 The local date is Wed May 1st, 2024 at 09:05, a Wednesday. The rift opened Wed May 1st, 2024 at 08:00.
 
-Captain's query: can we return?
+> Captain's query: can we return?
 
-The probability is 0.0127.
+The probability is `0.0127`.
 
 
 --- chunk 7
 title: bridge | text: Ship's Computer — Wed 1 May 2024 09:06
 
-Ship's Computer · Condition Yellow
+> Ship's Computer · **Condition Yellow**
 
-All decks, stand by. Set by @Worf.
+> All decks, stand by. Set by @Worf.
 
-- Shields 100%
-- Decks sealed 4
-10
-36 to 38
-- Cause temporal rift, unexplained
+> - **Shields** **100%**
+> - **Decks sealed** 4
+>   10
+>   36 to 38
+> - **Cause** `temporal rift`, unexplained
 
-Voice authorization required
+> Voice authorization required
 
 
 --- chunk 8
@@ -506,7 +486,7 @@ Contact bearing 047 mark 8: one (1) weather balloon.
 --- chunk 15
 title: bridge | text: Ship's Computer — Thu 2 May 2024 10:05
 
-Duty roster
+**Duty roster**
 
 Alpha: @William T. Riker
 Beta: @Data
@@ -533,12 +513,12 @@ You should read https://example.com/rift, @Jean-Luc Picard, or the short version
 --- chunk 19
 title: bridge | text: Data — Thu 2 May 2024 10:20
 
-Tea,
-Earl Grey,
+> Tea,
+> Earl Grey,
 
-- hot
-- in this century
-- or any
+> - hot
+> - in this century
+>   - or any
 
 
 --- chunk 20
@@ -550,7 +530,7 @@ Miss me, mon capitaine? :delta: :warp_spin:
 --- chunk 21
 title: bridge | text: Q *the* <b>Omnipotent</b> — Thu 2 May 2024 10:26
 
-snap
+*snap*
 
 
 === discord 00000000-0000-8907-97e7-9af627f4eb3d bridge
@@ -599,9 +579,9 @@ Ship's Computer was reminded to invite people
 --- chunk 7
 title: bridge | text: Q *the* <b>Omnipotent</b> — Wed 10 Apr 2024 09:07
 
-AutoMod stopped this message (No commerce: latinum)
+> AutoMod stopped this message (No commerce: latinum)
 
-buy gold-pressed latinum at ferengi.example
+> buy gold-pressed latinum at ferengi.example
 
 
 --- chunk 8
@@ -638,7 +618,7 @@ Wesley Crusher noted a purchase
 --- chunk 0
 title: captains-log | text: Jean-Luc Picard — Wed 1 May 2024 21:00
 
-Captain's log, supplemental. The crew has taken to this century's habits with alarming ease. Mr. La Forge has discovered podcasts.
+**Captain's log, supplemental.** The crew has taken to this century's habits with alarming ease. Mr. La Forge has discovered podcasts.
 
 📎 captains_log.pdf — 1.5 KiB
 
@@ -653,7 +633,7 @@ The rift narrows by 3% each day. We leave within the month, or not at all.
 --- chunk 0
 title: main-engineering | text: Geordi La Forge — Wed 1 May 2024 11:00
 
-Core's holding. Ignore the glow, the glow is fine.
+Core's holding. Ignore the glow, the glow is *fine*.
 
 warp_core.webp
 
@@ -691,9 +671,9 @@ title: main-engineering | text: Geordi La Forge — Wed 1 May 2024 11:20
 
 https://example.com/starfleet/enterprise/pull/47
 
-Starfleet Forge · geordi · Re-route the plasma conduits #47
+> Starfleet Forge · geordi · **Re-route the plasma conduits #47**
 
-Closes the loop that has been closing itself since stardate 45652.1. Reviewed by Data.
+> Closes the loop that has been closing itself since stardate 45652.1. Reviewed by Data.
 
 
 --- chunk 5
@@ -701,7 +681,7 @@ title: main-engineering | text: Wesley Crusher — Wed 1 May 2024 11:25
 
 https://example.com/watch?v=warp
 
-Period Video · Z. Cochrane · Warp theory in ten minutes
+> Period Video · Z. Cochrane · **Warp theory in ten minutes**
 
 
 === discord 00000000-0000-8a10-8ec5-822eef1c98c2 Theater
@@ -726,7 +706,7 @@ Data changed the stage's topic to An Evening of Spot, abridged
 --- chunk 3
 title: Theater | text: William T. Riker — Fri 3 May 2024 19:12
 
-Bravo. Is it over?
+Bravo. *Is it over?*
 
 
 --- chunk 4
@@ -740,22 +720,18 @@ Data ended a stage: An Evening of Spot, abridged
 title: Boothby | text: Source: Discord
 In: People
 
-Boothby
+# Boothby
 
-Photo
-
-https://cdn.discordapp.com/avatars/170100000000000016/7b055ef0a99f676c2e47841f58e6caef.png
+Photo: https://cdn.discordapp.com/avatars/170100000000000016/7b055ef0a99f676c2e47841f58e6caef.png
 
 === discord 00000000-0000-8a61-a56c-880768e14dde Data
 --- chunk 0
 title: Data | text: Source: Discord
 In: People
 
-Data
+# Data
 
-Photo
-
-https://cdn.discordapp.com/avatars/170100000000000003/1abf05ca6f134f41e9096712b5cbf4ff.png
+Photo: https://cdn.discordapp.com/avatars/170100000000000003/1abf05ca6f134f41e9096712b5cbf4ff.png
 
 === discord 00000000-0000-8ab9-aecb-bacd8a8fb87a grounds
 --- chunk 0
@@ -774,7 +750,7 @@ I carved initials into an elm here, once. Or will.
 --- chunk 0
 title: Transporter 3 calibration | text: Miles O'Brien — Sat 20 Apr 2024 12:01
 
-Pattern buffer's off by a hair. A literal hair.
+Pattern buffer's off by a hair. A *literal* hair.
 
 
 --- chunk 1
@@ -788,30 +764,28 @@ Whose?
 title: Guinan | text: Source: Discord
 In: People
 
-Guinan
+# Guinan
 
 === discord 00000000-0000-8ba4-a486-3c3de4a7f77c Miles O'Brien
 --- chunk 0
 title: Miles O'Brien | text: Source: Discord
 In: People
 
-Miles O'Brien
+# Miles O'Brien
 
-Photo
-
-https://cdn.discordapp.com/avatars/170100000000000011/698fd3e4f1dd752d5d3d6e3901fb35e2.png
+Photo: https://cdn.discordapp.com/avatars/170100000000000011/698fd3e4f1dd752d5d3d6e3901fb35e2.png
 
 === discord 00000000-0000-8bba-b3b7-86f74408e81f senior-staff
 --- chunk 0
 title: senior-staff | text: Beverly Crusher — Wed 1 May 2024 22:00
 
-Eleven crew with hay fever. Hay fever. I had to look it up.
+Eleven crew with hay fever. *Hay fever.* I had to look it up.
 
 
 --- chunk 1
 title: senior-staff | text: William T. Riker — Wed 1 May 2024 22:02
 
-↪ Beverly Crusher Eleven crew with hay fever. Hay fever. I had to look it up.
+> ↪ Beverly Crusher Eleven crew with hay fever. *Hay fever.* I had to look it up.
 
 Can you treat it?
 
@@ -819,7 +793,7 @@ Can you treat it?
 --- chunk 2
 title: senior-staff | text: Beverly Crusher — Wed 1 May 2024 22:03
 
-↪ William T. Riker Can you treat it?
+> ↪ William T. Riker Can you treat it?
 
 With a hypospray? Yes. With anything on this planet? Not well.
 
@@ -829,24 +803,24 @@ title: senior-staff | text: William T. Riker — Wed 1 May 2024 22:10
 
 So nobody can claim they missed it.
 
-Forwarded:
+> Forwarded:
 
-Standing orders
-We are in orbit of Earth, in 2024. Until the rift is understood:
+> **Standing orders**
+> We are in orbit of Earth, in **2024**. Until the rift is understood:
 
-1. No subspace traffic. None.
-2. No technology leaves the ship.
-3. @Data has the calendar; @Deanna Troi has the crew.
+> 1. No subspace traffic. *None.*
+> 2. No technology leaves the ship.
+> 3. @Data has the calendar; @Deanna Troi has the crew.
 
-Temporal Prime Directive, section 7
+> Temporal Prime Directive, section 7
 
 
 --- chunk 4
 title: senior-staff | text: Deanna Troi — Wed 1 May 2024 22:12
 
-Forwarded:
+> Forwarded:
 
-Earth, from 400 kilometres. I have annotated nothing, as requested.
+> Earth, from 400 kilometres. I have annotated nothing, as requested.
 
 earth_from_orbit.jpg
 
@@ -856,11 +830,9 @@ earth_from_orbit.jpg
 title: Worf | text: Source: Discord
 In: People
 
-Worf
+# Worf
 
-Photo
-
-https://cdn.discordapp.com/avatars/170100000000000005/9dc541c8aff3042c1124258fcda36b2f.png
+Photo: https://cdn.discordapp.com/avatars/170100000000000005/9dc541c8aff3042c1124258fcda36b2f.png
 
 === discord 00000000-0000-8c9b-8eba-a14693148f5b Holodeck 3
 --- chunk 0
@@ -872,7 +844,7 @@ Is anyone u-using the holodeck?
 --- chunk 1
 title: Holodeck 3 | text: Geordi La Forge — Fri 3 May 2024 20:01
 
-All yours, Reg. Safeties on.
+All yours, Reg. **Safeties on.**
 
 
 === discord 00000000-0000-8cc6-930e-82d43560b572 Q *the* <b>Omnipotent</b>
@@ -880,11 +852,9 @@ All yours, Reg. Safeties on.
 title: Q *the* <b>Omnipotent</b> | text: Source: Discord
 In: People
 
-Q *the* <b>Omnipotent</b>
+# Q *the* <b>Omnipotent</b>
 
-Photo
-
-https://cdn.discordapp.com/avatars/170100000000000013/8e35c2cd3bf6641bdb0e2050b76932cb.png
+Photo: https://cdn.discordapp.com/avatars/170100000000000013/8e35c2cd3bf6641bdb0e2050b76932cb.png
 
 === discord 00000000-0000-8db4-be4b-b499290baa11 Log: discussion
 --- chunk 0
@@ -917,7 +887,7 @@ Reg, shall we discuss this on Thursday?
 title: deleted_user_47988 | text: Source: Discord
 In: People
 
-deleted_user_47988
+# deleted_user_47988
 
 === discord 00000000-0000-8e94-9c06-b7dad21b31e7 The nebula, on approach
 --- chunk 0
@@ -987,7 +957,7 @@ William T. Riker removed Q *the* <b>Omnipotent</b>
 --- chunk 6
 title: Poker Night | text: Worf — Mon 29 Apr 2024 20:10
 
-Deuces are for children. And no Q.
+Deuces are for children. And *no* Q.
 
 
 --- chunk 7
@@ -1004,4 +974,4 @@ Poll: Stakes?
 title: Broccoli | text: Source: Discord
 In: People
 
-Broccoli
+# Broccoli

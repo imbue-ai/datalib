@@ -7,7 +7,7 @@ use async_trait::async_trait;
 use datalib_etl::processor::PlanContext;
 use datalib_etl_pdf_config::PdfRenderConfig;
 use datalib_etl_render::processor::{
-    plan_source_render, Containers, RenderCtx, RenderProcessor, SourceRender,
+    plan_source_render, Containers, NodeName, RenderCtx, RenderProcessor, SourceRender,
 };
 use std::path::Path;
 
@@ -26,6 +26,17 @@ impl SourceRender for PdfRender {
 
     fn render_version(&self) -> u32 {
         crate::render::RENDER_VERSION
+    }
+
+    fn nodes_of_record(&self, source_id: &str, table: &str, id: &str) -> Vec<NodeName> {
+        if table != "pdf_paths" {
+            return Vec::new();
+        }
+        // A PDF's id is its bytes, which one that could not be read has
+        // none of, so it is in its folder.
+        datalib_etl_render::folders::above_file(id, &|p| {
+            render::datalib_nodes::folder(source_id, p)
+        })
     }
 
     async fn run(&self, raw_path: &Path, ctx: &RenderCtx<'_>) -> Result<String> {

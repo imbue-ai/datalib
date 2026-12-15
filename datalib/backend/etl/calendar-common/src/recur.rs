@@ -5,7 +5,8 @@
 //! counts days. A rule part it cannot follow is refused by name rather
 //! than skipped, since skipping one changes which dates come out.
 
-use chrono::{Datelike, Duration, NaiveDate, NaiveDateTime, NaiveTime, Timelike, Weekday};
+use jiff::civil::{Date, DateTime, Time, Weekday};
+use jiff::SignedDuration;
 
 /// The Gregorian calendar repeats every 400 years, so a rule's periods,
 /// `INTERVAL` apart, repeat within `400 * INTERVAL` years: a rule that
@@ -27,9 +28,9 @@ pub enum Freq {
 /// start too.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Until {
-    Date(NaiveDate),
-    Utc(NaiveDateTime),
-    Local(NaiveDateTime),
+    Date(Date),
+    Utc(DateTime),
+    Local(DateTime),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -67,7 +68,7 @@ impl Rule {
             by_minute: Vec::new(),
             by_second: Vec::new(),
             by_set_pos: Vec::new(),
-            wkst: Weekday::Mon,
+            wkst: Weekday::Monday,
         };
         let body = rule.trim();
         let body = body.strip_prefix("RRULE:").unwrap_or(body);
@@ -118,7 +119,7 @@ impl Rule {
     /// it as the first occurrence whether or not the rule gives it).
     /// `COUNT` is applied here; `UNTIL` is the caller's, since comparing
     /// a UTC one needs the zone.
-    pub fn starts(&self, first: NaiveDateTime) -> Starts {
+    pub fn starts(&self, first: DateTime) -> Starts {
         Starts {
             rule: self.with_defaults(first),
             first,
@@ -134,18 +135,18 @@ impl Rule {
     /// The parts RFC 5545 takes from `DTSTART` when the rule leaves them
     /// out: a weekly rule repeats on its first start's weekday, a monthly
     /// one on its day of the month, a yearly one on its date.
-    fn with_defaults(&self, first: NaiveDateTime) -> Rule {
+    fn with_defaults(&self, first: DateTime) -> Rule {
         let mut r = self.clone();
         let no_day = r.by_day.is_empty() && r.by_month_day.is_empty() && r.by_year_day.is_empty();
         if no_day {
             match r.freq {
                 Freq::Daily => {}
                 Freq::Weekly => r.by_day = vec![(None, first.weekday())],
-                Freq::Monthly => r.by_month_day = vec![first.day() as i32],
+                Freq::Monthly => r.by_month_day = vec![i32::from(first.day())],
                 Freq::Yearly => {
-                    r.by_month_day = vec![first.day() as i32];
+                    r.by_month_day = vec![i32::from(first.day())];
                     if r.by_month.is_empty() {
-                        r.by_month = vec![first.month()];
+                        r.by_month = vec![number(first.month())];
                     }
                 }
             }
@@ -157,9 +158,9 @@ impl Rule {
             }
         }
         for (list, default) in [
-            (&mut r.by_hour, first.hour()),
-            (&mut r.by_minute, first.minute()),
-            (&mut r.by_second, first.second()),
+            (&mut r.by_hour, number(first.hour())),
+            (&mut r.by_minute, number(first.minute())),
+            (&mut r.by_second, number(first.second())),
         ] {
             if list.is_empty() {
                 list.push(default);
@@ -170,73 +171,67 @@ impl Rule {
         r
     }
 
-    fn period_days(&self, first: NaiveDate, k: i64) -> Option<Vec<NaiveDate>> {
+    fn period_days(&self, first: Date, k: i64) -> Option<Vec<Date>> {
         let step = k * i64::from(self.interval);
         let days = match self.freq {
-            Freq::Daily => vec![first.checked_add_signed(Duration::days(step))?],
+            Freq::Daily => vec![add_days(first, step)?],
             Freq::Weekly => {
-                let back = (7 + first.weekday().num_days_from_monday() as i64
-                    - self.wkst.num_days_from_monday() as i64)
+                let back = (7 + i64::from(first.weekday().to_monday_zero_offset())
+                    - i64::from(self.wkst.to_monday_zero_offset()))
                     % 7;
-                let start = first.checked_add_signed(Duration::days(step * 7 - back))?;
-                (0..7).map(|i| start + Duration::days(i)).collect()
+                let start = add_days(first, step.checked_mul(7)? - back)?;
+                (0..7).map(|i| add_days(start, i)).collect::<Option<_>>()?
             }
             Freq::Monthly => {
-                let m = i64::from(first.year()) * 12 + i64::from(first.month0()) + step;
-                let start = NaiveDate::from_ymd_opt(
-                    i32::try_from(m.div_euclid(12)).ok()?,
-                    m.rem_euclid(12) as u32 + 1,
-                    1,
-                )?;
-                start
-                    .iter_days()
-                    .take_while(|d| d.month() == start.month())
-                    .collect()
+                let m = i64::from(first.year()) * 12 + i64::from(first.month() - 1) + step;
+                let year = i16::try_from(m.div_euclid(12)).ok()?;
+                let month = m.rem_euclid(12) as i8 + 1;
+                let start = Date::new(year, month, 1).ok()?;
+                (1..=start.days_in_month())
+                    .map(|d| Date::new(year, month, d).ok())
+                    .collect::<Option<_>>()?
             }
             Freq::Yearly => {
-                let start =
-                    NaiveDate::from_ymd_opt(first.year() + i32::try_from(step).ok()?, 1, 1)?;
-                start
-                    .iter_days()
-                    .take_while(|d| d.year() == start.year())
-                    .collect()
+                let year = i16::try_from(i64::from(first.year()).checked_add(step)?).ok()?;
+                let start = Date::new(year, 1, 1).ok()?;
+                (0..start.days_in_year())
+                    .map(|i| add_days(start, i64::from(i)))
+                    .collect::<Option<_>>()?
             }
         };
         Some(days)
     }
 
-    fn day_matches(&self, d: NaiveDate) -> bool {
-        let dim = days_in_month(d);
-        let diy = if d.leap_year() { 366 } else { 365 };
+    fn day_matches(&self, d: Date) -> bool {
+        let dim = number(d.days_in_month());
+        let diy = number(d.days_in_year());
+        let (day, ordinal) = (number(d.day()), number(d.day_of_year()));
         let nth = |n: i32, pos: u32, len: u32| match n {
             n if n > 0 => (pos - 1) / 7 + 1 == n as u32,
             n => (len - pos) / 7 + 1 == n.unsigned_abs(),
         };
         let within_month = self.freq == Freq::Monthly || !self.by_month.is_empty();
-        (self.by_month.is_empty() || self.by_month.contains(&d.month()))
+        (self.by_month.is_empty() || self.by_month.contains(&number(d.month())))
             && (self.by_month_day.is_empty()
-                || self
-                    .by_month_day
-                    .iter()
-                    .any(|&md| signed_is(md, d.day(), dim)))
+                || self.by_month_day.iter().any(|&md| signed_is(md, day, dim)))
             && (self.by_year_day.is_empty()
                 || self
                     .by_year_day
                     .iter()
-                    .any(|&yd| signed_is(yd, d.ordinal(), diy)))
+                    .any(|&yd| signed_is(yd, ordinal, diy)))
             && (self.by_day.is_empty()
                 || self.by_day.iter().any(|&(n, wd)| {
                     d.weekday() == wd
                         && match n {
                             None => true,
-                            Some(n) if within_month => nth(n, d.day(), dim),
-                            Some(n) => nth(n, d.ordinal(), diy),
+                            Some(n) if within_month => nth(n, day, dim),
+                            Some(n) => nth(n, ordinal, diy),
                         }
                 }))
     }
 
     /// The year period `k` begins in, and the starts in it.
-    fn period(&self, first: NaiveDate, k: i64) -> Option<(i32, Vec<NaiveDateTime>)> {
+    fn period(&self, first: Date, k: i64) -> Option<(i16, Vec<DateTime>)> {
         let mut out = Vec::new();
         let days = self.period_days(first, k)?;
         let year = days.first()?.year();
@@ -247,7 +242,7 @@ impl Rule {
             for &h in &self.by_hour {
                 for &m in &self.by_minute {
                     for &s in &self.by_second {
-                        out.extend(NaiveTime::from_hms_opt(h, m, s).map(|t| d.and_time(t)));
+                        out.extend(time(h, m, s).map(|t| d.to_datetime(t)));
                     }
                 }
             }
@@ -256,7 +251,7 @@ impl Rule {
             return Some((year, out));
         }
         let len = out.len() as i64;
-        let mut picked: Vec<NaiveDateTime> = self
+        let mut picked: Vec<DateTime> = self
             .by_set_pos
             .iter()
             .filter_map(|&p| {
@@ -277,21 +272,21 @@ impl Rule {
 /// [`Rule::starts`].
 pub struct Starts {
     rule: Rule,
-    first: NaiveDateTime,
+    first: DateTime,
     period: i64,
     /// The current period's starts still to give, latest first.
-    pending: Vec<NaiveDateTime>,
+    pending: Vec<DateTime>,
     emitted: u32,
     first_done: bool,
     exhausted: bool,
     /// The year of the last start given.
-    last_year: i32,
+    last_year: i16,
 }
 
 impl Iterator for Starts {
-    type Item = NaiveDateTime;
+    type Item = DateTime;
 
-    fn next(&mut self) -> Option<NaiveDateTime> {
+    fn next(&mut self) -> Option<DateTime> {
         if self.rule.count.is_some_and(|c| self.emitted >= c) {
             return None;
         }
@@ -337,13 +332,19 @@ fn signed_is(want: i32, pos: u32, len: u32) -> bool {
     }
 }
 
-fn days_in_month(d: NaiveDate) -> u32 {
-    let next = if d.month() == 12 {
-        NaiveDate::from_ymd_opt(d.year() + 1, 1, 1)
-    } else {
-        NaiveDate::from_ymd_opt(d.year(), d.month() + 1, 1)
-    };
-    next.map_or(31, |n| n.pred_opt().map_or(31, |l| l.day()))
+/// A calendar field as the rule's numbers are kept; every one is positive.
+fn number(n: impl Into<i32>) -> u32 {
+    n.into().unsigned_abs()
+}
+
+pub(crate) fn add_days(d: Date, n: i64) -> Option<Date> {
+    let span = SignedDuration::try_from_hours(n.checked_mul(24)?)?;
+    d.checked_add(span).ok()
+}
+
+fn time(h: u32, m: u32, s: u32) -> Option<Time> {
+    let part = |n: u32| i8::try_from(n).ok();
+    Time::new(part(h)?, part(m)?, part(s)?, 0).ok()
 }
 
 fn numbers<T: std::str::FromStr + Copy + Into<i64>>(
@@ -364,13 +365,13 @@ fn numbers<T: std::str::FromStr + Copy + Into<i64>>(
 
 fn until(v: &str) -> Option<Until> {
     if v.len() == 8 {
-        return NaiveDate::parse_from_str(v, "%Y%m%d").ok().map(Until::Date);
+        return Date::strptime("%Y%m%d", v).ok().map(Until::Date);
     }
     match v.strip_suffix('Z').or_else(|| v.strip_suffix('z')) {
-        Some(body) => NaiveDateTime::parse_from_str(body, "%Y%m%dT%H%M%S")
+        Some(body) => DateTime::strptime("%Y%m%dT%H%M%S", body)
             .ok()
             .map(Until::Utc),
-        None => NaiveDateTime::parse_from_str(v, "%Y%m%dT%H%M%S")
+        None => DateTime::strptime("%Y%m%dT%H%M%S", v)
             .ok()
             .map(Until::Local),
     }
@@ -389,13 +390,13 @@ fn by_day(d: &str) -> Option<(Option<i32>, Weekday)> {
 
 fn weekday(code: &str) -> Option<Weekday> {
     Some(match code.to_ascii_uppercase().as_str() {
-        "MO" => Weekday::Mon,
-        "TU" => Weekday::Tue,
-        "WE" => Weekday::Wed,
-        "TH" => Weekday::Thu,
-        "FR" => Weekday::Fri,
-        "SA" => Weekday::Sat,
-        "SU" => Weekday::Sun,
+        "MO" => Weekday::Monday,
+        "TU" => Weekday::Tuesday,
+        "WE" => Weekday::Wednesday,
+        "TH" => Weekday::Thursday,
+        "FR" => Weekday::Friday,
+        "SA" => Weekday::Saturday,
+        "SU" => Weekday::Sunday,
         _ => return None,
     })
 }
@@ -404,8 +405,8 @@ fn weekday(code: &str) -> Option<Weekday> {
 mod tests {
     use super::*;
 
-    fn at(s: &str) -> NaiveDateTime {
-        NaiveDateTime::parse_from_str(s, "%Y%m%dT%H%M%S").unwrap()
+    fn at(s: &str) -> DateTime {
+        DateTime::strptime("%Y%m%dT%H%M%S", s).unwrap()
     }
 
     fn first_n(rule: &str, start: &str, n: usize) -> Vec<String> {
@@ -413,7 +414,7 @@ mod tests {
             .unwrap()
             .starts(at(start))
             .take(n)
-            .map(|t| t.format("%Y%m%dT%H%M").to_string())
+            .map(|t| t.strftime("%Y%m%dT%H%M").to_string())
             .collect()
     }
 
@@ -597,7 +598,7 @@ mod tests {
             .starts(at("23690101T190000"))
             .nth(60)
             .unwrap();
-        assert_eq!(last.date(), NaiveDate::from_ymd_opt(2370, 2, 25).unwrap());
+        assert_eq!(last.date(), jiff::civil::date(2370, 2, 25));
     }
 
     #[test]
@@ -632,7 +633,7 @@ mod tests {
         let u = |s: &str| Rule::parse(&format!("FREQ=DAILY;UNTIL={s}")).unwrap().until;
         assert_eq!(
             u("20261231"),
-            Some(Until::Date(NaiveDate::from_ymd_opt(2026, 12, 31).unwrap()))
+            Some(Until::Date(jiff::civil::date(2026, 12, 31)))
         );
         assert_eq!(
             u("20261231T170000Z"),

@@ -1,6 +1,6 @@
 # A problem is a node
 
-*Proposal (2026-12-10); steps 1 to 5 of §"Order of work" built, the
+*Proposal (2026-12-10); steps 1 to 7 of §"Order of work" built, the
 rest not. Decided 2026-12-14: everything is a `datalib_node`, the
 config's groups and steps included, indexed and kept current in the
 grid index (§"The config's entries are rows"); Manage keeps reading the
@@ -13,9 +13,9 @@ download's problems reach the tree through render (§"Who writes a
 problem"), not by the download minting node uuids; steps and groups
 become nodes with uuids, so a problem about a run sits under its step;
 existing mutes are dropped. It replaces
-[`problems_as_step_events.md`](problems_as_step_events.md)'s rule that a
+`problems_as_step_events.md` (deleted; in git history)'s rule that a
 problem is read where its step keeps it,
-[`problems_in_a_file_of_their_own.md`](problems_in_a_file_of_their_own.md),
+`problems_in_a_file_of_their_own.md` (deleted; in git history),
 and the options of issues #2247 and #2440. File references are at
 `6853af47c`.*
 
@@ -247,7 +247,7 @@ running step's `problems{severity=…}` metric go.
   them like any other raw rows and writes each as a problem node,
   placed by §"Which node": it mints the record's or container's uuid
   with the recipe it uses for the node itself, which is why
-  `link`, `entity_items` and `item_of_entity` go. A fetch that later
+  `link` and `entity_items` go. A fetch that later
   succeeds clears its `last_error` in the same transaction that stores
   the record, and the next render drops the node.
 
@@ -259,12 +259,12 @@ running step's `problems{severity=…}` metric go.
 **Steps that write no source's nodes**: `embed`, `embed_images`,
 `render_time_series`, `render_occurrences`, the grid index itself, a
 package's step, and the runner's own (restarts, sandbox refusals). Each
-sends `problem` lines naming a node (its own step's when it knows no
-better), a severity, a code and a message, and the runner keeps them in
-one plain SQLite file, `system/problems.sqlite`. A run that succeeds
-replaces that step's rows; a run that fails only adds and updates. The
-grid index copies the file's rows into `data_nodes` and
-`problem_nodes` with the rest.
+keeps its `problems` rows where it does today, its own store or the
+`problems.sqlite` in its folder, and the grid index, which already reads
+those each run, files each as a node. (This said the steps would send a
+new kind of `problem` line, and the runner keep them all in one
+`system/problems.sqlite`. Neither was needed: the rows name what they are
+about, and `covered` already says which of them a run replaces.)
 
 ## Mutes are annotations
 
@@ -283,7 +283,7 @@ changes.
   and occurrences store, and the grid index's `step_problems` copy.
 - `Covered`, `ScopeKind`, `Stage`, `Outcome` and most of `Reason` in
   `step_protocol`.
-- `link`, `entity_items`, `item_of_entity` and `upstream_of_entity`.
+- `link` and `entity_items`.
 - The applet's `problems.rs` and `mutes.rs`, `http/src/manage/problems.rs`
   but the counts it asks the applet for, and the UI's problem grid,
   vocabularies and mute calls.
@@ -333,26 +333,35 @@ changes.
    problem to a render store files the problems of what it wrote
    (`IndexedMarkdownStore::file_problems`), so no renderer changed. The
    `problems` rows stay beside the nodes until step 8 stops reading them.
-6. **Render writes a download's problems as nodes**, and each raw store
-   gets its rung. The shared download helpers (`record_object_error`,
-   `RunProblems`) change once; which container each source names comes
-   per source, starting with the 11 that have `item_of_entity`.
-7. **The other steps and the runner** send the new `problem` line, kept
-   in `system/problems.sqlite`.
+6. **Render writes a download's problems as nodes.** Built
+   (`IndexedMarkdownStore::file_download_problems`): a record's problem
+   goes under the nearest node its source names for it
+   (`RenderProcessor::nodes_of_record`, one method in place of
+   `item_of_entity` and `upstream_of_entity`), and a run's under its
+   step. The raw stores keep their `problems` table until step 9: the
+   Manage counts, the problems list and the banner read it until step 8,
+   so dropping it here would have emptied them. A library upgraded to
+   this sees a source's download problems as nodes the next time that
+   source syncs.
+7. **The index files the problems no render does.** Built
+   (`grid_index::problem_filing`): those of the other steps, the runner's,
+   and a download's while the index has read no render of its source, so
+   `linear`, `media` and `file_inventory` too. `step_problems` says which
+   step and which kind of store each came from, which is what decides.
+   A time-series or occurrences problem names its record's node
+   (`item_uuid`).
 8. **The Manage counts, "Needs you", the banner and the grid** read the
    nodes; mutes become annotations.
-9. **Delete** what §"What goes" lists, and rewrite
+9. **Delete** what §"What goes" lists, with the rung that takes
+   `problems` out of each raw store (§"Forward path for existing data"),
+   and rewrite
    `etl/README.md` §"Problems stay in the step that found them",
    `docs/dev/step_protocol.md` §"Problems: what you could not do" and
    `problem_mutes/README.md` to match.
 
 ## Open questions
 
-1. **Replacing on success** (§"Who writes a problem") needs a step like
-   `embed`, which only looks at what is new, to send its standing
-   problems again on every run. Whether it can do that cheaply, or needs
-   a narrower rule, is open.
-2. **How many problem nodes one run may make.** A broken credential can
+1. **How many problem nodes one run may make.** A broken credential can
    fail every record. Today's rule (N failures in a row give up, as one
    run-level row) stays; whether that is enough once each problem is a
    node in the grid has not been measured.

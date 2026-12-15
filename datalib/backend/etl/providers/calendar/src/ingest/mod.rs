@@ -21,11 +21,11 @@ pub use db::{db_path_for, RawDb};
 
 /// The days a windowed source mirrors, as instants: from midnight UTC
 /// on `since` to midnight UTC after `until`, either end open.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Window {
-    pub start: Option<chrono::NaiveDate>,
+    pub start: Option<jiff::civil::Date>,
     /// The day *after* `until`: the end is exclusive.
-    pub end: Option<chrono::NaiveDate>,
+    pub end: Option<jiff::civil::Date>,
 }
 
 impl Window {
@@ -41,7 +41,7 @@ impl Window {
         let (start, until) = w.days(now)?;
         Ok(Some(Self {
             start,
-            end: until.map(|d| d + chrono::Duration::days(1)),
+            end: until.map(|d| d.tomorrow()).transpose()?,
         }))
     }
 }

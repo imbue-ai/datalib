@@ -7,7 +7,7 @@
 // has to be true while they are parked:
 //
 //   1. **The Pipeline table shows the whole chain in flight at once.**
-//      The index's Queue cell counts the work its producers handed it;
+//      The server counts the work the index's producers handed it;
 //      each render and the index behind it read Running, or Waiting for
 //      the next seal once it has read the last, *while the download is
 //      still Running* — not Queued behind it.
@@ -106,14 +106,17 @@ async function writeConfig(page: Page, text: string) {
 }
 
 /// One reading of the Pipeline rows this spec watches — each row's
-/// status word and its Queue — so "at once" means one reading.
+/// status word and its queue — so "at once" means one reading. The queue is
+/// the server's number: the page draws none when it is 0.
 async function readRows(page: Page, ids: readonly string[]) {
   const status: Record<string, string> = {};
-  const queue: Record<string, string> = {};
+  const queue: Record<string, number | null> = {};
+  const { rows } = (await (await page.request.get("/api/manage/rows")).json()) as {
+    rows: { key: string; queue: { value: number | null } | null }[];
+  };
   for (const id of ids) {
-    const drawn = await readRow(page, id);
-    status[id] = drawn.status;
-    queue[id] = drawn.queue;
+    status[id] = (await readRow(page, id)).status;
+    queue[id] = rows.find((r) => r.key === id)?.queue?.value ?? null;
   }
   return { status, queue };
 }
@@ -304,14 +307,14 @@ ${sources.map(([id, type]) => source(id, type)).join("")}${applets()}`;
     // ── 1. the Pipeline table shows the whole chain in flight ───────
     // In one reading: both downloads Running, the render behind each and
     // the index behind both started (Running, or Waiting between passes),
-    // and a figure in the index's Queue: the scheduler keeps a `queued`
+    // and a count for the index's queue: the scheduler keeps a `queued`
     // gauge per producer.
     let last = await readRows(page, STEPS);
     const started = (id: string) =>
       INGESTS.includes(id)
         ? last.status[id] === "Running"
         : ["Running", "Waiting"].includes(last.status[id]);
-    const inFlight = () => STEPS.every(started) && /^[\d,]+$/.test(last.queue[INDEX]);
+    const inFlight = () => STEPS.every(started) && last.queue[INDEX] !== null;
     await expect
       .poll(
         async () => {

@@ -138,8 +138,23 @@ table needs a reason"). A download's problem names
 only its raw entity (`<table>:<id>`, `ProblemKey::record`) and, where it knows them, the
 upstream record (`upstream_entity_kind`, `upstream_id`,
 `upstream_account`). The node it is about is not stored on it, since a
-download knows no node's uuid; a reader finds it through the source's
-`entity_items` (`datalib_step_problems::link`).
+download knows no node's uuid.
+
+Render files each as a node (`IndexedMarkdownStore::file_download_problems`).
+What its key is about (`download_problems::Subject`) says where:
+
+- **A record** goes under the first node its processors name for it that
+  the store holds. `RenderProcessor::nodes_of_record` names them nearest
+  first: the node the record is, then what would hold it. None held, and
+  it goes under the source's data.
+- **A listing, a phase, a config entry upstream lacks, a source gone
+  silent** are about a run, and go under the download's step.
+- **An entry skipped for having no identity** goes under the source's data.
+
+An `info` row makes no node. Only what differs from the last filing is
+written. A record filed under a node is also in the source's
+`entity_items`, by which a reader of the `problems` rows finds that node
+(`datalib_step_problems::link`).
 
 Two steps keep problems under a stage no other step writes:
 `render_time_series`
@@ -152,6 +167,17 @@ The `unified_grid_and_search_index` step copies every step's rows into
 its `step_problems` table at the end of each run
 (`render/src/grid_index/step_problems.rs`), so a problem found since is
 not in that copy yet.
+
+It then files a node for each problem no render store files
+(`render/src/grid_index/problem_filing.rs`): those kept in a
+`problems.sqlite`, by the runner, in a time-series or occurrences store,
+and in the raw store of a source whose render the index has not read. Each
+goes under the node its `item_uuid` or its document names, else the one
+that carries its `upstream_*` names, else its source's data; one about a
+run, and one of a group with no data of its own, goes under its step.
+`problems_filed_here` lists the ones the index filed, which is how it
+knows which to take out, and which to leave when it reads a render store
+again.
 
 A test of any read of problems seeds problems the request has no
 business with and checks the request's statements against a

@@ -184,7 +184,7 @@ reads = "pinned"
 The key comes from the environment variable `key_env_var` names, which
 the wizard sets to `WHATSAPP_BACKUP_DECRYPTION_KEY`; the runner hands a
 step only the variables its params name. How to get it is in
-[`getting_your_data.md`](/docs/user/getting_your_data.md#whatsapp-backups).
+[its page](/docs/user/sources/whatsapp.md#whatsapp-backups).
 
 ## Measuring a backup
 

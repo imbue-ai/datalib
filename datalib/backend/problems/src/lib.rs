@@ -38,6 +38,10 @@ pub const INDEX_OWN_SCOPE_KEY: &str = "render_store";
 /// changes `problems` moves this to its own number.
 pub const SHAPE_VERSION: u32 = 1;
 
+/// What the `scope_key` of a problem about a program a step ran starts
+/// with, before the program's name.
+pub const PROCESS_PREFIX: &str = "process:";
+
 /// Which step's Manage count a row in the grid index is in: each step
 /// counts only the rows it found itself (`problem_mutes/README.md`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]

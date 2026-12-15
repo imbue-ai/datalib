@@ -57,7 +57,7 @@ what each column holds:
 | `document_sizes` | the bytes of text each document's sections hold |
 | `contact_records` | the person or group a card is, as its source describes them ([`contacts.md`](contacts.md)) |
 | `source_photos`, `row_images` | a photo as its source describes it; the images a node carries |
-| `problems`, `problem_nodes` | what render could not do getting there (§4), and each of those as a node |
+| `problems`, `problem_nodes` | what render could not do getting there (§4); each of those, and of what the download could not do, as a node |
 | `entity_items` | which node a raw record a download's problem names belongs to |
 | `render_inputs`, `render_cursor`, `kept_documents` | how the next run decides what to do (§5) |
 
@@ -115,10 +115,16 @@ markdown.** What a piece says is a list of blocks
 (`datalib_etl_render::blocks`): text a person typed (`blocks::typed`),
 markdown someone else wrote (`blocks::markdown`), or headings, tables,
 links and chips built from a record's fields. The store keeps that value
-(`sections.text_form` says in which of the three forms), and two things
-are made of it each time it is read: its markdown, by `draw`, and its
-plain words, by `words`. Search, the Contents cell and a hit's quote all
-read `words`, so nothing gets words by parsing markdown Datalib drew.
+(`sections.text_form` says in which of the three forms), and three things
+are made of it each time it is read, so nothing gets words by parsing
+markdown Datalib drew:
+
+- `draw`: its markdown, for the viewer and an export.
+- `words`: its plain words, for the Contents cell and a hit's quote.
+- `structured_words`: those words with the marks that say what a line or
+  a run is (a heading's `#`, a code's language, a nested item's indent),
+  for search. The embedding model reads them, and the keyword index's
+  tokenizer reads past them.
 
 **`draw` escapes a string that is plain text upstream where it becomes
 markup**, by the helper for where it lands;

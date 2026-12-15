@@ -362,16 +362,16 @@ impl std::fmt::Display for ProblemKey {
     }
 }
 
-/// Delete the fetch problem keyed `key`, returning it so the row that
-/// replaces it can keep its stamps ([`write_fetch_problem`]).
-pub async fn take_fetch_problem(
+/// Delete the fetch problems keyed `key`, returning them so the rows that
+/// replace them can keep their stamps ([`write_fetch_problems`]).
+pub async fn take_fetch_problems(
     tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
     key: &ProblemKey,
-) -> anyhow::Result<Option<datalib_problems::ProblemRow>> {
+) -> anyhow::Result<Vec<datalib_problems::ProblemRow>> {
     use anyhow::Context as _;
     use datalib_problems::{ProblemRow, ScopeKind, Stage};
     let earlier = sql!(
-        "etl.download_problems.find_fetch_problem",
+        "etl.download_problems.find_fetch_problems",
         "SELECT * FROM problems INDEXED BY problems_by_scope \
          WHERE scope_kind = ? AND scope_key = ? AND stage = ?"
     )
@@ -379,13 +379,14 @@ pub async fn take_fetch_problem(
     .bind(ScopeKind::Entity.as_str())
     .bind(key.as_str())
     .bind(Stage::Fetch.as_str())
-    .fetch_optional(&mut **tx)
+    .fetch_all(&mut **tx)
     .await
-    .with_context(|| format!("read the fetch problem of {key}"))?
-    .map(|r| ProblemRow::from_row(&r))
-    .transpose()?;
+    .with_context(|| format!("read the fetch problems of {key}"))?
+    .iter()
+    .map(ProblemRow::from_row)
+    .collect::<anyhow::Result<Vec<_>>>()?;
     sql!(
-        "etl.download_problems.delete_fetch_problem",
+        "etl.download_problems.delete_fetch_problems",
         "DELETE FROM problems INDEXED BY problems_by_scope \
          WHERE scope_kind = ? AND scope_key = ? AND stage = ?"
     )
@@ -395,45 +396,52 @@ pub async fn take_fetch_problem(
     .bind(Stage::Fetch.as_str())
     .execute(&mut **tx)
     .await
-    .with_context(|| format!("clear the fetch problem of {key}"))?;
+    .with_context(|| format!("clear the fetch problems of {key}"))?;
     Ok(earlier)
 }
 
-/// Write the fetch problem keyed `key`, stamped against the row
-/// [`take_fetch_problem`] took from under it.
-pub async fn write_fetch_problem(
+/// Write the fetch problems keyed `key`, those sharing an id folded into
+/// one ([`datalib_problems::one_per_id`]), each stamped against the row
+/// with its id that [`take_fetch_problems`] took from under it.
+pub async fn write_fetch_problems(
     tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
     key: &ProblemKey,
-    (outcome, problem): (datalib_problems::Outcome, datalib_problems::Problem),
-    earlier: Option<&datalib_problems::ProblemRow>,
+    outcome: datalib_problems::Outcome,
+    problems: impl IntoIterator<Item = datalib_problems::Problem>,
+    earlier: &[datalib_problems::ProblemRow],
     now: &datalib_time::IsoOffsetTimestamp,
 ) -> anyhow::Result<()> {
     use anyhow::Context as _;
-    use datalib_problems::{ProblemRow, Scope, Stage};
+    use datalib_problems::{one_per_id, ProblemRow, Scope, Stage};
     use datalib_table::BulkUpsertable as _;
     let (now, tz_offset) = now.to_utc_and_offset();
-    let row = ProblemRow::new(
-        datalib_problems::step_source(),
-        Stage::Fetch,
-        Scope::Entity(key.as_str()),
-        None,
-        outcome,
-        problem,
-        None,
-    )
-    .stamped(earlier, &now, Some(&tz_offset));
+    let rows = one_per_id(problems.into_iter().map(|problem| {
+        ProblemRow::new(
+            datalib_problems::step_source(),
+            Stage::Fetch,
+            Scope::Entity(key.as_str()),
+            None,
+            outcome,
+            problem,
+            None,
+        )
+    }));
     let sql = Sql::dynamic(
         sql_id!("etl.download_problems.insert_fetch_problem"),
         crate::bulk::insert_sql::<ProblemRow>(),
     );
-    // Audited: `sql` is built from `ProblemRow`'s associated consts,
-    // never from row data; all values bound.
-    row.bind_into(sql.query())
-        .execute(&mut **tx)
-        .await
-        .with_context(|| format!("record the fetch problem of {key}"))?;
-    if row.is_news(earlier) {
-        datalib_problems::note_recorded([&row]);
+    for row in rows {
+        let before = earlier.iter().find(|e| e.problem_uuid == row.problem_uuid);
+        let row = row.stamped(before, &now, Some(&tz_offset));
+        // Audited: `sql` is built from `ProblemRow`'s associated consts,
+        // never from row data; all values bound.
+        row.bind_into(sql.query())
+            .execute(&mut **tx)
+            .await
+            .with_context(|| format!("record the fetch problem of {key}"))?;
+        if row.is_news(before) {
+            datalib_problems::note_recorded([&row]);
+        }
     }
     Ok(())
 }
@@ -648,31 +656,64 @@ pub(crate) fn silent_rows(silent: &[SilentEntry]) -> Vec<Row> {
         .collect()
 }
 
-/// What a download's row is about, in words, read off its key: the
-/// listing, phase, configured entry or record it names. `None` for a key
-/// no download writes.
-pub fn about(scope_key: &str) -> Option<String> {
-    let listing = RunProblemKind::Listing.key_prefix();
-    let phase = RunProblemKind::Phase.key_prefix();
-    if let Some(name) = scope_key.strip_prefix(listing.as_str()) {
-        return Some(format!("listing {name}"));
+/// What a download's row is about, read off its key.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Subject<'a> {
+    Listing(&'a str),
+    Phase(&'a str),
+    /// A configured entry, by its setting and its value.
+    Setting {
+        setting: &'a str,
+        value: &'a str,
+    },
+    /// A configured entry upstream has sent nothing new for.
+    Silent(&'a str),
+    /// An entry of this part of the download, read and not stored.
+    Skipped(&'a str),
+    /// A program the step ran.
+    Process(&'a str),
+    /// The raw record `id` of `table`.
+    Record {
+        table: &'a str,
+        id: &'a str,
+    },
+}
+
+impl<'a> Subject<'a> {
+    /// `None` for a key no download writes.
+    pub fn parse(scope_key: &'a str) -> Option<Self> {
+        let (first, rest) = scope_key.split_once(':')?;
+        let prefix = &scope_key[..first.len() + 1];
+        Some(match (RunProblemKind::parse(first), prefix) {
+            (Some(RunProblemKind::Listing), _) => Subject::Listing(rest),
+            (Some(RunProblemKind::Phase), _) => Subject::Phase(rest),
+            (None, CONFIG_PREFIX) => {
+                let (setting, value) = rest.split_once(':')?;
+                Subject::Setting { setting, value }
+            }
+            (None, SILENT_PREFIX) => Subject::Silent(rest),
+            (None, datalib_problems::PROCESS_PREFIX) => Subject::Process(rest),
+            (None, SKIPPED_PREFIX) => Subject::Skipped(rest.split_once(':')?.0),
+            (None, _) => Subject::Record {
+                table: first,
+                id: rest,
+            },
+        })
     }
-    if let Some(name) = scope_key.strip_prefix(phase.as_str()) {
-        return Some(format!("the {name} phase"));
+}
+
+impl std::fmt::Display for Subject<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Subject::Listing(name) => write!(f, "listing {name}"),
+            Subject::Phase(name) => write!(f, "the {name} phase"),
+            Subject::Setting { setting, value } => write!(f, "config {setting}: {value}"),
+            Subject::Silent(name) => write!(f, "config entry {name}"),
+            Subject::Process(program) => write!(f, "the program {program}"),
+            Subject::Skipped(part) => write!(f, "an entry in {part}, skipped"),
+            Subject::Record { table, id } => write!(f, "{table} record {id}"),
+        }
     }
-    if let Some(rest) = scope_key.strip_prefix(CONFIG_PREFIX) {
-        let (setting, value) = rest.split_once(':')?;
-        return Some(format!("config {setting}: {value}"));
-    }
-    if let Some(name) = scope_key.strip_prefix(SILENT_PREFIX) {
-        return Some(format!("config entry {name}"));
-    }
-    if let Some(rest) = scope_key.strip_prefix(SKIPPED_PREFIX) {
-        let (part, _) = rest.split_once(':')?;
-        return Some(format!("an entry in {part}, skipped"));
-    }
-    let (table, id) = scope_key.split_once(':')?;
-    Some(format!("{table} record {id}"))
 }
 
 pub(crate) const CONFIG_SWEEP: &str = CONFIG_PREFIX;
@@ -857,6 +898,7 @@ mod tests {
     /// than cut at a sample's 80 characters.
     #[test]
     fn every_download_row_says_what_it_is_about() {
+        let about = |key| Subject::parse(key).map(|s| s.to_string());
         let long = "this org refuses the credential's requests (conversations and \
                     projects); nothing from it is mirrored";
         let runs = run_rows(&[

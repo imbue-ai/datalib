@@ -87,7 +87,7 @@ struct Args {
 }
 
 fn rfc3339(s: &str) -> Result<String, String> {
-    chrono::DateTime::parse_from_rfc3339(s)
+    datalib_time::parse_strict(s)
         .map(|_| s.to_string())
         .map_err(|e| format!("not RFC 3339 with an offset: {e}"))
 }

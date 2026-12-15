@@ -532,6 +532,7 @@ fn mutes_overlay(data_root: &Path, failures: &mut Vec<String>) -> BTreeMap<Strin
         .block_on(datalib_step_problems::of_steps(data_root))
         .into_iter()
         .flat_map(|step| step.rows)
+        .map(|kept| kept.row)
         .collect();
     let mut out = BTreeMap::new();
     let mut counted = 0;

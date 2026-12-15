@@ -28,7 +28,7 @@
   },
   "apple_photos": {
     "schema_hash": "0f3ea14bdaf2b540e5141305d47e00e171ead795e9d67a9a36c2e86f0b6f2005",
-    "schema_version": 0,
+    "schema_version": 1,
     "shared_schema_version": 6,
     "sql": [
       "CREATE TABLE problems( problem_uuid TEXT NOT NULL, source_id TEXT NOT NULL, stage TEXT NOT NULL, severity TEXT NOT NULL, outcome TEXT NOT NULL, reason TEXT NOT NULL, scope_kind TEXT NOT NULL, scope_key TEXT NOT NULL, item_uuid TEXT, field TEXT, path TEXT, rule TEXT, sample TEXT NOT NULL, first_seen_at_utc TEXT NOT NULL, changed_at_utc TEXT NOT NULL, tz_offset TEXT, render_version INTEGER, upstream_entity_kind TEXT, upstream_id TEXT, upstream_account TEXT, PRIMARY KEY(problem_uuid))",
@@ -487,15 +487,15 @@
     ]
   },
   "google_drive": {
-    "schema_hash": "c242c279a7b3275b42566e370210f62c37ba898ce2bc06a3e51ad4f28b22fff5",
-    "schema_version": 3,
+    "schema_hash": "863eec76f9622dfce132ece285c456e67ff0ff9fb22cb0da1fef2f3bfa26daf5",
+    "schema_version": 4,
     "shared_schema_version": 6,
     "sql": [
       "CREATE TABLE capture_parts( id TEXT PRIMARY KEY, owner_id TEXT NOT NULL, name TEXT NOT NULL, blake3 TEXT NULL, CHECK(blake3 IS NULL OR length(blake3) = 64))",
       "CREATE TABLE capture_parts_bookkeeping( id TEXT PRIMARY KEY, fetched_at_utc TEXT NULL, attempt_count INTEGER NOT NULL, last_attempt_at_utc TEXT NULL, last_error TEXT NULL, volatile_payload BLOB NULL, tz_offset TEXT NULL, held_version TEXT NULL)",
       "CREATE INDEX capture_parts_by_name ON capture_parts(name, blake3)",
       "CREATE INDEX capture_parts_by_owner_id ON capture_parts(owner_id)",
-      "CREATE TABLE captures( id TEXT PRIMARY KEY, file_id TEXT NOT NULL, version TEXT NOT NULL, modified_time TEXT NULL, native_revision_id TEXT NULL, head_revision_id TEXT NULL)",
+      "CREATE TABLE captures( id TEXT PRIMARY KEY, file_id TEXT NOT NULL, version TEXT NOT NULL, modified_time TEXT NULL, head_revision_id TEXT NULL)",
       "CREATE TABLE captures_bookkeeping( id TEXT PRIMARY KEY, fetched_at_utc TEXT NULL, attempt_count INTEGER NOT NULL, last_attempt_at_utc TEXT NULL, last_error TEXT NULL, volatile_payload BLOB NULL, tz_offset TEXT NULL, held_version TEXT NULL)",
       "CREATE INDEX captures_by_file ON captures(file_id)",
       "CREATE TABLE comments( id TEXT PRIMARY KEY, payload BLOB NULL, file_id TEXT NOT NULL)",
@@ -602,7 +602,7 @@
   },
   "lightroom": {
     "schema_hash": "0f3ea14bdaf2b540e5141305d47e00e171ead795e9d67a9a36c2e86f0b6f2005",
-    "schema_version": 0,
+    "schema_version": 1,
     "shared_schema_version": 6,
     "sql": [
       "CREATE TABLE problems( problem_uuid TEXT NOT NULL, source_id TEXT NOT NULL, stage TEXT NOT NULL, severity TEXT NOT NULL, outcome TEXT NOT NULL, reason TEXT NOT NULL, scope_kind TEXT NOT NULL, scope_key TEXT NOT NULL, item_uuid TEXT, field TEXT, path TEXT, rule TEXT, sample TEXT NOT NULL, first_seen_at_utc TEXT NOT NULL, changed_at_utc TEXT NOT NULL, tz_offset TEXT, render_version INTEGER, upstream_entity_kind TEXT, upstream_id TEXT, upstream_account TEXT, PRIMARY KEY(problem_uuid))",

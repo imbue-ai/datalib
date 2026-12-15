@@ -123,7 +123,7 @@ pub async fn delete_file_stamp(
     scope: &str,
     rel: &str,
 ) -> Result<()> {
-    datalib_etl::download_problems::take_fetch_problem(tx, &file_problem_key(scope, rel)).await?;
+    datalib_etl::download_problems::take_fetch_problems(tx, &file_problem_key(scope, rel)).await?;
     sql!(
         "etl.files.checkpoint.delete_ingested_file",
         "DELETE FROM ingested_files WHERE scope = ? AND rel_path = ?"
@@ -149,11 +149,13 @@ async fn replace_file_problem(
     problem: Option<(datalib_problems::Outcome, datalib_problems::Problem)>,
     now: &IsoOffsetTimestamp,
 ) -> Result<()> {
-    use datalib_etl::download_problems::{take_fetch_problem, write_fetch_problem};
+    use datalib_etl::download_problems::{take_fetch_problems, write_fetch_problems};
     let key = file_problem_key(scope, rel);
-    let earlier = take_fetch_problem(tx, &key).await?;
+    let earlier = take_fetch_problems(tx, &key).await?;
     match problem {
-        Some(problem) => write_fetch_problem(tx, &key, problem, earlier.as_ref(), now).await,
+        Some((outcome, problem)) => {
+            write_fetch_problems(tx, &key, outcome, [problem], &earlier, now).await
+        }
         None => Ok(()),
     }
 }

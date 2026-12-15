@@ -22,7 +22,7 @@ use datalib_uri::library::{group_uuid, source_data_uuid, step_uuid, Area};
 use sqlx::{SqliteConnection, SqlitePool};
 
 use super::WriteLock;
-use crate::kinds::{AREA, COMPARISON, INDEX, SOURCE, SOURCE_DATA, STEP};
+use crate::kinds::{AREA, COMPARISON, INDEX, PROBLEM, SOURCE, SOURCE_DATA, STEP};
 
 /// The type of a group that compares two of a source's commits.
 const DIFF: &str = "diff";
@@ -128,7 +128,8 @@ fn row(
 /// The config rows the index holds below the areas: what is directly
 /// under an area (the groups, the data, the areas under *Manage*), and
 /// what is under that (a group's steps, a comparison's data). Walking no
-/// further keeps a source's own rows out of the read.
+/// further keeps a source's own rows out of the read, and a problem
+/// directly under a source's data is not the config's (`?3`).
 const HELD: Sql = sql!(
     "etl.render.grid.list_config_rows",
     "WITH top AS (SELECT uuid FROM datalib_nodes INDEXED BY nodes_by_parent \
@@ -136,7 +137,7 @@ const HELD: Sql = sql!(
      SELECT uuid FROM top \
      UNION ALL \
      SELECT uuid FROM datalib_nodes INDEXED BY nodes_by_parent \
-      WHERE parent_uuid IN (SELECT uuid FROM top) AND provider = ?2"
+      WHERE parent_uuid IN (SELECT uuid FROM top) AND provider = ?2 AND kind <> ?3"
 );
 
 async fn held(conn: &mut SqliteConnection) -> Result<Vec<String>> {
@@ -144,6 +145,7 @@ async fn held(conn: &mut SqliteConnection) -> Result<Vec<String>> {
     HELD.query_scalar()
         .bind(serde_json::to_string(&tops)?)
         .bind(Provider::Datalib.as_str())
+        .bind(PROBLEM.label())
         .fetch_all(&mut *conn)
         .await
         .context("list the config's rows the index holds")

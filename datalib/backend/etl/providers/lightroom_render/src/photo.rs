@@ -2,7 +2,6 @@
 //! document from, and when it was taken. Pure; the processor reads the
 //! rows and emits what this returns.
 
-use chrono::{NaiveDateTime, TimeZone, Utc};
 use datalib_etl_photo_common::{PhotoDoc, PhotoSource};
 use datalib_id::{IdNamespace, Identity};
 use datalib_photo_schema::{
@@ -11,6 +10,8 @@ use datalib_photo_schema::{
 };
 use datalib_schema::providers::Provider;
 use datalib_time::{parse_strict, NamedZone};
+use jiff::civil::DateTime;
+use jiff::tz::{AmbiguousOffset, Offset};
 
 use crate::read::ImageRow;
 use crate::xmp::{self, XmpFields};
@@ -19,7 +20,7 @@ pub use datalib_etl_photo_common::Built;
 
 /// Bump when what this crate writes for a document changes, so that the
 /// documents already stored are rendered again.
-pub const RENDER_VERSION: u32 = 18;
+pub const RENDER_VERSION: u32 = 19;
 
 pub const ENTITY_KIND: &str = "image";
 
@@ -28,6 +29,7 @@ pub const SOURCE: PhotoSource = PhotoSource {
     label: "Lightroom",
     entity_kind: ENTITY_KIND,
     render_version: RENDER_VERSION,
+    no_time_zone: " and the source names none (`capture_time_zone`)",
 };
 
 pub struct Context<'a> {
@@ -198,7 +200,12 @@ pub fn capture_time(capture: &str, xmp: &XmpFields, zone: Option<&NamedZone>) ->
         (&xmp.create_date, OffsetFrom::CreateDate),
     ]
     .into_iter()
-    .find_map(|(stamp, from)| stamp.as_deref().and_then(offset_of).map(|o| (o, from)));
+    .find_map(|(stamp, from)| {
+        stamp
+            .as_deref()
+            .and_then(|s| offset_of(s, from))
+            .map(|o| (o, from))
+    });
     let (offset, from) = match (recorded, zone) {
         (Some(found), _) => found,
         (None, Some(zone)) => (zone_offset(zone, &wall), OffsetFrom::ConfiguredZone),
@@ -208,16 +215,19 @@ pub fn capture_time(capture: &str, xmp: &XmpFields, zone: Option<&NamedZone>) ->
     parse_strict(&at).is_ok().then_some(Capture { at, from })
 }
 
-fn civil(s: &str) -> Option<NaiveDateTime> {
-    NaiveDateTime::parse_from_str(s, "%Y-%m-%dT%H:%M:%S%.f")
-        .or_else(|_| NaiveDateTime::parse_from_str(s, "%Y-%m-%dT%H:%M:%S"))
+fn civil(s: &str) -> Option<DateTime> {
+    DateTime::strptime("%Y-%m-%dT%H:%M:%S%.f", s)
+        .or_else(|_| DateTime::strptime("%Y-%m-%dT%H:%M:%S", s))
         .ok()
 }
 
-/// The `+hh:mm` a stamp ends in; `Z` is `+00:00`.
-fn offset_of(stamp: &str) -> Option<String> {
+/// The `+hh:mm` a stamp ends in. A `Z` is `+00:00` only on `xmp:CreateDate`,
+/// where Lightroom puts a video's QuickTime date, UTC by that format; on
+/// any other stamp it says the clock is unknown (TRANSLATE.md §"The time a
+/// photo was taken").
+fn offset_of(stamp: &str, from: OffsetFrom) -> Option<String> {
     if stamp.ends_with('Z') {
-        return Some("+00:00".to_string());
+        return (from == OffsetFrom::CreateDate).then(|| "+00:00".to_string());
     }
     let tail = stamp.get(stamp.len().checked_sub(6)?..)?;
     let b = tail.as_bytes();
@@ -230,13 +240,16 @@ fn offset_of(stamp: &str) -> Option<String> {
 /// The zone's offset at a wall-clock time: the earlier one in the hour
 /// the clocks go back, and in the hour they skip, the one in force just
 /// before it.
-fn zone_offset(zone: &NamedZone, wall: &NaiveDateTime) -> String {
-    use chrono::LocalResult;
-    let at = match zone.from_local(wall) {
-        LocalResult::Single(t) | LocalResult::Ambiguous(t, _) => t,
-        LocalResult::None => zone.at(&Utc.from_utc_datetime(wall)),
+fn zone_offset(zone: &NamedZone, wall: &DateTime) -> String {
+    let offset = match zone.from_local(*wall).offset() {
+        AmbiguousOffset::Unambiguous { offset } | AmbiguousOffset::Fold { before: offset, .. } => {
+            offset
+        }
+        AmbiguousOffset::Gap { .. } => Offset::UTC
+            .to_timestamp(*wall)
+            .map_or(Offset::UTC, |at| zone.offset_at(at)),
     };
-    at.format("%:z").to_string()
+    datalib_time::offset_rfc3339(offset)
 }
 
 fn round(v: f64, places: i32) -> f64 {
@@ -275,6 +288,67 @@ mod tests {
                 from: OffsetFrom::DateCreated
             })
         );
+    }
+
+    /// A date typed in with no time, as on a scan, can reach the XMP as
+    /// `photoshop:DateCreated` ending in `Z`: no clock, not UTC. It was read
+    /// as `+00:00`, over the configured zone; a video's QuickTime
+    /// `xmp:CreateDate`, whose `Z` is UTC, still is.
+    #[test]
+    fn a_z_is_utc_only_on_a_videos_create_date() {
+        let pacific = NamedZone::get("America/Los_Angeles").unwrap();
+        let scan = XmpFields {
+            date_time_original: Some("2364-03-02T00:00:00".into()),
+            date_created: Some("2364-03-02T00:00:00Z".into()),
+            ..XmpFields::default()
+        };
+        assert_eq!(
+            capture_time("2364-03-02T00:00:00", &scan, Some(&pacific)),
+            Some(Capture {
+                at: "2364-03-02T00:00:00-08:00".into(),
+                from: OffsetFrom::ConfiguredZone
+            })
+        );
+        assert_eq!(
+            capture_time("2364-03-02T00:00:00", &scan, None),
+            Some(Capture {
+                at: "2364-03-02T00:00:00+00:00".into(),
+                from: OffsetFrom::AssumedUtc
+            })
+        );
+        let original_z = xmp(Some("2364-03-02T00:00:00Z"), None);
+        assert_eq!(
+            capture_time("2364-03-02T00:00:00", &original_z, Some(&pacific)).map(|c| c.from),
+            Some(OffsetFrom::ConfiguredZone)
+        );
+        let then_create = XmpFields {
+            create_date: Some("2364-03-02T00:00:00+01:00".into()),
+            ..scan.clone()
+        };
+        assert_eq!(
+            capture_time("2364-03-02T00:00:00", &then_create, Some(&pacific)),
+            Some(Capture {
+                at: "2364-03-02T00:00:00+01:00".into(),
+                from: OffsetFrom::CreateDate
+            })
+        );
+        let video = xmp(None, Some("2364-03-02T15:59:12Z"));
+        let edited_video = xmp(
+            Some("2364-03-02T16:59:12.000"),
+            Some("2364-03-02T15:59:12Z"),
+        );
+        for (wall, video) in [
+            ("2364-03-02T15:59:12", &video),
+            ("2364-03-02T16:59:12.000", &edited_video),
+        ] {
+            assert_eq!(
+                capture_time(wall, video, Some(&pacific)),
+                Some(Capture {
+                    at: format!("{wall}+00:00"),
+                    from: OffsetFrom::CreateDate
+                })
+            );
+        }
     }
 
     /// An offset Lightroom wrote into `captureTime` came from a modify date
@@ -399,6 +473,17 @@ mod tests {
         );
     }
 
+    /// A zone's offset before 1900 has seconds (Berlin's `+00:53:28`),
+    /// which an RFC 3339 stamp cannot carry; it is written to the minute.
+    #[test]
+    fn a_configured_zone_s_old_offset_is_written_to_the_minute() {
+        let berlin = NamedZone::get("Europe/Berlin").unwrap();
+        assert_eq!(
+            capture_time("1880-06-01T12:00:00", &XmpFields::default(), Some(&berlin)).map(|c| c.at),
+            Some("1880-06-01T12:00:00+00:53".to_string())
+        );
+    }
+
     /// The photo's own offset wins over the configured zone, the wall
     /// clock stays Lightroom's (which the person may have edited), and a
     /// photo with neither is read as UTC and says so.
@@ -445,8 +530,9 @@ mod tests {
         );
     }
 
-    /// A photo read as UTC answers to `time_zone:unknown`, and one whose
-    /// offset came from anywhere else does not.
+    /// A photo read as UTC answers to `time_zone:unknown` and carries a
+    /// warning saying so; one whose offset came from anywhere else does
+    /// neither.
     #[test]
     fn a_photo_read_as_utc_answers_to_an_unknown_time_zone() {
         let zone_terms = |captured: &str| {
@@ -460,12 +546,14 @@ mod tests {
                 catalog: None,
                 zone: None,
             };
-            assert!(build(&image, &ctx).problems.is_empty());
-            datalib_etl_photo_common::terms(&doc(&image, &ctx))
+            let warned = !build(&image, &ctx).problems.is_empty();
+            let terms = datalib_etl_photo_common::terms(&doc(&image, &ctx))
                 .into_iter()
                 .filter(|t| t.kind == SearchTermKind::TimeZone)
                 .map(|t| t.value)
-                .collect::<Vec<_>>()
+                .collect::<Vec<_>>();
+            assert_eq!(warned, !terms.is_empty(), "{captured}");
+            terms
         };
         assert_eq!(
             zone_terms("2364-03-14T06:00:00"),

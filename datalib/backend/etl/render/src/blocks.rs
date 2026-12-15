@@ -2,8 +2,9 @@
 //! typed it, markdown someone else wrote, or blocks built from a record's
 //! fields. Two things are made of it whenever it is read: the markdown the
 //! viewer and an export show ([`draw`]), where typed text is escaped, and
-//! the plain words search, a row's preview and a hit's quote read
-//! ([`words`]). Markdown someone else wrote is read for its words by
+//! the plain words a row's preview and a hit's quote read ([`words`]),
+//! which search reads with their structure marked
+//! ([`structured_words`]). Markdown someone else wrote is read for its words by
 //! [`crate::words::of_markdown`]; nothing reads markdown drawn here.
 
 use datalib_handle::{Handle, HandleKind};
@@ -551,6 +552,15 @@ pub fn words(blocks: &[Block]) -> Words {
     out.finish()
 }
 
+/// [`words`], with the marks that say what a line or a run is kept
+/// (`crate::words`): what the embedding model reads. The keyword index
+/// takes the same text, since its tokenizer reads past punctuation.
+pub fn structured_words(blocks: &[Block]) -> Words {
+    let mut out = Out::structured();
+    put_blocks(blocks, &mut out);
+    out.finish()
+}
+
 /// Whether `blocks` are all folded away: an assistant's thinking alone.
 pub fn all_folded(blocks: &[Block]) -> bool {
     !blocks.is_empty() && blocks.iter().all(is_fold)
@@ -579,23 +589,28 @@ fn put_blocks(blocks: &[Block], out: &mut Out) {
 
 fn put_block(block: &Block, out: &mut Out) {
     match block {
-        Block::Plain(s) | Block::Code { text: s, .. } => out.text(s),
+        Block::Plain(s) => out.text(s),
+        Block::Code { lang, text } => {
+            out.open_code(lang);
+            out.text(text);
+            out.close_code();
+        }
         Block::Markdown(s) => crate::words::put_markdown(s, out),
         Block::Heading(level, text) => {
-            if *level <= 2 {
-                out.part();
-            }
+            out.heading(*level);
             put_inline(text, out);
+            out.end_heading();
         }
         Block::Para(text) => put_inline(text, out),
         Block::List { start, items } => {
             for (n, item) in (0..).zip(items) {
                 out.line();
-                out.text(&marker(*start, n));
+                out.item(&marker(*start, n));
                 for b in item {
                     put_block(b, out);
                     out.line();
                 }
+                out.outdent();
             }
         }
         Block::Rule => {}
@@ -603,31 +618,51 @@ fn put_block(block: &Block, out: &mut Out) {
         Block::Table(rows) => {
             let said = |row: &&Vec<Vec<Inline>>| row.iter().any(|cell| !cell.is_empty());
             for row in rows.iter().filter(said) {
-                out.line();
+                out.row();
                 for (n, cell) in row.iter().enumerate() {
                     if n > 0 {
-                        out.text(" · ");
+                        out.between_cells();
                     }
                     put_inline(cell, out);
                 }
+                out.end_row();
             }
         }
-        Block::Quote(blocks) | Block::Element { blocks, .. } => put_blocks(blocks, out),
-        Block::Line { text, .. } => put_inline(text, out),
+        Block::Quote(blocks) => {
+            out.indent("> ");
+            put_blocks(blocks, out);
+            out.outdent();
+        }
+        Block::Element { blocks, .. } => put_blocks(blocks, out),
+        Block::Line { tag, text, .. } => {
+            put_inline(text, out);
+            if tag == "dt" {
+                out.label();
+            }
+        }
     }
 }
 
 fn put_inline(runs: &[Inline], out: &mut Out) {
     for run in runs {
         match run {
-            Inline::Text(s) | Inline::Code(s) | Inline::Emoji { name: s, .. } => out.text(s),
+            Inline::Text(s) | Inline::Emoji { name: s, .. } => out.text(s),
+            Inline::Code(s) => out.code(s),
             Inline::Name(s) | Inline::Entity { text: s, .. } => out.text(&without_bidi_controls(s)),
             Inline::Time(s) => out.text(&stamp_text(s)),
             // The ↗ beside a heading says nothing.
             Inline::Element { attrs, .. } if attrs.iter().any(|(_, v)| v == SOURCE_LINK) => {}
-            Inline::Strong(r) | Inline::Em(r) | Inline::Element { text: r, .. } => {
-                put_inline(r, out)
+            Inline::Strong(r) => {
+                out.open("**");
+                put_inline(r, out);
+                out.close("**");
             }
+            Inline::Em(r) => {
+                out.open("*");
+                put_inline(r, out);
+                out.close("*");
+            }
+            Inline::Element { text, .. } => put_inline(text, out),
             Inline::Link { href, text } => {
                 let at = out.len();
                 put_inline(text, out);

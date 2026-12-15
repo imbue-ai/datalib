@@ -195,13 +195,25 @@ async fn run_unboxed(
     }
     // Handed no config (an entry without `config_entries = true`, or a run
     // by hand), the step leaves the config's rows as they are.
-    if let Some(entries) =
-        datalib_step_protocol::ConfigEntries::from_env().map_err(anyhow::Error::msg)?
-    {
-        let config_rows = datalib_etl_render::grid_index::config_nodes::put(&pool, &entries)
+    let entries = datalib_step_protocol::ConfigEntries::from_env().map_err(anyhow::Error::msg)?;
+    if let Some(entries) = &entries {
+        let config_rows = datalib_etl_render::grid_index::config_nodes::put(&pool, entries)
             .await
             .context("write the config's groups and steps as rows")?;
         progress.metric("last_pass_config_rows_changed", &[], config_rows as i64);
+    }
+    // After the config's rows, which a problem about a run is under.
+    if !stop.requested() {
+        let started = std::time::Instant::now();
+        let filed = datalib_etl_render::grid_index::problem_filing::file(&pool, entries.as_ref())
+            .await
+            .context("file the steps' problems under what they are about")?;
+        tracing::info!(
+            written = filed.written,
+            removed = filed.removed,
+            took_ms = started.elapsed().as_millis() as u64,
+            "filed the problems no render files"
+        );
     }
 
     // The problems the index recorded itself, the way every step reports

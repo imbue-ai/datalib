@@ -6,17 +6,7 @@
 #
 #   bazel run //datalib/ui:e2e_auth [-- <playwright args>]   source tree, edit and re-run
 #   bazel test //datalib/ui:e2e_auth_test                     runfiles, as CI runs it
-set -eo pipefail
-
-# --- bazel runfiles bootstrap ---
-f=bazel_tools/tools/bash/runfiles/runfiles.bash
-# shellcheck disable=SC1090
-source "${RUNFILES_DIR:-/dev/null}/$f" 2>/dev/null \
-  || source "$(grep -sm1 "^$f " "${RUNFILES_MANIFEST_FILE:-/dev/null}" | cut -f 2- -d ' ')" 2>/dev/null \
-  || source "$0.runfiles/$f" 2>/dev/null \
-  || source "$0.runfiles/_main/$f" 2>/dev/null \
-  || { echo>&2 "ERROR: cannot find bazel runfiles bootstrap"; exit 1; }
-set -u
+set -euo pipefail
 
 need_runfile() { # rlocationpath, test flag
   local out=""

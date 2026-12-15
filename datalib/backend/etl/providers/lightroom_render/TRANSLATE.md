@@ -35,8 +35,16 @@ path, so a rename or a move inside Lightroom keeps its node:
 
 **One photo or video is one `Adobe_images` row**, named everywhere else
 by its `id_local`, mostly in a column called `image`; its `id_global` is
-a UUID. Render reads its tables whole, so a change to any one renders the
-catalog again (`read.rs::TABLES`).
+a UUID, which the mirror keys the table on. Each photo is a render unit
+of its own, keyed by that `id_global` and read 500 at a time, so a sync
+that changed one photo renders that one ([photo-common §"A
+pass"](../../photo-common/README.md#a-pass)). A row of a table keyed by
+`image` (`../lightroom/src/schema_raw.rs::IMAGE_TABLES`), or a face's
+keyword, is mapped back to its photo; a keyword, collection, folder or
+interned name it names is one of its declared inputs, so renaming one
+renders the photos under it. The catalog's folders, keywords and
+collections, and `Adobe_variablesTable` where the catalog has it, are
+read whole, as one more unit that lays out the tree.
 
 | what | where |
 | --- | --- |
@@ -66,9 +74,18 @@ with no preview.
 an offset, and the photo says the offset came from there (`offset_from:
 capture_time`). Otherwise it takes the clock time, with the offset from
 `exif:DateTimeOriginal`, else `photoshop:DateCreated`, else
-`xmp:CreateDate`, else the source's `capture_time_zone`, else UTC. The
-photos read as UTC are counted in one `capture_time_assumed_utc` warning
-on the source. A mirror made with `skip_xmp` has no XMP, so no title and
+`xmp:CreateDate`, else the source's `capture_time_zone`, else UTC.
+**A `Z` counts as an offset only on `xmp:CreateDate`**, where it is a
+video's QuickTime date, UTC by that format ([Where the time comes from
+at import](../lightroom/INGEST.md#where-the-time-comes-from-at-import));
+it is the one place the test saw Lightroom write a `Z`. On
+`exif:DateTimeOriginal` or `photoshop:DateCreated` a `Z` is read as no
+offset, and the next stamp, `capture_time_zone` or UTC applies: a real
+catalog's scans whose date was typed in with no time carry
+`photoshop:DateCreated=…T00:00:00Z` beside an `exif:DateTimeOriginal`
+with no offset, and that `Z` says no clock was recorded, not that it
+was UTC. Each photo read as UTC carries a `capture_time_assumed_utc`
+warning naming `capture_time_zone`, which fixes them all. A mirror made with `skip_xmp` has no XMP, so no title and
 for most photos no offset, which is a warning too.
 
 That is right for an unedited photo whose camera recorded an offset, and

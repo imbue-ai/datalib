@@ -16,6 +16,8 @@ expression: source.render()
   title: ten-forward
 00000000-0000-8509-8206-12be4a449ee7  Discord Channel
   title: captains-log
+00000000-0000-864b-afa0-1220e46ed378  Problem
+  title: The setting servers: Deep Space Nine is not there upstream: the account is in no such server; it is in: USS Enterprise, Starfleet Academy, Ferengi Commerce Authority
 00000000-0000-8658-b22d-b509d4a28748  Step
   title: discord/ingest
 00000000-0000-86a2-8fa3-b8e04ee138ba  Step
@@ -415,6 +417,8 @@ expression: source.render()
   participant: discord:170100000000000006
   participant: discord:170100000000000009
   participant: discord:170100000000000010
+00000000-0000-855b-a3f0-6d8865876427  Problem
+00000000-0000-8850-a18a-01ce31276434  Problem
 018f33cf-af80-843c-88c4-179d8eaf74aa  Discord Message
   from: discord:170100000000000006
   author: Geordi La Forge

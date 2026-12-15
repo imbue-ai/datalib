@@ -1269,9 +1269,9 @@ pub(crate) fn series_key(name: &str, labels: &str) -> String {
 }
 
 pub(crate) fn secs_between(earlier: &str, later: &str) -> Option<f64> {
-    let a = datalib_time::parse_strict(earlier).ok()?.inner();
-    let b = datalib_time::parse_strict(later).ok()?.inner();
-    Some((b - a).num_microseconds()? as f64 / 1_000_000.0)
+    let a = datalib_time::parse_strict(earlier).ok()?.timestamp();
+    let b = datalib_time::parse_strict(later).ok()?.timestamp();
+    Some(b.duration_since(a).as_micros() as f64 / 1_000_000.0)
 }
 
 /// Each step's numbers in a snapshot, keyed by step, with ages and queue

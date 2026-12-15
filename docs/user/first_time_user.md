@@ -266,7 +266,7 @@ What that means for Datalib today:
 - **What you can do now:** run Datalib on a computer where you trust
   every program you run. Sign in with read-only access where the
   service offers it: a Google sign-in made in Datalib asks only to
-  read, and [Fastmail](getting_your_data.md#fastmail) offers read-only
+  read, and [Fastmail](sources/email.md#fastmail) offers read-only
   access too. A Google sign-in stored by an earlier Datalib keeps the
   access it was granted until you sign in to that service again. Sign
   out of a service you stop syncing: `latchkey auth clear <service>`.
@@ -758,6 +758,8 @@ own buttons. To show it inside another page (Imbue Studio does), set
 `http://localhost:* https://studio.example.com`. Behind a proxy that
 adds a `frame-ancestors` of its own to every response, `https:` is
 enough: the browser enforces both, so the proxy's list decides.
+[Building an app on Datalib](building_on_datalib.md#showing-datalib-inside-your-app)
+says how to sign the frame in.
 
 ## 6. Re-syncing
 

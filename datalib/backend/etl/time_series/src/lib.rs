@@ -16,24 +16,26 @@ use std::collections::BTreeSet;
 
 use anyhow::{bail, Context, Result};
 use datalib_problems::{Outcome, Problem, ProblemRow, Reason, Scope, Severity, Stage};
-use datalib_time_series_schema::{TimeSeries, TimeSeriesRow, Unit};
+use datalib_time_series_schema::{TimeSeries, TimeSeriesRow, Unit, Unreadable};
 use sqlx::SqlitePool;
 
 /// The problem rows for the records a source's time series could not be
-/// read from, as `(record, why)`: a warning each, since the record's
+/// read from: a warning each, at the record's node, since the record's
 /// time series are left out and the rest are not. The step writes them
 /// into its store (`datalib_step_problems::replace`).
-pub fn unreadable_problems(source_id: &str, unreadable: &[(String, String)]) -> Vec<ProblemRow> {
+pub fn unreadable_problems(source_id: &str, unreadable: &[Unreadable]) -> Vec<ProblemRow> {
     unreadable
         .iter()
-        .map(|(record, why)| {
-            ProblemRow::new(
+        .map(|u| ProblemRow {
+            // Set after the id is minted: a person's mute is on the id.
+            item_uuid: Some(u.node_uuid.clone()),
+            ..ProblemRow::new(
                 source_id,
                 Stage::TimeSeries,
-                Scope::Entity(record),
+                Scope::Entity(&u.record),
                 None,
                 Outcome::Dropped,
-                Problem::explained(Reason::RenderFailed, None, why).severity(Severity::Warning),
+                Problem::explained(Reason::RenderFailed, None, &u.why).severity(Severity::Warning),
                 None,
             )
         })

@@ -313,7 +313,7 @@ are the signals, from cheapest to most exact:
 
 The `_bookkeeping` and listing tables are the download's own records.
 Their shape can change with a migration, and the test that keeps
-[raw_stores.md](raw_stores.md) honest will say so when it does.
+each source's page honest about its tables will say so when it does.
 
 **As of when does it know?** "There is nothing newer" needs a time, and
 the data does not hold one. The newest row says what the newest thing
@@ -341,7 +341,7 @@ a day. Ask the record of when the download looked instead:
 
 - **One Slack conversation:** `checked_at_utc` in `coverage_checked`,
   since a conversation can fall behind the rest of its source. The rule
-  for one message is in [raw_stores.md](raw_stores.md) § "Slack".
+  for one message is on [Slack's page](sources/slack.md#the-raw-store).
 
 ## Usable in minutes, complete later: a staged `since`
 
@@ -419,16 +419,16 @@ A few things to keep in mind:
 - **A kept message brings its whole thread** with `only_extract_labels`
   and `whole_threads`, so a short window can still bring in older mail.
 - **Not everything needs the same depth.** On Gmail, `fetch` sections give
-  each label its own `since`: all of the Inbox and 90 days of Sent, say
-  ([getting_your_data.md](getting_your_data.md) § "Different labels to
-  different depths"). They are written in the config; the Add source form
-  does not support them.
+  each label its own `since`: all of the Inbox and 90 days of Sent, say.
+  They are written in the config, as [Gmail's
+  page](sources/email.md#different-labels-to-different-depths) shows; the
+  Add source form does not support them.
 - **Fastmail and other JMAP mail has no `since`,** though the Gmail table
   of the same source does. It needs no stages for this: a run writes every
   message's envelope and preview before it downloads any `.eml`.
 - **A Takeout does the most**, if you have one: it supplies the old mail
-  and leaves only the labels to ask for
-  ([getting_your_data.md](getting_your_data.md) § "Gmail").
+  and leaves only the labels to ask for, as [Gmail's
+  page](sources/email.md#gmail) says.
 
 ## Reading from your program
 
@@ -461,6 +461,50 @@ three ways:
 a document (an email thread, a Slack thread) as markdown. [Showing a
 rendered document in your app](rendered_documents.md) says how it writes
 a person, a time and an attachment, and what a viewer must sanitize.
+
+## Showing Datalib inside your app
+
+To show Datalib itself, its search and its cards, load the app in an
+iframe. It refuses to be framed until you say who may frame it, because
+a hostile page could otherwise lay an invisible copy of it under its own
+buttons and have a person click in their library without knowing.
+
+1. **Name your page.** Start `datalib-http` with `DATALIB_FRAME_ANCESTORS`
+   set to the origin your page is served from, or several separated by
+   spaces:
+
+   ```sh
+   DATALIB_FRAME_ANCESTORS="https://myapp.example" datalib-http <data_root>
+   ```
+
+   It takes the sources a CSP `frame-ancestors` takes, such as
+   `http://localhost:*` or `https://*.myapp.example`.
+2. **Sign the frame in.** Open it at `/?token=<token>`, with the token
+   from `<data_root>/system/api-token`. The server answers with its
+   session cookie and sends the frame on to the same address without the
+   token. The token is new each time the server starts, so read the file
+   when you make the frame. Whoever holds it can do anything the app can,
+   so give it only to a page you would trust with the whole library.
+3. **Serve both over `https:`**, or the browser drops the cookie and the
+   frame says a token is needed. While developing on `http:`, use the
+   same host name for both, `localhost` or `127.0.0.1`: Safari drops the
+   cookie when one page uses each.
+
+**Behind a proxy**, two things change:
+
+- **The name needs no setting.** A request that carries the token or the
+  cookie is answered whatever host name it was sent to.
+- **The proxy can decide who frames the app.** A browser enforces every
+  `frame-ancestors` it is sent, so if your proxy adds one of its own to
+  every response, `DATALIB_FRAME_ANCESTORS="https:"` is enough and the
+  proxy's list decides. Do this only when nobody can reach
+  `datalib-http` except through that proxy: `https:` alone lets any
+  `https:` page frame the app. The proxy has to add its header beside
+  Datalib's, not replace it, since Datalib's also limits what scripts
+  the page may run.
+
+If the frame stays blank, the browser's console names the
+`frame-ancestors` policy that refused it.
 
 ## Your app's derived data as a step
 
@@ -570,7 +614,7 @@ recipe and its edge cases are in [raw_stores.md](raw_stores.md)
 The mirror answers for what it has fetched. Ask the service when a
 question reaches outside that:
 
-- **Slack**: what [raw_stores.md](raw_stores.md) § "Slack" lists as
+- **Slack**: what [Slack's page](sources/slack.md#the-raw-store) lists as
   not mirrored (anything before `since`, DMs unless `dms = true`,
   channels the account is not in, …), a `ts` its `coverage` rule there
   does not vouch for, and a thread whose
@@ -632,11 +676,18 @@ Reading a download's problem (`stage = 'fetch'`):
 - **`severity`** is `error` for a record the mirror never got, and
   `warning` where an earlier fetch left a copy that may be stale, or
   where a limit in the config kept the record out on purpose.
-- **`reason`** is why: `fetch_failed`; `over_size_limit` (the source's
-  size limit kept an attachment, an `.eml` or a local file out); `not_found` or
-  `forbidden` for something the config names that the service does not
-  have or will not show (a misspelled label or channel, reported every
-  run until the config is fixed).
+- **`outcome`** is what the mirror has of the record: `dropped`,
+  nothing; `nulled`, the record less a part (an image, an export, a body
+  cut short), with one row for each cause; `ok`, a copy an earlier fetch
+  left.
+- **`reason`** is why: `fetch_failed`; `over_size_limit` (a size limit,
+  the source's or the service's own, kept an attachment, an `.eml`, a
+  local file or an export out); `not_found` or `forbidden` for something
+  the config names that the service does not have or will not show (a
+  misspelled label or channel, reported every run until the config is
+  fixed), or a part of a record the service will not give this account;
+  `deliberate_loss` for a rule of Datalib's that left something out on
+  purpose, named in `rule`.
 - **`sample`** is what the service or the download said.
 
 So before your app concludes that something does not exist, look for a

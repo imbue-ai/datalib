@@ -214,7 +214,7 @@ FACEBOOK_TABLES_NOT_READ = (
 # `unified_grid_and_search_index` copies into the index under the step's own stage.
 GARMIN_RIDE_WITH_NO_FIT = (
     "5692ad7c-fce5-54e6-96af-eb91974cbf89|warning|time_series|entity|17010414002"
-    "|||render_failed|no .FIT signature"
+    "|0b75b6c5-de60-825f-9377-d4c871ea50f0||render_failed|no .FIT signature"
 )
 PDFS_WITH_NO_TEXT = (
     "367437b3-10b1-5533-b0b8-4e053e6b1f50|warning|fetch|entity|"
@@ -382,8 +382,9 @@ TAKEOUT_SAVED_PLACE_WITHOUT_KEY = (
     "|skipped:maps_saved_places:17f4280e0ea1d5c3"
     "||date|no_identity|"
 )
-# Discord's 404 for a file, a file over the fixture's 1 MB limit, and Q's
-# message of a type no build knows.
+# Discord's 404 for a file, a file over the fixture's 1 MB limit, a server
+# the config names and the account is not in, and Q's message of a type no
+# build knows.
 DISCORD_FILE_GONE = (
     "3ebf1167-47eb-5e00-a32a-0cbec4cd3e45"
     "|error|fetch|entity|discord_attachments"
@@ -395,6 +396,12 @@ DISCORD_FILE_TOO_LARGE = (
     "|warning|fetch|entity|discord_attachments"
     ":1224633672007681701#01235186456985601702#1235186456985601701"
     "|||over_size_limit|size 48000000 > limit 1000000"
+)
+DISCORD_NOT_IN_SERVER = (
+    "c5746f44-4125-50f8-bcc1-b776bb1cb088"
+    "|warning|fetch|entity|config:servers:Deep Space Nine"
+    "||servers|not_found|the account is in no such server; it is in: "
+    "USS Enterprise, Starfleet Academy, Ferengi Commerce Authority"
 )
 DISCORD_UNKNOWN_TYPE = (
     "c729c0ca-afe2-5cbc-b707-8f13abf2c2fa"
@@ -410,14 +417,14 @@ NOTE_NOT_UTF8 = (
     "|not UTF-8 from byte 132: each byte that is not is stored as U+FFFD"
 )
 # Riker's away-team deck shows two images linked from a host that is not
-# Google's: the download leaves them out, and the deck lacks both.
+# Google's: the download leaves them out by its `google_hosts_only` rule,
+# one row for the two, and the deck lacks both.
 DRIVE_DECK = "00000000-0000-82ba-9f1d-9e3d360751f4"
 DRIVE_IMAGES_LEFT_OUT = (
-    "b23dac23-863a-51d9-8c97-e08c480a4eac"
+    "411dd45a-21a1-57c8-b325-e2cff6a35f85"
     "|warning|fetch|entity|files:1RikerAwayTeamBriefing"
-    "|||fetch_failed|2 image(s) were left out, their links not on "
-    "docs.google.com or googleusercontent.com: "
-    "https://holodeck.example/p2_bandi.png, https://holodeck.example/p2_tunnels.png"
+    "|||deliberate_loss|2 times: "
+    "https://holodeck.example/p2_bandi.png; https://holodeck.example/p2_tunnels.png"
 )
 # Each is a problem of its own, on the slide it is missing from.
 DRIVE_SECOND_SLIDE = "00000000-0000-88fd-b596-80c647a4bac4"
@@ -444,11 +451,47 @@ CALENDAR_COPIES_DIFFER = [
         ("4a80dff0-88a3-5fd7-9ee9-eeb36f3d7080", "Ten Forward"),
     ]
 ]
+# What each problem a download found is filed under
+# (`IngestedTngTest._problem_nodes`).
+EXPECTED_DOWNLOAD_FILINGS = {
+    "claude-api": [
+        "error|Chat|Tricorder Image Diagnostic|c0000004-1701-4d00-8000-00000000c004"
+    ],
+    "discord": [
+        "error|Discord Message||1235186960302081702",
+        "warning|Discord Message||1235186456985601702",
+        "warning|Step|discord/ingest|",
+    ],
+    # A feed the render does not draw, so its source holds it.
+    "facebook": ["warning|Source Data|facebook|"],
+    "google-drive": ["warning|Google Slides|Away team briefing|1RikerAwayTeamBriefing"],
+    "google-takeout": [
+        "error|Source Data|google-takeout|",
+        "warning|Google Chat Message||TNG-BRIDGE/T2/T2",
+        "warning|Google Chat Message||TNG-BRIDGE/T3/T3",
+        *["warning|Source Data|google-takeout|"] * 5,
+    ],
+    "tng_notes": ["warning|Note|Medical log|Sickbay/Medical log.md"],
+    "tng_pdfs": ["error|Folder|holodeck|holodeck", "warning|Source Data|tng_pdfs|"],
+}
+# The same of what the steps that render no document found.
+EXPECTED_STEP_FILINGS = {
+    "render_time_series": {
+        "garmin": [
+            "warning|Garmin Activity|Cycling: Deck 12 to Engineering|17010414002"
+        ]
+    },
+}
 EXPECTED_PROBLEMS = {
     "claude-api": [POISONED_PROBLEM, CLAUDE_ATTACHMENT_WITHOUT_BYTES],
     "garmin": [GARMIN_RIDE_WITH_NO_FIT],
     "discord": sorted(
-        [DISCORD_FILE_GONE, DISCORD_FILE_TOO_LARGE, DISCORD_UNKNOWN_TYPE]
+        [
+            DISCORD_FILE_GONE,
+            DISCORD_FILE_TOO_LARGE,
+            DISCORD_NOT_IN_SERVER,
+            DISCORD_UNKNOWN_TYPE,
+        ]
     ),
     "facebook": sorted(
         [
@@ -1156,7 +1199,8 @@ class IngestedTngPipelineTest(unittest.TestCase):
         emitted node is, a row of a document the store does not hold, a
         parent that is no row, a document that does not name itself, a row
         that names a document that is none, or a `data_nodes` table left
-        beside the rows."""
+        beside the rows. A problem in no document may be under its source's
+        data or a step, which only the index holds."""
         out: list[str] = []
         for store in sorted(
             self.workspace.glob("*/render_markdown/indexed_markdown.doltlite_db")
@@ -1174,7 +1218,8 @@ class IngestedTngPipelineTest(unittest.TestCase):
                 "(SELECT 1 FROM node_renders d WHERE d.uuid = g.document_uuid)",
                 "no node": "SELECT DISTINCT c.parent_uuid FROM datalib_nodes c "
                 "WHERE c.parent_uuid IS NOT NULL AND NOT EXISTS (SELECT 1 FROM datalib_nodes n "
-                "WHERE n.uuid = c.parent_uuid)",
+                "WHERE n.uuid = c.parent_uuid) "
+                "AND (c.kind <> 'Problem' OR c.document_uuid IS NOT NULL)",
                 "not itself": "SELECT g.uuid FROM datalib_nodes g WHERE (g.is_document = 1) "
                 "!= (g.document_uuid IS NOT NULL AND g.document_uuid = g.uuid)",
                 "names no document": "SELECT g.uuid FROM datalib_nodes g "
@@ -1334,6 +1379,42 @@ class IngestedTngPipelineTest(unittest.TestCase):
                 if scope_key in items:
                     out[problem] = items[scope_key]
         return out
+
+    def _problem_nodes(self, step: str) -> dict[str, list[str]]:
+        """`group -> [what each problem its `step` found is under]`: the
+        severity, then the parent's kind, name and upstream id."""
+        out: dict[str, list[str]] = {}
+        for line in self._query(
+            self._index_db,
+            "SELECT p.source_id, p.severity, d.kind, "
+            "COALESCE(d.name, ''), COALESCE(d.upstream_id, '') "
+            "FROM problem_nodes p JOIN datalib_nodes n ON n.uuid = p.uuid "
+            "LEFT JOIN datalib_nodes d ON d.uuid = n.parent_uuid "
+            f"WHERE p.step_id = p.source_id || '/{step}' "
+            "ORDER BY 1, 2, 3, 4, 5;",
+        ):
+            source, under = line.split("|", 1)
+            out.setdefault(source, []).append(under)
+        return out
+
+    def _problems_with_no_node(self) -> list[str]:
+        """What a step's row says and no node of the tree does, and the
+        other way about."""
+        rows = (
+            "SELECT step_id, scope_key, severity, COALESCE(rule, reason) AS code, "
+            "count(*) AS n FROM step_problems WHERE severity <> 'info' "
+            "GROUP BY 1, 2, 3, 4"
+        )
+        nodes = (
+            "SELECT p.step_id, p.scope_key, p.severity, p.code, count(*) AS n "
+            "FROM problem_nodes p JOIN datalib_nodes n ON n.uuid = p.uuid "
+            "GROUP BY 1, 2, 3, 4"
+        )
+        return self._query(
+            self._index_db,
+            f"SELECT * FROM ({rows} EXCEPT {nodes}) "
+            f"UNION ALL SELECT * FROM ({nodes} EXCEPT {rows});",
+        )
 
     def _index_problems(self) -> list[str]:
         """The index's own problems, same columns: none of a source's."""
@@ -2257,10 +2338,11 @@ class IngestedTngPipelineTest(unittest.TestCase):
         # second page becomes a note in the markdown rather than a row.
         # The five folders are each one a PDF is in, at any depth:
         # engineering/, archive/ and the two below it, where a copy of the
-        # log sits, and holodeck/, whose PDFs never render.
+        # log sits, and holodeck/, whose PDFs never render. The problems are
+        # the corrupt file's, and the one counting the PDFs with no text.
         self.assertEqual(
             self._pdf_shape(),
-            {"Folder": 5, "PDF Document": 4, "PDF Page": 5},
+            {"Folder": 5, "PDF Document": 4, "PDF Page": 5, "Problem": 2},
             "pdf datalib_nodes shape",
         )
         # Cross-provider: every row is filed under its document's source.
@@ -2313,14 +2395,15 @@ class IngestedTngPipelineTest(unittest.TestCase):
         )
         # A data node no document holds a row for has a row of its own
         # (`document_uuid` null) in its render store as in the index. The
-        # index's rows made from the config (provider `datalib`) are in
-        # no store.
+        # index's rows made from the config (provider `datalib`), and the
+        # problems it filed itself, are in no store.
         self.assertEqual(
             sum(stores.values()),
             int(
                 self._scalar(
                     self._index_db,
-                    "SELECT COUNT(*) FROM datalib_nodes WHERE provider <> 'datalib';",
+                    "SELECT COUNT(*) FROM datalib_nodes WHERE provider <> 'datalib' "
+                    "AND uuid NOT IN (SELECT uuid FROM problems_filed_here);",
                 )
             ),
             "the stores and the index must hold the same number of rows — "
@@ -2426,7 +2509,8 @@ class IngestedTngPipelineTest(unittest.TestCase):
         # the rows a person opens from the problem: the claude
         # conversation (its uuid minted from the raw key), Riker's and
         # Data's Takeout messages (found by their upstream ids), Riker's
-        # deck, and the Discord message each file is on.
+        # deck, the note not in UTF-8, the folder of the PDF nobody could
+        # read, and the Discord message each file is on.
         self.assertEqual(
             self._linked_fetch_problems(),
             {
@@ -2440,6 +2524,10 @@ class IngestedTngPipelineTest(unittest.TestCase):
                     "01956840-4f80-8afb-8f82-3320564eac1a"
                 ),
                 DRIVE_IMAGES_LEFT_OUT.split("|")[0]: DRIVE_DECK,
+                NOTE_NOT_UTF8.split("|")[0]: "00000000-0000-8a8b-b97f-9bc9dc02c83c",
+                PDF_THAT_WILL_NOT_IDENTIFY.split("|")[0]: (
+                    "00000000-0000-81cd-9a3c-f96f5d70722f"
+                ),
                 DISCORD_FILE_GONE.split("|")[0]: (
                     "018f33da-ac00-8cd8-95e0-e67cf1265158"
                 ),
@@ -2448,6 +2536,30 @@ class IngestedTngPipelineTest(unittest.TestCase):
                 ),
             },
             "each download problem whose record has a row links to it",
+        )
+        # Each of a download's problems is a node of the index: under the
+        # record it names, else under what would hold it (a PDF nobody
+        # could read is in its folder), and what is about the run rather
+        # than a record under the download's own step. One that says
+        # nothing was lost (`info`) is none.
+        filed = self._problem_nodes("ingest")
+        self.assertEqual(
+            {s: len(nodes) for s, nodes in filed.items()},
+            {
+                s: n
+                for s, problems in EXPECTED_PROBLEMS.items()
+                if (n := sum("|fetch|" in p and "|info|" not in p for p in problems))
+            },
+            "a download's problem is in the index or it is not",
+        )
+        self.assertEqual(filed, EXPECTED_DOWNLOAD_FILINGS)
+        # So is each any other step found, under the record it names.
+        self.assertEqual(
+            {step: self._problem_nodes(step) for step in EXPECTED_STEP_FILINGS},
+            EXPECTED_STEP_FILINGS,
+        )
+        self.assertEqual(
+            self._problems_with_no_node(), [], "each problem is one node of the tree"
         )
         self._assert_problems_reach_the_log(EXPECTED_PROBLEMS)
 

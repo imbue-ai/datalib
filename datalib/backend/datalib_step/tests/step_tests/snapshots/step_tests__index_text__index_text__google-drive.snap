@@ -8,37 +8,37 @@ title: Away team briefing | text: Source: Google Drive
 In: My Drive › Senior staff (Folder)
 
 Away team briefing
-Away team briefing
+# Away team briefing
 
 Farpoint Station, stardate 41153.7
 
 Speaker notes
 
 Keep it short; the captain wants us down by 0900.
-Who goes
+# Who goes
 
 Away team:
 
 - Commander Riker
 - Lieutenant Commander Data
-- Tricorder sweeps of the lower levels
+  - Tricorder sweeps of the lower levels
 - Lieutenant Yar
 💬 2 comments on “Tricorder sweeps of the lower levels”
 
-Tricorder sweeps of the lower levels
-Data Wed Apr 9th, 2369 at 08:10
+> Tricorder sweeps of the lower levels
+## Data Wed Apr 9th, 2369 at 08:10
 
 I would like twenty minutes with the power grid.
-William Riker Wed Apr 9th, 2369 at 08:20
+## William Riker Wed Apr 9th, 2369 at 08:20
 
 Granted. Take Yar with you.
-Report to Transporter Room 3 at 0845.
+Report to **Transporter Room 3** at 0845.
 
 Farpoint Station from orbit
 
-(image not downloaded: The Bandi city, simulated)
+*(image not downloaded: The Bandi city, simulated)*
 
-(image not downloaded: The tunnels below it, simulated)
+*(image not downloaded: The tunnels below it, simulated)*
 
 Speaker notes
 
@@ -48,22 +48,20 @@ Data has asked to study the station's power grid.
 title: Away team briefing | text: Source: Google Drive
 In: My Drive › Senior staff (Folder)
 
-Schedule
+# Schedule
 
-Time · Task
-0900 · Beam down to the mall
-1100 · Meet Groppler Zorn
+| Time | Task |
+| 0900 | Beam down to the mall |
+| 1100 | Meet Groppler Zorn |
 
 === google-drive 00000000-0000-8555-8237-96f7d7563dd9 Jean-Luc Picard
 --- chunk 0
 title: Jean-Luc Picard | text: Source: Google Drive
 In: People
 
-Jean-Luc Picard <picard@enterprise.starfleet>
+# Jean-Luc Picard <picard@enterprise.starfleet>
 
-Email
-
-picard@enterprise.starfleet
+Email: picard@enterprise.starfleet
 
 === google-drive 00000000-0000-855b-b800-796e1b9e77f3 Warp core maintenance schedule
 --- chunk 0
@@ -82,21 +80,18 @@ In: My Drive › Ready room (Folder)
 In: My Drive › Senior staff (Folder)
 
 Captain's log, stardate 41153.7
-Captain's log, stardate 41153.7
+# Captain's log, stardate 41153.7
 
-Our destination is planet Deneb IV, beyond which lies the great unexplored mass of the galaxy. Commander Riker will join us at Farpoint Station.
+Our destination is planet Deneb IV, beyond which lies the great unexplored mass of the galaxy. **Commander Riker** will join us at Farpoint Station.
 💬 3 comments · resolved on “beyond which lies the great unexplored mass”
 
-beyond which lies the great unexplored mass
-Geordi La Forge Thu Apr 10th, 2369 at 09:00
+> beyond which lies the great unexplored mass
+## Geordi La Forge Thu Apr 10th, 2369 at 09:00
 
 Deneb IV's orbit is stable; I've checked twice.
-Jean-Luc Picard <picard@enterprise.starfleet> Thu Apr 10th, 2369 at 09:10
+## Jean-Luc Picard <picard@enterprise.starfleet> Thu Apr 10th, 2369 at 09:10
 
 Make it so.
-Jean-Luc Picard <picard@enterprise.starfleet> Thu Apr 10th, 2369 at 09:30
-
-resolved the thread
 
 --- chunk 1
 title: Captain's log, stardate 41153.7 | text: Source: Google Drive
@@ -104,36 +99,48 @@ In: My Drive › Captain's logs › Stardate 41000s (Folder)
 In: My Drive › Ready room (Folder)
 In: My Drive › Senior staff (Folder)
 
-Away team
+## Jean-Luc Picard <picard@enterprise.starfleet> Thu Apr 10th, 2369 at 09:30
+
+*resolved the thread*
+## Away team
 
 Led by William Riker <riker@enterprise.starfleet>, per the Away team protocols.
 
 - Lieutenant Worf, security
-- Phaser on stun
+  - Phaser on stun
 - Data, operations
 💬 1 comment on “Phaser on stun”
 
-Phaser on stun
-Data Fri Apr 11th, 2369 at 10:00
+> Phaser on stun
+## Data Fri Apr 11th, 2369 at 10:00
 
 Stun only. Q is watching.
 1. Beam down
 2. Report to the bridge
 
-Station · Officer
-Conn · Wesley Crusher
+| Station | Officer |
+| Conn | Wesley Crusher |
 
 The ship as she left drydock: USS Enterprise NCC-1701-D
 
+```
 def engage(warp):
     return warp * 9
+```
 
 The Q entity1 put us on trial for the crimes of humanity. We are not amused.
 
 1 Self-described.
-Comments not tied to the text
+## Comments not tied to the text
 💬 1 comment
-Deanna Troi Sat Apr 12th, 2369 at 11:00
+
+--- chunk 2
+title: Captain's log, stardate 41153.7 | text: Source: Google Drive
+In: My Drive › Captain's logs › Stardate 41000s (Folder)
+In: My Drive › Ready room (Folder)
+In: My Drive › Senior staff (Folder)
+
+## Deanna Troi Sat Apr 12th, 2369 at 11:00
 
 Send this to Starfleet Command when done.
 
@@ -144,10 +151,10 @@ In: Geordi's notes (Folder)
 In: My Drive › Ready room (Folder)
 
 Engineering notes
-Warp core
+# Warp core
 
-Dilithium matrix realigned. Do not vent the plasma.
-Holodeck
+Dilithium matrix realigned. *Do not* vent the plasma.
+# Holodeck
 
 Program 3 needs a safety interlock.
 
@@ -157,24 +164,24 @@ title: Ten Forward stores | text: Source: Google Drive
 In: My Drive › Senior staff (Folder)
 
 Ten Forward stores
-Stores
+# Stores
 
-Item · Quantity · Unit cost · Line total
-Synthehol (case) · 40 · 12.50 cr · 500.00 cr
-Earl Grey tea (tin) · 12 · 3.75 cr · 45.00 cr
-Aldebaran whiskey · 1 · 250.00 cr · 250.00 cr
-Total ·  ·  · 795.00 cr
+| Item | Quantity | Unit cost | Line total |
+| Synthehol (case) | 40 | 12.50 cr | 500.00 cr |
+| Earl Grey tea (tin) | 12 | 3.75 cr | 45.00 cr |
+| Aldebaran whiskey | 1 | 250.00 cr | 250.00 cr |
+| Total |  |  | 795.00 cr |
 💬 1 comment on “Aldebaran whiskey”
 
-Aldebaran whiskey
-Guinan Mon Apr 14th, 2369 at 09:00
+> Aldebaran whiskey
+## Guinan Mon Apr 14th, 2369 at 09:00
 
 The last bottle. Ask the captain before it is opened.
-Orders
+# Orders
 
-Stardate · Supplier · Status
-41153.7 · Starbase 74 · Delivered
-41209.2 · Ferengi trader · Disputed
+| Stardate | Supplier | Status |
+| 41153.7 | Starbase 74 | Delivered |
+| 41209.2 | Ferengi trader | Disputed |
 
 === google-drive 00000000-0000-8b20-b75b-bda55d97b662 Duty roster
 --- chunk 0

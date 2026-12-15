@@ -166,6 +166,7 @@ fn resolve_start(
             let sample = match why {
                 Unresolved::UnknownZone(z) => format!("unknown time zone {z:?}"),
                 Unresolved::BadOffset(o) => format!("offset of {o}s is out of range"),
+                Unresolved::OutOfRange => "past the year 9999".to_string(),
             };
             problems.push(problem_row(
                 source_id,
@@ -203,7 +204,7 @@ fn when_line(event: &NormalizedEvent) -> Option<Vec<Inline>> {
 /// `zone` is the calendar's, for a floating time.
 fn time(t: &EventTime, zone: Option<&str>) -> Inline {
     match t {
-        EventTime::Date(d) => Inline::Time(d.format("%Y-%m-%d").to_string()),
+        EventTime::Date(d) => Inline::Time(d.to_string()),
         EventTime::At { .. } => match t.instant(zone) {
             Ok(i) => Inline::Time(i.at.to_rfc3339()),
             Err(_) => text(t.display()),
@@ -221,7 +222,7 @@ fn range(start: &EventTime, end: Option<&EventTime>, zone: Option<&str>) -> Vec<
     match (start, end) {
         (EventTime::Date(s), end) => {
             let last = match end {
-                Some(EventTime::Date(e)) => *e - chrono::Duration::days(1),
+                Some(EventTime::Date(e)) => e.yesterday().unwrap_or(*s),
                 _ => *s,
             };
             let days = match last > *s {

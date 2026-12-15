@@ -425,7 +425,9 @@ runner write it:
   `covered` matches.
 - **What it is about upstream** goes in `upstream_entity_kind`,
   `upstream_id` and `upstream_account`, the names a node carries;
-  never an id some other step mints.
+  never an id some other step mints. The index files the problem under
+  the node of your step's source that carries all three, else under the
+  source's data; one about a part of your run goes under your step.
 - **`covered`** says what this run checked again, so that a problem it
   covered and did not find again goes: `all`, `listings` (every
   `listing:` and `phase:` scope), `records` of one `table`, or `files`
@@ -765,6 +767,9 @@ read:
   store only whose indexes differ (`index_hash`), which the step makes
   by opening the store as its owner, and a render store at a lower rung
   of its ladder (`indexed_markdown::shape_at`), which climbs the rest.
+  A render store that climbs past a rung only a run can fill
+  (`indexed_markdown::RERUN_BELOW`) reports `needs_rerun` too: the run
+  renders nothing again.
 * **The grid index** whose parts moved (`grid_index::Part`) empties
   those parts' tables, copies what is left to a compacted file that takes
   the old one's place, and reports `needs_rerun`; the parts that did not

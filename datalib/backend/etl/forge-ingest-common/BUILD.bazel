@@ -21,7 +21,7 @@ rust_library(
         "@datalib_crates//:futures",
         "//datalib/backend/time:datalib_time",
         "@datalib_crates//:anyhow",
-        "@datalib_crates//:chrono",
+        "@datalib_crates//:jiff",
         "@datalib_crates//:regex",
         "@datalib_crates//:serde",
         "@datalib_crates//:serde_json",
