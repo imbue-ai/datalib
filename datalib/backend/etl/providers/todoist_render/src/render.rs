@@ -1,7 +1,7 @@
 //! One document per Todoist project: its comments, then its sections in
 //! order, each section's open tasks as a tree with every task's
 //! comments after it, then the section's completed tasks, folded. A
-//! grid row for the project, each task and each comment. TRANSLATE.md
+//! node for the project, each task and each comment. TRANSLATE.md
 //! says what becomes what.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -24,19 +24,8 @@ use serde_json::Value;
 use crate::ids;
 use crate::store::{flag, str_of, uid_of, Store};
 
-/// v1: one document per project, completed tasks folded under each
-///     section.
-/// v2: a comment's time, which Todoist stamps in its own UTC, says it
-///     names no one's clock (`Z`).
-/// v3: a task, a description or a comment is markdown as written, HTML
-///     included.
-/// v4: a project carries its own node alone; the projects above it are
-///     their own documents.
-/// v5: a due date, a deadline or a "completed" Todoist wrote in `Z` keeps
-///     it.
-/// v6: a project's own node names no account, as its row names none.
-/// v7: kinds in Title Case (`Todoist Section`).
-/// v8: a section is a row of its project's document.
+/// Bump when what this crate writes for a document changes, so that the
+/// documents already stored are rendered again.
 pub const RENDER_VERSION: u32 = 8;
 
 pub const SOURCE_LABEL: &str = "Todoist";

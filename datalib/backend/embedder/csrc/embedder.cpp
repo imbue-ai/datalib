@@ -1,5 +1,4 @@
-// One embedding context over one model, set up as node-llama-cpp 3.20.0
-// sets up qmd's (llama/addon/AddonContext.cpp there): embeddings on, the
+// One embedding context over one model, with embeddings on, the
 // model's own pooling, the sliding-window cache not kept full, and the
 // whole input in one batch, which a model that attends both ways needs.
 

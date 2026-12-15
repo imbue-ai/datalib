@@ -30,49 +30,7 @@ pub const ENTITY_KIND_CONVERSATION: &str = "conversation";
 /// It also covers what `render_markdown` writes beside the markdown,
 /// the rows' people and search terms among them: a change only there
 /// still needs every document rendered again for an existing root to
-/// hold it. v10 was such a change: it moved only the
-/// `source_contacts` rows (`people.rs` counts reactors).
-/// v12: the people baseline counts a reactor to a message not in
-/// the mirror, which moves only the `source_contacts` rows.
-/// v13: an attachment's size comes from its bytes when the provider
-/// gave none, lost bytes are a `blob_missing` problem, and the versions
-/// a conversation left fold in as `<details class="branch">`.
-/// v14: an email's Bcc shows on its recipients line, and it and each
-/// message's mentions are `supplied_search_terms` rows.
-/// v15: a document's own row names everyone who took part in it
-/// (`participant` terms), so `is:document with:…` finds conversations.
-/// v16: a chat's conversation name is its subject alone; `channel` is
-/// left to sources that file a row somewhere else.
-/// v17: a chat named by its people names them on its document's own row
-/// (`subject` terms), so the Subject cell draws them as chips.
-/// v18: participants are who wrote a message, never a tool call or a
-/// stand-in label ("Me", "Unknown"; `AuthorKind`).
-/// v19: an item with attachments draws its labels too.
-/// v20: an attachment its source's blob store holds is linked at its
-/// `/data/…` address rather than copied beside the page.
-/// v21: so is a person's photo.
-/// v22: the account's own messages are "Me", a chip of the `me:self`
-/// handle, whatever stand-in the source used ("User", "Human").
-/// v23: a message's time is on the clock its source wrote it on, and a
-/// time whose source names no clock says so (`Z`), in the header
-/// and in the row's `created_at`.
-/// v24: a `Markdown` body that leaves a fence or an HTML block open is
-/// closed at its end, so the messages after it are not swallowed.
-/// v25: titles, names, filenames and labels lose their bidi controls.
-/// v26: a chat is one document; the front matter has no `period`, and
-/// no title says which months it holds.
-/// v27: a chat is drawn in the chat layout: no box per message, one
-/// header over a run of one person's messages, reactions as pills.
-/// v28: an attachment the source does not hold is one `span.file-missing`,
-/// naming the file by `data-ref` where its source fetches one on request.
-/// v30: a document carries no record of a person. Its own row names the
-/// account's handles, and each message row who reacted to it.
-/// v31: a document's own node says what its row says: a chat with no
-/// upstream id is still a `conversation` upstream, and a document that
-/// is part of a chat carries the chat's name.
-/// v32: kinds in Title Case; a chat's name is kept to one line.
-/// v33: a name the cut shortened keeps its whole line as the front
-/// matter's `title`.
+/// hold it.
 pub const LAYOUT_VERSION: u32 = 34;
 
 /// What every chat-common provider declares through
@@ -579,7 +537,7 @@ fn carried_images(doc: &NormalizedDoc, files: &Files<'_>, rows: &[DatalibNode]) 
 }
 
 /// `doc` as it is drawn, each remote image a message's markdown loads
-/// pointing at its key; its grid rows keep the text as written.
+/// pointing at its key; its nodes keep the text as written.
 fn with_remote_media_named(doc: &NormalizedDoc, step: &str, edge: &str) -> NormalizedDoc {
     let mut out = doc.clone();
     for item in &mut out.items {
@@ -710,7 +668,7 @@ fn render_item(profile: &RenderProfile, item: &NormalizedChatItem) -> Section {
 
     if item.kind == ItemKind::System {
         // Kept visible as one small line, without dominating the
-        // transcript; left out of the grid row's text (build_datalib_nodes).
+        // transcript; left out of the node's text (build_datalib_nodes).
         let summary = item
             .system_note
             .as_deref()
@@ -908,7 +866,7 @@ fn render_attachment(s: &mut String, att: &crate::types::NormalizedAttachment) {
     }
 }
 
-// Grid rows
+// Nodes
 
 #[allow(clippy::too_many_arguments)]
 /// Where one document of a chat sits, and where its rows sit.
@@ -2581,7 +2539,7 @@ mod tests {
 
     /// A provider that lists its remote media draws each remote image a
     /// message loads by its key, held or not; a link is left alone, and
-    /// the message's grid row keeps the text as written.
+    /// the message's node keeps the text as written.
     #[test]
     fn a_remote_image_is_drawn_by_its_key_and_the_grid_keeps_the_text() {
         let typed = "Status: ![viewscreen](https://cdn.example/v.png) and [the log](https://example.com/log)";
@@ -2730,7 +2688,7 @@ mod tests {
         assert!(md.contains("<summary>🛠 2 tool steps</summary>"), "{md}");
         assert!(md.contains("<summary>🛠 1 tool step</summary>"), "{md}");
         // Every aside keeps its own anchor inside the wrapper, so a
-        // grid row still has something to scroll to.
+        // node still has something to scroll to.
         for uuid in ["aside-1", "aside-2", "aside-3"] {
             assert!(md.contains(&format!("id=\"m-{uuid}\"")), "{md}");
         }
@@ -3240,7 +3198,7 @@ mod tests {
         );
 
         let rows = rows_of(&test_profile(), &chat);
-        assert_eq!(rows.len(), 6, "every version keeps its own grid row");
+        assert_eq!(rows.len(), 6, "every version keeps its own node");
         assert!(
             rows[0].preview.starts_with("text of q-edited"),
             "the document's text is the version shown: {}",
@@ -3350,7 +3308,7 @@ mod tests {
             "title carries the source linkout: {md}"
         );
 
-        // The chat-level grid row (first row) carries it too.
+        // The chat-level node (first row) carries it too.
         let rows = rows_of(&profile, &chat);
         assert_eq!(rows[0].kind, profile.chat_kind);
         assert_eq!(
@@ -3489,7 +3447,7 @@ mod tests {
             "message header carries the per-message linkout: {md}"
         );
 
-        // The message-level grid row (row[1], after the chat row) carries it.
+        // The message-level node (row[1], after the chat row) carries it.
         let rows = rows_of(&profile, &chat);
         let msg = rows
             .iter()

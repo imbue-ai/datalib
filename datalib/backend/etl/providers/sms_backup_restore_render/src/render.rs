@@ -26,25 +26,8 @@ use datalib_etl_sms_backup_restore::ingest::{db_path_for, RawDb};
 use datalib_handle::Handle;
 use datalib_schema::providers::Provider;
 
-/// v2: a row whose `date` field is missing or non-numeric gets a null
-///     `created_at` instead of a real-looking `1970-01-01T00:00:00`. See
-///     `docs/dev/data_architecture_parse_and_render.md` §6.
-/// v3: ids are minted through `datalib_id`, every row carries its
-///     backpointer, and a message's id carries its stamp in its leading
-///     bits (`datalib_id`'s v8 layout). Every uuid moved, `chat_uuid`
-///     among them.
-/// v5: an incoming message's author carries the sender's `tel:` handle.
-/// v6: a `+1` number without ten digits after the 1 has no handle.
-/// v7: a call carries the other side's `tel:` handle, and a text the
-///     account sent names whom it went to, so both reach `with:`.
-/// v8: a message someone else sent is to the account (`to:me`).
-/// v9: an MMS is by the number its `addrs` name as its sender, a group
-///     MMS's included, and one the account sent still shows as "Me"; the
-///     numbers the account sent from are its own, so search reads them as
-///     `me`.
-/// v10: a conversation is one document, keyed on the conversation's own
-///     uuid, rather than one per month.
-/// v11: each chat's render unit is its raw key, not its document uuid.
+/// Bump when what this crate writes for a document changes, so that the
+/// documents already stored are rendered again.
 pub const RENDER_VERSION: u32 = 11;
 
 fn profile() -> RenderProfile {

@@ -16,20 +16,11 @@ group's. A message that changes renders its whole conversation again.
 A channel is two things: the place its conversation and its threads are
 in, and that conversation. They have an id each (`ids.rs`).
 
-Each server and channel is emitted once, owning itself
-(`RenderCtx::emit_containers`, [`datalib_nodes.md`](../../../../../docs/dev/datalib_nodes.md)
-§"`parent_uuid`, …"), under the render unit `servers and channels`,
-which reads `channels`, `guilds` and `messages` whole. Only those a
-stored message's conversation is in are emitted: the listing names every
+Only the servers (`Discord Server`) and channels (`Discord Channel`) a
+stored message's conversation is in are nodes: the listing names every
 channel of every server the account can see, and the download walks the
-ones its config asks for. A conversation's document carries its own
-node alone, pointing at its channel.
-
-A server's node has the kind `Discord Server`, which `org:` finds by
-name, and a channel's `Discord Channel`, which `channel:` finds. Ids
-take no account: a snowflake is unique
-across the service, so two accounts that can read a message mirror one
-message.
+ones its config asks for. Ids take no account: a snowflake is unique
+across the service.
 
 ## A message's text
 
@@ -80,10 +71,7 @@ Every user the store holds has a card, a `Contact` under the source's
 one `People` (kind `People`, which Discord has no record of): their
 display name and username, their handle and their avatar's address; the
 account's card also has its email, which Discord tells an account and
-nobody else, and is marked as the account. `People` and the cards are one
-render unit, `people`, which reads `users` and `account` whole
-(`contact_common::emit_directory`). A conversation carries no record of
-anyone.
+nobody else, and is marked as the account.
 
 Discord counts reactions and names nobody. A reaction is the account's
 own, under its name, and one more for everyone else, whose `count` is
@@ -98,6 +86,3 @@ changed. Everything else reaches a conversation through what it declared
 reading: each user, channel, role and server it looked up, its files'
 edges, and the account. A change to the account renders every
 conversation again, since each names it.
-
-Conversations are read 20 at a time, fewer than the shared page: a busy
-channel is a great many messages.

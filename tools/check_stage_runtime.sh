@@ -68,7 +68,6 @@ package="unpacked/latchkey/$latchkey_pin/node_modules/latchkey/package.json"
 [[ -f "$package" ]] || { echo "ERROR: no latchkey $latchkey_pin in the unpacked asset" >&2; ls unpacked/latchkey >&2; exit 1; }
 got="$(unpacked/node/bin/node -p "require('./$package').version")"
 [[ "$got" == "$latchkey_pin" ]] || { echo "ERROR: the asset's latchkey says '$got', not $latchkey_pin" >&2; exit 1; }
-[[ ! -e unpacked/qmd ]] || { echo "ERROR: the asset still carries qmd" >&2; exit 1; }
 # Modal's SDK, for the embed step's Modal driver: its package at the pin,
 # its license beside it, and an entry the staged Node imports.
 modal_package="unpacked/modal/$modal_pin/node_modules/modal/package.json"

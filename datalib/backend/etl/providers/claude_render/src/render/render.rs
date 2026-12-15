@@ -1,6 +1,6 @@
 //! Claude render: convert parsed conversations into the
 //! shared `chat-common` normalized model and delegate markdown /
-//! grid-row plumbing to
+//! node plumbing to
 //! [`datalib_etl_chat_common::render::render_all`].
 
 use std::collections::HashMap;
@@ -41,45 +41,8 @@ use datalib_schema::data_nodes::{DataNodeRow, Lineage};
 use datalib_schema::kinds::Kind;
 use datalib_schema::providers::Provider;
 
-/// Bump when the item-shape / column mapping changes meaningfully.
-/// v3: render via chat-common (block-explosion).
-/// v4: projects render as their own pages, and a conversation's
-///     `project` grid column carries the project name, not its UUID.
-/// v5: ids are minted through `datalib_id` instead of passing
-///     Anthropic's through (#216). Every uuid this renderer emits
-///     changed, `chat_uuid` among them — and `chat_uuid` names the
-///     output directory, so a tree written by v4 cannot be updated in
-///     place. The render step discards it wholesale; see
-///     `DataProcessor::render_version`.
-/// v6: an item with no timestamp — and no parent stamp to inherit from
-///     — gets a null `created_at` instead of a real-looking
-///     `1970-01-01T00:00:00`. See
-///     `docs/dev/data_architecture_parse_and_render.md` §6.
-/// v7: `account` is the account's email rather than Anthropic's user
-///     UUID, and a project page carries the account that downloaded it
-///     rather than its creator — who moves to `author`.
-/// v8: every id carries its row's `created_at` in its leading bits
-///     (`datalib_id`'s v8 layout), so a sync's rows land in adjacent
-///     leaves of the render store and the index.
-/// v10: the branch the user last saw rather than every edit; cited
-///     sources listed; pasted text named; `artifacts`, `create_file`,
-///     `bash_tool` and search results readable rather than JSON.
-/// v11: an answer's author is its model's chip (`ai_model:` handle).
-/// v12: the account's address is tied to "Me", so search reads it as `me`.
-/// v13: an HTML tag in a message, a project's text or a document shows
-///     as typed.
-/// v14: a message, a project's text or a document is markdown as
-///     written again, HTML included.
-/// v15: a conversation in a project sits in the project.
-/// v16: text written before a message's last tool call or thought is an
-///     item of its own, where it was written, not joined to the answer.
-/// v17: a conversation carries no copy of its project: a stored one's
-///     page owns its node, and one with no page is emitted once.
-/// v18: a project's description, instructions and files have no `author`:
-///     their headings name no one.
-/// v19: an image on another host a message loads is named by its key.
-/// v20: each chat's render unit is its raw key, not its document uuid.
-/// v21: an organization no project is in is named, not called by its uuid.
+/// Bump when what this crate writes for a document changes, so that the
+/// documents already stored are rendered again.
 pub const RENDER_VERSION: u32 = 21;
 
 pub const SOURCE_LABEL: &str = "Claude";
@@ -103,7 +66,7 @@ fn profile() -> RenderProfile {
 
 /// Projects are not chats, but they are *page-shaped* in exactly the
 /// way chat-common already handles: a titled page whose body is a list
-/// of anchored sections, each with its own grid row. Reusing the same
+/// of anchored sections, each with its own node. Reusing the same
 /// renderer gets the `id="m-{uuid}"` / `data-section-uuid` anchors and
 /// the rows for free — see docs/dev/cards.md
 /// for why those anchors are load-bearing.
@@ -322,7 +285,7 @@ fn build_chat(
 
         // The message item: its answer's `text` blocks, plus any
         // extracted-text attachments folded inline and downloadable files
-        // as attachments. Always emitted so the per-message grid row stays.
+        // as attachments. Always emitted so the per-message node stays.
         let text_blocks: Vec<&ContentBlockRow> = blocks
             .iter()
             .copied()
@@ -452,7 +415,7 @@ fn build_chat(
 
         // The message's own item: its text blocks + extracted-text
         // attachments + downloadable files. Always emitted (even empty)
-        // so the per-message grid row survives.
+        // so the per-message node survives.
         let msg_id = ids::message(source_id, &m.message_uuid, msg_ms);
         let body = body_parts.join("\n\n");
         let kind = if norm_atts.is_empty() {
@@ -1285,7 +1248,7 @@ mod project_doc_tests {
     }
 
     /// The whole point of the ceiling: a book-sized knowledge doc must
-    /// not reach the page (or the grid row) at full length.
+    /// not reach the page (or the node) at full length.
     #[test]
     fn long_docs_are_cut_and_say_so() {
         let big = "x".repeat(10_000);

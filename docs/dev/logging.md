@@ -37,12 +37,10 @@ in place under the file's lock, never deleted, so a reader with the old
 file open cannot strand the new writer. `runs_two_process_test` runs
 four writers at once and checks that every line reaches the store.
 
-**A reader never waits on a writer**; that is what WAL buys. Every
-Manage answer, chip and log page reads this file while a sync writes
-it. On a busy disk, WAL cut a Manage answer's reads from a p95 of about
-3.5 s to about 1 s. Recent rows can sit in `runs.sqlite-wal` until
-SQLite folds them into the main file, so copy the store with
-`sqlite3 … ".backup …"` or `VACUUM INTO`, never with `cp` alone.
+**A reader never waits on a writer**; that is what WAL buys. Recent rows
+can sit in `runs.sqlite-wal` until SQLite folds them into the main file,
+so copy the store with `sqlite3 … ".backup …"` or `VACUUM INTO`, never
+with `cp` alone.
 
 **A reader reads the store in this build's shape, or fails.** Every
 reader opens it through `open_reader`, which answers nothing for a root
@@ -298,24 +296,21 @@ says `where the render's time went`, in `load_ms` (the store's answer),
 
 ## What is not a log line
 
-- **Anything about a record** — a fetch that failed, a render that
-  could not project a field — is a **problem** row, kept in the store
-  of the step that found it
+- **Anything about a record** — a fetch that failed, a render that could
+  not project a field — is a **problem** row, kept in the store of the
+  step that found it
   ([`step_protocol.md`](step_protocol.md#problems-what-you-could-not-do)).
-  It reaches the Manage counts and the document's banner; a `warn!`
-  reaches nobody who is not reading the log, so do not write one beside
-  a problem. The step logs what is new, once, at its end: one
-  `problems_recorded` line per kind of problem (stage, reason, rule,
-  field) with its `count`, at its loudest row's severity (`error`,
-  `warn`, or `debug` for a finding), and never a row's `sample` or key,
-  which hold the record's own contents. A row that says what it said
-  last run is not news and says nothing in the log. A writer that
-  stores a row it made, new or changed (`ProblemRow::is_news`), calls
-  `datalib_problems::note_recorded`.
+  A person sees it there; a `warn!` reaches nobody who is not reading
+  the log, so do not write one beside a problem. The step logs what is
+  new, once, at its end: one `problems_recorded` line per kind of
+  problem (stage, reason, rule, field) with its `count`, at its loudest
+  row's severity (`error`, `warn`, or `debug` for a finding), and never
+  a row's `sample` or key, which hold the record's own contents. A row
+  that says what it said last run is not news and says nothing in the
+  log. A writer that stores a row it made, new or changed
+  (`ProblemRow::is_news`), calls `datalib_problems::note_recorded`.
 - **A number** — rows written, requests made, queue depth — is a
-  `metric` event, not a sentence with a number in it. The Manage
-  screen's queue and ETA and the sync dashboard's charts come from
-  `invocation_metric_samples`.
+  `metric` event, not a sentence with a number in it.
 
 ## What a line may carry
 

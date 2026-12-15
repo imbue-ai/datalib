@@ -347,7 +347,7 @@ fn render_one(
 
 /// The document under its title: one section per readable page, and the
 /// note for a page that could not be read. Returns the sections and each
-/// readable page's number and text, for its grid row.
+/// readable page's number and text, for its node.
 fn pages_markdown(
     title: &str,
     pages: &[convert::Page],
@@ -360,7 +360,7 @@ fn pages_markdown(
         if p.non_textual {
             // A page we could not read. It goes in the markdown so the
             // gap is visible to whoever opens the document, but carries
-            // no section wrapper and no grid row: there is no content to
+            // no section wrapper and no node: there is no content to
             // navigate to, and the note is the same sentence on every
             // such page in every document. See `convert::note_for_page`.
             body.push_str(&p.text);
@@ -369,7 +369,7 @@ fn pages_markdown(
         }
         // Per-page section wrapper, and a section of its own, so the page
         // renders each page alone. The `data-section-uuid` must be
-        // byte-equal to the page grid row's `uuid` or row→preview
+        // byte-equal to the page node's `uuid` or row→preview
         // navigation silently fails (see `etl::section` docs).
         // The blank line ends the wrapper's HTML block, so the page's
         // first paragraph is read as markdown.

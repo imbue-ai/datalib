@@ -17,31 +17,8 @@ use datalib_schema::problems::{Problem, Reason, Severity};
 use datalib_schema::providers::Provider;
 use serde_json::Value;
 
-/// Bump when the item shape or column mapping changes meaningfully.
-/// v2: ids are minted through `datalib_id`, every row carries its
-///     backpointer, and an item's id carries its stamp in its leading
-///     bits (`datalib_id`'s v8 layout). Every uuid moved.
-/// v4: the comments and reactions feeds are one document per year.
-/// v5: a friend is their own conversation, and the friends list is the
-///     channel alone.
-/// v6: Messenger conversations, one document per year; a comment's link;
-///     a problem row for every field render leaves unread.
-/// v7: a post's and a comment's earlier versions, from the edit files.
-/// v8: group posts in the posts feed, group comments in the comments feed.
-/// v9: a friend's page is led by their chip; the owner is a chip on
-///     their posts, albums, comments, reactions and edits.
-/// v10: a life event's edits are its versions; a friend's Contents
-///     leaves out their `name/` handle; a post on another page repeating
-///     its own stamp is no problem.
-/// v11: a post's "Edited" is a `<time>` stamp.
-/// v12: the owner is marked as the account's own, by their name and the
-///     profile's address, so search reads both as `me`.
-/// v13: the tables no feed reads are counted on record.
-/// v14: a Messenger conversation and the comments and reactions feeds are
-///     one document each, under the chat's own uuid, not one per year.
-/// v15: the tables no feed reads are a note, not a warning.
-/// v16: a post's "Edited", which names no clock, is written `Z`.
-/// v18: each chat's render unit is its raw key, not its document uuid.
+/// Bump when what this crate writes for a document changes, so that the
+/// documents already stored are rendered again.
 pub const RENDER_VERSION: u32 = 18;
 
 pub const SOURCE_LABEL: &str = "Facebook";

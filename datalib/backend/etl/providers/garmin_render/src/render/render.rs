@@ -370,7 +370,7 @@ fn render_family(
     Ok(!charts.is_empty())
 }
 
-/// One section and one grid row per day with any value, newest first.
+/// One section and one node per day with any value, newest first.
 /// Returns how many days.
 fn render_daily_log(out: &mut Out<'_>, parsed: &ParsedGarmin, who: &str) -> Result<usize> {
     let source_id = out.source_id;

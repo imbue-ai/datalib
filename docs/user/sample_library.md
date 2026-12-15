@@ -7,7 +7,7 @@ bring your own data, beside the binaries on the
 - **`star_trek_tng_demo_library.zip`**, the TNG library: made-up data in
   the world of *Star Trek: The Next Generation* that Datalib's own tests
   run on. Picard's mail, chats, calendar, documents, contacts, photos and
-  a few sensors, across 28 sources, already synced by that release. The
+  a few sensors, already synced by that release. The
   rest of this page is about it.
 - **`pride_and_prejudice_library.zip`**, Elizabeth Bennet's library:
   her letters, chats, photographs, walks, calendar and Drive from

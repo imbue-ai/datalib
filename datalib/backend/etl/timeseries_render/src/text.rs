@@ -14,7 +14,7 @@ pub fn short_ts(ms: i64) -> String {
 }
 
 /// A stamp on the page, as a `<time>` like every document's; `short_ts`
-/// is for a grid row's text, which is not markdown.
+/// is for a node's text, which is not markdown.
 pub fn stamp(ms: i64) -> String {
     match datalib_time::IsoOffsetTimestamp::from_unix_millis(ms) {
         Some(t) => datalib_etl_render::message::stamp_html(&t),

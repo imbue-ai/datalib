@@ -1,5 +1,5 @@
 //! The skills on the export owner's profile (`Skills.csv`) as one
-//! document, a section and a grid row per skill, so a skill is found by
+//! document, a section and a node per skill, so a skill is found by
 //! search like anything else the export holds.
 
 use anyhow::{Context, Result};

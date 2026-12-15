@@ -1,5 +1,5 @@
-//! Datalib **render schema** crate — the "universal schema" for the
-//! denormalized tables that back the grid / UI.
+//! The tables every source's data is projected into, whatever the source:
+//! the nodes, their edges and search terms, and what a document says.
 
 pub mod providers {
     include!("providers.rs");

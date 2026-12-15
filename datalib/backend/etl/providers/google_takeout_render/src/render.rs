@@ -33,35 +33,8 @@ use datalib_etl_google_takeout::ingest::{db_path_for, RawDb};
 use datalib_schema::providers::Provider;
 use datalib_sql::{sql_id, Sql};
 
-/// v2: a `created_date` / `when` we cannot parse gets a null `created_at`
-///     instead of a real-looking `1970-01-01T00:00:00`. See
-///     `docs/dev/data_architecture_parse_and_render.md` §6.
-/// v3: ids are minted through `datalib_id`, every row carries its
-///     backpointer, and a message's id carries its stamp in its leading
-///     bits (`datalib_id`'s v8 layout). Every uuid moved, `chat_uuid`
-///     among them.
-/// v5: the author span carries the author's handle as `data-handle`.
-/// v6: a `+1` number without ten digits after the 1 has no handle.
-/// v7: Gemini, YouTube and Google Maps render, a document per year.
-/// v9: Maps reviews draw their follow-up answers, and Google's
-///     no-location sentence is a note; Saved lists, My Maps maps and
-///     Play Books books render, a page each.
-/// v8: a Chat message draws its attachments, earlier versions, quote,
-///     thread, previews, reactions and labels, and a space its name; a
-///     problem row for every field render leaves unread.
-/// v10: a Chat message's "Edited" is a `<time>` stamp.
-/// v11: Chat marks the account's address as its own, so search reads it
-///     as `me`; a Voice text someone else sent, and a voicemail, is to the
-///     account (`to:me`).
-/// v12: a Chat message's stamps keep the zone its date was written in.
-/// v13: a Chat space, a Voice conversation and a feed are one document
-///     each, under the chat's own uuid, rather than one per month or year.
-/// v14: a Chat message's "Edited" whose date names no zone is written `Z`.
-/// v15: a Chat, Gemini or Maps photo's file is linked by its key, held or
-///      not.
-/// v16: a Chat message's `secondary_message_key` is read, not reported.
-/// v17: each chat's render unit is its raw key, not its document uuid.
-/// v18: a named Chat space is a `Google Chat Space`, which `channel:` finds.
+/// Bump when what this crate writes for a document changes, so that the
+/// documents already stored are rendered again.
 pub const RENDER_VERSION: u32 = 18;
 
 fn profile() -> RenderProfile {

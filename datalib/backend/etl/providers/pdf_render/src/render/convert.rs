@@ -4,22 +4,8 @@
 use anyhow::{Context, Result};
 use std::path::Path;
 
-/// Bumped when render output changes in a way that should invalidate
-/// previously-rendered documents — the markdown itself, or the shape of
-/// the `datalib_nodes` projected from it. v4: `account` stopped carrying
-/// the source name.
-/// v5: ids are minted through `datalib_id` under `Content`, and carry
-///     the document's own date in their leading bits (`datalib_id`'s
-///     v8 layout). Every uuid moved; the render unit key is now the blake3.
-/// v10: each page is a section of its own, its markdown as pdf-inspector
-///      wrote it, and its first paragraph is read as markdown.
-/// v11: a document sits in the folder of its first path, and is filed
-///      under the folder of each other (datalib_nodes.rs, `folders`).
-/// v12: a page's box is a part of the page (`PAGE_PART`), drawn flat.
-/// v13: every folder a PDF is in is emitted once, and a document carries
-///      its own node alone (datalib_nodes.rs, `folder_nodes`).
-/// v14: a document under a folder named from the library's root links its
-///      file as `datalib:file/<path>`.
+/// Bump when what this crate writes for a document changes, so that the
+/// documents already stored are rendered again.
 pub const RENDER_VERSION: u32 = 14;
 
 /// One page of converted text.
@@ -67,7 +53,7 @@ pub fn convert(bytes: &[u8], path: &Path) -> Result<Converted> {
         // are required, not cosmetic.
         include_page_numbers: true,
         // Its `<u>` tags around every link are not markdown and clutter
-        // the text of every grid row; the link is kept as a markdown
+        // the text of every node; the link is kept as a markdown
         // link without them.
         detect_underline: false,
         // Left on because it does remove *some* running heads, but it
@@ -428,7 +414,7 @@ mod tests {
         assert!(p[1].non_textual);
         assert!(p[1].text.contains("Page 2"), "{}", p[1].text);
         // The pages that did convert are untouched and still count as
-        // real text, which is what gives them grid rows.
+        // real text, which is what gives them nodes.
         assert!(!p[0].non_textual && !p[2].non_textual);
         assert_eq!(p[0].text, "alpha");
         assert_eq!(p[2].text, "gamma");

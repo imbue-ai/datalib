@@ -23,7 +23,7 @@ use super::parse::{Blob, DocRenderUnit, Event, ParsedBeeper, Person, Room};
 use super::RENDER_VERSION;
 
 /// Everything one network's chats need to render: the profile that
-/// names its grid-row taxonomy, and the chats themselves.
+/// names its node taxonomy, and the chats themselves.
 pub struct NetworkChats {
     pub profile: RenderProfile,
     pub chats: Vec<NormalizedChat>,

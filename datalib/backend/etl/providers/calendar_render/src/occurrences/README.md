@@ -2,9 +2,8 @@
 
 The raw store keeps what the service sends: a series once, with its
 repeat rule, and each occurrence somebody moved, edited or cancelled as
-a row (Google) or a `VEVENT` (CalDAV, `.ics`) of its own. The rendered
-pages keep it that way (`calendar-common/README.md`). What a person or
-an agent usually asks — *what is on my calendar next week* — needs the
+a row (Google) or a `VEVENT` (CalDAV, `.ics`) of its own. What a person or
+an agent usually asks, *what is on my calendar next week*, needs the
 other shape: one row per occurrence, the way Google's
 `events.list?singleEvents=true&timeMin=…&timeMax=…` answers. The
 `render_occurrences` step writes that shape.
@@ -40,7 +39,7 @@ calendar nobody touches for a week keeps last week's window. Read
 `datalib-doltlite -readonly` like every store. Its three tables
 (`occurrences`, `occurrences_window`, `unlisted`) and every column are
 in [`raw_stores.md`](../../../../../../../docs/user/raw_stores.md)
-§ "A calendar's occurrences", the guide the release ships.
+§ "A calendar's occurrences".
 
 A Google `payload` writes its `dateTime`s in the calendar's zone, as
 Google's own listing does; the `start_time` columns use the event's

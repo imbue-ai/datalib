@@ -32,7 +32,7 @@ def rows(a, sql: str, params: list | None = None) -> list[list]:
 
 
 class Found:
-    """Each beat's grid row and each chapter's heading, by their
+    """Each beat's node and each chapter's heading, by their
     `datalib:node/` names, read from the grid index the sync built."""
 
     def __init__(self, a, story: Story):

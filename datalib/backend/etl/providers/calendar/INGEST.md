@@ -1,7 +1,7 @@
 # calendar — what each upstream does
 
-What the downloaders rely on, and how each fact was established. The
-render model (one page per event, series and changed occurrence) is in
+What the downloaders rely on, and how each fact was established. How the
+events read is in
 [`calendar-common/README.md`](../../calendar-common/README.md).
 
 ## The raw store
@@ -31,8 +31,7 @@ Google's, because two of the things it holds have no place in either:
 an event's invitees are a second request, with an outcome of their own
 (so a failed fetch of them is a record that stays owed, not a hole in
 the event), and each invitee carries their answers to the booking
-form, which render shows as a "Booking answers" section. Render
-projects both onto the shared event (`calendar_render/src/render/calendly.rs`).
+form.
 
 `calendars.sync_token` is each calendar's sync token: CalDAV's
 `sync-collection` token, or Google's `nextSyncToken`. It is per
@@ -80,7 +79,7 @@ two apart without expanding each stored series' recurrence.
 ## Fastmail (CalDAV) — measured against a live account
 
 Which credential to use, and how to make it read-only, is in
-[`docs/dev/fastmail.md`](../../../../../docs/dev/fastmail.md).
+[`latchkey.md`](/docs/dev/latchkey.md#fastmail).
 
 - **Discovery starts at `https://caldav.fastmail.com/dav/`.** The bare
   host answers a `PROPFIND` with 404; `/.well-known/caldav` 301s to
@@ -116,8 +115,7 @@ Which credential to use, and how to make it read-only, is in
 - **An event made in Google keeps Google's HTML in `DESCRIPTION`**
   (a `@google.com` `UID`, `<a href=…>` and `<br />` beside `\n`
   line breaks): 24 of 42 events in one week of a calendar shared from
-  Google. Render reads a description holding an editor's tag as HTML,
-  as it does Google's own.
+  Google.
 
 The loop is `datalib_etl_web::dav::sync`, which CardDAV shares: each page
 of a listing is one transaction (what it names, what came with its
@@ -165,9 +163,6 @@ listing cut off before its last page kept no token and starts again.
   leaves the sync token where it was, says so on the calendar's
   `listing:` row and ends the run `incomplete`; the next run lists the
   calendar again.
-- A whole sync of the 7 calendars stored 10,332 events in 10 requests
-  (two calendars ran past one 2,500-event page); the next, incremental,
-  changed nothing in 8.
 - **Pages come in no particular order.** A full listing names a deleted
   series as a `cancelled` resource, and its occurrences may come on
   either side of it; the deleted series is carried across pages so none
@@ -176,19 +171,16 @@ listing cut off before its last page kept no token and starts again.
   reference shows.
 - **`dateTime` is in the calendar's offset; `timeZone` is the event's
   own zone.** A flight made in Tokyo on a New York calendar comes back
-  as `02:00-05:00` beside `Asia/Tokyo`. The wall clock is read in the
-  named zone before it is shown.
-- **Most descriptions are HTML** (1,276 of 1,492 on one calendar); render
-  turns them to text.
+  as `02:00-05:00` beside `Asia/Tokyo`.
+- **Most descriptions are HTML** (1,276 of 1,492 on one calendar).
 
 ## Calendly — from the API reference, not yet run against an account
 
-**Nothing in this section was checked against a live account.** No
-Calendly token was at hand when it was written, so every shape below is
-the one Calendly's published reference gives, and the fixtures in
-`tests/calendar_tests/calendly_*.rs` are made up in that shape. The
-first run against a real account is
-`bazel run //datalib/backend/etl/providers/calendar:calendar_live`
+**Nothing in this section was checked against a live account.** Every
+shape below is the one Calendly's published reference gives, and the
+fixtures in `tests/calendar_tests/calendly_*.rs` are made up in that
+shape. To run it against a real account: `bazel run
+//datalib/backend/etl/providers/calendar:calendar_live`
 (`tests/calendar_tests/live.rs`); what it shows belongs here, in place
 of the "unverified" marks.
 
@@ -216,8 +208,7 @@ run and says how to store a token.
 1. `GET /users/me`. Its `resource.uri` is the user; the last segment
    of it is the one calendar's id, and every event's key is
    `{user uuid}#{event uuid}`. The account row is `calendly`, its
-   `login` the user's `email`, its `principal_href` the user URI (which
-   render uses to name the signed-in user as organizer). A token for a
+   `login` the user's `email`, its `principal_href` the user URI. A token for a
    different user drops the other user's calendar and meetings.
 2. `GET /scheduled_events?user=<uri>&count=100&sort=start_time:asc`,
    with `min_start_time` / `max_start_time` for `since` / `until`, page
@@ -264,8 +255,7 @@ header, not `Retry-After`).
   stored as sent.
 - The order of `event_memberships` and `event_guests`. We sort both, so
   a reshuffle is not a change; if Calendly's own order meant something
-  (the first host as organizer), it is lost, and render names the
-  signed-in user as organizer instead.
+  (the first host as organizer), it is lost.
 - `start_time`'s precision (`2020-01-02T03:04:05.678123Z` in the
   reference) and that it is always UTC.
 

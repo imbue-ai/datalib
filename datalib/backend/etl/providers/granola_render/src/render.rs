@@ -33,11 +33,8 @@ use crate::kinds;
 use crate::meeting::{lines, people, said_at, Line, Meeting, Person};
 use crate::store::{Held, Store};
 
-/// v2: a meeting is a chat-common chat; who was invited, the summary
-/// and the notes are its first items.
-/// v3: those first items have no `author`: their headings name no one.
-/// v4: kinds in one casing; a transcript line's name is a line long.
-/// v5: each chat's render unit is its raw key, not its document uuid.
+/// Bump when what this crate writes for a document changes, so that the
+/// documents already stored are rendered again.
 pub const RENDER_VERSION: u32 = 5;
 
 pub const SOURCE_LABEL: &str = "Granola";

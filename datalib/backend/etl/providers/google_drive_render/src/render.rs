@@ -1,6 +1,6 @@
 //! One document per Google Doc, Sheet or Slides deck: its newest capture as markdown,
 //! each comment thread folded in after the text it was made on, and a
-//! grid row for the file and for every comment and reply.
+//! node for the file and for every comment and reply.
 
 use std::collections::{BTreeMap, HashMap};
 use std::ops::Range;
@@ -34,39 +34,8 @@ use crate::tree::{self, Places};
 use crate::unsupported;
 use crate::{doc, sheet, slide};
 
-/// v1: Docs only, with their comment threads.
-/// v2: a Doc's images link the blob store rather than a copy beside it.
-/// v3: the account's own comments mark its address as the account's, so
-///     search reads it as `me`.
-/// v4: the files that are not Docs are counted on record.
-/// v5: a comment's time, which Drive stamps in its own UTC, says it
-///     names no one's clock (`Z`).
-/// v6: the files that are not Docs are a note, not a warning.
-/// v7: a Doc sits under its folders, named, top first from My Drive or a
-///     shared drive, and is filed under every other folder that holds it.
-/// v8: every folder and drive a Doc is in is emitted once
-///     (tree.rs, `Places::containers`).
-/// v9: a comment thread's node is of the kind its first comment's row is,
-///     `Google Doc Comment`.
-/// v10: an image is linked by its key, held or not.
-/// v11: a Doc carries no record of its commenters; its own row names the
-///     account's address.
-/// v12: the account is one card under the source's `People`, and a Doc's
-///     row no longer names it.
-/// v13: a comment thread with no quote is named for its first comment.
-/// v14: a comment thread's first row is its node: named as the thread is;
-///      no node names the account.
-/// v15: a Doc's comments are numbered in the order the page shows them.
-/// v16: kinds in Title Case (`Shared Drive`).
-/// v17: Sheets render; a Doc's list is one block, and a comment thread on
-///      one of its items follows that list rather than the next.
-/// v18: Slides decks render.
-/// v19: a Doc's heading is a row under the heading above it, its part of
-///      the Doc a box under it, and a comment thread sits in the heading
-///      whose part it was made on.
-/// v20: an image the download kept no bytes of says so.
-/// v21: a slide is a row in its deck, its part of the deck a box under
-///      it, and each image not downloaded is a problem of its own.
+/// Bump when what this crate writes for a document changes, so that the
+/// documents already stored are rendered again.
 pub const RENDER_VERSION: u32 = 21;
 
 pub const SOURCE_LABEL: &str = "Google Drive";

@@ -57,7 +57,7 @@ mod tests {
     /// A stamp that will not parse must come back `None`, never the
     /// epoch: the caller then inherits the previous item's stamp or
     /// leaves `created_at` null. Malformed mail `Date` headers were a
-    /// live source of fake-1970 grid rows.
+    /// live source of fake-1970 nodes.
     #[test]
     fn iso_to_ms_refuses_to_invent_a_timestamp() {
         assert_eq!(

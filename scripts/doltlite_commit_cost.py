@@ -1,7 +1,6 @@
 #!/usr/bin/env -S uv run python
 """What a doltlite write costs on disk, by key shape, transaction shape and
-commit cadence — the same rows in every variant. The dated results are in
-`hack/doltlite_commit_cost/README.md`; the write-up is
+commit cadence — the same rows in every variant. The write-up is
 `docs/dev/doltlite.md` § "What a write costs".
 
     bazelisk build //third-party/doltlite:doltlite

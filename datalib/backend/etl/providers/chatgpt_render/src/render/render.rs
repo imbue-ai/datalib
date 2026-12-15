@@ -1,6 +1,6 @@
 //! ChatGPT render: convert parsed conversations into the shared
-//! `chat-common` normalized model and delegate markdown / grid-row /
-//! grid-row plumbing to [`datalib_etl_chat_common::render::render_all`].
+//! `chat-common` normalized model and delegate markdown / node /
+//! node plumbing to [`datalib_etl_chat_common::render::render_all`].
 
 use std::collections::HashMap;
 
@@ -35,38 +35,8 @@ use datalib_schema::problems::{Problem, Reason};
 use datalib_schema::providers::Provider;
 use serde_json::Value;
 
-/// Bump when the item-shape / column mapping changes meaningfully.
-/// v4: render via chat-common.
-/// v5: ids are minted through `datalib_id` instead of passing OpenAI's
-///     through (#216). Every uuid this renderer emits changed,
-///     `chat_uuid` among them — and `chat_uuid` names the output
-///     directory, so a tree written by v4 cannot be updated in place.
-///     The render step discards it wholesale; see
-///     `DataProcessor::render_version`.
-/// v6: a message with no `create_time` — and no previous item's stamp to
-///     inherit from — gets a null `created_at` instead of a real-looking
-///     `1970-01-01T00:00:00`. See
-///     `docs/dev/data_architecture_parse_and_render.md` §6.
-/// v8: `account` is the login's email rather than OpenAI's opaque
-///     `user-…` id.
-/// v9: every id carries its row's `created_at` in its leading bits
-///     (`datalib_id`'s v8 layout).
-/// v11: the private-use characters around a cited span are dropped
-///     instead of showing as boxes.
-/// v12: the words beside an image, quotes of uploaded files and named
-///     entities are kept; empty steps are left out; cited pages are
-///     listed after the text.
-/// v13: a message is keyed within its conversation, since a branched
-///     conversation repeats the original's message ids.
-/// v14: an answer's author is its model's chip (`ai_model:` handle).
-/// v15: the account's address is tied to "Me", so search reads it as `me`.
-/// v16: an HTML tag in a message shows as typed.
-/// v17: a message is markdown as written again, HTML included.
-/// v18: a conversation sits in the project or custom GPT it was held in.
-/// v19: the project or custom GPT is emitted once, not copied into every
-///     conversation.
-/// v20: an image on another host a message loads is named by its key.
-/// v21: each chat's render unit is its raw key, not its document uuid.
+/// Bump when what this crate writes for a document changes, so that the
+/// documents already stored are rendered again.
 pub const RENDER_VERSION: u32 = 21;
 
 pub const SOURCE_LABEL: &str = "ChatGPT";

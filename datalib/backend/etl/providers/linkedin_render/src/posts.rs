@@ -350,7 +350,7 @@ fn post_placeholder(
 }
 
 /// A path-less attachment whose only job is to carry the post URL into
-/// the grid row's `source_url`. The chat renderer draws attachments only
+/// the node's `source_url`. The chat renderer draws attachments only
 /// for attachment-kind items, so this stays invisible in the transcript.
 fn linkout(url: &str) -> Vec<NormalizedAttachment> {
     match nonempty(url) {

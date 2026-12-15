@@ -3,9 +3,9 @@
 Reads a folder on this machine — an Obsidian vault, a folder of notes —
 and stores the text of every `.md` and `.markdown` file under it, one
 row per file, keyed by the file's path under the folder, and the bytes
-of every image beside them, so a note can show the images it embeds. No account and
-no credentials: the config is `fswalk.path`. Turning a note into a page
-is the render step's job ([`../markdown_render/TRANSLATE.md`](../markdown_render/TRANSLATE.md)).
+of every image beside them. No account and
+no credentials: the config is `fswalk.path`. What becomes of a note is
+in [`../markdown_render/TRANSLATE.md`](../markdown_render/TRANSLATE.md).
 
 ## What one run does, and what the next costs
 
@@ -41,16 +41,14 @@ read it, and so does an `.ignore` file anywhere in the tree.
 
 | table | key | holds |
 |---|---|---|
-| `markdown_files` | the path under the folder, slash-separated (`Bridge/Warp core.md`) | `blake3` and `size` of the bytes read, `modified_at` (the file's mtime, ending `Z`: a filesystem stamp names no clock), and `text`, the whole file |
-| `markdown_scan_meta` | the source's id | `root`, the folder as the config names it, `~` expanded; render builds the link to each note's file from it: `file://` for an absolute folder, `datalib:file/` for one named relative to the library |
+| `markdown_files` | the path under the folder, slash-separated (`Bridge/Warp core.md`) | `blake3` and `size_bytes` of the bytes read, `modified_at` (the file's mtime, ending `Z`: a filesystem stamp names no clock), and `text`, the whole file |
+| `markdown_scan_meta` | the source's id | `root`, the folder as the config names it, `~` expanded |
 | `markdown_attachments` | `<folder>#<path>` | an image's path under the folder (`name`), its folder (`owner_id`) and the `blake3` its bytes are under in `blobs.sqlite`, the blob store beside this one |
 | `ingested_files` | `(scope, rel_path)` | the cursor: each file's hash when it was last stored |
 
 The two note tables have the usual `_bookkeeping` sidecar;
-`markdown_attachments` is a blob edge table (`CasEdgeRow`), so a page
-reaches an image at its key,
-`/data/<group>/ingest/ref/markdown_attachments/<path>`
-(`datalib/backend/blob_store/README.md`).
+`markdown_attachments` is a blob edge table (`CasEdgeRow`;
+`datalib/backend/blob_store/README.md`).
 
 An image is a file whose name ends `.png`, `.jpg`, `.jpeg`, `.gif`,
 `.webp`, `.avif`, `.bmp` or `.svg`, in any case: what Obsidian embeds as
@@ -60,9 +58,8 @@ as every blob does (`datalib/backend/etl/README.md` §"Blob CAS and
 per-provider edge tables"). A link to a picture is the picture under
 the link's path, stored once.
 
-The note's text is in the store, not read from disk at render time, so
-the store's history holds every version a sync read, including notes
-since deleted from the folder.
+The store's history holds every version of a note a sync read, including
+notes since deleted from the folder.
 
 ## When part of a scan fails
 
@@ -86,16 +83,12 @@ since deleted from the folder.
   the notes; point a `pdf` source at the same folder for those. A
   `media` source over the same folder keeps a second copy of the images.
 - It does not store an image outside the folder (`../elsewhere.png`, an
-  absolute path) or on the web (`https:`): a note's link to one is left
-  as written, the app does not show it, and search does not see it.
-- A folder is not yet a container a person can browse by; where a note
-  is filed is its `source_path`.
+  absolute path) or on the web (`https:`).
 
 ## Inspecting a scan
 
-`datalib-doltlite` reads the store; stock `sqlite3` cannot open a
-`.doltlite_db`, but `datalib-doltlite -readonly <store>.doltlite_db .dump
-| sqlite3 out.sqlite` turns it into a plain SQLite file.
+Stock `sqlite3` cannot open the store
+([`doltlite.md`](/docs/dev/doltlite.md#getting-the-data-out-export-to-plain-sqlite)).
 
 ```sh
 datalib-doltlite -readonly <root>/<source>/ingest/entities.doltlite_db \

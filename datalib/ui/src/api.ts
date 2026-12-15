@@ -214,7 +214,7 @@ export type SearchResponse = RowsResponse<SearchRow> & { query_echo: QueryEcho }
 // scrolling/highlighting uses the `<div data-section-uuid="…">`
 // wrappers the renderer emits (one per message, plus nested ones for
 // tool_use / tool_result / thinking blocks). The attribute value is
-// the same as the grid row's `uuid` column.
+// the same as the node's `uuid` column.
 // One row from the `edges` table joined with the destination
 // markdown's title. The backend produces this list on every
 // `{UNIFIED_GRID_AND_SEARCH_INDEX}/doc/{uuid}` response — see `EdgeRowOut` in
@@ -298,7 +298,7 @@ export type DocumentResponse = {
   source_label: string | null;
   source_url: string | null;
   /// The configured source this document came from, as the grid's
-  /// Source column shows it; null when no grid row points at the doc.
+  /// Source column shows it; null when no node points at the doc.
   source_ref: Identity | null;
   /// The picture the document is, where it is one (`datalib:photo/…`):
   /// such a document has no page, and `pieces` is empty.

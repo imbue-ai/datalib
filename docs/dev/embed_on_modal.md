@@ -264,11 +264,8 @@ JavaScript SDK cannot reach (#1815).
   a T4 Sandbox comes to $0.78 an hour, of which the GPU is $0.59. The
   price table in `modal.rs` is read from modal.com/pricing and has to
   follow it. Modal's own bill is the one to trust.
-- **The Manage screen's Modal spend column** sums the estimate over the
-  runs the run store keeps, per `embed` step and for its group, with
-  the total climbing run by run behind it and the latest run's Sandboxes
-  and Sandbox time in its hover (`http/src/manage/spend.rs`). It hides
-  while no row has spent anything.
+- **The estimate is summed over the runs the run store keeps**, per
+  `embed` step and for its group (`http/src/manage/spend.rs`).
 - **The run ends with one line** on its Manage row's Status and in its
   log: "embedded 8192 chunks on Modal: 3 T4 Sandbox(es), 6 min 0 s of
   Sandbox time, about $0.08 at list price" (`modal::summary`). A failed
@@ -277,18 +274,11 @@ JavaScript SDK cannot reach (#1815).
 ## What a person notices
 
 - With the parameter set, a source's first embed takes minutes rather
-  than hours and shows the same progress bar; its daily embeds run here
-  as before.
-- While it runs, the row's Status says "search index: embedding on
-  Modal"; when it ends, the line above.
+  than hours; its daily embeds run here as before.
 - A run over the threshold with no Modal sign-in fails and says how to
   sign in or raise the threshold (`modal::not_signed_in`). It does not
   quietly embed here, which would cost the hours the person chose not to
   spend.
-- On a build between releases whose pinned model is not the last
-  release's, a run over the threshold fails, naming both models, and
-  caches nothing from Modal. A release build, whose image is its own,
-  never sees this.
 - A search reads these vectors as any other. Vectors from a GPU and from
   a Mac differ in the last digits, as Metal's and the CPU's do.
 
@@ -385,10 +375,6 @@ together 54 s after: the account pulling the image, once, before Modal
 places any Sandbox and starts to bill. How many Sandboxes a run makes
 does not change it.
 
-**Through the step, first measured.** `datalib-step` 0.55.0 sent the TNG fixture's 74
-owed `claude-api` chunks to one T4 Sandbox: 108.9 s, nearly all of it
-the Sandbox's start on an account that had not pulled the image, about
-$0.02 at list price. Against the fixture's own vectors the worst cosine
-was 0.99966. Then 5,000 made-up prompts of about 2 KB came back whole
-from two T4 Sandboxes, 4,096 in 132.8 s and 904 in 96.2 s, worst cosine
-0.99833 against Metal on 50 of them.
+**Agreement through the step.** The TNG fixture's chunks embedded by a
+T4 Sandbox against its own vectors: worst cosine 0.99966; 50 made-up
+prompts of about 2 KB against Metal: 0.99833.

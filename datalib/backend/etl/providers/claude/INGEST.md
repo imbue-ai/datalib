@@ -1,19 +1,21 @@
 # Claude: download
 
 The `claude` source has **two ingest methods**, one table each on the
-ingest step's params, sharing one renderer:
+ingest step's params:
 
 | method table               | what the ingest step does                | needs credentials |
 |----------------------------|--------------------------------------------|-------------------|
 | `[steps.params.api]`       | walks the live `claude.ai` API             | yes               |
 | `[steps.params.export]`    | reads an unpacked bulk export off its `path` | no              |
 
-Both write **the same tables of the same raw store** — `users`,
-`orgs`, `projects`, `project_docs`, `conversations`,
-`claude_attachments`, and for the `api` method `project_docs_listings`,
-`cowork_sessions` and `cowork_events` (§"Cowork tasks")
-— which is the whole point: `render` has one
-input shape to be correct against, and there is exactly one parser.
+Both write **the same tables of the same raw store**, so one parser
+reads either: `users`, `orgs`, `projects`, `project_docs`,
+`conversations`, `claude_attachments`, `claude_remote_media` (the images
+a conversation loads from other hosts,
+[`etl/README.md`](../../README.md#a-documents-remote-media)), and for the
+`api` method `project_docs_listings`, `cowork_sessions` and
+`cowork_events` (§"Cowork tasks"). What the rows become is in
+[`TRANSLATE.md`](../claude_render/TRANSLATE.md).
 
 The store is `<data_root>/<group>/ingest/entities.doltlite_db`, with a
 `<table>_bookkeeping` sidecar per table and the blob CAS beside it; the
@@ -33,14 +35,13 @@ conversation is coerced into it on its way out of the store, by
 
 What goes *in* is the API response with every null-valued object key
 dropped (`canonicalize_conversation_payload`). claude.ai's replicas do
-not agree on whether a field with no value is sent as `null` or left
-out — the same untouched conversation came back both ways five minutes
-apart, on `chat_messages[].content[]` down to
-`display_content.link.*` — and either spelling reads the same
-everywhere here, so storing one of them is what keeps a no-change
-refetch from counting as `modified` and re-rendering. Null array
-elements stay; they are positional. The export ingest stores its file
-as written: one export comes from one serializer.
+not agree on whether a field with no value is sent as `null` or left out
+— the same untouched conversation came back both ways five minutes
+apart, on `chat_messages[].content[]` down to `display_content.link.*` —
+and either spelling reads the same everywhere here, so storing one of
+them is what keeps a no-change refetch from counting as `modified`. Null
+array elements stay; they are positional. The export ingest stores its
+file as written: one export comes from one serializer.
 
 ## Auth + Cloudflare
 
@@ -111,16 +112,16 @@ the step.
 | the rate limit (the shared give-up guard tripped), or 25 failures in a row in one loop | `phase:conversations`, `phase:projects`, `phase:cowork` or `phase:attachments`, wherever it stopped | the next run that gets through; the walk stops there, since every later request would be refused too |
 | a conversation or project in a bulk export with no `uuid` | `phase:export` | the next export ingest without one |
 
-Render shows a `conversations:` or `claude_attachments:` row on the
-conversation's page. A `404` on the detail of a conversation the
-listing names is a failure like any other: what the mirror holds stays,
-and only a listing that leaves the conversation out deletes it. The `listing:`/`phase:` rows and the `config:` rows
-of a run that got to its end replace the last run's, on both the listing
-path and the `conv_uuids` path. A run the rate limit cut short adds its
-`listing:`/`phase:` rows and clears none, and does not rewrite the
-`config:` rows, since it did not check every configured entry. A run
-that was asked to stop clears none either, and records nothing about a
-request the stop refused. What it did not reach is still owed.
+A `404` on the detail of a conversation the listing names is a failure
+like any other: what the mirror holds stays, and only a listing that
+leaves the conversation out deletes it. The `listing:`/`phase:` rows and
+the `config:` rows of a run that got to its end replace the last run's,
+on both the listing path and the `conv_uuids` path. A run the rate limit
+cut short adds its `listing:`/`phase:` rows and clears none, and does
+not rewrite the `config:` rows, since it did not check every configured
+entry. A run that was asked to stop clears none either, and records
+nothing about a request the stop refused. What it did not reach is still
+owed.
 
 ## Projects
 
@@ -140,16 +141,10 @@ Two tables: `projects` (the listing entry, `org_uuid` / `org_name` /
 `…/projects/{id}/docs` returns each document's **full text inline** in
 `content`. There is no `preview_url`, no second fetch, and no binary
 retained server-side — Claude keeps only its own text extraction. Same
-shape as `chat_messages[*].attachments[]` (see the table above), and the
+shape as `chat_messages[*].attachments[]` (§"Attachments"), and the
 same conclusion: nothing to put in the blob CAS, so `project_docs` is a
-plain payload table rather than a CAS edge.
-
-One consequence worth knowing: Claude extracts text from *any* upload,
-so a project whose "knowledge document" is a 500-page EPUB stores half a
-megabyte of pandoc-flavored markup. The raw store keeps all of it; the
-**render** step clamps what reaches the page and the node at
-`max_project_doc_bytes` (render-step param, default 128 KiB) and appends
-a visible truncation marker. Raising it and re-rendering backfills.
+plain payload table rather than a CAS edge. Claude extracts text from
+*any* upload, so a 500-page EPUB is half a megabyte of markup in one row.
 
 ### Incrementality
 
@@ -179,12 +174,11 @@ rest, so the next sync sweeps every project again;
 `tests/claude_tests/reset_and_resync.rs` checks that the rows come back identical.
 
 **Project deletions are not mirrored.** A project or knowledge document
-removed upstream keeps its row (and keeps rendering): the project walk
-only upserts what the listing returns. A reset (`datalib-pipeline reset`)
-is the way to drop them. A UUID in
-`api.project_uuids` that matches nothing in any visible org is a
-`config:project_uuids:<value>` problem rather than quietly mirroring
-nothing.
+removed upstream keeps its row: the project walk only upserts what the
+listing returns. A reset (`datalib-pipeline reset`) is the way to drop
+them. A UUID in `api.project_uuids` that matches nothing in any visible
+org is a `config:project_uuids:<value>` problem rather than quietly
+mirroring nothing.
 
 ## Cowork tasks
 
@@ -208,13 +202,10 @@ reads both:
   cookie (`api::sessions_request`). Without `tags=cowork-remote` the
   listing leaves Cowork tasks out.
 
-What decides which way a task is stored is not known. Measured on
-2026-11-16 over five tasks: one started in the desktop app with a
-folder picked and one started in a browser with two pictures attached,
-both in a personal org, became chats; three started in a browser stayed
-sessions, one in a personal org and two in a Team org, one of those
-with a picture pasted in. A task that is a chat was not in the session
-listing.
+What decides which way a task is stored is not known: of five tasks
+looked at, two became chats and three stayed sessions, and neither the
+kind of org, where the task was started nor what was attached told them
+apart. A task that is a chat was not in the session listing.
 
 `api.cowork` (default **on**) turns the session walk on and off;
 `api.cowork_session_ids` names tasks to fetch instead of listing,
@@ -229,15 +220,12 @@ Two tables: `cowork_sessions` (the listing entry, `tags` sorted, with
 `cowork_events` (one row per event, its id the `event_id`, with
 `session_id` and `sequence_num` promoted). The events are keyed
 `(session_id, id)`, with `id` unique on its own, so one task's log is
-one range of the store and a render reads only the logs of the tasks it
-draws; a store written before that shape is re-keyed by the ladder's
-rung 2 at its next start. A task is held at its
-`last_event_at` and its title (`cowork::version_of`): the first moves
-only when the log grows, the second when it is renamed. Its
-`updated_at` is not used, because it moves whenever the task's
-connection or status changes. An owed task's log is read whole and
-written with its row in one transaction, and an event the log no
-longer has is deleted.
+one range of the store. A task is held at its `last_event_at` and its
+title (`cowork::version_of`): the first moves only when the log grows,
+the second when it is renamed. Its `updated_at` is not used, because it
+moves whenever the task's connection or status changes. An owed task's
+log is read whole and written with its row in one transaction, and an
+event the log no longer has is deleted.
 
 A file the person attached is named on their message's event, in
 `file_attachments` (`file_uuid`, `file_name`, `file_size`, `is_image`),
@@ -250,15 +238,11 @@ A task the session listing names that this run's conversation listing
 also names (`workspace_session_id`) is counted as `cowork_as_chats`
 and left to its chat. A complete listing of an org prunes that org's
 tasks it does not name, including one that has become a chat since, so
-one task is never two pages (`when_deleted_upstream` applies). A
+one task is never held twice (`when_deleted_upstream` applies). A
 listing that fails is a `listing:cowork org:<org uuid>` problem, and
 nothing of that org is pruned. A log that answers 404 means the task
 was deleted after the listing, and it goes. `api.since` gates a task
 by its `last_event_at`, as it gates a conversation by its `updated_at`.
-
-The render turns each task into a conversation in the export shape
-(`cowork::to_export_shape`; `../claude_render/TRANSLATE.md`
-§"Cowork tasks" has what is drawn).
 
 ## The `export` method: ingesting a bulk export
 
@@ -278,8 +262,7 @@ and writes the same rows the API walk writes: `users` from
 `users.json`, `conversations` from `conversations.json`, and each
 project split into a `projects` row plus one `project_docs` row per
 nested knowledge document — the same split the API gets from its two
-separate endpoints. Render then reads the store exactly as it does for
-the `api` method.
+separate endpoints.
 
 Every run reads the whole export, so a row's `_bookkeeping` sidecar is
 stamped the first time a run reads the row and left alone after (its
@@ -298,21 +281,13 @@ store.
 
 `conversations.org_uuid` / `org_name` stay **NULL** for an
 export-ingested row. An export carries no organization anywhere; only
-the API walk learns one, from `/organizations`. That NULL is
-load-bearing rather than merely absent: `render::parse::parse_loaded`
-reads it as "this payload is already export-shaped" and skips
-`normalize_to_export_shape`, which would otherwise stamp the row
-`_source: {via: "claude.ai/api", org_uuid: ""}` — a lie about its
-provenance, and an organization with an empty uuid above the
-conversation in the grid's tree. A conversation whose payload happens
-to carry its own `_source.org_uuid` (an export produced from our own API
-mirror) still sits under its organization: render reads that from the
-payload, not the column.
-
-Projects are the other way round — the render side reads a project's
-org from the **column** — so `_source.org_uuid` / `_source.org_name`
-are lifted out of the project payload at ingest time when the file has
-them.
+the API walk learns one, from `/organizations`. That NULL is also what
+says a payload is already export-shaped: anything that reads the store
+has to skip `normalize_to_export_shape` for such a row, or it stamps the
+row with a source and an empty organization it never had. An export
+produced from our own API mirror carries `_source.org_uuid` in its
+payloads; a conversation keeps it there, and a project's is lifted into
+the columns.
 
 ### No blob CAS
 
@@ -322,25 +297,17 @@ the `export` method deliberately does not have;
 `chat_messages[*].attachments[]` carry their text inline and have no
 bytes to fetch at all (see the next section). So there is nothing on
 disk to content-address, and `claude_attachments` stays empty for an
-export-backed store. If Anthropic ever ships the binaries inside the
-export, `src/ingest/export.rs` is where the CAS walk goes.
+export-backed store.
 
 ## Attachments: `files[]` vs `attachments[]`
 
 Each message in a conversation has **two** distinct attachment
-slots, which Claude exposes as separate JSON arrays. They look
-similar but they are not interchangeable, and the bytes-at-rest
-treatment differs.
+slots, which Claude exposes as separate JSON arrays:
 
-| Slot | What it carries | Ingest | Render |
-|---|---|---|---|
-| `chat_messages[*].files[]` | A downloadable file — an upload (image, PDF, …) or one Claude's sandbox made (`file_kind: "blob"`, which names no URL). Has `file_uuid`, `file_name`, and for an upload `preview_url` and `document_asset.url`. | The file loop → the blob CAS, with a `claude_attachments` edge from the conversation's `file_uuid` to the bytes. | chat-common materializes it by `file_uuid`: an image inline, anything else as a link. |
-| `chat_messages[*].attachments[]` | **Text** Claude extracted from an upload: `id`, `file_name`, `file_type`, `file_size`, `extracted_content`. **No `preview_url`** — the binary is not retained server-side. | Nothing to fetch; no edge row. | `render_extracted_attachment`: a quoted block headed `**[attachment: <name>]**`. |
-
-An `attachments[]` item has no CAS edge because there are no bytes to
-address: its content is already in `conversations.payload`. If Claude
-ever starts keeping those binaries (a download URL appears in the
-payload), they would get edges like `files[]`.
+| Slot | What it carries | Ingest |
+|---|---|---|
+| `chat_messages[*].files[]` | A downloadable file — an upload (image, PDF, …) or one Claude's sandbox made (`file_kind: "blob"`, which names no URL). Has `file_uuid`, `file_name`, and for an upload `preview_url` and `document_asset.url`. | The file loop → the blob CAS, with a `claude_attachments` edge from the conversation's `file_uuid` to the bytes. |
+| `chat_messages[*].attachments[]` | **Text** Claude extracted from an upload: `id`, `file_name`, `file_type`, `file_size`, `extracted_content`. **No `preview_url`** — the binary is not retained server-side. | Nothing to fetch; no edge row. |
 
 The edges are written in the conversation's transaction, one per
 `file_uuid` its messages name, with no `blake3`; a refetch that no
@@ -361,22 +328,13 @@ that names no org, is not there to fetch rather than failed: its edge is held wi
 a `not_found` warning, and asked for again only when its conversation
 changes and is refetched.
 
-A `404` from `/contents` is not proof the file is gone. On one real
-root, a first download in October 2026 got `404` for every picture
-uploaded before March 2026 (seven of them) and the file for every
-newer one. A month later, after the store was cleared, the same
-requests got all seven. Rate limiting is unlikely to explain it: a
-rate limit comes back as `429`, which this download handles on its
-own path. The failures were also spread over a minute and fell by
-upload date, not at random. Since a `404` is held until its
-conversation changes, those pictures stayed missing for the month
-between. What is still open:
-
-- Whether a `404` should be asked again on later runs. If more of
-  these turn up for pictures, it should.
-- Older sandbox files carry a `path` and no `download_source`.
-  `/contents` answers `404` for them, both times. They may live at
-  another address, or be gone.
+A `404` from `/contents` is not proof the file is gone. One download got
+`404` for all seven pictures more than about seven months old, and a
+month later, after the store was cleared, the same requests got all
+seven. Since a `404` is held until its conversation changes, they stayed
+missing for that month; if more turn up, a `404` should be asked again on
+later runs. Older sandbox files carry a `path` and no `download_source`,
+and `/contents` answers `404` for them every time.
 
 ## What is owed
 
@@ -423,79 +381,38 @@ summary counts it as `kept_deleted_upstream`. Stubs are still pruned;
 they hold nothing. Why someone wants that:
 [`docs/dev/deleted_upstream.md`](../../../../../docs/dev/deleted_upstream.md).
 
-## Bootstrapping from an export, then keeping it fresh with the API
+## Seeding a store from an export
 
-**Not built, and not quite safe to do by hand yet — read the hazard at
-the end before trying it.** Written down because it is the obvious thing
-to want: seed years of history from a bulk export (which needs no
-credentials and no rate limit), then let the `api` method keep it
-current.
+The step refuses a config naming both `api` and `export`. To start from
+an export and go on with the API, ingest the export once, then replace
+the step's `export` table with `api`:
 
-Because both methods write the same tables of the same store, most
-of this already works:
+- The API walk owes only what its sidecars do not hold at the listed
+  `updated_at`, and the export ingest holds each conversation at the
+  `updated_at` its payload carries, so the first API run fetches only
+  what moved since the export was taken. Both methods key a row by
+  Anthropic's own uuid.
+- A conversation the API has not fetched again keeps what the export
+  lacks: its `org_uuid` and `org_name` stay NULL and its files have no
+  edges. To fill them, make the API fetch it: raise
+  `refetch_newest_conversations`, name it in `api.conv_uuids`, or
+  `datalib-pipeline reset` the store.
 
-  * **Incrementality falls out for free.** The API walk owes what its
-    sidecars do not hold at the listed `updated_at`, and the export
-    ingest holds each conversation at the `updated_at` its payload
-    carries. So an export-seeded store is already "up to date" for
-    everything that has not changed since the export was taken — the
-    first API run fetches only what actually moved, not the whole
-    account.
-  * **Identity survives the switch.** `datalib_nodes.uuid` is minted from
-    Anthropic's own conversation UUID under the group id
-    (`docs/dev/entity_ids.md`), and neither changes when the ingest step
-    swaps `export` for `api`, so a conversation keeps the same id, the
-    same rendered path, and its feedback history.
-
-Two things stay half-filled, and both come from the same root: a row is
-only ever enriched when the API *detail-fetches* it, and the whole point
-above is that it mostly won't.
-
-  * **`org_uuid` / `org_name`.** An export carries no organization, so
-    those columns are NULL on export-ingested rows, and render puts such
-    a conversation under no organization node: the grid's In column
-    names none for it, and `org:` does not find it. They fill in per
-    conversation as the API re-fetches it. This is not wrong — the row
-    really did come from somewhere with no org — but in a mixed store
-    only the part the API has touched sits under its organization.
-  * **Attachments.** Export rows have no CAS edges (there are no bytes
-    in an export to hash), so their attachments keep rendering as
-    un-fetched until the same re-fetch happens.
-
-To force either one, make the API re-fetch: widen `api.since`, raise
-`refetch_newest_conversations`, name the conversations in
-`api.conv_uuids`, or `datalib-pipeline reset` the whole store.
-
-### The hazard: don't leave both download steps pointed at one store
-
-The export ingest treats the export as a complete snapshot and **prunes
-every conversation the export does not mention**. That is correct when
-the export is the only writer. It is destructive once the API has added
-conversations the export predates: re-running the export ingest over
-that store would delete exactly the rows the API just fetched.
-
-So the bootstrap goes one way only: ingest the export, then
-replace the ingest step's `export` table with `api` and don't run the
-export ingest against that store again. (The step refuses a config
-naming both, so one config cannot run the two against one store.)
-
-Making it a supported configuration means teaching the export prune
-whose rows it owns. The API prune already does: it leaves NULL-`org_uuid`
-rows alone. The export prune has no such limit, and `users` /
-`projects` / `project_docs` would need their own answer.
+**Never go back to `export` on that store.** The export ingest takes the
+export as a complete snapshot and deletes every conversation it does not
+mention, which by then is every one the API added.
 
 ## Named conversations
 
-`api.conv_uuids` (bare UUIDs or `https://claude.ai/chat/<uuid>` URLs) fetches exactly those
-conversations, every run, instead of walking the listing, and prunes
-nothing. Each
-org is tried in turn; a `404`, or a `403` that outlasts the retries,
-means "wrong org, try the next". The rows are upserted beside what the
-store already holds. The listing's settings (`since`,
-`max_conversations_per_run`, `refetch_newest_conversations`) then do
-nothing, and each one set is a warning row (`ignored`) on the Manage
-screen. `seconds_between_requests` still applies, and projects are
-still mirrored.
+`api.conv_uuids` (bare UUIDs or `https://claude.ai/chat/<uuid>` URLs)
+fetches exactly those conversations, every run, instead of walking the
+listing, and prunes nothing. Each org is tried in turn; a `404`, or a
+`403` that outlasts the retries, means "wrong org, try the next". The
+rows are upserted beside what the store already holds. The listing's
+settings (`since`, `max_conversations_per_run`,
+`refetch_newest_conversations`) then do nothing, and each one set is an
+`ignored` warning row in `problems`. `seconds_between_requests` still
+applies, and projects are still mirrored.
 
 ## Rate limits
 

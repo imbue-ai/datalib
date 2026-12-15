@@ -79,8 +79,7 @@ npx playwright show-trace /tmp/e2e/playwright-report/data/<hash>.zip
 Each part's job runs `bazel test` with the test job's configuration
 (`-c opt --config=release --config=ci --nostamp`, plus `--config=pr-tests`
 on a PR), so it replays what that job built. A job with any other
-configuration shares no cache entry with it: one attempt rebuilt 2664
-actions with no cache hits and took 999 s against the gate's 143 s.
+configuration shares no cache entry with it and rebuilds everything.
 
 ## Cost
 

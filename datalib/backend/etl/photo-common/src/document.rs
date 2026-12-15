@@ -1,4 +1,4 @@
-//! A photo as a document: its grid row and search terms, its front matter,
+//! A photo as a document: its node and search terms, its front matter,
 //! the text a diff of two renders compares, and the `RenderedDocument` the
 //! render store keeps it in. Pure; a source's render crate builds the
 //! [`PhotoDoc`] and emits what this returns.

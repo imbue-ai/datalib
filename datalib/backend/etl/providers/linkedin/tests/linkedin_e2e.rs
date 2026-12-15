@@ -287,7 +287,7 @@ fn ingests_complete_export_and_renders_all_message_feeds() -> Result<()> {
             md_a.contains("And a second reply on the same post."),
             "both comments on one post survive ingest and land in its thread: {md_a}"
         );
-        // Message-level grid rows carry the linkout back to the post.
+        // Message-level nodes carry the linkout back to the post.
         assert!(
             thread_a
                 .rows
@@ -419,7 +419,7 @@ fn ingests_complete_export_and_renders_all_message_feeds() -> Result<()> {
                 .context("render_connections")?;
         }
         assert_eq!(contact_docs.len(), 2, "two connection contacts");
-        // Identity + grid row are keyed off the profile URL.
+        // Identity + node are keyed off the profile URL.
         let picard_uuid = datalib_etl_linkedin_render::ids::connection(
             "linkedin",
             "https://www.linkedin.com/in/jlp",

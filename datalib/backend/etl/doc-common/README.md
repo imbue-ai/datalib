@@ -4,8 +4,7 @@ A Google Doc, a Google Sheet and a Google Slides deck each convert their
 own JSON into a list of [`Block`](src/lib.rs)s, and a Notion page its enhanced markdown; this
 crate writes those blocks as the markdown a render store keeps and as
 the plain text search reads. A new source of documents (a Word or Excel
-file) converts into the same blocks and gets the same markdown without
-writing a writer of its own.
+file) converts into the same blocks.
 
 What each source still does itself:
 
@@ -38,14 +37,14 @@ reads into runs with `pulldown-cmark`. Besides text, a run is a person
 the one `<time>` every page writes), a task item's box (`Check`), or
 HTML the source made itself (`Raw`, pandoc's `RawInline`).
 
-## Headings as rows
+## Headings as nodes
 
 `outline` reads a document's headings, and `HeadingNodes` makes each
-one (a deck's slides too, as `Slide` rows) a node of the Library tree under the heading it sits in: the
-nearest heading above it with a lower level, else the document. Each
+one (a deck's slides too, as `Slide`s) a node under the heading it sits
+in: the nearest heading above it with a lower level, else the document. Each
 heading's part is its blocks up to the next heading of any level, and
-the source boxes that part under the heading's row, so search files its
-text there and a link to the heading opens the document at it. A source
+the source boxes that part under the heading's uuid, so a link to the
+heading opens the document at it. A source
 says only how a heading's uuid is minted: a Google Doc by the id Docs
 gives the heading (`Block::Heading`'s `id`), which a rename keeps; a
 Notion page by `Heading::natural_key`, the document's id and the

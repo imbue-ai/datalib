@@ -32,9 +32,8 @@ datalib-pipeline sync <data_root> gmail/ingest slack/ingest --by today
 
 A sync is a **request**: a row in `<data_root>/system/supervisor.sqlite`
 naming the steps to sync and who asked (`--by`). Everything that reads
-those steps runs after them: the source's render, the search index,
-and any step of your own that reads them. With the app up, the same
-request over HTTP is
+those steps runs after them, a step of your own included. With the app up,
+the same request over HTTP is
 
 ```sh
 curl -X POST -H "Authorization: Bearer $(cat <data_root>/system/api-token)" \
@@ -70,8 +69,7 @@ is in.
 its outcome: 0 done, 2 failed, 130 stopped. One process runs the
 **loop** that serves every request on a data root: the app while it is
 open, otherwise the first `datalib-pipeline` that needed one. Any other
-`datalib-pipeline` hands its request to that loop, prints `following
-request <id>`, and waits for it.
+`datalib-pipeline` hands its request to that loop and waits for it.
 
 **If your app cannot wait** as long as a first sync takes (hours, for a
 large mailbox), start `datalib-pipeline` detached, in its own process
@@ -81,14 +79,16 @@ today. Each download seals what it has fetched as it goes, so the
 stores are readable and consistent while the sync carries on (see "How
 fresh is the mirror?"). With the app up, `POST /api/requests` is the
 open-and-return form: it answers as soon as the loop has taken the
-request on. The command line has no flag that does the same.
+request on. With a loop running, `datalib-pipeline sync --no-follow` is
+the command line's: it prints the request's id and exits 0 at once, and
+is refused, with nothing filed, when none is.
 
-**To wait for the downloads only**, not the render and indexes after
-them, ask about your request's steps rather than the request. A
-request stays open until everything downstream of its roots has run,
-which for an app that reads only the raw stores is time spent waiting
-on the search index. With the app up, `GET /api/requests/<id>` answers
-with the request and each step it covers, its roots first:
+**To wait for the downloads only**, not what runs after them, ask about
+your request's steps rather than the request. A request stays open until
+everything downstream of its roots has run, which for an app that reads
+only the raw stores is time spent waiting for nothing. With the app up,
+`GET /api/requests/<id>` answers with the request and each step it covers,
+its roots first:
 
 ```sh
 curl -H "Authorization: Bearer $(cat <data_root>/system/api-token)" \
@@ -191,15 +191,9 @@ steps at once). What happens then:
   gap, not a design.
 - A follower killed hard leaves its request open. The loop runs it to
   the end anyway; nobody waits for the outcome.
-- **To file a request without holding its fate**, pass `--no-follow`:
-  `datalib-pipeline sync` then prints the request's id on stdout and
-  exits 0 at once, and the loop runs the request however the process
-  that filed it ends. A follower's SIGINT or SIGTERM stops its request;
-  a request filed this way is stopped only by `datalib-pipeline stop
-  <config> <id>`. It needs a loop to be running (the app, or a
-  `datalib-pipeline serve`) and is refused, with nothing filed, when
-  none is. `datalib-pipeline status` prints `request <id> ...` while it
-  is open.
+- **To file a request without holding its fate**, pass `--no-follow`: a
+  follower's SIGINT or SIGTERM stops its request, and a request filed
+  this way is stopped only by `datalib-pipeline stop <config> <id>`.
 
 ## How fresh is the mirror?
 
@@ -443,27 +437,12 @@ three ways:
 
 1. **SQL over HTTP.** With the app up, `POST
    /applet/unified_grid_and_search_index/sql` runs one `SELECT` you write
-   against any store under the data root (a raw store, a render store,
-   the grid index, the log) and answers a page of rows as JSON:
-
-   ```sh
-   curl -s -H "Authorization: Bearer $(cat <data_root>/system/api-token)" \
-     -H "Content-Type: application/json" \
-     -d '{"store": "gmail/ingest/entities.doltlite_db",
-          "sql": "SELECT id, subject FROM emails WHERE datetime(received_at) > :after ORDER BY datetime(received_at)",
-          "params": {"after": "2026-11-01"}, "limit": 100}' \
-     <origin>/applet/unified_grid_and_search_index/sql
-   ```
-
-   It needs nothing installed, so it suits an agent or app that can make
-   HTTP requests and run nothing else, in a container or on another
-   machine. It reads and nothing else, and stops a query after 20
-   seconds. It costs a store open per page and works only while the app
-   runs, so [a step of your own in the
-   pipeline](#your-apps-derived-data-as-a-step), which may run with no app
-   up, reads the store itself.
-   Listing the stores, parameters, paging across commits and errors:
-   [the applets](applets.md#reading-any-store-with-sql).
+   against any store and answers a page of rows as JSON
+   ([the applets](applets.md#reading-any-store-with-sql)). It needs
+   nothing installed, so it suits an app in a container or on another
+   machine. It costs a store open per page and works only while the app
+   runs, so [a step of your own](#your-apps-derived-data-as-a-step),
+   which may run with no app up, reads the store itself.
 2. **A connection in your own process**, the fastest: a query on an open
    connection takes about 0.01 ms. From Python, under any interpreter,
    `uv add imbue-datalib-reader==<version>`, the version `datalib-pipeline --version`
@@ -479,11 +458,9 @@ three ways:
 ## Showing a rendered document
 
 `GET /applet/unified_grid_and_search_index/doc/{document_uuid}` serves
-a document (an email thread, a Slack thread) as markdown. A person in it
-is a link whose href is their handle, a time is a `<time datetime=…>`,
-and an attachment is a `/data/…` link behind the same token. [Showing a
-rendered document in your app](rendered_documents.md) has each shape,
-how to treat it, and what a viewer must sanitize.
+a document (an email thread, a Slack thread) as markdown. [Showing a
+rendered document in your app](rendered_documents.md) says how it writes
+a person, a time and an attachment, and what a viewer must sanitize.
 
 ## Your app's derived data as a step
 
@@ -639,22 +616,12 @@ datalib-doltlite -readonly gmail/ingest/entities.doltlite_db \
 ```
 
 With the app up, `GET /applet/unified_grid_and_search_index/problems?q=…`
-serves every step's rows together, a page at a time, in the search
-bar's grammar: `source:gmail severity:error`, with `outcome:`,
-`reason:`, `stage:` and `field:` too. There a download's problem is
-linked to the document its record renders into, once render has run.
-The route reads the copy of every step's problems that
-`unified_grid_and_search_index` makes at the end of each of its runs,
-so it answers as of the index's last run; the raw store's table above
-has a download's problems as of its last seal.
-
-The errors and warnings cell on the Manage screen counts each step's
-rows in its own stores, less the problems a person muted there
-(`muted:yes` lists those; `POST /problems/mute`,
-[applets.md](applets.md)). While a step runs, the cell shows instead
-the counts the step reports, its `problems` series in the run store's
-`invocation_metrics`, one per `severity=` label. A muted problem is
-still in its table.
+serves every step's problems together, a page at a time, in the search
+bar's grammar: `source:gmail severity:error`, with `outcome:`, `reason:`,
+`stage:` and `field:` too. The route reads the copy of every step's
+problems that `unified_grid_and_search_index` makes at the end of each of
+its runs, so it answers as of the index's last run; the raw store's table
+above has a download's problems as of its last seal.
 
 Reading a download's problem (`stage = 'fetch'`):
 

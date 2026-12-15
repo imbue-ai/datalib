@@ -17,10 +17,9 @@ A space with no name is named after its members, or where it lists none
 wrote in it, leaving out the account itself: a direct message is named
 after the other person. The account is known by the address it signed
 in with; with none stored, or with nobody else to name, everyone is
-named. A named space is a document of the kind `Google Chat Space`,
-which `channel:` finds by its name (`channel:"Senior Staff"`), as it
-finds a Slack or Discord channel; a group chat or a direct message is one
-of the kind `Google Chat`, which `channel:` does not find. Every space links to where
+named. A named space is a document of the kind `Google Chat Space`; a
+group chat or a direct message is one of the kind `Google Chat`. Every
+space links to where
 it opens on the web (`chat.google.com/room/…` or `/dm/…`). Takeout's
 copy of Google Chat renders to the same kinds: a space whose
 `group_info.json` names it is a `Google Chat Space`.
@@ -95,8 +94,8 @@ one render unit, `people`, which reads `members`, `users` and `account`
 whole (`contact_common::emit_directory`).
 
 The card keyed by the address in the `account` row, the name latchkey
-gives the account the download signs in as, is marked as the account,
-so `me` finds the account's messages. When no membership gives that
+gives the account the download signs in as, is marked as the account.
+When no membership gives that
 address (the account's only space refuses its members), it gets a card
 of its own. With no `account` row, or one latchkey names by something
 other than an address (a pasted credential stored under a name of its
