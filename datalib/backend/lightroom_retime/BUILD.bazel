@@ -16,8 +16,8 @@ rust_library(
     deps = [
         "//datalib/backend/sql:datalib_sql",
         "//datalib/backend/sqlite_open:datalib_sqlite_open",
+        "//datalib/backend/time:datalib_time",
         "@datalib_crates//:anyhow",
-        "@datalib_crates//:chrono",
         "@datalib_crates//:flate2",
         "@datalib_crates//:quick-xml",
         "@datalib_crates//:serde",
@@ -41,8 +41,8 @@ rust_binary(
     deps = [
         ":datalib_lightroom_retime",
         "//datalib/backend/cli_help:datalib_cli_help",
+        "//datalib/backend/time:datalib_time",
         "@datalib_crates//:anyhow",
-        "@datalib_crates//:chrono",
         "@datalib_crates//:clap",
         "@datalib_crates//:serde_json",
         "@datalib_crates//:tokio",

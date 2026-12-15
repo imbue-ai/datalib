@@ -63,7 +63,7 @@ FAKE_SERVICES_TEST_DEPS = [
     "//datalib/backend/sql:datalib_sql",
     "//datalib/backend/time:datalib_time",
     "@datalib_crates//:anyhow",
-    "@datalib_crates//:chrono",
+    "@datalib_crates//:jiff",
     "@datalib_crates//:serde_json",
     "@datalib_crates//:tempfile",
     "@datalib_crates//:tokio",

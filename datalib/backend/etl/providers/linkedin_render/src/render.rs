@@ -462,12 +462,9 @@ mod tests {
 
     #[test]
     fn parses_timestamp() {
-        let expected = chrono::NaiveDate::from_ymd_opt(2026, 6, 16)
+        let expected = datalib_time::parse_strict("2026-06-16T22:11:33+00:00")
             .unwrap()
-            .and_hms_opt(22, 11, 33)
-            .unwrap()
-            .and_utc()
-            .timestamp_millis();
+            .to_unix_millis();
         assert_eq!(parse_date_ms("2026-06-16 22:11:33 UTC"), Some(expected));
         // The `posts` feed sometimes omits the trailing " UTC".
         assert_eq!(parse_date_ms("2026-06-16 22:11:33"), Some(expected));

@@ -248,6 +248,11 @@ impl IsoOffsetTimestamp {
     }
 }
 
+/// `+02:00`: an offset as an RFC 3339 stamp writes it, to the minute.
+pub fn offset_rfc3339(offset: Offset) -> String {
+    rfc3339::offset_minutes(offset)
+}
+
 /// Floored toward the past: a pre-1970 instant's part-millisecond counts
 /// back, not toward zero (jiff's `as_millisecond` truncates).
 fn unix_millis(at: Timestamp) -> i64 {

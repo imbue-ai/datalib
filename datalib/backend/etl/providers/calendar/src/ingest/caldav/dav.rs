@@ -113,7 +113,7 @@ pub fn body_sync_collection(prev_token: &str) -> String {
 /// both bounds on `limit-recurrence-set`, so an open end is spelled as
 /// a far one.
 pub fn body_query_window(window: &super::super::Window) -> String {
-    let stamp = |d: chrono::NaiveDate| d.format("%Y%m%dT000000Z").to_string();
+    let stamp = |d: jiff::civil::Date| d.strftime("%Y%m%dT000000Z").to_string();
     let start = window
         .start
         .map(stamp)

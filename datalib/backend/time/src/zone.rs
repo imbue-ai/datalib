@@ -80,6 +80,12 @@ impl NamedZone {
         Some(Self(jiff::tz::TimeZone::fixed(offset)))
     }
 
+    /// This machine's zone, as its clock is set: the `TZ` variable, else
+    /// the system's setting.
+    pub fn system() -> Self {
+        Self(jiff::tz::TimeZone::system())
+    }
+
     /// The zone itself, for jiff's arithmetic on its wall clock.
     pub fn time_zone(&self) -> jiff::tz::TimeZone {
         self.0.clone()

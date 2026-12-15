@@ -5,7 +5,8 @@
 use std::collections::BTreeMap;
 
 use anyhow::{Context, Result};
-use chrono::{NaiveDateTime, TimeZone};
+use datalib_time::NamedZone;
+use jiff::civil::DateTime;
 use sqlx::sqlite::SqlitePool;
 
 use datalib_etl_files::file_changes_scan::{self, ScannedFile};
@@ -44,7 +45,7 @@ pub struct Entry {
 pub struct Backup {
     /// The entry's name, which is also its key in [`LEDGER`].
     pub name: String,
-    pub taken_at: NaiveDateTime,
+    pub taken_at: DateTime,
     /// What to mirror: the `.zip` Lightroom wrote, else a bare `.lrcat`.
     pub file: ScannedFile,
 }
@@ -53,7 +54,7 @@ pub struct Backup {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Held {
     pub snapshot: String,
-    pub taken_at: NaiveDateTime,
+    pub taken_at: DateTime,
     pub blake3: String,
 }
 
@@ -150,16 +151,16 @@ fn read_entry(entry: &Entry) -> Result<Option<Backup>, String> {
     }))
 }
 
-fn taken_at(name: &str) -> Option<NaiveDateTime> {
+fn taken_at(name: &str) -> Option<DateTime> {
     let head = name.get(..NAME_DATE_LEN)?;
-    NaiveDateTime::parse_from_str(head, NAME_DATE_FORMAT).ok()
+    DateTime::strptime(NAME_DATE_FORMAT, head).ok()
 }
 
 /// The commit date for a backup: its folder's time, read in this
 /// machine's time zone, which is the one Lightroom named it in.
-pub fn commit_date(taken_at: NaiveDateTime) -> Option<String> {
-    let date = chrono::Local
-        .from_local_datetime(&taken_at)
+pub fn commit_date(taken_at: DateTime) -> Option<String> {
+    let date = NamedZone::system()
+        .from_local(taken_at)
         .earliest()
         .map(|t| t.to_rfc3339());
     if date.is_none() {
@@ -182,7 +183,7 @@ pub async fn read_ledger(pool: &SqlitePool) -> Result<Vec<Held>> {
     .context("read the snapshots ledger")?;
     rows.into_iter()
         .map(|(snapshot, t, blake3)| {
-            let taken_at = NaiveDateTime::parse_from_str(&t, LEDGER_DATE_FORMAT)
+            let taken_at = DateTime::strptime(LEDGER_DATE_FORMAT, &t)
                 .with_context(|| format!("ledger row {snapshot:?} has taken_at {t:?}"))?;
             Ok(Held {
                 snapshot,
@@ -196,7 +197,7 @@ pub async fn read_ledger(pool: &SqlitePool) -> Result<Vec<Held>> {
 pub async fn record(
     pool: &SqlitePool,
     snapshot: &str,
-    taken_at: NaiveDateTime,
+    taken_at: DateTime,
     file: &str,
     blake3: &str,
 ) -> Result<()> {
@@ -207,7 +208,7 @@ pub async fn record(
     )
     .query()
     .bind(snapshot)
-    .bind(taken_at.format(LEDGER_DATE_FORMAT).to_string())
+    .bind(taken_at.strftime(LEDGER_DATE_FORMAT).to_string())
     .bind(file)
     .bind(blake3)
     .execute(pool)
@@ -221,8 +222,8 @@ mod tests {
     use super::*;
     use std::path::PathBuf;
 
-    fn at(s: &str) -> NaiveDateTime {
-        NaiveDateTime::parse_from_str(s, LEDGER_DATE_FORMAT).unwrap()
+    fn at(s: &str) -> DateTime {
+        DateTime::strptime(LEDGER_DATE_FORMAT, s).unwrap()
     }
 
     /// A stand-in digest: equal for equal `content`, distinct for the

@@ -200,7 +200,7 @@ rust_test(
         "//datalib/backend/store_diff:datalib_store_diff",
         "//datalib/backend/store_dump:datalib_store_dump",
         "//datalib/backend/supervisor_store:datalib_supervisor_store",
-        "@datalib_crates//:chrono",
+        "//datalib/backend/time:datalib_time",
         "@datalib_crates//:insta",
         "@datalib_crates//:runfiles",
         "@datalib_crates//:serde_json",

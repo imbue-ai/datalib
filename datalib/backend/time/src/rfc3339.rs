@@ -193,15 +193,21 @@ pub(crate) fn write(at: Timestamp, offset: Offset, precision: Precision, utc: Ut
         Precision::Auto if nano % 1_000 == 0 => out += &format!(".{:06}", nano / 1_000),
         Precision::Auto => out += &format!(".{nano:09}"),
     }
-    let secs = offset.seconds();
-    if utc == Utc::Zulu && secs == 0 {
+    if utc == Utc::Zulu && offset.seconds() == 0 {
         out.push('Z');
         return out;
     }
+    out + &offset_minutes(offset)
+}
+
+/// `+02:00`: an offset as RFC 3339 writes it, its seconds rounded to the
+/// nearest minute (a zone's local mean time has them: Berlin's
+/// `+00:53:28` is `+00:53`).
+pub(crate) fn offset_minutes(offset: Offset) -> String {
+    let secs = offset.seconds();
     let sign = if secs < 0 { '-' } else { '+' };
     let minutes = (secs.abs() + 30) / 60;
-    out += &format!("{sign}{:02}:{:02}", minutes / 60, minutes % 60);
-    out
+    format!("{sign}{:02}:{:02}", minutes / 60, minutes % 60)
 }
 
 /// `+02:00`, or `+05:53:28` for an offset with seconds: a `tz_offset`
