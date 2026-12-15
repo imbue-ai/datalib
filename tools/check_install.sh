@@ -12,17 +12,7 @@
 # glibc older than the gnu build's floor gets the musl one, since v0.52.0's
 # gnu build would not start on Ubuntu 24.04's 2.39.
 
-# --- begin runfiles.bash initialization v3 ---
-# Copy-pasted from the Bazel Bash runfiles library v3.
-set -uo pipefail; set +e
-f=bazel_tools/tools/bash/runfiles/runfiles.bash
-# shellcheck disable=SC1090
-source "${RUNFILES_DIR:-/dev/null}/$f" 2>/dev/null || \
-  source "$(grep -sm1 "^$f " "${RUNFILES_MANIFEST_FILE:-/dev/null}" | cut -f2- -d' ')" 2>/dev/null || \
-  source "$0.runfiles/$f" 2>/dev/null || \
-  source "$(grep -sm1 "^$f " "$0.runfiles_manifest" | cut -f2- -d' ')" 2>/dev/null || \
-  { echo>&2 "ERROR: cannot find $f"; exit 1; }; f=; set -e
-# --- end runfiles.bash initialization v3 ---
+set -euo pipefail
 
 installer="$(rlocation _main/scripts/install.sh)"
 [[ -f "$installer" ]] || { echo "ERROR: install.sh not in runfiles at $installer" >&2; exit 1; }

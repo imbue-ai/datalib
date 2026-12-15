@@ -17,15 +17,8 @@
 set -euo pipefail
 
 # --- locate the page and the fixture, under bazel or from a checkout ---
-f=bazel_tools/tools/bash/runfiles/runfiles.bash
-# shellcheck disable=SC1090
-source "${RUNFILES_DIR:-/dev/null}/$f" 2>/dev/null \
-  || source "$(grep -sm1 "^$f " "${RUNFILES_MANIFEST_FILE:-/dev/null}" | cut -f 2- -d ' ')" 2>/dev/null \
-  || source "$0.runfiles/$f" 2>/dev/null \
-  || source "$0.runfiles/_main/$f" 2>/dev/null \
-  || true
-
-if declare -F rlocation >/dev/null 2>&1 && [[ -n "${RUNFILES_DIR:-}${RUNFILES_MANIFEST_FILE:-}" ]]; then
+# Under bazel the target's launcher has already defined `rlocation`.
+if declare -F rlocation >/dev/null 2>&1; then
     DOC="$(rlocation _main/docs/user/docker.md)"
     FIXTURE_MBOX="$(rlocation _main/datalib/backend/etl/providers/email/tests/fixtures/mbox/star_trek.mbox)"
 else
