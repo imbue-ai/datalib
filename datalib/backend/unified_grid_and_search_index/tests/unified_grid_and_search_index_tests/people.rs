@@ -59,7 +59,7 @@ fn wrote(
             ))
             .author_handle(Some(handle.to_string()))
             .author(Some(name.to_string()))
-            .body("")
+            .words("")
             .document_uuid(Some(document.clone()))
             .build()
             .expect("a valid row");
@@ -83,7 +83,7 @@ fn document(uuid: &str, contact: Option<NormalizedContact>) -> RenderedDocument 
         .source_label("Mail")
         .is_document(true)
         .created_at(Some("2369-01-01T10:00:00+00:00".to_string()))
-        .body("")
+        .words("")
         .document_uuid(Some(uuid.to_string()))
         .build()
         .expect("a valid row");

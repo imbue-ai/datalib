@@ -105,10 +105,10 @@ read failed, then reads it, and checks the incremental render.
 ## Blocks and attachments
 
 Besides its `text` and `files`, a message can hold layout `blocks` and
-legacy `attachments`; `src/render/cards.rs` draws both as markdown after
+legacy `attachments`; `src/render/cards.rs` reads both into blocks after
 the text. Every piece of text in them goes through the same mrkdwn
 conversion as a message's text, so a `<@U…>` in a bot's card is a person
-too, and a `plain_text` object is escaped to read as typed.
+too, and a `plain_text` object reads as typed.
 
 - **Blocks.** A `rich_text` block repeats `text`, and a divider or a row
   of buttons says nothing, so those draw nothing. A `section` draws its
@@ -120,8 +120,8 @@ too, and a `plain_text` object is escaped to read as typed.
   ("This content can't be displayed." on some). They do so only when the
   message has no `rich_text` block and every block is drawn; otherwise
   `text` stays, as the one account of the block that is not drawn. A
-  thread whose root's blocks replace its text is titled by the first
-  text they show.
+  thread is named for the first line its root shows, so for these
+  blocks, or for an attachment where there is nothing else.
 - **Attachments** are each a blockquote, as Slack sets them off with a
   bar, any `pretext` above it. A forwarded or unfurled message
   (`is_share`, `is_msg_unfurl`) leads with its author, a person when
@@ -142,55 +142,39 @@ banner.
 
 ## mrkdwn
 
-chat-common's `src/mrkdwn.rs`, which Google Chat's formatted text
-shares, converts Slack's mrkdwn to CommonMark; `src/render/mrkdwn.rs`
+chat-common's `src/mrkdwn.rs`, which reads Google Chat's formatted text
+too, reads Slack's mrkdwn into blocks; `src/render/mrkdwn.rs`
 says what Slack's own `<…>` name and draws its emoji:
 
-- `*bold*` → `**bold**` and `~strike~` → `~~strike~~`, with Slack's
-  word-boundary rules; a `>` quote is ended with a blank line. `_italic_`
-  is already CommonMark;
-- inline code is found a paragraph at a time, as markdown finds it: a
-  pair of backticks never spans a blank line. It is written on one
-  line, as markdown shows it, so no line inside it can start a heading
-  or an HTML block. Each piece of code is held aside as finished
-  markdown until the end, so no later step reads into it, and every
-  backtick outside code is escaped, so the only ones markdown reads are
-  the code's own;
-- a ```` ``` ```` block becomes a fence on lines of its own: Slack lets
-  the code begin on the opening line, end on the closing one and sit
-  mid-line, which markdown would read as a language name and an
-  unclosed fence. A thread's title ends at a ```` ``` ````;
-- `<@U…>` is a chip link to the user, `[@Name](slack://user?team=T&id=U
-  "@Name (slack:T/U)")`, through `chip_link`, so Datalib draws who that
-  is; inside code it is plain `@Name` (a channel `#name`, a link its
-  URL), which code shows literally, and a thread's title, plain text,
-  keeps `@Name` too;
+- `*bold*`, `_italic_` and `~strike~` are read by Slack's word-boundary
+  rules, and a line break someone typed is one on the page;
+- inline code is a pair of backticks with no blank line between them,
+  and keeps its shortcodes as typed;
+- a ```` ``` ```` block is code from the first fence to the next: Slack
+  lets the code begin on the opening line, end on the closing one and sit
+  mid-line;
+- `<@U…>` is a chip naming the user, so Datalib draws who that is;
+  inside code it is plain `@Name` (a channel `#name`, a link its URL);
 - `<#C…|name>`, `<!subteam^…>`, `<!here>` / `<!channel>` /
-  `<!everyone>`, resolved against the workspace's users and channels;
-- a `!` typed straight before any of these, or before a labelled link,
-  is escaped, so markdown does not read the link after it as an image;
-- `<https://…|label>` → `[label](url)`;
+  `<!everyone>` are resolved against the workspace's users and channels;
+- `<https://…|label>` is a link, and `<!date^…|label>` its label;
 - `:shortcode:` → unicode by Slack's own names (`:thinking_face:`,
   `:flag-ca:`), from the table in `third-party/emoji-data`, and so is a
   reaction's name; a skin tone, `:+1::skin-tone-2:`, joins its emoji.
-  Code keeps its shortcodes as typed. A workspace's custom emoji
+  A workspace's custom emoji
   (`custom_emoji`), an alias followed once, is its image,
   `<img class="emoji" src="<key address>" alt=":name:" title=":name:">`,
   where the source holds that image (`custom_emoji_images`), in a
   message's text, a card's text and on a reaction; a skin tone after one
   keeps its swatch. A name in neither table, or whose image is not held
-  yet, stays `:name:`, and the thread renders again when it arrives. A
-  thread's title and a person's name keep `:name:`, being plain text;
-- the three entities Slack escapes (`&amp;`, `&lt;`, `&gt;`) stay
-  entities in running text, so a `<b>` someone typed shows as typed;
-  they are decoded inside code, which markdown shows literally, and in
-  the `&gt;` that opens a Slack quote. A thread's title decodes them all:
-  it is plain text, and `Title` escapes it;
-- markdown's own syntax, which Slack shows as typed, is escaped outside
-  code and outside the `<…>` constructs: `[`, `]`, `|`, a backtick, a
-  backslash before punctuation, and a line's opening `#`, `- `, `1. `,
-  `---` or four-space indent. A name from the users or channels table, or a
-  mention's own label, is escaped as text on a markdown line.
+  yet, stays `:name:`, and the thread renders again when it arrives. As
+  words, a custom emoji is its `:name:`;
+- everything else, markdown's own syntax and the three entities Slack
+  escapes (`&amp;`, `&lt;`, `&gt;`) included, is text, and shows as typed.
+
+A thread is named for the first line its first message shows, as plain
+words: a ```` ``` ```` fence is no part of it, and neither are the marks
+of bold or italic.
 
 ## Unread messages
 

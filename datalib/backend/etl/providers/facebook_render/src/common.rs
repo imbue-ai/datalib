@@ -5,11 +5,12 @@
 use datalib_etl::blob_cas::CasEdgeRow as _;
 use datalib_etl::bulk::BulkUpsertable as _;
 pub use datalib_etl_chat_common::findings::{noted, shape_of, unread_keys};
-use datalib_etl_chat_common::render::{RenderProfile, TextFormat};
+use datalib_etl_chat_common::render::RenderProfile;
 use datalib_etl_chat_common::types::{
     AuthorKind, ItemKind, NormalizedAttachment, NormalizedChatItem, UpstreamRef,
 };
 use datalib_etl_facebook::ingest::schema_raw::MediaBlobRow;
+use datalib_etl_render::blocks::Block;
 use datalib_etl_render::inputs::Inputs;
 use datalib_handle::Handle;
 use datalib_id::Identity;
@@ -52,7 +53,6 @@ pub fn profile(
     chat_kind: datalib_schema::kinds::Kind,
     message_kind: datalib_schema::kinds::Kind,
     chat_entity_kind: &'static str,
-    text_format: TextFormat,
 ) -> RenderProfile {
     RenderProfile {
         stamp_precision: crate::ids::STAMP_PRECISION,
@@ -63,7 +63,6 @@ pub fn profile(
         reaction_kind: crate::kinds::FACEBOOK_REACTION,
         chat_entity_kind,
         render_version: RENDER_VERSION,
-        text_format,
         layout: datalib_etl_chat_common::Layout::Conversation,
         remote_media: None,
     }
@@ -178,7 +177,7 @@ pub fn chat_item(
     item_id: Identity,
     (author_display, author_handle, author_kind): (String, Option<Handle>, AuthorKind),
     date_ms: Option<i64>,
-    text: Option<String>,
+    text: Vec<Block>,
     attachments: Vec<NormalizedAttachment>,
 ) -> NormalizedChatItem {
     NormalizedChatItem {

@@ -2,8 +2,10 @@
 //! ends with the store an uninterrupted run leaves
 //! (`datalib_etl_web::interrupt`). The primary calendar lists over
 //! two pages; run from an empty store, and from the store that run left
-//! against calendars where a series was cancelled, an event edited, one
-//! added and the away team's one event cancelled.
+//! against calendars where one series was cancelled but for an occurrence
+//! that stands, another with nothing said of its occurrence (so the
+//! calendar is listed whole), an event edited, one added and the away
+//! team's one event cancelled.
 
 use std::path::{Path, PathBuf};
 
@@ -44,6 +46,15 @@ fn tape(dir: &Path, edition: Edition) -> PathBuf {
     let moved = json!({"id": "staff01_20260312T170000Z", "status": "confirmed", "recurringEventId": "staff01",
         "originalStartTime": {"dateTime": "2026-03-12T09:00:00-08:00"},
         "start": {"dateTime": "2026-03-12T11:00:00-07:00"}, "end": {"dateTime": "2026-03-12T12:30:00-07:00"}});
+    let stands = json!({"id": "staff01_20260319T160000Z", "status": "confirmed", "recurringEventId": "staff01",
+        "originalStartTime": {"dateTime": "2026-03-19T09:00:00-07:00"},
+        "start": {"dateTime": "2026-03-19T14:00:00-07:00"}, "end": {"dateTime": "2026-03-19T15:00:00-07:00"}});
+    let poker = json!({"id": "poker01", "status": "confirmed", "summary": "Officers' poker night",
+        "start": {"dateTime": "2026-10-02T20:00:00-07:00"}, "end": {"dateTime": "2026-10-02T23:00:00-07:00"},
+        "recurrence": ["RRULE:FREQ=WEEKLY;BYDAY=FR"]});
+    let poker_moved = json!({"id": "poker01_20261010T030000Z", "status": "confirmed", "recurringEventId": "poker01",
+        "originalStartTime": {"dateTime": "2026-10-09T20:00:00-07:00"},
+        "start": {"dateTime": "2026-10-09T21:00:00-07:00"}, "end": {"dateTime": "2026-10-09T23:30:00-07:00"}});
     let reception = |summary: &str| {
         json!({"id": "reception01", "status": "confirmed", "summary": summary,
             "start": {"dateTime": "2026-09-18T19:00:00-07:00"}, "end": {"dateTime": "2026-09-18T22:00:00-07:00"}})
@@ -55,13 +66,16 @@ fn tape(dir: &Path, edition: Edition) -> PathBuf {
             fixture(
                 &t,
                 &events_url(PRIMARY, None, None),
-                page(json!([series, moved]), Some("p2"), None),
+                page(json!([series, moved, stands, poker]), Some("p2"), None),
             );
             fixture(
                 &t,
                 &events_url(PRIMARY, None, Some("p2")),
                 page(
-                    json!([reception("Reception for the Klingon delegation")]),
+                    json!([
+                        poker_moved,
+                        reception("Reception for the Klingon delegation")
+                    ]),
                     None,
                     Some("s1"),
                 ),
@@ -85,13 +99,22 @@ fn tape(dir: &Path, edition: Edition) -> PathBuf {
         Edition::After => {
             let ops = json!({"id": "ops01", "status": "confirmed", "summary": "Operations review",
                 "start": {"dateTime": "2026-10-02T09:00:00-07:00"}, "end": {"dateTime": "2026-10-02T10:00:00-07:00"}});
+            let edited = || reception("Reception for the Klingon delegation (Ten Forward)");
+            let moved_off = json!({"id": "staff01_20260312T170000Z", "status": "cancelled",
+                "recurringEventId": "staff01",
+                "originalStartTime": {"dateTime": "2026-03-12T09:00:00-08:00"}});
             fixture(
                 &t,
                 &events_url(PRIMARY, Some("s1"), None),
+                page(json!([moved_off, stands, edited()]), Some("p2"), None),
+            );
+            fixture(
+                &t,
+                &events_url(PRIMARY, Some("s1"), Some("p2")),
                 page(
                     json!([
                         {"id": "staff01", "status": "cancelled"},
-                        reception("Reception for the Klingon delegation (Ten Forward)"),
+                        {"id": "poker01", "status": "cancelled"},
                         ops
                     ]),
                     None,
@@ -100,8 +123,22 @@ fn tape(dir: &Path, edition: Edition) -> PathBuf {
             );
             fixture(
                 &t,
-                &events_url(PRIMARY, Some("s2"), None),
-                page(json!([]), None, Some("s2")),
+                &events_url(PRIMARY, None, None),
+                page(json!([stands, edited()]), Some("p2"), None),
+            );
+            fixture(
+                &t,
+                &events_url(PRIMARY, None, Some("p2")),
+                page(
+                    json!([{"id": "staff01", "status": "cancelled"}, ops]),
+                    None,
+                    Some("s3"),
+                ),
+            );
+            fixture(
+                &t,
+                &events_url(PRIMARY, Some("s3"), None),
+                page(json!([]), None, Some("s3")),
             );
             fixture(
                 &t,

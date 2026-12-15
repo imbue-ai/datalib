@@ -134,8 +134,10 @@ async fn renders_every_document_then_renders_an_unchanged_store_the_same() {
     let md = doc.markdown();
     assert!(md.contains(">Garmin — Jean-Luc Picard</h1>"), "{md}");
     assert!(md.contains("**77.6 kg**"), "{md}");
-    let chart =
-        |ids: Vec<String>| datalib_etl_timeseries_render::time_series::time_series_chart(&ids);
+    let chart = |ids: Vec<String>| {
+        let chart = datalib_etl_timeseries_render::time_series::time_series_chart(&ids);
+        datalib_etl_render::blocks::draw(&[chart])
+    };
     assert!(
         md.contains(&chart(time_series::weight_chart(SOURCE))),
         "{md}"

@@ -12,16 +12,15 @@ use datalib_etl_chat_common::types::{
     AuthorKind, ItemKind, NamedPerson, NormalizedAttachment, NormalizedChat, NormalizedChatItem,
     NormalizedDoc, NormalizedReaction, UpstreamRef,
 };
-use datalib_etl_chat_common::{render_paged, FileKey, Page, PageEnd, PagedChats, TextFormat};
+use datalib_etl_chat_common::{render_paged, FileKey, Page, PageEnd, PagedChats};
 use datalib_etl_contact_common::{people_node, ContactDoc, ContactRenderProfile};
 use datalib_etl_discord::ingest::db::files_of;
 use datalib_etl_discord::ingest::schema_raw::{
     is_webhook, DiscordAttachmentRow, CHANNELS, GUILDS, MESSAGES, ROLES, USERS,
 };
+use datalib_etl_render::blocks::{self, Block, Inline};
 use datalib_etl_render::grid_index::RenderedDocument;
-use datalib_etl_render::html::{escape_md_inline, md_quote};
 use datalib_etl_render::inputs::{Inputs, Lookup};
-use datalib_etl_render::message::chip_link;
 use datalib_etl_render::pages::{PageSize, RenderUnitPages};
 use datalib_handle::Handle;
 use datalib_schema::data_nodes::{DataNodeRow, Lineage};
@@ -31,7 +30,7 @@ use serde_json::Value;
 
 use crate::embeds;
 use crate::ids;
-use crate::markdown::{mentioned, to_commonmark, Labels};
+use crate::markdown::{mentioned, read, Labels};
 use crate::store::{Channel, Conversation, Message, Shared, Store};
 
 /// Bump when the rendered output changes in a way that must invalidate
@@ -58,7 +57,6 @@ pub fn profile() -> RenderProfile {
         reaction_kind: crate::kinds::DISCORD_REACTION,
         chat_entity_kind: ids::KIND_CONVERSATION,
         render_version: RENDER_VERSION,
-        text_format: TextFormat::Markdown,
         layout: datalib_etl_chat_common::Layout::Chat,
         remote_media: None,
     }
@@ -313,17 +311,12 @@ impl Building<'_> {
         };
         let content = text(raw, "content").unwrap_or("");
         let reply = self.replied_to(raw, kind);
-        let body = match &note {
-            Some(_) => String::new(),
-            None => {
-                let mut parts: Vec<String> = Vec::new();
-                parts.extend(reply.and_then(|r| self.reply_quote(r)));
-                parts.push(to_commonmark(content.trim_end(), self.labels));
-                parts.extend(embeds::draw(raw, self.labels));
-                parts.retain(|p| !p.trim().is_empty());
-                parts.join("\n\n")
-            }
-        };
+        let mut said: Vec<Block> = Vec::new();
+        if note.is_none() {
+            said.extend(reply.map(|r| self.reply_quote(r)));
+            said.extend(read(content, self.labels));
+            said.extend(embeds::draw(raw, self.labels));
+        }
         let attachments: Vec<NormalizedAttachment> =
             files_of(raw).into_iter().map(attachment).collect();
         let item_kind = match (&note, attachments.is_empty()) {
@@ -344,7 +337,7 @@ impl Building<'_> {
             date_ms: ids::ms(&m.id),
             // A snowflake names an instant and no clock.
             date_offset_secs: None,
-            text: (!body.is_empty()).then_some(body),
+            text: said,
             kind: item_kind,
             attachments,
             reactions: self.reactions(m),
@@ -390,11 +383,11 @@ impl Building<'_> {
     }
 
     /// One line of what a reply answers, as Discord shows it above.
-    fn reply_quote(&self, replied: &Message) -> Option<String> {
+    fn reply_quote(&self, replied: &Message) -> Block {
         let (author, _, handle) = self.author(&replied.raw);
         let who = match handle {
-            Some(h) => chip_link(&author, &h),
-            None => escape_md_inline(&author),
+            Some(h) => blocks::chip(&author, &h),
+            None => blocks::name(author),
         };
         let content = text(&replied.raw, "content").unwrap_or("");
         let first = content.lines().find(|l| !l.trim().is_empty()).unwrap_or("");
@@ -402,9 +395,13 @@ impl Building<'_> {
         if said.len() < first.len() {
             said.push('…');
         }
-        let said = to_commonmark(&said, self.labels);
-        let said = said.lines().next().unwrap_or("").trim().to_string();
-        Some(md_quote(format!("↪ {who} {said}").trim_end()))
+        let mut line = vec![blocks::text("↪ "), who, blocks::text(" ")];
+        match read(&said, self.labels).into_iter().next() {
+            Some(Block::Para(said)) => line.extend(said),
+            Some(other) => line.push(Inline::Text(blocks::words(&[other]).text)),
+            None => {}
+        }
+        Block::Quote(vec![Block::Para(line)])
     }
 
     /// One reaction for the account's own, and one for everyone else's
@@ -736,7 +733,7 @@ mod tests {
             "71",
             vec![message("1", RIKER, "Shall we?\nNow?"), reply.clone()],
         );
-        let body = got[1].text.as_deref().unwrap();
+        let body = datalib_etl_render::blocks::draw(&got[1].text);
         assert!(
             body.starts_with("> ↪ [Will Riker](datalib:handle/discord/1702"),
             "{body}"
@@ -744,7 +741,10 @@ mod tests {
         assert!(body.contains("Shall we?\n\nMake it so."), "{body}");
         assert_eq!(got[1].reply_to.as_ref(), Some(&got[0].message_uuid));
         let alone = items("71", vec![reply]);
-        assert_eq!(alone[0].text.as_deref(), Some("Make it so."));
+        assert_eq!(
+            datalib_etl_render::blocks::draw(&alone[0].text).trim_end(),
+            "Make it so."
+        );
         assert_eq!(alone[0].reply_to, None);
     }
 
@@ -790,7 +790,10 @@ mod tests {
             got[1].system_note.as_deref(),
             Some("Will Riker started a thread: Warp core")
         );
-        assert_eq!(got[2].text.as_deref(), Some("from the future"));
+        assert_eq!(
+            datalib_etl_render::blocks::draw(&got[2].text).trim_end(),
+            "from the future"
+        );
         assert_eq!(got[2].problems.len(), 1, "a type nothing covers is said");
     }
 

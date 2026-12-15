@@ -14,6 +14,7 @@ fn doc(uuid: &str, hash: &str, title: &str, sections: &[(Option<&str>, &str)]) -
         sections: sections
             .iter()
             .map(|(uuid, text)| IndexSection {
+                parts: Vec::new(),
                 uuid: uuid.map(str::to_string),
                 text: text.to_string(),
                 lead: None,
@@ -108,6 +109,7 @@ async fn a_word_lands_on_the_message_that_says_it() {
 fn chat(hash: &str, n: usize) -> IndexDoc {
     let mut d = doc("c1", hash, "Ten Forward", &[(None, "# Ten Forward\n")]);
     d.sections.extend((0..n).map(|i| IndexSection {
+        parts: Vec::new(),
         uuid: Some(format!("m{i}")),
         text: format!("Riker\n\nmessage {i} about the warp core\n\n"),
         lead: Some("Riker".into()),
@@ -136,6 +138,7 @@ async fn a_document_is_filed_node_by_node() {
     let (_dir, index) = open().await;
     let mut d = chat("h1", 2);
     d.sections.push(IndexSection {
+        parts: Vec::new(),
         uuid: None,
         text: "a closing line\n".into(),
         lead: None,

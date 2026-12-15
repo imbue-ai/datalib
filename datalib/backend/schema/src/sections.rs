@@ -26,8 +26,16 @@ pub struct SectionRow {
     /// no item's.
     #[col(sql = "TEXT")]
     pub uuid: Option<String>,
+    /// What the piece says, in the form `text_form` names.
     #[col(sql = "TEXT")]
     pub text: String,
+    /// How `text` holds what the piece says (`datalib_etl_render::blocks`):
+    /// `plain`, text as a person typed it; `markdown`, markdown someone
+    /// else wrote; `blocks`, a JSON list of blocks built from a record's
+    /// fields. Drawn as markdown, and read for its words, only when the
+    /// document is read.
+    #[col(sql = "TEXT")]
+    pub text_form: String,
     /// How an item's piece is drawn around its body ([`ItemForm`]); null
     /// for a piece kept as written, which `text` is whole: the piece of a
     /// renderer that has not split an item's body off its header, or of no

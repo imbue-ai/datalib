@@ -1198,8 +1198,11 @@ with `singleEvents=false`, so a series is one resource with its
 row of its own naming the series in `recurring_event_id`. A cancelled
 occurrence is kept, with `status` `cancelled`: it is how the series
 says that date is off. A cancelled one-off event or series is deleted
-from the mirror, occurrences and all. An `ics_objects` row holds a
-series and its changed occurrences together, as CalDAV stores them.
+from the mirror, and a cancelled series takes its cancelled occurrences
+with it. An occurrence Google still calls `confirmed` (or `tentative`)
+stays: it still shows on the calendar, and its `recurring_event_id` then
+names a series that has no row. An `ics_objects` row holds a series and
+its changed occurrences together, as CalDAV stores them.
 For one row per date, read the `render_occurrences` step's store
 instead (§ "A calendar's occurrences" below).
 
@@ -1345,7 +1348,7 @@ One row per Google event resource.
 | `payload` | Google's event resource, without `etag` and `updated` |
 | `calendar_id` | the `calendars.id` |
 | `event_id` | Google's event id |
-| `recurring_event_id` | for a changed or cancelled occurrence, the series' event id |
+| `recurring_event_id` | for a changed or cancelled occurrence, the series' event id; the series has no row when it was cancelled, or when you were invited to the one occurrence |
 | `status` | `confirmed`, `tentative` or `cancelled` |
 
 ### `calendly_events`

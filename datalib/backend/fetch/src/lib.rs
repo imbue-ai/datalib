@@ -63,6 +63,10 @@ fn allowed(url: &str) -> Result<()> {
 /// The TLS every HTTP client here is built with
 /// (`ClientBuilder::tls_backend_preconfigured`): rustls on ring, trusting
 /// webpki's bundled roots and nothing the host has installed.
+// rustls deprecates its ring provider for having no post-quantum key
+// exchange, not for a flaw. Its replacement, aws-lc, is a C library the
+// static musl link does not carry today (Cargo.toml's reqwest entry).
+#[allow(deprecated)]
 pub fn tls_config() -> rustls::ClientConfig {
     let roots = rustls::RootCertStore {
         roots: webpki_roots::TLS_SERVER_ROOTS.to_vec(),

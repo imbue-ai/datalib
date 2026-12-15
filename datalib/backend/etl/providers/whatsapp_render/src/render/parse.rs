@@ -8,6 +8,7 @@
 //! `(chat_jid, key_id, from_me)`. Rowids are stable between backups of one
 //! phone, but they are still not identity.
 
+use datalib_etl_render::blocks::typed;
 use std::collections::{HashMap, HashSet};
 
 use anyhow::{Context, Result};
@@ -774,7 +775,7 @@ fn build_item(
         // `docs/dev/data_architecture_parse_and_render.md` §6.
         date_ms: timestamp,
         date_offset_secs: None,
-        text: body.text,
+        text: body.text.map(|t| typed(&t)).unwrap_or_default(),
         kind: body.kind,
         attachments,
         reactions,

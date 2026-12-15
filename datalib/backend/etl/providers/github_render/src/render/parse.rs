@@ -342,7 +342,7 @@ mod tests {
             .find(|r| r.upstream_entity_kind.as_deref() == Some("pr_review"))
             .expect("the review has a row");
         assert_eq!(review.created_at, None);
-        let markdown: String = doc.sections.iter().map(|s| s.md.as_str()).collect();
+        let markdown: String = doc.sections.iter().map(|s| s.md()).collect();
         assert!(
             markdown.contains("PENDING</span> <span class=\"msg-ts\">(no timestamp)</span>"),
             "{markdown}"

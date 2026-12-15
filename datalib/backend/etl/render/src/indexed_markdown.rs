@@ -32,6 +32,7 @@ use datalib_schema::render_cursor::{RenderCursorRow, DDL as RENDER_CURSOR_DDL};
 use datalib_schema::render_inputs::{DDL as RENDER_INPUTS_DDL, INDEX_DDL as RENDER_INPUTS_INDEX};
 use datalib_schema::source_photos::DDL as SOURCE_PHOTOS_DDL;
 
+use crate::blocks;
 use crate::grid_index::{RenderedDocument, WriteLock};
 use crate::problem;
 use crate::processor::Emitted;
@@ -94,7 +95,7 @@ const REMOVED_KEPT: Sql = sql!(
     "DELETE FROM kept_documents WHERE document_uuid IN (SELECT value FROM json_each(?))"
 );
 /// Every column of `sections`, in the order a `SectionRow` is read.
-const SECTION_COLUMNS: &str = "document_uuid, seq, uuid, text, form, heading, link, \
+const SECTION_COLUMNS: &str = "document_uuid, seq, uuid, text, text_form, form, heading, link, \
      reactions, replies, replies_held, addressed, labels, class, aside, branch, unread, \
      author_named";
 
@@ -105,6 +106,7 @@ pub struct KeptSection {
     pub seq: i64,
     pub uuid: Option<String>,
     pub text: String,
+    pub text_form: String,
     pub form: Option<String>,
     /// What the fold this piece opens says it holds, where it opens one.
     pub summary: Option<String>,
@@ -116,7 +118,7 @@ pub struct KeptSection {
 }
 
 impl KeptSection {
-    fn piece(self) -> datalib_search_index::text::Piece {
+    fn piece(self) -> Result<datalib_search_index::text::Piece> {
         let addressed = self
             .addressed
             .as_deref()
@@ -129,13 +131,16 @@ impl KeptSection {
                 handle: a.handle,
             })
             .collect();
-        let text = match self.summary {
-            Some(summary) => format!("{summary}\n\n{}", self.text),
-            None => self.text,
-        };
-        datalib_search_index::text::Piece {
+        let mut says = blocks::read(&self.text_form, &self.text)
+            .with_context(|| format!("piece {} of document {}", self.seq, self.document_uuid))?;
+        if let Some(summary) = self.summary {
+            says.insert(0, blocks::Block::Plain(summary));
+        }
+        let words = blocks::words(&says);
+        Ok(datalib_search_index::text::Piece {
             uuid: self.uuid,
-            text,
+            words: words.text,
+            parts: words.parts,
             framed: self.form.is_none(),
             author: self.author,
             author_handle: self.author_handle,
@@ -146,7 +151,7 @@ impl KeptSection {
                 .as_deref()
                 .and_then(datalib_schema::sections::parse_labels)
                 .unwrap_or_default(),
-        }
+        })
     }
 }
 
@@ -357,7 +362,7 @@ async fn put_sections(write_lock: &WriteLock, page: &[&RenderedDocument]) -> Res
         conn,
         sql_id!("etl.render.store.insert_sections"),
         &format!("INSERT INTO sections ({SECTION_COLUMNS})"),
-        17,
+        18,
         "",
         &sections,
         |q, row| {
@@ -365,6 +370,7 @@ async fn put_sections(write_lock: &WriteLock, page: &[&RenderedDocument]) -> Res
                 .bind(row.seq)
                 .bind(&row.uuid)
                 .bind(&row.text)
+                .bind(&row.text_form)
                 .bind(&row.form)
                 .bind(&row.heading)
                 .bind(&row.link)
@@ -508,12 +514,7 @@ async fn draw_page(
     page: &crate::layout::Page<'_>,
 ) -> Result<Vec<crate::layout::Node>> {
     let Some((first, last)) = page.reads() else {
-        return Ok(crate::layout::draw(
-            page,
-            heading,
-            &HashMap::new(),
-            &HashMap::new(),
-        ));
+        return crate::layout::draw(page, heading, &HashMap::new(), &HashMap::new());
     };
     // The column list is a constant; every value is bound.
     let sections: Vec<datalib_schema::sections::SectionRow> = Sql::dynamic(
@@ -557,7 +558,7 @@ async fn draw_page(
     .context("read the rows of a document's items")?;
     let rows = rows.into_iter().map(|r| (r.uuid.clone(), r)).collect();
     let sections = sections.into_iter().map(|s| (s.seq, s)).collect();
-    Ok(crate::layout::draw(page, heading, &sections, &rows))
+    crate::layout::draw(page, heading, &sections, &rows)
 }
 
 pub fn path_for(rendered_root: &Path) -> PathBuf {
@@ -1977,7 +1978,8 @@ impl IndexedMarkdownStore {
         blocking(async {
             sql!(
                 "etl.render.store.read_kept_sections",
-                "SELECT s.document_uuid, s.seq, s.uuid, s.text, s.form, f.summary, s.addressed, \
+                "SELECT s.document_uuid, s.seq, s.uuid, s.text, s.text_form, s.form, f.summary, \
+                        s.addressed, \
                         s.labels, COALESCE(g.author, s.heading) AS author, \
                         g.author_handle, g.created_at \
                  FROM sections s LEFT JOIN datalib_nodes g ON g.uuid = s.uuid \
@@ -2059,19 +2061,18 @@ impl IndexedMarkdownStore {
         })
     }
 
-    /// What each of these items says, as the store keeps it, by its uuid:
-    /// its body where its renderer split one off, else its piece as
-    /// written. Read only for these documents' pieces; an item the store
-    /// does not hold is left out.
+    /// The plain words of each of these items, by its uuid. Read only for
+    /// these documents' pieces; an item the store does not hold is left
+    /// out.
     pub fn item_texts(
         &self,
         document_uuids: &[String],
         uuids: &[String],
     ) -> Result<Vec<(String, String)>> {
-        blocking(async {
+        let rows: Vec<(String, String, String)> = blocking(async {
             sql!(
                 "etl.render.store.read_item_texts",
-                "SELECT uuid, text FROM sections \
+                "SELECT uuid, text_form, text FROM sections \
                  WHERE document_uuid IN (SELECT value FROM json_each(?)) \
                  AND uuid IN (SELECT value FROM json_each(?))"
             )
@@ -2081,7 +2082,11 @@ impl IndexedMarkdownStore {
             .fetch_all(&self.pool)
             .await
             .context("read items' texts")
-        })
+        })?;
+        let words = |(uuid, form, text): (String, String, String)| {
+            Ok((uuid, blocks::words(&blocks::read(&form, &text)?).text))
+        };
+        rows.into_iter().map(words).collect()
     }
 
     /// The document's markdown: its front matter drawn
@@ -2149,34 +2154,34 @@ impl IndexedMarkdownStore {
         for k in self.kept_sections(document_uuids)? {
             kept.entry(k.document_uuid.clone()).or_default().push(k);
         }
-        Ok(rows
-            .into_iter()
-            .filter_map(
-                |DocumentToIndex {
-                     row,
-                     name,
-                     provider,
-                 }| {
-                    let mut facts = index_facts(&row, &provider);
-                    facts.places = places.remove(&row.document_uuid).unwrap_or_default();
-                    let key = index_key(&row, &facts.places)?;
-                    let pieces: Vec<_> = kept
-                        .remove(&row.document_uuid)
-                        .unwrap_or_default()
-                        .into_iter()
-                        .map(KeptSection::piece)
-                        .collect();
-                    Some(datalib_search_index::IndexDoc {
-                        source_id: source_id.to_string(),
-                        document_uuid: row.document_uuid,
-                        key,
-                        title: datalib_search_index::text::title(name, &facts),
-                        head: datalib_search_index::text::head(&pieces, &facts),
-                        sections: datalib_search_index::text::draw(&pieces, &facts),
-                    })
-                },
-            )
-            .collect())
+        let mut docs = Vec::with_capacity(rows.len());
+        for DocumentToIndex {
+            row,
+            name,
+            provider,
+        } in rows
+        {
+            let mut facts = index_facts(&row, &provider);
+            facts.places = places.remove(&row.document_uuid).unwrap_or_default();
+            let Some(key) = index_key(&row, &facts.places) else {
+                continue;
+            };
+            let pieces = kept
+                .remove(&row.document_uuid)
+                .unwrap_or_default()
+                .into_iter()
+                .map(KeptSection::piece)
+                .collect::<Result<Vec<_>>>()?;
+            docs.push(datalib_search_index::IndexDoc {
+                source_id: source_id.to_string(),
+                document_uuid: row.document_uuid,
+                key,
+                title: datalib_search_index::text::title(name, &facts),
+                head: datalib_search_index::text::head(&pieces, &facts),
+                sections: datalib_search_index::text::draw(&pieces, &facts),
+            });
+        }
+        Ok(docs)
     }
 
     /// Every document and every node in no document this store holds,
@@ -3460,7 +3465,7 @@ mod tests {
     ) -> DatalibNode {
         row.provider(Provider::Test)
             .source_label("Test")
-            .body("hello")
+            .words("hello")
             .document_uuid(Some(document_uuid.to_string()))
             .created_at(Some("2026-01-01T00:00:00+00:00".to_string()))
             .is_document(true)
@@ -3802,14 +3807,17 @@ mod tests {
             Section::item(
                 uuid,
                 "msg".into(),
-                crate::item::Item::new(datalib_schema::sections::ItemForm::Message, said.into()),
+                crate::item::Item::new(
+                    datalib_schema::sections::ItemForm::Message,
+                    vec![blocks::Block::Plain(said.into())],
+                ),
             )
         };
         st.put_document(&with(
             "a",
             vec![
                 item("a", "hi"),
-                Section::keyed("m2", "<div>Data: yes</div>\n".into()),
+                Section::says(Some("m2"), blocks::markdown("<div>Data: yes</div>\n")),
             ],
         ))
         .unwrap();
@@ -3853,7 +3861,12 @@ mod tests {
         use crate::section::Section;
         let sections = pieces
             .iter()
-            .map(|p| Section::keyed(p, format!("<div>{p} says {document_uuid}</div>\n")))
+            .map(|p| {
+                Section::says(
+                    Some(p),
+                    blocks::markdown(&format!("<div>{p} says {document_uuid}</div>\n")),
+                )
+            })
             .collect();
         RenderedDocument {
             sections,
@@ -3901,7 +3914,10 @@ mod tests {
         // rows left; one named twice; a new one; a node that was a document
         // and a document that was a node, between the documents.
         let mut a = paged_doc("md-a", &["a-1", "a-2"], &["p-a-kept", "p-a-new"]);
-        a.sections[0] = crate::section::Section::keyed("a-1", "<div>a-1 changed</div>\n".into());
+        a.sections[0] = crate::section::Section::says(
+            Some("a-1"),
+            blocks::markdown("<div>a-1 changed</div>\n"),
+        );
         let mut k = paged_doc("md-k", &[], &[]);
         k.text_hash_blake3 = Some("held".into());
         let mut g = paged_doc("md-g", &[], &["p-g-left"]);
@@ -4080,7 +4096,10 @@ mod tests {
                 .name(name.to_string());
             RenderedDocument {
                 rows: vec![row_of(row, id)],
-                sections: vec![Section::unkeyed("Tea, Earl Grey, hot.\n".into())],
+                sections: vec![Section::says(
+                    None,
+                    blocks::markdown("Tea, Earl Grey, hot.\n"),
+                )],
                 text_hash_blake3: Some(format!("hash-{id}")),
                 front,
                 ..doc(id, "fp")
@@ -4128,7 +4147,7 @@ mod tests {
         let st = store(td.path());
         for (id, text) in [("a", "Page text\n"), ("b", "Pagé\n")] {
             let d = RenderedDocument {
-                sections: vec![Section::unkeyed(text.into())],
+                sections: vec![Section::says(None, blocks::markdown(text))],
                 ..doc(id, "fp")
             };
             st.put_document(&d).unwrap();
@@ -4192,8 +4211,8 @@ mod tests {
             for (id, seq, text) in [("a", 0, "abc"), ("a", 1, "dé"), ("b", 0, "xy")] {
                 test_sql!(
                     "INSERT INTO sections \
-                     (document_uuid, seq, text, aside, unread, author_named) \
-                     VALUES (?, ?, ?, 0, 0, 0)"
+                     (document_uuid, seq, text, text_form, aside, unread, author_named) \
+                     VALUES (?, ?, ?, 'plain', 0, 0, 0)"
                 )
                 .query()
                 .bind(id)
@@ -4268,8 +4287,8 @@ mod tests {
             .unwrap();
             test_sql!(
                 "INSERT INTO sections \
-                 (document_uuid, seq, text, aside, unread, author_named) \
-                 VALUES ('a', 0, 'abc', 0, 0, 0)"
+                 (document_uuid, seq, text, text_form, aside, unread, author_named) \
+                 VALUES ('a', 0, 'abc', 'plain', 0, 0, 0)"
             )
             .query()
             .execute(&pool)
@@ -4356,7 +4375,7 @@ mod tests {
         for id in ["a", "b"] {
             let d = RenderedDocument {
                 sections: vec![
-                    Section::unkeyed("Page text\n".into()),
+                    Section::says(None, blocks::markdown("Page text\n")),
                     Section::item(
                         id,
                         "msg".into(),
@@ -4364,7 +4383,7 @@ mod tests {
                             heading: Some("Description".into()),
                             ..crate::item::Item::new(
                                 datalib_schema::sections::ItemForm::Message,
-                                "hi".into(),
+                                vec![blocks::Block::Plain("hi".into())],
                             )
                         },
                     ),
@@ -5373,9 +5392,10 @@ mod tests {
         use crate::section::{join, Section};
         let td = tempfile::tempdir().unwrap();
         let st = store(td.path());
-        let boxed = |u: &str| Section::boxed(u, "msg".into(), &format!("{u} said\n"));
+        let boxed =
+            |u: &str| Section::in_box(u, "msg".into(), blocks::markdown(&format!("{u} said\n")));
         let sections = vec![
-            Section::unkeyed("# Ten Forward\n\n".into()),
+            Section::says(None, blocks::markdown("# Ten Forward\n\n")),
             boxed("a"),
             Section::fold_open("tool-group", "🛠 2 tool steps"),
             boxed("b"),

@@ -7,14 +7,15 @@
 //! and the download step stores it whole. `enhanced.rs` reads it into
 //! doc-common's blocks, each attachment slot resolved to its address in
 //! the source's blob store; this puts the path above the page before
-//! them, and doc-common writes them under the title every document has.
+//! them, under the title every document has.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use anyhow::Result;
 use datalib_etl::progress::Progress;
 use datalib_etl_doc_common::outline::{outline, HeadingNodes};
-use datalib_etl_doc_common::{markdown, Block, Inline, Marks, Table};
+use datalib_etl_doc_common::{drawn, Block, Inline, Marks, Table};
+use datalib_etl_render::blocks;
 use datalib_etl_render::front_matter::Front;
 use datalib_etl_render::grid_index::RenderedDocument;
 use datalib_etl_render::inputs::{Lookup, RenderUnit, RenderUnits};
@@ -34,7 +35,7 @@ use super::enhanced;
 use super::parse::{in_trash, ParsedNotion};
 use super::tree;
 use datalib_etl_notion::ingest::db::TreeRow;
-use datalib_etl_notion::ingest::schema_raw::TreeKind;
+use datalib_etl_notion::ingest::schema_raw::{remote_urls, TreeKind};
 
 /// v4: ids are minted through `datalib_id` instead of passing Notion's
 ///     through, every row carries its backpointer, and a page's or
@@ -123,14 +124,14 @@ fn page_front(title: &str, document_uuid: &str, page_id: &str, page: &Value) -> 
 }
 
 /// The page's title line.
-fn title_line(title: &str, document_uuid: &str, page: &Value) -> String {
+fn title_line(title: &str, document_uuid: &str, page: &Value) -> blocks::Block {
     Title {
         text: title,
         document_uuid: Some(document_uuid),
         suffix: None,
         source_url: page.get("url").and_then(|x| x.as_str()),
     }
-    .render()
+    .block()
 }
 
 /// The line above a page naming where it sits, top first: each page,
@@ -395,11 +396,7 @@ fn thread_sections(
             "The commented-on content has been deleted upstream.",
         ));
     }
-    let mut out = String::new();
-    if !head.is_empty() {
-        out = format!("{}\n\n", markdown(&head));
-    }
-    let mut sections = vec![Section::unkeyed(std::mem::take(&mut out))];
+    let mut sections = vec![Section::says(None, drawn(&head))];
     for c in members {
         let uuid = datalib_etl_notion::ingest::ids::comment(
             stanza,
@@ -414,23 +411,15 @@ fn thread_sections(
             .unwrap_or("(unknown)");
         let when = c.get("created_time").and_then(|v| v.as_str()).unwrap_or("");
         let handle = author_of(c);
-        out.push_str(
-            &MessageHeader {
-                author,
-                handle: handle.as_ref(),
-                stamp: Some(when),
-                ..Default::default()
-            }
-            .render(),
-        );
-        out.push_str("\n\n");
-        out.push_str(&markdown(&rich_text_blocks(c.get("rich_text"))));
-        out.push_str("\n\n");
-        sections.push(Section::boxed(
-            &uuid,
-            "msg msg--notion".to_string(),
-            &std::mem::take(&mut out),
-        ));
+        let header = MessageHeader {
+            author,
+            handle: handle.as_ref(),
+            stamp: Some(when),
+            ..Default::default()
+        };
+        let mut says = vec![header.block()];
+        says.extend(drawn(&rich_text_blocks(c.get("rich_text"))));
+        sections.push(Section::in_box(&uuid, "msg msg--notion".to_string(), says));
     }
     (front, sections)
 }
@@ -463,20 +452,16 @@ pub fn unmirrored_pages(stanza: &str, tree: &HashMap<String, TreeRow>) -> Vec<Re
                 .text_if("created_at", row.created_time.as_deref())
                 .text("source_url", &url)
                 .plain("source_label", "Notion");
-            let mut out = Title {
+            let title = Title {
                 text: &title,
                 document_uuid: Some(&node.uuid),
                 suffix: None,
                 source_url: Some(&url),
-            }
-            .render();
-            let blocks: Vec<Block> = breadcrumb(&page_id, lookup, stanza)
-                .into_iter()
-                .chain([italic(NOT_MIRRORED)])
-                .collect();
-            out.push_str(&markdown(&blocks));
-            out.push('\n');
-            let sections = vec![Section::keyed(&node.uuid, out)];
+            };
+            let mut says = vec![title.block()];
+            says.extend(drawn(&Vec::from_iter(breadcrumb(&page_id, lookup, stanza))));
+            says.push(blocks::note(NOT_MIRRORED));
+            let sections = vec![Section::says(Some(&node.uuid), says)];
             Some(RenderedDocument {
                 heading: None,
                 text_hash_blake3: None,
@@ -532,16 +517,18 @@ pub fn render_notion(
         let Some(page) = pages_by_id.get(page_uuid.as_str()) else {
             continue;
         };
+        let src = inputs
+            .lookup("page_markdown", &parsed.markdown_by_page)
+            .get(page_uuid);
+        let remote = src.map(|src| remote_urls(src)).unwrap_or_default();
         let cx = enhanced::Context {
             stanza,
             blob_step,
+            remote: &remote,
             tree: inputs.lookup("tree", &parsed.tree),
             users: inputs.lookup("users", &parsed.user_names),
             emails: inputs.lookup("users", &parsed.user_emails),
         };
-        let src = inputs
-            .lookup("page_markdown", &parsed.markdown_by_page)
-            .get(page_uuid);
         let body = src.map(|m| enhanced::to_blocks(m, &cx)).unwrap_or_default();
         let mut blocks: Vec<Block> = Vec::new();
         if in_trash(page) {
@@ -552,7 +539,7 @@ pub fn render_notion(
             inputs.lookup("tree", &parsed.tree),
             stanza,
         ));
-        if markdown(&body).trim().is_empty() {
+        if body.iter().all(Block::is_empty) {
             blocks.extend(properties_table(page));
         } else {
             blocks.extend(body);
@@ -560,25 +547,10 @@ pub fn render_notion(
         let headings = HeadingNodes::new(HEADING, outline(&blocks), stanza, inside, |h| {
             datalib_etl_notion::ingest::ids::heading(stanza, h.natural_key(page_uuid))
         });
-        let drawn = |part: &[Block]| {
-            let md = markdown(part);
-            match src {
-                Some(src) => enhanced::with_media_keys(src, &md, &cx),
-                None => md,
-            }
-        };
         let front = page_front(page_title, document_uuid, page_uuid, page);
-        let mut out = title_line(page_title, document_uuid, page);
         let first_heading = headings.outline.first().map_or(blocks.len(), |h| h.at);
-        let md = drawn(&blocks[..first_heading]);
-        if !md.is_empty() {
-            out.push_str(&md);
-            out.push_str(if first_heading < blocks.len() {
-                "\n\n"
-            } else {
-                "\n"
-            });
-        }
+        let mut top = vec![title_line(page_title, document_uuid, page)];
+        top.extend(drawn(&blocks[..first_heading]));
         let mut rows = doc.rows.clone();
         let mut problems = doc.problems.clone();
         // The page's text above its first heading is one block, its
@@ -588,15 +560,11 @@ pub fn render_notion(
             .iter()
             .find(|r| r.is_document)
             .map_or(document_uuid.clone(), |r| r.uuid.clone());
-        let mut sections = vec![Section::keyed(&page_row, out)];
+        let mut sections = vec![Section::says(Some(&page_row), top)];
         let class = msg_class(Provider::Notion, &[PAGE_PART]);
         for (node, part) in headings.parts(blocks.len()) {
             let part = &blocks[part];
-            sections.push(Section::boxed(
-                &node.uuid,
-                class.clone(),
-                &format!("{}\n", drawn(part)),
-            ));
+            sections.push(Section::in_box(&node.uuid, class.clone(), drawn(part)));
             let text = part
                 .iter()
                 .map(Block::text)
@@ -712,13 +680,21 @@ mod tests {
 
     fn crumbs(page_id: &str, tree: Lookup<'_, HashMap<String, TreeRow>>) -> String {
         breadcrumb(page_id, tree, "notion")
-            .map(|b| b.markdown())
+            .map(|b| {
+                datalib_etl_render::blocks::draw(&drawn(&[b]))
+                    .trim_end()
+                    .to_string()
+            })
             .unwrap_or_default()
     }
 
     fn props(page: &Value) -> String {
         properties_table(page)
-            .map(|b| b.markdown())
+            .map(|b| {
+                datalib_etl_render::blocks::draw(&drawn(&[b]))
+                    .trim_end()
+                    .to_string()
+            })
             .unwrap_or_default()
     }
 
@@ -935,7 +911,7 @@ mod tests {
         );
         assert_eq!(row.document_uuid.as_deref(), Some(wiki.as_str()));
         assert_eq!(row.name.as_deref(), Some("Wiki"));
-        let md: String = doc.sections.iter().map(|s| s.md.as_str()).collect();
+        let md: String = doc.sections.iter().map(|s| s.md()).collect();
         assert!(md.contains(NOT_MIRRORED), "{md}");
         assert!(doc.problems.is_empty(), "{:?}", doc.problems);
     }
@@ -988,7 +964,10 @@ mod tests {
         let row = page.rows.iter().find(|r| r.is_document).expect("its row");
         let shape: Vec<Option<&str>> = page.sections.iter().map(|s| s.uuid.as_deref()).collect();
         assert_eq!(shape, [Some(row.uuid.as_str())]);
-        assert!(page.sections[0].md.contains("Bridge"), "the title and text");
+        assert!(
+            page.sections[0].md().contains("Bridge"),
+            "the title and text"
+        );
     }
 
     /// A heading is a row under the heading above it, and its part of the
@@ -1019,10 +998,10 @@ mod tests {
         assert_eq!(day.parent_uuid, Some(mission.uuid.clone()));
         assert_eq!(crew.parent_uuid, Some(own.uuid.clone()));
         assert_eq!(day.document_uuid, Some(page.document_uuid.clone()));
-        let shape: Vec<(Option<&str>, &str)> = page
+        let shape: Vec<(Option<&str>, String)> = page
             .sections
             .iter()
-            .map(|s| (s.uuid.as_deref(), s.md.trim_end()))
+            .map(|s| (s.uuid.as_deref(), s.md().trim_end().to_string()))
             .collect();
         assert_eq!(shape[0].0, Some(own.uuid.as_str()));
         assert!(shape[0].1.ends_with("Intro"), "{shape:?}");
@@ -1033,6 +1012,7 @@ mod tests {
                 (Some(day.uuid.as_str()), "## Day 1\n\nArrival"),
                 (Some(crew.uuid.as_str()), "# Crew\n\nWorf"),
             ]
+            .map(|(uuid, md)| (uuid, md.to_string()))
         );
     }
 

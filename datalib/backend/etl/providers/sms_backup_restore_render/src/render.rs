@@ -1,6 +1,7 @@
 //! Render the SMS/MMS texts and calls into markdown via the shared chat
 //! renderer.
 
+use datalib_etl_render::blocks::typed;
 use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
 
@@ -8,7 +9,7 @@ use anyhow::Result;
 use datalib_etl::blob_cas::CasEdgeRow;
 use datalib_etl::progress::Progress;
 use datalib_etl::read_marks;
-use datalib_etl_chat_common::render::{RenderProfile, TextFormat};
+use datalib_etl_chat_common::render::RenderProfile;
 use datalib_etl_chat_common::types::{
     AuthorKind, ItemKind, NamedPerson, NormalizedAttachment, NormalizedChat, NormalizedChatItem,
     NormalizedDoc, Recipient, RecipientRole, UpstreamRef,
@@ -59,7 +60,6 @@ fn profile() -> RenderProfile {
         reaction_kind: crate::kinds::SMS_REACTION,
         chat_entity_kind: ids::KIND_CONVERSATION,
         render_version: RENDER_VERSION,
-        text_format: TextFormat::Plain,
         layout: datalib_etl_chat_common::Layout::Chat,
         remote_media: None,
     }
@@ -370,7 +370,7 @@ fn item(source_id: &str, v: &Value, marks: &BTreeMap<String, ReadMark>) -> Norma
                 author_display: display.to_string(),
                 date_ms,
                 date_offset_secs: None,
-                text: None,
+                text: Vec::new(),
                 kind: ItemKind::System,
                 attachments: Vec::new(),
                 reactions: Vec::new(),
@@ -415,8 +415,8 @@ fn item(source_id: &str, v: &Value, marks: &BTreeMap<String, ReadMark>) -> Norma
                 .get("body")
                 .and_then(Value::as_str)
                 .or_else(|| v.get("text").and_then(Value::as_str))
-                .filter(|s| !s.is_empty())
-                .map(str::to_string);
+                .map(typed)
+                .unwrap_or_default();
 
             let attachments: Vec<NormalizedAttachment> = attachment_refs(v)
                 .into_iter()
@@ -655,14 +655,14 @@ mod tests {
         .map(|(id, mark)| (id.to_string(), mark))
         .collect();
         let chats = build_chats("sms", &with_ids(&messages), &[], &marks);
-        let unread: Vec<&str> = chats[0]
+        let unread: Vec<String> = chats[0]
             .render_units
             .iter()
             .flat_map(|b| &b.items)
             .filter(|i| i.unread)
-            .map(|i| i.text.as_deref().unwrap())
+            .map(|i| datalib_etl_render::blocks::draw(&i.text))
             .collect();
-        assert_eq!(unread, vec!["unread"]);
+        assert_eq!(unread, vec!["unread\n\n"]);
     }
 
     /// An incoming text names its sender's number as a `tel:` handle, so
@@ -907,7 +907,7 @@ mod tests {
             .find(|i| i.source_ref.as_ref().unwrap().native_id == "x1")
             .unwrap();
         assert_eq!(it.kind, ItemKind::Attachment);
-        assert_eq!(it.text.as_deref(), Some("Happy Thurs"));
+        assert_eq!(it.text, datalib_etl_render::blocks::typed("Happy Thurs"));
         assert_eq!(it.attachments.len(), 1);
         assert_eq!(
             it.attachments[0].file_name.as_deref(),

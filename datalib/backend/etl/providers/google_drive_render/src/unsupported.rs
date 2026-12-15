@@ -3,7 +3,7 @@
 //! document, so a new element Google adds reaches the reader and the
 //! Manage row rather than vanishing.
 
-use datalib_etl_render::html::{escape_text, md_code_block};
+use datalib_etl_render::blocks::{code, element, line, text, Block, Inline};
 use datalib_schema::problems::{Problem, Reason, Severity};
 use serde_json::Value;
 
@@ -27,12 +27,11 @@ impl Unsupported {
     }
 
     /// Collapsed, so a page full of them still reads as the document.
-    pub fn details(&self) -> String {
-        format!(
-            "<details class=\"unsupported-json\">\n<summary>Not rendered: <code>{}</code></summary>\n\n{}\n\n</details>",
-            escape_text(&self.key),
-            md_code_block("json", &self.json),
-        )
+    pub fn details(&self) -> Block {
+        let what = vec![text("Not rendered: "), Inline::Code(self.key.clone())];
+        let mut inside = vec![line("summary", &[], what)];
+        inside.extend(code("json", &self.json));
+        element("details", &[("class", "unsupported-json")], inside)
     }
 }
 

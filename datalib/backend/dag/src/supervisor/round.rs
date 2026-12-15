@@ -34,7 +34,7 @@ use datalib_supervisor_store::announce::{Listener, CONFIG_CHANGED};
 use datalib_supervisor_store::pass::PassState;
 use datalib_supervisor_store::record::{InvocationEnd, InvocationRow, LoopState, RequestStep};
 use datalib_supervisor_store::run_state::RunState;
-use datalib_supervisor_store::store::{JobKind, JobRow, RequestOutcome, Store};
+use datalib_supervisor_store::store::{JobKind, JobRow, RequestOutcome, RequestRow, Store};
 
 /// How often an open round looks at the disk while the config sets a
 /// floor. Nothing announces a disk filling or being freed.
@@ -261,10 +261,11 @@ struct IntentReader<'a> {
     deferred: BTreeMap<String, Vec<String>>,
     /// Requests asked to stop, closed only once a save has let go of them.
     stopped: Vec<Open>,
-    /// A new request came: the loop re-reads the config file before it
-    /// starts anything for it, rather than waiting for the server's watch
-    /// to say the file moved.
-    reload: bool,
+    /// The config file's graph, read when a request or a job first showed,
+    /// if it is not the loop's: what was asked for means the config as it
+    /// was then, and the server's watch can say late, or never, that the
+    /// file moved. The loop puts it in use before it starts anything.
+    ahead: Option<Graph>,
 }
 
 /// An open request as the loop holds it: its row's id, its roots by id,
@@ -550,7 +551,7 @@ impl Runner {
             started: false,
             deferred: BTreeMap::new(),
             stopped: Vec::new(),
-            reload: false,
+            ahead: None,
         };
         let mut saver = Saver::load(store).await?;
         let mut state = saver.last.clone();
@@ -616,6 +617,10 @@ impl Runner {
         let mut set: JoinSet<Done> = JoinSet::new();
 
         loop {
+            // Before the read below, which is later than this one was.
+            if let Some(next) = intent_reader.ahead.take() {
+                next_graph = Some(next);
+            }
             if taking && std::mem::take(&mut config_moved) {
                 // One that does not load is waited out on the graph the
                 // loop has; the Manage screen already says it is broken.
@@ -698,8 +703,7 @@ impl Runner {
                     &mut seq,
                 )
                 .await?;
-                if std::mem::take(&mut intent_reader.reload) {
-                    config_moved = true;
+                if intent_reader.ahead.is_some() {
                     continue;
                 }
                 if let Some(host) = host.filter(|_| !busy) {
@@ -745,16 +749,7 @@ impl Runner {
                     // The loop's own write does not move what `refresh`
                     // watches.
                     intent_reader.seen = None;
-                    self.refresh(
-                        graph,
-                        &mut intent_reader,
-                        busy,
-                        &mut open,
-                        &mut turned_off,
-                        &mut wipes,
-                        &mut seq,
-                    )
-                    .await?;
+                    continue;
                 }
             }
             if busy {
@@ -1104,6 +1099,9 @@ impl Runner {
                             host.busy(false);
                         }
                         intent_reader.started = false;
+                        // Read again: a request set aside is settled now,
+                        // since nothing may announce its step's config.
+                        intent_reader.seen = None;
                         taking &= !until_idle;
                         // The next tick, with nothing open, writes the
                         // `steps` rows at rest.
@@ -1459,19 +1457,13 @@ impl Runner {
                 parts: BTreeMap::new(),
             });
         };
-        let on_disk = |roots: &[String]| {
-            self.reload
-                .as_ref()
-                .and_then(|s| s.load().ok())
-                .is_some_and(|g| roots.iter().all(|r| g.by_id.contains_key(r)))
-        };
         let IntentReader {
             store,
             seen,
             started,
             deferred,
             stopped,
-            reload,
+            ahead,
         } = intent_reader;
         {
             {
@@ -1479,13 +1471,34 @@ impl Runner {
                 if *seen == Some(version) {
                     return Ok(());
                 }
-                // Read with no run open, or the first read of one: the
-                // config it names cannot be newer than the graph the loop
-                // has, so a step this graph lacks does not exist.
+                // Read with no run open, or the first read of one: nothing
+                // is going that the request could wait behind, so a step
+                // the config file lacks too does not exist.
                 let first = !*started;
                 *started |= in_run;
                 *seen = Some(version);
                 let (rows, all_turned_off) = store.requests_and_turned_off().await?;
+                // The loop's own prepare pass is not a wipe it carries out.
+                let jobs: Vec<JobRow> = store
+                    .open_jobs()
+                    .await?
+                    .into_iter()
+                    .filter(|j| j.kind != Some(JobKind::Prepare))
+                    .collect();
+                let settled = |r: &RequestRow| {
+                    r.stop_requested_by.is_some()
+                        || open.iter().any(|o| o.id == r.id)
+                        || (!first && deferred.contains_key(&r.id))
+                };
+                let new_work = rows.iter().any(|r| !settled(r))
+                    || jobs.iter().any(|j| wipes.iter().all(|w| w.id != j.id));
+                if new_work {
+                    *ahead = self
+                        .reload
+                        .as_ref()
+                        .and_then(|s| s.load().ok())
+                        .filter(|file| !same_graph(graph, file));
+                }
                 deferred.retain(|id, _| {
                     rows.iter()
                         .any(|r| &r.id == id && r.stop_requested_by.is_none())
@@ -1514,11 +1527,10 @@ impl Runner {
                     }
                     let unknown = row.roots.iter().find(|r| !graph.by_id.contains_key(*r));
                     if let Some(unknown) = unknown {
-                        // The config file can be ahead of the graph: the
-                        // server says it moved only once its watch sees it,
-                        // and a request written just after can arrive first.
-                        let ahead = first && on_disk(&row.roots);
-                        if !first || ahead {
+                        let in_file = ahead
+                            .as_ref()
+                            .is_some_and(|g| row.roots.iter().all(|r| g.by_id.contains_key(r)));
+                        if !first || in_file {
                             let lacked = row
                                 .roots
                                 .iter()
@@ -1526,7 +1538,6 @@ impl Runner {
                                 .cloned()
                                 .collect();
                             if deferred.insert(row.id.clone(), lacked).is_none() {
-                                *reload |= ahead;
                                 self.sink.emit(&Event::Log {
                                     step: unknown.clone(),
                                     level: crate::events::LogLevel::Info,
@@ -1560,22 +1571,14 @@ impl Runner {
                         store
                             .close_request(&row.id, RequestOutcome::Failed, Some(unknown))
                             .await?;
+                        deferred.remove(&row.id);
                         continue;
                     }
                     deferred.remove(&row.id);
-                    // The config may have been saved just before the request
-                    // was, with more downstream of these roots.
-                    *reload |= self.reload.is_some();
                     admit(row.id, row.roots, row.opened_by, row.opened_at, open);
                 }
                 *turned_off = all_turned_off;
-                // The loop's own prepare pass is not a wipe it carries out.
-                *wipes = store
-                    .open_jobs()
-                    .await?
-                    .into_iter()
-                    .filter(|j| j.kind != Some(JobKind::Prepare))
-                    .collect();
+                *wipes = jobs;
             }
         }
         Ok(())
@@ -2850,6 +2853,27 @@ mod tests {
                 report
             })
         }
+
+        /// A host's loop, on its own task, stopped by the sender it returns.
+        fn forever(
+            &self,
+            graph: Graph,
+            config: Arc<Swappable>,
+        ) -> (watch::Sender<bool>, tokio::task::JoinHandle<Result<()>>) {
+            let (stop, rx) = watch::channel(false);
+            let root = self.root.path().to_path_buf();
+            let runner = Runner::new(&root)
+                .sink(self.events.clone())
+                .reload_from(config)
+                .stop_on(rx);
+            let task = tokio::spawn(async move {
+                let store = Store::open(&root).await?;
+                let ran = runner.run_forever(&graph, &store, &Told::default()).await;
+                store.close().await;
+                ran
+            });
+            (stop, task)
+        }
     }
 
     /// The calendars on 2026-09-24: added to the config during a long gmail
@@ -2889,20 +2913,7 @@ mod tests {
         let t = Three::new();
         let graph = Graph::build(vec![t.step(0)]).unwrap();
         let config = Swappable::new(&graph);
-        let (stop, rx) = watch::channel(false);
-        let root = t.root.path().to_path_buf();
-        let runner = Runner::new(&root)
-            .sink(t.events.clone())
-            .reload_from(config.clone())
-            .stop_on(rx);
-        let told = Arc::new(Told::default());
-        let host = told.clone();
-        let task = tokio::spawn(async move {
-            let store = Store::open(&root).await?;
-            let ran = runner.run_forever(&graph, &store, &*host).await;
-            store.close().await;
-            ran
-        });
+        let (stop, task) = t.forever(graph, config.clone());
         let other = Store::open(t.root.path()).await.unwrap();
         // The loop is up and idle before the config moves.
         let warm = other.open_request(&["a/raw".into()], "ui").await.unwrap();
@@ -2921,41 +2932,138 @@ mod tests {
         task.await.unwrap().unwrap();
     }
 
-    /// The sample library's build, 2026-12-15: the server saved a config
-    /// that adds a step reading `a/raw` and opened a request for `a/raw` at
-    /// once, and the request reached the idle loop before the server's watch
-    /// said the config moved. It closed done with the new step never run.
+    /// The TNG fixture's sync on 2026-12-15: the last source was saved just
+    /// before 29 syncs were asked for, the loop took on the first of them
+    /// with the config from before that save, and never heard the config
+    /// had moved. The last source's request, read while the loop was busy,
+    /// waited for good. Nothing here announces the config, so the request
+    /// is all the loop has to go by.
     #[tokio::test]
-    async fn a_request_runs_what_the_config_file_has_downstream_of_it() {
-        let root = tempfile::tempdir().unwrap();
-        let [a, b] = std::array::from_fn(|_| Arc::new(AtomicU32::new(0)));
-        let raw = || counted("a/raw", &[], a.clone());
-        let graph = Graph::build(vec![raw()]).unwrap();
+    async fn a_request_for_a_source_the_busy_loop_never_heard_was_added_starts_at_once() {
+        let t = Three::new();
+        let graph = Graph::build(vec![t.step(0)]).unwrap();
         let config = Swappable::new(&graph);
-        let (stop, rx) = watch::channel(false);
-        let runner = Runner::new(root.path())
-            .reload_from(config.clone())
-            .stop_on(rx);
-        let path = root.path().to_path_buf();
-        let task = tokio::spawn(async move {
-            let store = Store::open(&path).await?;
-            let ran = runner.run_forever(&graph, &store, &Told::default()).await;
-            store.close().await;
-            ran
-        });
-        let other = Store::open(root.path()).await.unwrap();
-        // The loop is up and idle before the config moves.
+        let (stop, task) = t.forever(graph, config.clone());
+        let other = Store::open(t.root.path()).await.unwrap();
+        let first = other.open_request(&["a/raw".into()], "ui").await.unwrap();
+        until("a to start", || t.runs(0) == 1).await;
+
+        config.set(vec![t.step(0), t.step(1)]);
+        let later = other.open_request(&["b/raw".into()], "ui").await.unwrap();
+        until("b to start while a runs", || t.runs(1) == 1).await;
+        assert_eq!(outcome(&other, &first).await, None, "a is still going");
+
+        t.go.store(true, Ordering::SeqCst);
+        for id in [&first, &later] {
+            assert_eq!(
+                until_closed(&other, id, "each request").await,
+                Some(RequestOutcome::Done)
+            );
+        }
+        stop.send(true).unwrap();
+        task.await.unwrap().unwrap();
+    }
+
+    /// The same save unheard, with the request naming a step the loop
+    /// does have: the step the save added below it was left out, and the
+    /// request closed `done` without it, which cost the TNG fixture its
+    /// diff groups.
+    #[tokio::test]
+    async fn a_request_runs_what_the_config_file_added_below_the_step_it_names() {
+        let t = Three::new();
+        let graph = Graph::build(vec![t.step(0)]).unwrap();
+        let config = Swappable::new(&graph);
+        let (stop, task) = t.forever(graph, config.clone());
+        let other = Store::open(t.root.path()).await.unwrap();
+        t.go.store(true, Ordering::SeqCst);
         let warm = other.open_request(&["a/raw".into()], "ui").await.unwrap();
         until_closed(&other, &warm, "the first request").await;
 
-        config.set(vec![raw(), counted("b/out", &["a/raw"], b.clone())]);
+        let reads_a = Arc::new(AtomicU32::new(0));
+        config.set(vec![
+            t.step(0),
+            counted("a/index", &["a/raw"], reads_a.clone()),
+        ]);
         let id = other.open_request(&["a/raw".into()], "ui").await.unwrap();
         assert_eq!(
             until_closed(&other, &id, "the second request").await,
             Some(RequestOutcome::Done)
         );
-        assert_eq!(b.load(Ordering::SeqCst), 1);
+        assert_eq!(reads_a.load(Ordering::SeqCst), 1);
+        stop.send(true).unwrap();
+        task.await.unwrap().unwrap();
+    }
 
+    /// A purge is asked for just after the config that drops its group is
+    /// saved, and is carried out once the loop uses that config: it waited
+    /// for good when nothing said the file had changed.
+    #[tokio::test]
+    async fn a_purge_needs_no_word_that_the_config_dropped_its_group() {
+        let t = Three::new();
+        let grouped = |k: usize, group: &str| {
+            let mut step = t.step(k);
+            step.group = Some(group.into());
+            step
+        };
+        let graph = Graph::build(vec![grouped(0, "a"), grouped(1, "b")]).unwrap();
+        let config = Swappable::new(&graph);
+        let (stop, task) = t.forever(graph, config.clone());
+        let other = Store::open(t.root.path()).await.unwrap();
+        t.go.store(true, Ordering::SeqCst);
+        let warm = other.open_request(&["b/raw".into()], "ui").await.unwrap();
+        until_closed(&other, &warm, "the first request").await;
+        assert!(t.root.path().join("b/raw/f").exists());
+
+        config.set(vec![grouped(0, "a")]);
+        other
+            .open_job(JobKind::Purge, &["b".into()], "ui")
+            .await
+            .unwrap();
+        until("b's folder to be deleted", || {
+            !t.root.path().join("b").exists()
+        })
+        .await;
+        stop.send(true).unwrap();
+        task.await.unwrap().unwrap();
+    }
+
+    /// A request set aside for a step the config file did not have is
+    /// looked at again once the loop has nothing else to do, against the
+    /// file as it is then. It read `waiting` for good when nothing more was
+    /// announced.
+    #[tokio::test]
+    async fn a_request_set_aside_is_settled_once_the_loop_has_nothing_else_to_do() {
+        let t = Three::new();
+        let graph = Graph::build(vec![t.step(0)]).unwrap();
+        let config = Swappable::new(&graph);
+        let (stop, task) = t.forever(graph, config.clone());
+        let other = Store::open(t.root.path()).await.unwrap();
+        other.open_request(&["a/raw".into()], "ui").await.unwrap();
+        until("a to start", || t.runs(0) == 1).await;
+
+        let added = other.open_request(&["b/raw".into()], "ui").await.unwrap();
+        let never = other.open_request(&["c/raw".into()], "ui").await.unwrap();
+        for step in ["b/raw", "c/raw"] {
+            until_recorded(t.root.path(), step, "waiting", |st| {
+                st.state == Some(StateKind::Waiting)
+            })
+            .await;
+        }
+        config.set(vec![t.step(0), t.step(1)]);
+        t.go.store(true, Ordering::SeqCst);
+
+        assert_eq!(
+            until_closed(&other, &added, "the request for b/raw").await,
+            Some(RequestOutcome::Done)
+        );
+        assert_eq!(
+            until_closed(&other, &never, "the request for c/raw").await,
+            Some(RequestOutcome::Failed)
+        );
+        until_recorded(t.root.path(), "c/raw", "waiting no more", |st| {
+            st.state != Some(StateKind::Waiting)
+        })
+        .await;
         stop.send(true).unwrap();
         task.await.unwrap().unwrap();
     }

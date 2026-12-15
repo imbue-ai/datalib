@@ -175,7 +175,7 @@ fn render_now(root: &Path, range: RawRange<'_>) -> Rendered {
 }
 
 fn text(md: &RenderedDocument) -> String {
-    md.sections.iter().map(|s| s.md.as_str()).collect()
+    md.sections.iter().map(|s| s.md()).collect()
 }
 
 fn doc<'a>(r: &'a Rendered, space: &str) -> &'a RenderedDocument {

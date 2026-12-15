@@ -572,8 +572,8 @@ falls on the start's day in the view's zone it shows its clock alone
 cancelled dates are written this way, so no date on its page is text.
 
 **A date in a snippet reads the same.** A snippet or a row's preview
-is plain text (`datalib_schema::plain_text`), which writes a `<time>`'s
-instant as its stamp, and `dates.ts::datesInText` shows each stamp as a
+is plain words (`datalib_etl_render::blocks::words`), which write a
+time as its stamp, and `dates.ts::datesInText` shows each stamp as a
 chip's text would. A day keeps the render's words: it reads the same in
 every zone.
 
@@ -595,7 +595,7 @@ typed. A step names no search and drags as a link.
 link to a `geo:` URI (RFC 5870), `[Longbourn House](geo:51.82,-0.09
 "51.82, -0.09")`, named where its source names it and by its
 coordinates otherwise ([the contract](../user/rendered_documents.md#a-place)).
-`datalib_etl_render::message::place_link` writes it; a Markdown note's
+`datalib_etl_render::blocks::place` writes it; a Markdown note's
 own `geo:` links are already the form. `decoratePlaces` in
 `ui/src/cards/placeChip.ts` draws each `geo:` link whose coordinates it
 can read as a chip, marked `data-geo="<lat>,<lon>"`. Like a date, its href
@@ -735,7 +735,7 @@ A new kind of *handle* is a person and goes through
 - The endpoints: `http_tests::entities_answer_a_chip_for_a_group_and_a_step`,
   and `applet_unittests`'s
   `nodes_are_answered_by_name_as_the_tree_answers_one`.
-- The writers: `etl_render_unittests` (`chip_link`, `place_link`),
+- The writers: `etl_render_unittests` (`chip_link`, `blocks::place`),
   chat-common's header and reactor tests, WhatsApp's location test.
 - End to end: `problems-grid.spec.ts` (a problem's Document chip),
   `chip-menu.spec.ts` (a person in a document),

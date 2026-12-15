@@ -1577,6 +1577,7 @@ impl RenderedDocument {
                 .and_then(|r| r.source_url.clone()),
         });
         crate::layout::lay_out(&self.document_uuid, heading.as_ref(), &self.sections)
+            .expect("the pieces a renderer handed read back")
     }
 
     /// Each row of the document as the node it is.
@@ -3898,6 +3899,7 @@ mod shape_tests {
             title: "Ten Forward".into(),
             head: None,
             sections: vec![datalib_search_index::IndexSection {
+                parts: Vec::new(),
                 uuid: Some("m1".into()),
                 text: "the warp core is stable".into(),
                 lead: None,
@@ -4518,7 +4520,7 @@ mod source_cursor_tests {
         let row = row
             .provider(Provider::Test)
             .source_label("Test")
-            .body(text)
+            .words(text)
             .document_uuid(Some(uuid.to_string()))
             .created_at(Some("2026-01-01T00:00:00+00:00".to_string()))
             .is_document(true)
@@ -4811,7 +4813,10 @@ mod source_cursor_tests {
         for (source, size) in [("a", 100), ("b", 300)] {
             let docs: Vec<_> = (0..3)
                 .map(|i| RenderedDocument {
-                    sections: vec![crate::section::Section::unkeyed("x".repeat(size))],
+                    sections: vec![crate::section::Section::says(
+                        None,
+                        crate::blocks::markdown(&"x".repeat(size)),
+                    )],
                     ..doc(source, &format!("{source}-{i}"), "body")
                 })
                 .collect();

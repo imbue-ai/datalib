@@ -12,10 +12,10 @@ use regex::{Captures, Regex};
 static MENTION: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r#"\[([@+][^\]\n]+)\]\(<?mailto:([^)>\s?"]+)[^)\n]*\)"#).unwrap());
 
-/// `markdown` with each mention drawn as a person chip, and the people it
+/// Draws each mention in `markdown` as a person chip, and says whom it
 /// mentions, each once, in the order first mentioned. A link whose
 /// address makes no handle is left as it was.
-pub fn mention_chips(markdown: &str) -> (String, Vec<Handle>) {
+pub fn mention_chips(markdown: &mut String) -> Vec<Handle> {
     let mut mentioned: Vec<Handle> = Vec::new();
     let drawn = MENTION
         .replace_all(markdown, |caps: &Captures<'_>| {
@@ -29,7 +29,8 @@ pub fn mention_chips(markdown: &str) -> (String, Vec<Handle>) {
             chip
         })
         .into_owned();
-    (drawn, mentioned)
+    *markdown = drawn;
+    mentioned
 }
 
 #[cfg(test)]
@@ -37,8 +38,7 @@ mod tests {
     use super::*;
 
     fn named(markdown: &str) -> Vec<String> {
-        mention_chips(markdown)
-            .1
+        mention_chips(&mut markdown.to_string())
             .iter()
             .map(|h| h.as_str().to_string())
             .collect()
@@ -53,7 +53,7 @@ mod tests {
                     <a class=\"gmail_plusreply\" href=\"mailto:troi@enterprise.example\">+Deanna</a> and \
                     <a href=\"mailto:riker@enterprise.example\">@Will</a>; write to \
                     <a href=\"mailto:crusher@enterprise.example\">sickbay</a>.</p>";
-        let markdown = crate::render::render::html_markdown(html);
+        let mut markdown = crate::render::render::html_markdown(html);
         assert_eq!(
             named(&markdown),
             [
@@ -62,9 +62,9 @@ mod tests {
             ],
             "{markdown}"
         );
-        let (drawn, _) = mention_chips(&markdown);
+        mention_chips(&mut markdown);
         assert_eq!(
-            drawn.trim(),
+            markdown.trim(),
             "Hi [@Will Riker](mailto:riker@enterprise.example \"@Will Riker <riker@enterprise.example>\"), \
              [+Deanna](mailto:troi@enterprise.example \"+Deanna <troi@enterprise.example>\") and \
              [@Will](mailto:riker@enterprise.example \"@Will <riker@enterprise.example>\"); write to \
@@ -74,8 +74,8 @@ mod tests {
 
     #[test]
     fn an_address_that_makes_no_handle_stays_a_link() {
-        let (drawn, mentioned) = mention_chips("[@nobody](mailto:not-an-address)");
-        assert!(mentioned.is_empty());
+        let mut drawn = "[@nobody](mailto:not-an-address)".to_string();
+        assert!(mention_chips(&mut drawn).is_empty());
         assert_eq!(drawn, "[@nobody](mailto:not-an-address)");
     }
 }

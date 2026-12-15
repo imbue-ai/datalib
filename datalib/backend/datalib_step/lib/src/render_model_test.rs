@@ -382,7 +382,7 @@ fn to_rendered(id: &str, doc: &Doc, version: u32) -> RenderedDocument {
                 .provider(Provider::Test)
                 .kind(datalib_schema::kinds::Kind::new("Synth"))
                 .source_label("Synth")
-                .body(text)
+                .words(text)
                 .document_uuid(Some(id.to_string()))
                 // The parent's own row, named by its uuid, is the document.
                 .is_document(uuid == id)
@@ -412,8 +412,9 @@ fn to_rendered(id: &str, doc: &Doc, version: u32) -> RenderedDocument {
         render_unit_key: Some(id.to_string()),
         render_version: version,
         rows,
-        sections: vec![datalib_etl_render::section::Section::unkeyed(
-            doc.content.clone(),
+        sections: vec![datalib_etl_render::section::Section::says(
+            None,
+            datalib_etl_render::blocks::markdown(&doc.content),
         )],
         front: Default::default(),
         edges,
@@ -868,7 +869,7 @@ fn assert_store_is(world: &World, want: &BTreeMap<String, Doc>, ctx: &str) {
     );
     let want_texts: BTreeMap<String, String> = want
         .iter()
-        .map(|(id, d)| (id.clone(), d.content.clone()))
+        .map(|(id, d)| (id.clone(), format!("{}\n", d.content)))
         .collect();
     assert_eq!(
         texts, want_texts,

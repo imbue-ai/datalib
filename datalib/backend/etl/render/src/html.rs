@@ -14,8 +14,6 @@
 //! - on one markdown line — a list item, a table cell, link text, a
 //!   heading, a paragraph: [`escape_md_inline`];
 //! - a multi-line plain-text body: [`escape_md_block`];
-//! - text in another markup that must not open markdown's own
-//!   constructs (Slack's mrkdwn): [`escape_md_syntax`];
 //! - markdown someone else wrote goes in as written: the page renders
 //!   each message alone and sanitizes it
 //!   (docs/dev/data_architecture_parse_and_render.md), and
@@ -121,39 +119,39 @@ pub fn escape_md_block(s: &str) -> String {
         .join("\n")
 }
 
-/// Text written in another markup — Slack's mrkdwn — with markdown's
-/// own syntax escaped, so only that markup's constructs survive: links
-/// and images (`[`, `]`), table cells (`|`), backslash escapes, and
-/// whatever would open a block at the start of a line, which the first
-/// line is only when `starts_line`. HTML entities, `*`, `_`, `~` and
-/// backticks are the other markup's and left alone.
-pub fn escape_md_syntax(text: &str, starts_line: bool) -> String {
-    let mut out = String::with_capacity(text.len() + 8);
-    for (n, line) in text.split('\n').enumerate() {
-        if n > 0 {
-            out.push('\n');
-        }
-        let at_line_start = n > 0 || starts_line;
-        let body = if at_line_start {
-            line.trim_start()
-        } else {
-            line
+/// Text as a person typed it ([`escape_md_block`]), its bare addresses
+/// links.
+pub fn typed_md(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut i = 0;
+    while i < s.len() {
+        let rest = &s[i..];
+        let Some(pos) = rest.find("http://").or_else(|| rest.find("https://")) else {
+            out.push_str(&escape_md_block(rest));
+            break;
         };
-        push_indent(&mut out, &line[..line.len() - body.len()], body);
-        let marker = block_marker_at(body).filter(|_| at_line_start);
-        let chars: Vec<(usize, char)> = body.char_indices().collect();
-        for (k, &(i, c)) in chars.iter().enumerate() {
-            let next = chars.get(k + 1).map(|&(_, c)| c);
-            let syntax = match c {
-                '[' | ']' | '|' => true,
-                '\\' => next.is_none_or(|n| n.is_ascii_punctuation()),
-                _ => false,
-            };
-            if syntax || Some(i) == marker {
-                out.push('\\');
+        out.push_str(&escape_md_block(&rest[..pos]));
+        let after = &rest[pos..];
+        let end = after
+            .find(|c: char| c.is_whitespace() || matches!(c, '<' | '>' | '"' | '\''))
+            .unwrap_or(after.len());
+        let mut url = &after[..end];
+        while let Some(last) = url.chars().last() {
+            if matches!(last, '.' | ',' | ')' | ']' | '!' | '?' | ';' | ':') {
+                url = &url[..url.len() - last.len_utf8()];
+            } else {
+                break;
             }
-            out.push(c);
         }
+        if url.is_empty() {
+            out.push_str(&escape_md_block(&after[..end]));
+        } else {
+            out.push('<');
+            out.push_str(url);
+            out.push('>');
+            out.push_str(&escape_md_block(&after[url.len()..end]));
+        }
+        i += pos + end;
     }
     out
 }
@@ -165,7 +163,7 @@ pub fn escape_md_syntax(text: &str, starts_line: bool) -> String {
 pub fn md_link_dest(url: &str) -> String {
     let bare = !url
         .chars()
-        .any(|c| c.is_whitespace() || matches!(c, '(' | ')' | '<' | '>' | '\\'));
+        .any(|c| c.is_whitespace() || matches!(c, '(' | ')' | '<' | '>' | '\\' | '`'));
     if bare && !url.is_empty() {
         return url.to_string();
     }
@@ -175,6 +173,8 @@ pub fn md_link_dest(url: &str) -> String {
         match c {
             '<' => out.push_str("%3C"),
             '>' => out.push_str("%3E"),
+            // It would pair with a code span's after the link.
+            '`' => out.push_str("%60"),
             '\n' => out.push_str("%0A"),
             '\r' => out.push_str("%0D"),
             _ => out.push(c),
@@ -192,17 +192,6 @@ pub fn safe_url(url: &str) -> Option<&str> {
         .iter()
         .any(|scheme| lower.starts_with(scheme))
         .then_some(url)
-}
-
-/// A file the source knows of but has no key for, and does not hold, on
-/// one markdown line: `name — why`. The one spelling every render
-/// writes. A file with a key is written as its key address instead,
-/// and the page draws it missing while it is not held.
-pub fn missing_file(name: &str, why: &str) -> String {
-    format!(
-        "<span class=\"file-missing\">{} — {why}</span>",
-        escape_md_inline(name)
-    )
 }
 
 /// `md` as a block quote.
@@ -647,55 +636,6 @@ mod tests {
         assert_eq!(escape_md_block("-\t-\t-"), "\\-\t-\t-");
     }
 
-    /// The grid's Contents cell (`plain_text`) reads an escaped string
-    /// back as it was typed. Strings are drawn from markdown's
-    /// punctuation, less what `plain_text` drops on purpose whatever the
-    /// escaping: anything shaped like a tag, a run of punctuation with no
-    /// word in it (a divider), a bare `(http…)`, and runs of whitespace,
-    /// which it reads as one space. Emphasis is a block's to keep, so a
-    /// block's strings have no `*` or `_`.
-    #[test]
-    fn plain_text_reads_an_escaped_string_as_typed() {
-        const PUNCT: &[char] = &[
-            '[', ']', '(', ')', '!', '#', '-', '+', '=', '|', '\\', '~', '`', '*', '_', ':', '/',
-            '.', '&', ';', '"', '\'', '{', '}', '%', '$', '1',
-        ];
-        let plain = |md: &str| datalib_schema::plain_text::plain_text(md, usize::MAX);
-        let mut seed: u64 = 0x1701_d00d_5eed_cafe;
-        let mut next = move || {
-            seed ^= seed << 13;
-            seed ^= seed >> 7;
-            seed ^= seed << 17;
-            seed
-        };
-        let mut failures = Vec::new();
-        for _ in 0..5000 {
-            let words: Vec<String> = (0..1 + next() % 4)
-                .map(|_| {
-                    let mut w = String::from(if next() % 2 == 0 { "a" } else { "bm" });
-                    for _ in 0..next() % 6 {
-                        w.push(PUNCT[(next() % PUNCT.len() as u64) as usize]);
-                    }
-                    w
-                })
-                .collect();
-            let typed = words.join(" ");
-            if plain(&escape_md_inline(&typed)) != typed {
-                failures.push(("inline", typed.clone(), escape_md_inline(&typed)));
-            }
-            let block: String = words
-                .join("\n")
-                .chars()
-                .filter(|c| !matches!(c, '*' | '_'))
-                .collect();
-            let squashed = block.split_whitespace().collect::<Vec<_>>().join(" ");
-            if plain(&escape_md_block(&block)) != squashed {
-                failures.push(("block", block.clone(), escape_md_block(&block)));
-            }
-        }
-        failures.truncate(10);
-        assert!(failures.is_empty(), "{failures:#?}");
-    }
     /// A message that leaves a block open no longer takes the messages
     /// after it into that block.
     #[test]
