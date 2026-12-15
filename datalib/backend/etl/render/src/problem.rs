@@ -262,12 +262,12 @@ fn upstream(row: &ProblemRow) -> Option<UpstreamRecord> {
 fn message(row: &ProblemRow) -> String {
     let record = match row.scope_kind {
         ScopeKind::Markdown => "This record".to_string(),
-        ScopeKind::Entity => format!("`{}`", row.scope_key),
+        ScopeKind::Entity => row.scope_key.clone(),
     };
     let what = match (&row.field, row.scope_kind) {
         (None, _) => record,
-        (Some(field), ScopeKind::Markdown) => format!("`{field}`"),
-        (Some(field), ScopeKind::Entity) => format!("`{field}` of {record}"),
+        (Some(field), ScopeKind::Markdown) => field.clone(),
+        (Some(field), ScopeKind::Entity) => format!("{field} of {record}"),
     };
     let happened = match row.reason {
         Reason::Undeserializable => "could not be read",
@@ -295,7 +295,7 @@ fn message(row: &ProblemRow) -> String {
     let rule = row
         .rule
         .as_ref()
-        .map(|rule| format!(" by the rule `{rule}`"))
+        .map(|rule| format!(" by the rule {rule}"))
         .unwrap_or_default();
     let said = match row.sample.trim() {
         "" => String::new(),
@@ -443,7 +443,7 @@ mod tests {
         assert_eq!(node.uuid, p.uuid());
         assert_eq!(
             node.name.as_deref(),
-            Some("`text` of `messages:1` was trimmed by the rule `no_emoji`: warp")
+            Some("text of messages:1 was trimmed by the rule no_emoji: warp")
         );
         assert_eq!(
             node.created_at.as_deref(),

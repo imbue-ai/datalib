@@ -28,7 +28,7 @@ Facebook Inbox "Messenger"  00000000-0000-848f-b236-937c94be725c [place]
     Facebook Message  0b75aa8b-ae40-8971-84a5-a78725f9ba26
     Facebook Message  0b75aa8c-98a0-8b1c-ab78-f14f6c215968
     Facebook Message  0b75aa8d-8300-8a42-b652-9507008d5441
-      Problem "`call_duration` has a type the renderer does not handle and was left empty: int"  00000000-0000-81a1-ae40-ed6a655ee5ca
+      Problem "call_duration has a type the renderer does not handle and was left empty: int"  00000000-0000-81a1-ae40-ed6a655ee5ca
   Facebook Conversation "Facebook user · 1000000002"  00000000-0000-84e6-9994-8925c3e28d23 [document]
     Facebook Message  0b75aa95-7240-8d37-ad48-3efd4fdd09cd
     Facebook Message  0b75aa96-5ca0-8bfe-b8e7-f894df0be99b
