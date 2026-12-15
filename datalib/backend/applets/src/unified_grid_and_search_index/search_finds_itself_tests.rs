@@ -96,13 +96,13 @@ async fn open_read_only(path: &std::path::Path) -> SqliteConnection {
         .unwrap_or_else(|e| panic!("open {}: {e}", path.display()))
 }
 
-/// A grid row's source and document.
+/// A node's source and document.
 struct Row {
     source_id: String,
     document_uuid: Option<String>,
 }
 
-/// Every grid row, and, `with_texts`, each document's text: what the
+/// Every node, and, `with_texts`, each document's text: what the
 /// search index draws of it from its render store, the same call the
 /// keyword pass makes.
 async fn read_rows(
@@ -118,8 +118,10 @@ async fn read_rows(
         is_document: bool,
         group_id: Option<String>,
     }
+    // A Library area is no source's row; the report files those under
+    // `(none)`.
     let read: Vec<Read> = test_sql!(
-        "SELECT g.uuid, g.source_id, g.document_uuid, g.is_document, \
+        "SELECT g.uuid, IFNULL(g.source_id, '(none)') AS source_id, g.document_uuid, g.is_document, \
                 m.source_id AS group_id \
            FROM datalib_nodes g \
            LEFT JOIN datalib_nodes m ON m.uuid = g.document_uuid AND m.is_document = 1"
@@ -304,7 +306,7 @@ fn listed(uuids: &BTreeSet<&str>) -> String {
     }
 }
 
-/// What every part of the check reads: the fixture's root, its grid rows
+/// What every part of the check reads: the fixture's root, its nodes
 /// and its documents' texts.
 struct Fixture {
     root: std::path::PathBuf,

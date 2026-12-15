@@ -10,8 +10,7 @@
 --
 -- The "self" user mxid is @picard:beeper.com. Conversation targets:
 -- Mr. Data (Signal), Dr. Crusher (Signal), Cmdr. Riker (Google Chat),
--- and #bridge (Slack). Activity spans 2024-03 and 2024-04 so the
--- per-month period bucketing has something to do.
+-- and #bridge (Slack). Activity spans 2024-03 and 2024-04.
 
 PRAGMA journal_mode = DELETE;
 
@@ -616,7 +615,6 @@ INSERT INTO mx_reactions (roomID, reactionID, eventID, senderID, description,
 );
 
 -- Cross-month reaction: Data reacts in April to the March image.
--- Translator should attach this to the March bucket, not April's.
 INSERT INTO mx_reactions (roomID, reactionID, eventID, senderID, description,
     "order", timestamp, isEdited, isDeleted, isSentByMe, reaction) VALUES (
     '!tng-data:ba_TNG.local-signal.localhost',

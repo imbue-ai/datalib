@@ -2,6 +2,13 @@
 source: datalib/backend/datalib_step/tests/step_tests/index_text.rs
 expression: text
 ---
+=== google-chat 00000000-0000-804a-aace-e4cd87b313aa Deleted User
+--- chunk 0
+title: Deleted User | text: Source: Google Chat
+In: People
+
+# Deleted User
+
 === google-chat 00000000-0000-80ed-b25f-9646d30a64aa Beverly Crusher
 --- chunk 0
 title: Beverly Crusher | text: Source: Google Chat
@@ -9,19 +16,19 @@ In: People
 
 # Beverly Crusher <crusher@enterprise.starfleet>
 
-Email:
+Email: crusher@enterprise.starfleet
 
-crusher@enterprise.starfleet
+google: id/110000000000000001706
 
-=== google-chat 00000000-0000-8110-a106-17f2d0b627d2 Jean-Luc Picard, William Riker
+=== google-chat 00000000-0000-8110-a106-17f2d0b627d2 William Riker
 --- chunk 0
-title: Jean-Luc Picard, William Riker | text: William Riker <riker@enterprise.starfleet> — Fri 4 Apr 2369 08:00
+title: William Riker | text: William Riker <riker@enterprise.starfleet> — Fri 4 Apr 2369 08:00
 
 Captain, a word about the Pegasus?
 
 
 --- chunk 1
-title: Jean-Luc Picard, William Riker | text: Jean-Luc Picard <picard@enterprise.starfleet> — Fri 4 Apr 2369 08:04
+title: William Riker | text: Jean-Luc Picard <picard@enterprise.starfleet> — Fri 4 Apr 2369 08:04
 
 My ready room, Number One.
 
@@ -33,9 +40,16 @@ In: People
 
 # William Riker <riker@enterprise.starfleet>
 
-Email:
+Email: riker@enterprise.starfleet
 
-riker@enterprise.starfleet
+google: id/110000000000000001702
+
+=== google-chat 00000000-0000-8233-b150-331a074edff7 Guinan
+--- chunk 0
+title: Guinan | text: Source: Google Chat
+In: People
+
+# Guinan
 
 === google-chat 00000000-0000-82f5-9a07-7e4db469f8e5 Senior Staff
 --- chunk 0
@@ -80,6 +94,7 @@ title: Senior Staff | text: Beverly Crusher <crusher@enterprise.starfleet> — W
 Sickbay needs the cargo bay 2 schematics before the drill.
 
 📎 Cargo bay 2 schematics — size unknown, not downloaded
+
 *(source: https://drive.google.com/open?id=1CargoBayTwoSchematics)*
 
 
@@ -124,9 +139,9 @@ In: People
 
 # Jean-Luc Picard <picard@enterprise.starfleet>
 
-Email:
+Email: picard@enterprise.starfleet
 
-picard@enterprise.starfleet
+google: id/110000000000000001701
 
 === google-chat 00000000-0000-8402-ba8d-608b2a79dc99 Data
 --- chunk 0
@@ -135,21 +150,29 @@ In: People
 
 # Data <data@enterprise.starfleet>
 
-Email:
+Email: data@enterprise.starfleet
 
-data@enterprise.starfleet
+google: id/110000000000000001704
 
-=== google-chat 00000000-0000-843c-9287-1bd388089c4f Deleted User, Jean-Luc Picard
+=== google-chat 00000000-0000-8421-8b3a-c47c3c5c0ad7 Ship's Computer
 --- chunk 0
-title: Deleted User, Jean-Luc Picard | text: Deleted User — Sat 5 Apr 2369 08:00
+title: Ship's Computer | text: Ship's Computer — Sun 6 Apr 2369 09:00
+
+William Riker asked to be an editor on Holodeck 3 maintenance
+schedule
+
+
+=== google-chat 00000000-0000-843c-9287-1bd388089c4f Deleted User
+--- chunk 0
+title: Deleted User | text: Deleted User — Sat 5 Apr 2369 08:00
 
 Security drill at 0800, Captain.
 
 
 --- chunk 1
-title: Deleted User, Jean-Luc Picard | text: Jean-Luc Picard <picard@enterprise.starfleet> — Sat 5 Apr 2369 08:01
+title: Deleted User | text: Jean-Luc Picard <picard@enterprise.starfleet> — Sat 5 Apr 2369 08:01
 
-Make it a surprise, Lieutenant.
+Make it a surprise, Lieutenant! *Not* a drill.
 
 
 === google-chat 00000000-0000-8632-83c4-6c881b83c515 Geordi La Forge
@@ -159,27 +182,40 @@ In: People
 
 # Geordi La Forge <laforge@enterprise.starfleet>
 
-Email:
+Email: laforge@enterprise.starfleet
 
-laforge@enterprise.starfleet
+google: id/110000000000000001705
 
-=== google-chat 00000000-0000-89a0-ae1c-b8cb35351b3d Beverly Crusher, Deanna Troi, Jean-Luc Picard
+=== google-chat 00000000-0000-89a0-ae1c-b8cb35351b3d Beverly Crusher, Deanna Troi, Guinan
 --- chunk 0
-title: Beverly Crusher, Deanna Troi, Jean-Luc Picard | text: Beverly Crusher <crusher@enterprise.starfleet> — Thu 3 Apr 2369 14:00
+title: Beverly Crusher, Deanna Troi, Guinan | text: Beverly Crusher <crusher@enterprise.starfleet> — Thu 3 Apr 2369 14:00
 
-Ten Forward at 1900? Guinan has a new vintage.
+Ten Forward at 1900? @Guinan has a new vintage.
 
 
 --- chunk 1
-title: Beverly Crusher, Deanna Troi, Jean-Luc Picard | text: Deanna Troi <troi@enterprise.starfleet> — Thu 3 Apr 2369 14:02
+title: Beverly Crusher, Deanna Troi, Guinan | text: Deanna Troi <troi@enterprise.starfleet> — Thu 3 Apr 2369 14:02
 
 Only if it is chocolate.
 
 
 --- chunk 2
-title: Beverly Crusher, Deanna Troi, Jean-Luc Picard | text: Jean-Luc Picard <picard@enterprise.starfleet> — Thu 3 Apr 2369 14:09
+title: Beverly Crusher, Deanna Troi, Guinan | text: Jean-Luc Picard <picard@enterprise.starfleet> — Thu 3 Apr 2369 14:09
 
 Count me in.
+
+
+--- chunk 3
+title: Beverly Crusher, Deanna Troi, Guinan | text: Guinan — Thu 3 Apr 2369 14:12
+
+I will save you a table.
+
+
+=== google-chat 00000000-0000-8c53-b2f7-f5f328f4b2e0 Data
+--- chunk 0
+title: Data | text: Jean-Luc Picard <picard@enterprise.starfleet> — Sun 6 Apr 2369 08:00
+
+Mr. Data, are you receiving?
 
 
 === google-chat 00000000-0000-8e4c-bc7d-1d509bde4808 Deanna Troi
@@ -189,6 +225,13 @@ In: People
 
 # Deanna Troi <troi@enterprise.starfleet>
 
-Email:
+Email: troi@enterprise.starfleet
 
-troi@enterprise.starfleet
+google: id/110000000000000001703
+
+=== google-chat 00000000-0000-8ea6-b3d2-8c8b83da1bbe Ship's Computer
+--- chunk 0
+title: Ship's Computer | text: Source: Google Chat
+In: People
+
+# Ship's Computer

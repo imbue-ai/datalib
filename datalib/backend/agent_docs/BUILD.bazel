@@ -1,7 +1,8 @@
 load("@rules_rust//rust:defs.bzl", "rust_library", "rust_test")
 
-# The docs `datalib-step help` prints whole, compiled in, and the link
-# rewriting that keeps an agent off GitHub (README.md). Each binary's own
+# The docs `datalib-step help` prints whole, and every source's page,
+# compiled in, and the link rewriting that keeps an agent off GitHub
+# (README.md). Each binary's own
 # tests run the doc commands that name it through its parser.
 rust_library(
     name = "datalib_agent_docs",
@@ -32,6 +33,7 @@ rust_library(
         "//docs/user:rendered_documents.md",
         "//docs/user:sample_library.md",
         "//docs/user:searching.md",
+        "//docs/user:source_pages",
         "//docs/user/config_examples:all_sources.toml",
         "//docs/user/config_examples:claude_only.toml",
         "//docs/user/config_examples:sample_config.toml",

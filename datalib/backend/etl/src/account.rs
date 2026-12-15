@@ -305,8 +305,17 @@ mod tests {
                     .await
                     .unwrap();
             let key = format!("account:{want}");
-            let minted =
-                datalib_id::problem_id("", "fetch", "entity", &key, None, None, "not_found", None);
+            let minted = datalib_id::problem_id(
+                "",
+                "fetch",
+                "entity",
+                &key,
+                None,
+                None,
+                "not_found",
+                None,
+                None,
+            );
             assert_eq!(
                 keys,
                 [(minted, key), ("p2".to_string(), format!("other:{old_id}"))],

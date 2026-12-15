@@ -6,7 +6,7 @@ expression: text
 --- chunk 0
 title: Anyone up for poker tonight? :latinum: | text: William T. Riker — Wed 28 May 2369 15:16
 
-Anyone up for poker tonight?
+Anyone up for poker tonight? :latinum:
 
 
 --- chunk 1
@@ -36,7 +36,7 @@ title: Captain's Log, Stardate 47988.1. | text: Lt. Cmdr. Data — Wed 28 May 23
 Captain's Log, Stardate 47988.1. Sensors detect a Romulan signature bearing 271 mark 4.
 
 > Memory Alpha · **Romulan Star Empire**
->
+
 > The Romulan Star Empire is an interstellar state founded by colonists from Vulcan.
 
 
@@ -79,13 +79,9 @@ In: USS Enterprise NCC-1701-D › People
 
 Captain
 
-slack:
+slack: T_NCC1701D/U_PICARD
 
-T_NCC1701D/U_PICARD
-
-Email:
-
-picard@enterprise.starfleet
+Email: picard@enterprise.starfleet
 
 === slack 00000000-0000-83b8-ad9a-1e1c72cb8e5a William T. Riker
 --- chunk 0
@@ -149,9 +145,18 @@ title: Captain, the away team roster is ready for your review. | text: William T
 Captain, the away team roster is ready for your review.
 
 > Worf · original message
->
+
 > I recommend raising shields, Captain.
 
+
+=== slack 00000000-0000-8778-b1d0-3c85379caf00 Leah Brahms
+--- chunk 0
+title: Leah Brahms | text: Source: Slack
+In: USS Enterprise NCC-1701-D › People
+
+# Leah Brahms
+
+Senior Design Engineer, Utopia Planitia Fleet Yards
 
 === slack 00000000-0000-89a0-9bd6-7e928c9b2396 Sir, I have completed my analysis of the Romulan signature.
 --- chunk 0
@@ -162,9 +167,9 @@ Sir, I have completed my analysis of the Romulan signature.
 Sensor analysis attached
 
 > **Romulan signature**
->
+
 > Cloaked vessel, **D'deridex** class.
->
+
 > - **Bearing:** 271 mark 4
 > - **Confidence:** 87%
 
@@ -177,7 +182,7 @@ Thank you, Number One. Make it so.
 
 > **Away team 47988**
 > @William T. Riker, @Worf, @Lt. Cmdr. Data
->
+
 > Beam-down at 0900
 
 
@@ -188,21 +193,21 @@ title: New combadge prototypes — thoughts? | text: Jean-Luc Picard — Wed 28 
 New combadge prototypes — thoughts?
 
 > Elizabeth Shelby · original message
->
-> The Borg prototype combadges use _subspace_ relays. Spec attached.
->
+
+> The Borg prototype combadges use *subspace* relays. Spec attached.
+
 > File: Borg combadge spec
 
 > Memory Alpha · **Combadge**
 
-> <https://starfleet.example/specs/combadge-2369>
+> https://starfleet.example/specs/combadge-2369
 
 Delta shield prototype
 
 
-=== slack 00000000-0000-8bff-b36c-0096661fd9fa I recommend raising shields *now*, Captain.
+=== slack 00000000-0000-8bff-b36c-0096661fd9fa I recommend raising shields now, Captain.
 --- chunk 0
-title: I recommend raising shields *now*, Captain. | text: Worf — Wed 28 May 2369 15:13
+title: I recommend raising shields now, Captain. | text: Worf — Wed 28 May 2369 15:13
 
 I recommend raising shields **now**, Captain.
 

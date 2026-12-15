@@ -17,9 +17,11 @@ instead from `bazel run //:precommit` and as a plain step in
      target and one can stop compiling in silence.
   8. A provider that keeps a sync cursor must record the config the
      cursor was taken under, or widening that config is a silent no-op.
-  9. The README's source grid and docs/user/getting_your_data.md name
-     every source type, link to each other, and stay alphabetical (the
-     grid within each tier's table).
+  9. The README's source grid draws every image it names and stays
+     alphabetical within each tier's table, and every source type the
+     config examples or the wizard know has a page in docs/user/sources/.
+     That each cell links to a way into a source, and each way in has a
+     cell, is datalib_step's test, which reads the pages' one parser.
  10. No workflow step initializes an empty bash array: expanding one
      is "unbound variable" on the macOS runners' bash 3.2.
  11. No doc, config or script tells anyone to run latchkey through a
@@ -49,9 +51,9 @@ instead from `bazel run //:precommit` and as a plain step in
      it gives datalib's own step program nothing another program could
      not ask for with the same config keys.
  24. The server's code outside its tests names `datalib-step` only in
-     the files `_SERVER_STEP_PROGRAM_FILES` lists, each for an open item
-     of `docs/dev/plans/decoupling_followups.md`; a listed file that no
-     longer names it must leave the list.
+     the files `_SERVER_STEP_PROGRAM_FILES` lists, each for one of the
+     four things AGENTS.md §"Three programs, one repo" lets it know; a
+     listed file that no longer names it must leave the list.
  25. Every SQL statement's name (`sql!`, `sql_id!`) is written in one
      place.
  26. `Kind::interned` is called only in a file named `kinds.rs`.
@@ -686,31 +688,20 @@ def _check_workflow_tokens(root: Path) -> int:
     return 1
 
 
-# --- Check 9: the README's source grid matches the docs ---------------
+# --- Check 9: the README's source grid and the source pages ----------
 #
-# The README shows one cell per source, in one table per support tier,
-# each cell linking to its section of docs/user/getting_your_data.md;
-# that doc has one `## ` section per source, opening with its
-# `type = "…"`. Both are hand-kept, and the markdown table the grid
-# replaced had quietly dropped three sources.
-# So: every type all_sources.toml or the wizard's catalog knows has a
-# section, every section has a cell, every cell's anchor and image
-# resolve, and each table and the doc are alphabetical.
+# The README shows one cell per way into a source, in one table per
+# support tier, each linking to that way's section of the source's page,
+# docs/user/sources/<type>.md. Which cells there must be is checked by
+# //datalib/backend/datalib_step:datalib_step_unittests, through the parser
+# that reads the pages; this checks what that test cannot see: the grid's
+# images and order, and a page for every type the wizard offers.
 _GRID_CELL = re.compile(
-    r'<a href="docs/user/getting_your_data\.md#([^"]+)">(.*?)<br><b>(.*?)</b></a>',
+    r'<a href="docs/user/sources/[a-z_]+\.md#[^"]+">(.*?)<br><b>(.*?)</b></a>',
     re.DOTALL,
 )
 _GRID_IMAGE = re.compile(r'(?:src|srcset)="([^"]+)"')
-_DOC_TYPE_LINE = re.compile(r'^`type = "([a-z_]+)"`', re.MULTILINE)
 _CATALOG_TYPE = re.compile(r'\btype: "([a-z_]+)"')
-
-
-def _github_slug(heading: str) -> str:
-    """GitHub's anchor for a heading: lowercase, punctuation dropped,
-    spaces to hyphens. Backticks count as punctuation."""
-    text = heading.strip().lower()
-    text = re.sub(r"[^\w\s-]", "", text)
-    return re.sub(r"\s", "-", text)
 
 
 def _readme_grid(root: Path) -> str:
@@ -718,16 +709,6 @@ def _readme_grid(root: Path) -> str:
     start = text.index("## Supported data sources")
     end = text.index("\n## ", start + 1)
     return text[start:end]
-
-
-def _doc_sections(root: Path) -> list[tuple[str, str, list[str]]]:
-    """(heading, slug, types declared in that section), in file order."""
-    text = (root / "docs/user/getting_your_data.md").read_text(encoding="utf-8")
-    sections: list[tuple[str, str, list[str]]] = []
-    for chunk in re.split(r"^## ", text, flags=re.MULTILINE)[1:]:
-        heading, _, body = chunk.partition("\n")
-        sections.append((heading, _github_slug(heading), _DOC_TYPE_LINE.findall(body)))
-    return sections
 
 
 def _known_source_types(root: Path) -> set[str]:
@@ -743,62 +724,28 @@ def _check_source_grid(root: Path) -> int:
     bad: list[str] = []
     grid = _readme_grid(root)
     cells = _GRID_CELL.findall(grid)
-    sections = _doc_sections(root)
-    slugs = {slug for _, slug, _ in sections}
-
-    for anchor, _, label in cells:
-        if anchor not in slugs:
-            bad.append(
-                f'README cell "{label}" links to #{anchor}, which is not a heading'
-            )
     for path in _GRID_IMAGE.findall(grid):
         if not (root / path).is_file():
             bad.append(f"README grid image {path} does not exist")
-
-    linked = {anchor for anchor, _, _ in cells}
-    declared: dict[str, str] = {}
-    for heading, slug, types in sections:
-        if not types:
-            bad.append(
-                f'getting_your_data.md "## {heading}" opens with no `type = "…"` line'
-            )
-        for t in types:
-            declared[t] = slug
-        if types and slug not in linked:
-            bad.append(
-                f'getting_your_data.md "## {heading}" has no cell in the README grid'
-            )
-    for t in sorted(_known_source_types(root) - set(declared)):
-        bad.append(f"source type `{t}` has no section in getting_your_data.md")
-
+    for t in sorted(_known_source_types(root)):
+        if not (root / "docs/user/sources" / f"{t}.md").is_file():
+            bad.append(f"source type `{t}` has no page docs/user/sources/{t}.md")
     for n, table in enumerate(re.findall(r"<table>.*?</table>", grid, re.DOTALL), 1):
         labels = [
-            re.sub(r"&amp;", "&", label) for _, _, label in _GRID_CELL.findall(table)
+            re.sub(r"&amp;", "&", label) for _, label in _GRID_CELL.findall(table)
         ]
         if labels != sorted(labels, key=str.casefold):
             bad.append(f"README grid table {n}'s cells are not in alphabetical order")
-    headings = [h for h, _, _ in sections]
-    if headings != sorted(headings, key=str.casefold):
-        bad.append("getting_your_data.md sections are not in alphabetical order")
 
     if not bad:
         print(
-            f"OK: README grid has {len(cells)} sources, each with a section in "
-            "getting_your_data.md, and every known type is among them."
+            f"OK: README grid has {len(cells)} cells, in order, and every known "
+            "type has a page in docs/user/sources/."
         )
         return 0
-    print(
-        "ERROR: the README's source grid and getting_your_data.md disagree:",
-        file=sys.stderr,
-    )
+    print("ERROR: the README's source grid or the source pages:", file=sys.stderr)
     for b in bad:
         print(f"  - {b}", file=sys.stderr)
-    print(
-        "\nA source is a cell in README.md § Supported data sources, linking to\n"
-        "`docs/user/getting_your_data.md#<slug>`, and a `## <Name>` section there\n"
-        'opening with a `type = "<type>"` line. Add both, in alphabetical order.',
-        file=sys.stderr,
-    )
     return 1
 
 

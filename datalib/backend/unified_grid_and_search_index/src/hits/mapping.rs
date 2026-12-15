@@ -1,4 +1,4 @@
-//! Land a search hit on a grid row. The search index names the item it
+//! Land a search hit on a node. The search index names the item it
 //! matched, so a hit lands by id and reads no text; the caller then reads
 //! what the landed item says, and only that, for [`GridIndex::quote`].
 

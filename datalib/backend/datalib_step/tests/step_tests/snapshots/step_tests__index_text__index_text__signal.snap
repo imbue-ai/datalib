@@ -30,13 +30,9 @@ In: People
 
 # Beverly Crusher <+17015550106>
 
-Phone:
+Phone: +17015550106
 
-+17015550106
-
-signal_aci:
-
-0195683a-d140-87f9-bdf6-234da6d68815
+signal_aci: 0195683a-d140-87f9-bdf6-234da6d68815
 
 === signal 00000000-0000-866d-b68f-018ed9f3cd4a Worf Rozhenko
 --- chunk 0
@@ -45,13 +41,9 @@ In: People
 
 # Worf Rozhenko <+17015550104>
 
-Phone:
+Phone: +17015550104
 
-+17015550104
-
-signal_aci:
-
-0195683a-d140-87f9-bdf6-234da6d68813
+signal_aci: 0195683a-d140-87f9-bdf6-234da6d68813
 
 === signal 00000000-0000-86b8-bc30-d95406ed8e13 Deanna Troi
 --- chunk 0
@@ -60,13 +52,9 @@ In: People
 
 # Deanna Troi <+17015550105>
 
-Phone:
+Phone: +17015550105
 
-+17015550105
-
-signal_aci:
-
-0195683a-d140-87f9-bdf6-234da6d68814
+signal_aci: 0195683a-d140-87f9-bdf6-234da6d68814
 
 === signal 00000000-0000-8979-a683-4e4169c69ddd Geordi La Forge
 --- chunk 0
@@ -75,13 +63,9 @@ In: People
 
 # Geordi La Forge <+17015550103>
 
-Phone:
+Phone: +17015550103
 
-+17015550103
-
-signal_aci:
-
-0195683a-d140-87f9-bdf6-234da6d68812
+signal_aci: 0195683a-d140-87f9-bdf6-234da6d68812
 
 === signal 00000000-0000-8a7f-bba0-cf117e84c2d8 Data Soong
 --- chunk 0
@@ -90,13 +74,9 @@ In: People
 
 # Data Soong <+17015550102>
 
-Phone:
+Phone: +17015550102
 
-+17015550102
-
-signal_aci:
-
-0195683a-d140-87f9-bdf6-234da6d68811
+signal_aci: 0195683a-d140-87f9-bdf6-234da6d68811
 
 === signal 00000000-0000-8bcf-ad08-4f3c51e38e4f Reginald Barclay
 --- chunk 0
@@ -105,9 +85,7 @@ In: People
 
 # Reginald Barclay <+17015550107>
 
-Phone:
-
-+17015550107
+Phone: +17015550107
 
 === signal 00000000-0000-8dcb-b58e-bf4dc9fb57a8 Bridge Crew
 --- chunk 0
@@ -184,10 +162,6 @@ In: People
 
 # Will Riker <+17015550101>
 
-Phone:
+Phone: +17015550101
 
-+17015550101
-
-signal_aci:
-
-0195683a-d140-87f9-bdf6-234da6d6880c
+signal_aci: 0195683a-d140-87f9-bdf6-234da6d6880c

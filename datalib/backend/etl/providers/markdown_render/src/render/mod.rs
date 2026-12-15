@@ -4,6 +4,7 @@
 //! name in the library.
 
 pub mod headings;
+pub mod ids;
 pub mod links;
 pub mod markers;
 pub mod note;
@@ -22,19 +23,9 @@ use datalib_etl_render::inputs::{Input, RawRange};
 
 use links::Vault;
 
-/// v1: one document per note.
-/// v2: links inside a note point at the note's page or the image's key;
-/// the `file://` link is on the grid row only; each heading starts a
-/// section a link can name.
-/// v3: a note under a folder named from the library's root links its file
-/// as `datalib:file/<path>`.
-/// v4: a note carries the images its links name (`row_images`).
-/// v5: each folder a note is in is a node, and a note sits in its folder.
-/// v6: each heading's section is a row in its note, and a link names a
-/// note or a heading by its `datalib:node/…` name.
-/// v7: a heading's `date::` and `[place](geo:…)` lines give
-/// its row a date and a place.
-pub const RENDER_VERSION: u32 = 7;
+/// Bump when what this crate writes for a document changes, so that the
+/// documents already stored are rendered again.
+pub const RENDER_VERSION: u32 = 9;
 
 /// The render unit every folder is emitted under. It reads the notes'
 /// paths whole, so a note added, moved or removed anywhere names it.
@@ -82,6 +73,14 @@ pub async fn load(raw_dir: &Path, source_id: &str, range: RawRange<'_>) -> Resul
 async fn read(db: &RawDb, source_id: &str, blob_step: &str, range: RawRange<'_>) -> Result<Loaded> {
     let pin = db.pin().expect("open_reader returns a pinned handle");
     let (note_paths, image_paths) = db.paths().await?;
+    let given = db
+        .notes_with_ids()
+        .await?
+        .into_iter()
+        .filter_map(|(path, text)| {
+            let ids = ids::of_note(&text);
+            (ids != ids::NoteIds::default()).then_some((path, ids))
+        });
     let vault = Vault::new(
         source_id,
         blob_step,
@@ -89,7 +88,8 @@ async fn read(db: &RawDb, source_id: &str, blob_step: &str, range: RawRange<'_>)
         image_paths
             .iter()
             .map(|(path, blake3)| (path.as_str(), blake3.as_deref())),
-    );
+    )
+    .with_ids(given);
     // A render unit is a note's path, which is its row's key: the notes whose
     // rows changed, the notes whose links a file that came or went may now
     // resolve to, and the ones the render driver found stale (a new scan
@@ -98,9 +98,13 @@ async fn read(db: &RawDb, source_id: &str, blob_step: &str, range: RawRange<'_>)
         Some(from) => changes(db, from, pin.commit()).await?,
         None => None,
     };
-    let forward = match forward {
-        Some(by_table) => Some(forward_keys(db, by_table).await?),
-        None => None,
+    let forward = match (forward, range.cursor) {
+        (Some(by_table), Some(from)) => {
+            let mut keys = forward_keys(db, by_table).await?;
+            keys.extend(linking_to_changed_ids(db, from, pin.commit(), &vault).await?);
+            Some(keys)
+        }
+        _ => None,
     };
     let render = range.narrow(forward.as_ref());
     let notes = db.notes(render.as_ref()).await?;
@@ -176,6 +180,39 @@ async fn forward_keys(
     for row in db.attachments(&modified_images).await? {
         names.extend(link_spellings(name_in_key(&row.id)));
         names.extend(link_spellings(name_in_key(&row.name)));
+    }
+    names.sort();
+    names.dedup();
+    forward.extend(db.notes_mentioning(&names).await?);
+    Ok(forward)
+}
+
+/// The notes a link in may now resolve elsewhere because a note's ids
+/// changed between `from` and `to`: every note whose text holds its
+/// name, and every note that gives an `id:` it gave or gives, which may
+/// have become or stopped being the note that id is the id of, with the
+/// notes that hold their names.
+async fn linking_to_changed_ids(
+    db: &RawDb,
+    from: &str,
+    to: &str,
+    vault: &Vault,
+) -> Result<HashSet<String>> {
+    let mut forward = HashSet::new();
+    let mut names = Vec::new();
+    for (path, before, after) in db.id_changes(from, to).await? {
+        let before = ids::of_note(before.as_deref().unwrap_or(""));
+        let after = ids::of_note(after.as_deref().unwrap_or(""));
+        if before.linked_by() == after.linked_by() {
+            continue;
+        }
+        names.extend(link_spellings(name_in_key(&path)));
+        for given in [&before.note, &after.note].into_iter().flatten() {
+            for other in vault.giving(given) {
+                forward.insert(other.to_string());
+                names.extend(link_spellings(name_in_key(other)));
+            }
+        }
     }
     names.sort();
     names.dedup();

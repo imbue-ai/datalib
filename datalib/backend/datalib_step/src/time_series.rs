@@ -9,7 +9,7 @@ use anyhow::{Context, Result};
 use datalib_etl::doltlite_raw::{self, StoreKind};
 use datalib_etl_time_series::{index, store, Summary};
 use datalib_schema::problems::{metric_label, Severity, METRIC};
-use datalib_time_series_schema::TimeSeries;
+use datalib_time_series_schema::{TimeSeries, Unreadable};
 
 use crate::events::{Emitter, OutputClaim};
 use crate::source::StepEnv;
@@ -23,9 +23,6 @@ pub fn index_rel() -> String {
         datalib_core::layout::TIME_SERIES_INDEX_DIR
     )
 }
-
-/// A record that could not be read, and why.
-type Unreadable = (String, String);
 
 /// Every time series a source's raw store holds, read at its head, and
 /// each record that could not be read. An arm here is a type
@@ -316,7 +313,7 @@ mod tests {
                 since: Some("2369-04-01".into()),
                 ..Default::default()
             },
-            today: chrono::NaiveDate::from_ymd_opt(2369, 4, 15).unwrap(),
+            today: datalib_etl_garmin::ingest::date("2369-04-15").unwrap(),
             progress: Progress::noop(),
             control: Default::default(),
             sealer: None,
@@ -346,6 +343,7 @@ mod tests {
         let rows: Vec<(&str, &str, &str, &str)> = read
             .rows
             .iter()
+            .map(|kept| &kept.row)
             .map(|r| {
                 (
                     r.source_id.as_str(),

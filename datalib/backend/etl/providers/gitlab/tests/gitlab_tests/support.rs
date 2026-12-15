@@ -41,6 +41,7 @@ pub fn discussions_url(iid: u64) -> String {
 
 pub fn mr(iid: u64, updated_at: &str, title: &str) -> Value {
     json!({
+        "id": 1_701_000 + iid,
         "iid": iid,
         "title": title,
         "web_url": format!("https://gitlab.com/{PROJECT}/-/merge_requests/{iid}"),

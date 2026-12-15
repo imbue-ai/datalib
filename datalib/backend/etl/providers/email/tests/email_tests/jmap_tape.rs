@@ -115,10 +115,20 @@ fn eml(id: &str) -> HttpResponse {
          \r\n\
          body of {id}\r\n",
     );
+    eml_answer(body.into_bytes())
+}
+
+/// A `.eml` download as Fastmail answers it: typed `text/plain`, though
+/// the request asked for `message/rfc822`.
+pub fn eml_answer(body: Vec<u8>) -> HttpResponse {
     HttpResponse {
         status: 200,
-        headers: [("content-type".to_string(), "message/rfc822".to_string())].into(),
-        body: body.into_bytes(),
+        headers: [(
+            "content-type".to_string(),
+            "text/plain; charset=utf-8".to_string(),
+        )]
+        .into(),
+        body,
         duration_ms: 0,
     }
 }

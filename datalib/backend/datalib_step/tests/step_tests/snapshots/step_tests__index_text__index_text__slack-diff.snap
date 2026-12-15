@@ -7,11 +7,9 @@ expression: text
 title: Mr. Data, status report. | text: Source: Slack
 In: USS Enterprise NCC-1701-D › bridge (Slack Channel)
 
-## Jean-Luc Picard Wed May 28th, 2369 at 15:08
+Jean-Luc Picard Wed May 28th, 2369 at 15:08
 
 Mr. Data, status report.
-
-23 replies
 
 --- chunk 1
 title: Mr. Data, status report. | text: Source: Slack
@@ -30,26 +28,24 @@ William T. Riker — Wed 28 May 2369 15:11
 
 Set a course, Mr. Data. Warp factor five.
 
-## Worf Wed May 28th, 2369 at 15:25
+Worf Wed May 28th, 2369 at 15:25
 
 Long-range sensors confirm it, Captain: a Warbird, decloaking.
 
-=== slack-diff 00000000-0000-8827-877d-5fdc4dc4394b I recommend raising shields *now*, Captain.
+=== slack-diff 00000000-0000-8827-877d-5fdc4dc4394b I recommend raising shields now, Captain.
 --- chunk 0
-title: I recommend raising shields *now*, Captain. | text: Source: Slack
+title: I recommend raising shields now, Captain. | text: Source: Slack
 In: USS Enterprise NCC-1701-D › bridge (Slack Channel)
 
-## Worf Wed May 28th, 2369 at 15:13
+Worf Wed May 28th, 2369 at 15:13
 
-I recommend raising shields,shields **now**, Captain.
-
-🛡️ 1 Jean-Luc Picard
+I recommend raising shields **now**, Captain.
 
 === slack-diff 00000000-0000-8c02-a5c8-c13c049e1e6d Shields up. Red alert.
 --- chunk 0
 title: Shields up. Red alert. | text: Source: Slack
 In: USS Enterprise NCC-1701-D › bridge (Slack Channel)
 
-## William T. Riker Wed May 28th, 2369 at 15:26
+William T. Riker Wed May 28th, 2369 at 15:26
 
 Shields up. Red alert.

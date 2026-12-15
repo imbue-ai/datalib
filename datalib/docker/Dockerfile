@@ -284,7 +284,7 @@ ENV DATALIB_NO_FETCH=1 DATALIB_CHILD_ENV=DATALIB_NO_FETCH
 
 # Entrypoint shim that bootstraps `LATCHKEY_ENCRYPTION_KEY` from a
 # per-bind-mount key file before exec'ing the user's command. See the
-# script header and docs/docker.md for the security model.
+# script header and docs/user/docker.md for the security model.
 COPY --chmod=0755 entrypoint.sh /usr/local/bin/datalib-entrypoint.sh
 
 FROM app

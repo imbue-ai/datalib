@@ -7,7 +7,7 @@ use serde::Serialize;
 /// Someone a conversation is named after: their handle, else the name
 /// shown; the name this conversation knows a handle by; and how many of
 /// its messages they wrote.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct SubjectPerson {
     pub value: String,
     pub name: Option<String>,
@@ -39,8 +39,8 @@ pub struct SearchRow {
     pub sender: String,
     /// Null when the row has no source-side timestamp (e.g. contacts
     /// without a `REV:` field, or any row whose underlying entity isn't
-    /// event-shaped). See data_architecture_ingestion.md §"Entities
-    /// without a time-shape".
+    /// event-shaped). See data_architecture_parse_and_render.md
+    /// §"Entities without a time-shape".
     pub created_at: Option<String>,
     /// When the thing last changed, where the source says; null for a
     /// row not known to have changed since `created_at`.
@@ -61,7 +61,7 @@ pub struct SearchRow {
     /// document from the document's row; never stored on it.
     pub above: Vec<AboveNode>,
     /// The nearest of `above`: what the In cell's Keep only keeps the rows
-    /// under (`node:`).
+    /// under (`under:`).
     pub above_uuid: Option<String>,
     /// The In cell: `above` as chips, each named by its `datalib:node`
     /// URI. Resolved by the applet; never read from the index.
@@ -170,6 +170,12 @@ pub struct SearchRow {
     /// The row's picture, as a `datalib:photo/…` name; `None` on a row
     /// with none of its own.
     pub image: Option<String>,
+    /// On a problem's own row: `error` or `warning`, what went wrong as
+    /// its writer names it, and the step that found it. Read beside the
+    /// row from `problem_nodes`; `None` on any other.
+    pub severity: Option<String>,
+    pub code: Option<String>,
+    pub step_id: Option<String>,
     /// Rank score for this row, when the search ranked its free text.
     /// `None` for a query of structured terms alone. Surfaced to the UI as
     /// a sortable "Score" column.

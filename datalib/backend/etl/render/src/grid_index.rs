@@ -27,7 +27,8 @@ use datalib_etl::doltlite_raw::StoreKind;
 use datalib_etl::stop::StopFlag;
 use datalib_photo_schema::NormalizedPhoto;
 use datalib_schema::data_nodes::{
-    DataNodeRow, IN_DOCUMENT_INDEX, PLACE_INDEX, TREE_INDEXES, UNDER_INDEXES,
+    DataNodeRow, COUNTS_DDL, DESCENDANTS_BY_NODE, DESCENDANTS_DDL, IN_DOCUMENT_INDEX, PLACE_INDEX,
+    TREE_INDEXES, UNDER_INDEXES,
 };
 use datalib_schema::datalib_nodes::{
     DatalibNode, DDL as DATALIB_NODES_DDL, INDEXES as DATALIB_NODES_INDEXES,
@@ -49,10 +50,16 @@ use tokio::sync::Mutex;
 use crate::section::Section;
 use datalib_sql::{sql, sql_id, Sql};
 
+pub mod config_nodes;
 pub(crate) mod contact_records;
+mod descendants;
 mod nodes;
 mod page;
+#[cfg(test)]
+pub(crate) use page::DELETE_PROBLEM_NODES;
+pub(crate) use page::{replace_problem_nodes, PROBLEM_NODES_OF_SCOPES};
 mod planner_ranks;
+pub mod problem_filing;
 pub mod step_problems;
 
 /// Serializes concurrent writers against one store's pool, and optionally
@@ -101,9 +108,13 @@ pub(crate) enum Store {
 
 #[derive(Debug, Default)]
 struct Changed {
-    /// The grid rows written or deleted since the search terms last
+    /// The nodes written or deleted since the search terms last
     /// followed them.
     rows: Vec<String>,
+    /// The documents whose filings were written, or that lost a row to
+    /// another document, since `node_descendants` last followed them: either
+    /// may leave every row of theirs unchanged.
+    documents: Vec<String>,
 }
 
 struct WriteLockInner {
@@ -166,9 +177,15 @@ impl WriteLock {
         }
     }
 
-    /// Grid rows that are gone from their document, or from the index.
+    /// Nodes that are gone from their document, or from the index.
     fn note_gone(&self, rows: Vec<String>) {
         self.note_changed(rows);
+    }
+
+    fn note_documents(&self, documents: impl IntoIterator<Item = String>) {
+        if let Some(changed) = &self.changed {
+            changed.lock().unwrap().documents.extend(documents);
+        }
     }
 
     fn changed_rows(&self) -> usize {
@@ -181,6 +198,12 @@ impl WriteLock {
         self.changed
             .as_ref()
             .map_or_else(Vec::new, |c| std::mem::take(&mut c.lock().unwrap().rows))
+    }
+
+    fn take_documents(&self) -> Vec<String> {
+        self.changed.as_ref().map_or_else(Vec::new, |c| {
+            std::mem::take(&mut c.lock().unwrap().documents)
+        })
     }
 
     fn note_written(&self, document_uuid: &str) {
@@ -242,6 +265,7 @@ impl WriteLock {
     pub async fn rollback_transaction(&self) -> Result<()> {
         // What the rolled-back writes changed was never written.
         self.take_changed();
+        self.take_documents();
         let mut inner = self.inner.lock().await;
         let Some(mut conn) = inner.tx_conn.take() else {
             return Ok(());
@@ -501,6 +525,13 @@ pub enum Part {
     /// what each group's stores looked like when copied
     /// ([`step_problems`]), so the step fills them alone.
     Problems,
+    /// `node_descendants`, which `under:` reads, and `node_counts`, which
+    /// the Library's tree reads, filled from the rows the index holds and
+    /// kept as they are written ([`descendants`]). A part
+    /// of its own so that changing it, or a build without it, costs
+    /// refilling it alone. Emptying [`Part::Grid`] empties it too, since
+    /// its rows name the grid's.
+    Descendants,
 }
 
 impl Part {
@@ -517,6 +548,7 @@ impl Part {
             Part::Contacts => datalib_store_meta::schema_hash(contact_records::DDL.iter().copied()),
             Part::Keywords => datalib_store_meta::schema_hash(datalib_search_index::KEYWORD_DDL),
             Part::Problems => datalib_store_meta::schema_hash(step_problems::ddl()),
+            Part::Descendants => datalib_store_meta::schema_hash([DESCENDANTS_DDL, COUNTS_DDL]),
         }
     }
 
@@ -529,6 +561,8 @@ impl Part {
             Part::Contacts
         } else if step_problems::holds(table) {
             Part::Problems
+        } else if table == "node_descendants" || table == "node_counts" {
+            Part::Descendants
         } else {
             Part::Grid
         };
@@ -574,8 +608,12 @@ fn refill(meta: Option<&datalib_store_meta::Meta>) -> Refill {
         .copied()
         .filter(|p| meta.parts.get(p.as_str()) != Some(&p.tables()))
         .collect();
-    if moved.contains(&Part::Grid) && !moved.contains(&Part::Contacts) {
-        moved.push(Part::Contacts);
+    if moved.contains(&Part::Grid) {
+        for follows in [Part::Contacts, Part::Descendants] {
+            if !moved.contains(&follows) {
+                moved.push(follows);
+            }
+        }
         moved.sort_by_key(|p| all.iter().position(|q| q == p));
     }
     // No part moved and yet the whole did: the parts it records do not
@@ -624,9 +662,15 @@ fn indexes() -> impl Iterator<Item = &'static str> {
         .chain(DOCUMENT_LOOKUP_INDEXES.iter().copied())
         .chain(contact_records::INDEXES.iter().copied())
         .chain(step_problems::INDEXES.iter().copied())
+        .chain(
+            datalib_schema::problem_nodes::INDEXES
+                .iter()
+                .map(|(_, ddl)| *ddl),
+        )
         .chain([
             AUTHORS_INDEX,
             AUTHOR_NUMBERS_INDEX,
+            DESCENDANTS_BY_NODE,
             ROW_IMAGES_BY_SOURCE,
             DOCUMENTS_BY_SOURCE,
         ])
@@ -684,6 +728,7 @@ pub(crate) const AUTHOR_NUMBERS_INDEX: &str =
 /// contacts', the keyword index's and the steps' problems'.
 fn index_ddl() -> impl Iterator<Item = &'static str> {
     grid_ddl()
+        .chain([DESCENDANTS_DDL, COUNTS_DDL])
         .chain(contact_records::DDL.iter().copied())
         .chain(datalib_search_index::KEYWORD_DDL)
         .chain(step_problems::ddl())
@@ -709,6 +754,12 @@ fn grid_ddl() -> impl Iterator<Item = &'static str> {
                 .iter()
                 .map(|(_table, ddl)| *ddl),
         )
+        .chain(
+            datalib_schema::problem_nodes::DDL
+                .iter()
+                .map(|(_table, ddl)| *ddl),
+        )
+        .chain(std::iter::once(problem_filing::DDL))
         .chain(PROBLEMS_DDL.iter().map(|(_table, ddl)| *ddl))
         .chain(SOURCE_CURSORS_DDL.iter().map(|(_table, ddl)| *ddl))
         .chain(std::iter::once(datalib_etl::pin::GENERATION_DDL))
@@ -1383,9 +1434,56 @@ async fn bump_generation(conn: &mut sqlx::pool::PoolConnection<sqlx::Sqlite>) ->
 pub async fn seal(write_lock: &WriteLock) -> Result<i64> {
     let mut guard = write_lock.acquire().await?;
     let conn = guard.conn();
-    crate::search_terms::write_rows(conn, &write_lock.take_changed(), |_, _| {}).await?;
+    follow_changes(conn, write_lock, |_, _| {}).await?;
     crate::search_terms::write_people(conn).await?;
     bump_generation(conn).await
+}
+
+/// Bring what the index derives from its rows up to what `write_lock`
+/// wrote: each row's ancestors and what each node holds, then the search
+/// terms. Returns the terms
+/// written.
+async fn follow_changes(
+    conn: &mut sqlx::pool::PoolConnection<sqlx::Sqlite>,
+    write_lock: &WriteLock,
+    terms_written: impl FnMut(usize, usize),
+) -> Result<usize> {
+    let rows = write_lock.take_changed();
+    let touched: Vec<String> = rows
+        .iter()
+        .cloned()
+        .chain(write_lock.take_documents())
+        .collect();
+    descendants::follow(conn, &touched).await?;
+    crate::search_terms::write_rows(conn, &rows, terms_written).await
+}
+
+/// Fill `node_descendants` when a build emptied it alone, in a seal of its
+/// own.
+async fn fill_descendants(write_lock: &WriteLock, progress: &impl IndexProgress) -> Result<()> {
+    write_lock.begin_transaction().await?;
+    let res = async {
+        let mut guard = write_lock.acquire().await?;
+        let conn = guard.conn();
+        let started = Instant::now();
+        let filling = || progress.message("placing every row under its ancestors");
+        if !descendants::fill_when_empty(conn, filling).await? {
+            return Ok(());
+        }
+        tracing::info!(
+            took_ms = started.elapsed().as_millis() as u64,
+            "filled node_descendants from the rows the index holds"
+        );
+        bump_generation(conn).await.map(|_| ())
+    }
+    .await;
+    match res {
+        Ok(()) => write_lock.commit_transaction().await,
+        Err(e) => {
+            let _ = write_lock.rollback_transaction().await;
+            Err(e)
+        }
+    }
 }
 
 /// Where the index is now, as its step reports it.
@@ -1481,6 +1579,7 @@ impl RenderedDocument {
                 .and_then(|r| r.source_url.clone()),
         });
         crate::layout::lay_out(&self.document_uuid, heading.as_ref(), &self.sections)
+            .expect("the pieces a renderer handed read back")
     }
 
     /// Each row of the document as the node it is.
@@ -1619,7 +1718,7 @@ pub async fn apply_one(write_lock: &WriteLock, md: &RenderedDocument) -> Result<
 
 /// [`apply_one`] for a page of documents, each table's rows in a few
 /// statements: what it writes is what applying them one after another, in
-/// order, would. Returns how many grid rows the page holds.
+/// order, would. Returns how many nodes the page holds.
 pub async fn apply_page<D: std::borrow::Borrow<RenderedDocument>>(
     write_lock: &WriteLock,
     page: &[D],
@@ -1772,6 +1871,7 @@ pub async fn build_grid_index_for(
         drop_search_indexes(&mut *pool.acquire().await?).await?;
     }
     let held: usize = indexed.values().map(HashSet::len).sum();
+    fill_descendants(&write_lock, &progress).await?;
 
     let mut stanzas: Vec<(String, PathBuf)> = Vec::new();
     let mut pass = PassCounts::default();
@@ -2004,8 +2104,9 @@ async fn retire_source(
         if remade {
             create_search_indexes(conn, progress).await?;
         }
-        crate::search_terms::write_rows(conn, &write_lock.take_changed(), |_, _| {}).await?;
+        follow_changes(conn, write_lock, |_, _| {}).await?;
         clear_source_problems(conn, source).await?;
+        page::copy_problem_nodes(conn, source, &page::ProblemsRead::Whole, &[]).await?;
         sql!(
             "etl.render.grid.delete_cursor_of_retired_source",
             "DELETE FROM source_cursors WHERE source_id = ?"
@@ -2111,6 +2212,7 @@ enum SourceRead {
         /// Documents the index holds for this source that the store no
         /// longer does.
         removed: Vec<String>,
+        problems: page::ProblemsRead,
         /// The commit read and its tree. `None` when `dolt_log()` did not
         /// answer, and an unwritten cursor makes the next pass read the
         /// store whole — the safe direction.
@@ -2153,10 +2255,11 @@ fn read_source(
     };
     let store = std::sync::Arc::new(store);
     match read_open_store(&store, stanza, cursor, indexed, pass) {
-        Ok((to_read, removed, head, whole)) => Ok(Some(SourceRead::Read {
+        Ok((to_read, removed, problems, head, whole)) => Ok(Some(SourceRead::Read {
             store,
             to_read,
             removed,
+            problems,
             head,
             whole,
         })),
@@ -2200,9 +2303,15 @@ fn close_store(store: std::sync::Arc<crate::indexed_markdown::IndexedMarkdownSto
 }
 
 /// What a pass reads of `store`: the documents to load, in order, those
-/// the store no longer holds, the commit read with its tree, and whether
-/// the documents to load are all of them.
-type ToRead = (Vec<String>, Vec<String>, Option<(String, String)>, bool);
+/// the store no longer holds, its problems, the commit read with its tree,
+/// and whether the documents to load are all of them.
+type ToRead = (
+    Vec<String>,
+    Vec<String>,
+    page::ProblemsRead,
+    Option<(String, String)>,
+    bool,
+);
 
 fn read_open_store(
     store: &crate::indexed_markdown::IndexedMarkdownStore,
@@ -2301,7 +2410,15 @@ fn read_open_store(
         }
         None => None,
     };
-    Ok((present, removed, head, scan.render.is_none()))
+    let problems = match (&scan.render, cursor) {
+        (Some(_), Some(from)) => page::ProblemsRead::Of(
+            store
+                .problem_nodes_changed(from, &pin)
+                .with_context(|| format!("diff the problems of {stanza}"))?,
+        ),
+        _ => page::ProblemsRead::Whole,
+    };
+    Ok((present, removed, problems, head, scan.render.is_none()))
 }
 
 /// Write one source's changes, problems and cursor in one transaction
@@ -2334,7 +2451,7 @@ async fn apply_source(
         .await
         .with_context(|| format!("begin the index transaction for {stanza}"))?;
     let res = async {
-        let (docs, removed, head) = match read {
+        let (docs, removed, problems, head) = match read {
             SourceRead::Unreadable => {
                 let row = unreadable_store_problem(stanza, OTHER_SHAPE, Severity::Warning);
                 let mut guard = write_lock.acquire().await?;
@@ -2353,9 +2470,10 @@ async fn apply_source(
                 store,
                 to_read,
                 removed,
+                problems,
                 head,
                 whole,
-            } => (Some((store, to_read, whole)), removed, head),
+            } => (Some((store, to_read, whole)), removed, problems, head),
         };
         let (store, to_read, whole) = docs.expect("read above");
         summary.documents_read += to_read.len();
@@ -2384,6 +2502,17 @@ async fn apply_source(
             }
             _ => None,
         };
+        let only = match &problems {
+            page::ProblemsRead::Whole => None,
+            page::ProblemsRead::Of(uuids) => Some(uuids.as_slice()),
+        };
+        let problem_rows = store.problem_nodes(only)?;
+        problem_filing::give_to_the_render(
+            write_lock.acquire().await?.conn(),
+            write_lock,
+            &problem_rows,
+        )
+        .await?;
         let loaded = load_source(
             write_lock,
             stanza,
@@ -2427,13 +2556,15 @@ async fn apply_source(
             ));
             budget.report(progress, 0.5 + 0.5 * rows as f64 / of as f64);
         };
-        summary.terms_written +=
-            crate::search_terms::write_rows(conn, &write_lock.take_changed(), terms_written)
-                .await?;
+        summary.terms_written += follow_changes(conn, write_lock, terms_written).await?;
         took.terms_ms = laps.lap();
         let problems_moved = clear_source_problems(conn, stanza)
             .await
             .with_context(|| format!("clear {stanza}'s problems from the index"))?;
+        let problems_moved = page::copy_problem_nodes(conn, stanza, &problems, &problem_rows)
+            .await
+            .with_context(|| format!("copy {stanza}'s problems to the index"))?
+            || problems_moved;
         // Last and in the same transaction: a failure above rolls back to
         // both the old rows and the old cursor.
         if let Some((store_commit, store_tree)) = head {
@@ -2752,14 +2883,17 @@ async fn load_source(
 
 /// Every document and every node in no document the index holds, read
 /// once a pass: the work grows with the whole index, not with what
-/// changed.
+/// changed. Not the rows made from the config (provider `?1`), nor the
+/// problems the index filed, which no render store holds
+/// ([`config_nodes`], [`problem_filing`]).
 const INDEXED_DOCUMENTS: Sql = sql!(
     "etl.render.grid.list_documents_by_source",
     "SELECT source_id, uuid AS document_uuid FROM datalib_nodes INDEXED BY documents_by_source \
       WHERE is_document = 1 \
      UNION ALL SELECT n.source_id, n.uuid AS document_uuid \
       FROM datalib_nodes n INDEXED BY nodes_by_document \
-      WHERE n.document_uuid IS NULL"
+      WHERE n.document_uuid IS NULL AND n.provider <> ?1 \
+        AND n.uuid NOT IN (SELECT uuid FROM problems_filed_here)"
 );
 
 async fn load_document_uuids_by_source(
@@ -2767,6 +2901,7 @@ async fn load_document_uuids_by_source(
 ) -> Result<HashMap<String, HashSet<String>>> {
     let rows = INDEXED_DOCUMENTS
         .query()
+        .bind(Provider::Datalib.as_str())
         .fetch_all(pool)
         .await
         .context("load_document_uuids_by_source")?;
@@ -2939,7 +3074,7 @@ pub(crate) const DELETE_DOCUMENTS: &[Sql] = &[
 
 /// What removes what the render knew of a node, a document or a node in no
 /// document, which only a render store keeps: the index keeps a node as its
-/// grid row alone.
+/// node alone.
 const RENDER_NODE_DELETES: &[Sql] = &[sql!(
     "etl.render.store.delete_node_renders",
     "DELETE FROM node_renders WHERE uuid IN (SELECT value FROM json_each(?))"
@@ -2980,7 +3115,7 @@ pub(crate) enum NodeRows {
     Keep,
 }
 
-/// The grid rows removing documents took with it, which the search terms
+/// The nodes removing documents took with it, which the search terms
 /// follow.
 #[derive(Debug, Default)]
 pub(crate) struct Removed {
@@ -2993,7 +3128,7 @@ impl Removed {
     }
 }
 
-/// The rows the documents own: their grid rows and their outgoing edges;
+/// The rows the documents own: their nodes and their outgoing edges;
 /// and the nodes they hold: as `node_rows` says, the rows of those that are
 /// no row of a document; and in a render store each uuid's `node_renders`
 /// row, a document's or a node's. Not
@@ -3774,6 +3909,7 @@ mod shape_tests {
             title: "Ten Forward".into(),
             head: None,
             sections: vec![datalib_search_index::IndexSection {
+                parts: Vec::new(),
                 uuid: Some("m1".into()),
                 text: "the warp core is stable".into(),
                 lead: None,
@@ -3833,8 +3969,17 @@ mod shape_tests {
         for (moved, emptied) in [
             (&["keywords"][..], vec![Part::Keywords]),
             (&["contacts"][..], vec![Part::Contacts]),
-            (&["grid"][..], vec![Part::Grid, Part::Contacts]),
-            (&["grid", "contacts"][..], vec![Part::Grid, Part::Contacts]),
+            (
+                &["grid"][..],
+                vec![Part::Grid, Part::Contacts, Part::Descendants],
+            ),
+            (
+                &["grid", "contacts"][..],
+                vec![Part::Grid, Part::Contacts, Part::Descendants],
+            ),
+            // Changing `node_descendants`, or a build without it, refills
+            // that table alone.
+            (&["descendants"][..], vec![Part::Descendants]),
             (
                 &["contacts", "keywords"][..],
                 vec![Part::Contacts, Part::Keywords],
@@ -3864,6 +4009,16 @@ mod shape_tests {
             refill(Some(&meta_with("older", &before_problems))),
             Refill::Parts(vec![Part::Problems])
         );
+        // Nor, from before `node_descendants`, that one.
+        let before_descendants: Vec<(&str, String)> = all
+            .iter()
+            .filter(|(p, _)| *p != Part::Descendants.as_str())
+            .cloned()
+            .collect();
+        assert_eq!(
+            refill(Some(&meta_with("older", &before_descendants))),
+            Refill::Parts(vec![Part::Descendants])
+        );
     }
 
     /// The whole file's hash is still a hash over every statement, so a
@@ -3878,6 +4033,10 @@ mod shape_tests {
         assert_eq!(
             index_ddl().collect::<Vec<_>>(),
             grid_ddl()
+                .chain([
+                    datalib_schema::data_nodes::DESCENDANTS_DDL,
+                    datalib_schema::data_nodes::COUNTS_DDL,
+                ])
                 .chain(contacts.iter().copied())
                 .chain(keywords.iter().copied())
                 .chain(problems.iter().copied())
@@ -3899,6 +4058,10 @@ mod shape_tests {
                 Part::Contacts
             } else if problems.contains(&ddl) {
                 Part::Problems
+            } else if ddl == datalib_schema::data_nodes::DESCENDANTS_DDL
+                || ddl == datalib_schema::data_nodes::COUNTS_DDL
+            {
+                Part::Descendants
             } else {
                 Part::Grid
             };
@@ -3976,7 +4139,7 @@ mod shape_tests {
     }
 
     /// A build that changes only the keyword index's tables empties them
-    /// and keeps every grid row, in the same file: the grid stays whole
+    /// and keeps every node, in the same file: the grid stays whole
     /// while every source's keyword pass fills them again. Its generation
     /// moves, since what a keyword filter in the grid reads went.
     #[tokio::test]
@@ -4367,7 +4530,7 @@ mod source_cursor_tests {
         let row = row
             .provider(Provider::Test)
             .source_label("Test")
-            .body(text)
+            .words(text)
             .document_uuid(Some(uuid.to_string()))
             .created_at(Some("2026-01-01T00:00:00+00:00".to_string()))
             .is_document(true)
@@ -4420,7 +4583,11 @@ mod source_cursor_tests {
     }
 
     pub(super) fn render(root: &Path, source: &str, docs: &[RenderedDocument]) {
-        let store = IndexedMarkdownStore::open(&rendered_root(root, source)).unwrap();
+        let store = IndexedMarkdownStore::open(
+            &rendered_root(root, source),
+            datalib_schema::providers::Provider::Test,
+        )
+        .unwrap();
         for d in docs {
             store.put_document(d).unwrap();
         }
@@ -4429,7 +4596,11 @@ mod source_cursor_tests {
     }
 
     pub(super) fn unrender(root: &Path, source: &str, uuid: &str) {
-        let store = IndexedMarkdownStore::open(&rendered_root(root, source)).unwrap();
+        let store = IndexedMarkdownStore::open(
+            &rendered_root(root, source),
+            datalib_schema::providers::Provider::Test,
+        )
+        .unwrap();
         store.remove_documents(&[uuid.to_string()]).unwrap();
         store.commit("test unrender").unwrap();
         store.close();
@@ -4513,25 +4684,28 @@ mod source_cursor_tests {
     ///
     /// The fan-out is the reason the store answers "which documents are
     /// under this render unit" rather than the renderer naming the document it
-    /// wants dropped: slack, signal and beeper split one conversation
-    /// across periods, and once the conversation is gone from the raw
-    /// store nothing but this store still knows how many periods it had.
+    /// wants dropped: a source rendered as one unit may write several, and
+    /// once its rows are gone nothing but this store knows which.
     #[tokio::test(flavor = "multi_thread")]
-    async fn removing_a_render_unit_takes_every_period_it_rendered_into() {
+    async fn removing_a_render_unit_takes_every_document_it_rendered() {
         let td = tempdir().unwrap();
         let root = td.path();
         let pool = index_pool(root).await;
         let conv = "conv-1";
-        let jan = doc_in_render_unit("src", "md-jan", conv);
-        let feb = doc_in_render_unit("src", "md-feb", conv);
+        let one = doc_in_render_unit("src", "md-one", conv);
+        let two = doc_in_render_unit("src", "md-two", conv);
         let other = doc_in_render_unit("src", "md-other", "conv-2");
-        render(root, "src", &[jan, feb, other]);
+        render(root, "src", &[one, two, other]);
         build_grid_index(&pool, root, |_: &str| {}, None)
             .await
             .unwrap();
         assert_eq!(index_row_count(&pool).await, 3);
 
-        let store = IndexedMarkdownStore::open(&rendered_root(root, "src")).unwrap();
+        let store = IndexedMarkdownStore::open(
+            &rendered_root(root, "src"),
+            datalib_schema::providers::Provider::Test,
+        )
+        .unwrap();
         let mut gone: Vec<String> = store
             .documents_for_render_units(&[conv])
             .unwrap()
@@ -4541,8 +4715,8 @@ mod source_cursor_tests {
         gone.sort();
         assert_eq!(
             gone,
-            vec!["md-feb".to_string(), "md-jan".to_string()],
-            "both of the render unit's periods, and only those"
+            vec!["md-one".to_string(), "md-two".to_string()],
+            "both of the render unit's documents, and only those"
         );
         store.remove_documents(&gone).unwrap();
         store.commit("test: conversation gone upstream").unwrap();
@@ -4648,7 +4822,10 @@ mod source_cursor_tests {
         for (source, size) in [("a", 100), ("b", 300)] {
             let docs: Vec<_> = (0..3)
                 .map(|i| RenderedDocument {
-                    sections: vec![crate::section::Section::unkeyed("x".repeat(size))],
+                    sections: vec![crate::section::Section::says(
+                        None,
+                        crate::blocks::markdown(&"x".repeat(size)),
+                    )],
                     ..doc(source, &format!("{source}-{i}"), "body")
                 })
                 .collect();
@@ -4917,7 +5094,11 @@ mod source_cursor_tests {
         );
         for node_first in [false, true] {
             let td = tempdir().unwrap();
-            let store = IndexedMarkdownStore::open(&rendered_root(td.path(), "s")).unwrap();
+            let store = IndexedMarkdownStore::open(
+                &rendered_root(td.path(), "s"),
+                datalib_schema::providers::Provider::Test,
+            )
+            .unwrap();
             let err = if node_first {
                 store.put_nodes(&[node.clone().into()]).unwrap();
                 store.commit("first").unwrap();
@@ -4967,7 +5148,11 @@ mod source_cursor_tests {
             "body",
         );
         {
-            let store = IndexedMarkdownStore::open(&rendered_root(root, "s")).unwrap();
+            let store = IndexedMarkdownStore::open(
+                &rendered_root(root, "s"),
+                datalib_schema::providers::Provider::Test,
+            )
+            .unwrap();
             store
                 .put_nodes(&[
                     emitted(&workspace).into(),
@@ -5004,6 +5189,9 @@ mod source_cursor_tests {
             .await
             .unwrap()
         };
+        // The workspace is at the source's top, which the index files
+        // under the source's data node.
+        let slack_data = datalib_uri::library::source_data_uuid("s");
         let row = |uuid: &str, name: &str, parent: Option<&str>| {
             (
                 uuid.to_string(),
@@ -5020,7 +5208,7 @@ mod source_cursor_tests {
             [
                 row("chan", "bridge", Some("ws")),
                 row("empty", "holodeck", Some("ws")),
-                row("ws", "Enterprise", None),
+                row("ws", "Enterprise", Some(&slack_data)),
             ]
         );
         assert_eq!(accounts().await, (4, 4), "each node is told of once");
@@ -5035,7 +5223,7 @@ mod source_cursor_tests {
             node_rows().await,
             [
                 row("chan", "bridge", Some("ws")),
-                row("ws", "Enterprise", None)
+                row("ws", "Enterprise", Some(&slack_data))
             ]
         );
         assert_eq!(accounts().await, (2, 2));
@@ -5077,7 +5265,11 @@ mod source_cursor_tests {
                 .place()
         };
         let emit_book = |name: &str| {
-            let store = IndexedMarkdownStore::open(&rendered_root(root, "s")).unwrap();
+            let store = IndexedMarkdownStore::open(
+                &rendered_root(root, "s"),
+                datalib_schema::providers::Provider::Test,
+            )
+            .unwrap();
             store
                 .put_nodes(&[
                     RenderedNode::new(book(name), Provider::Notion, "Notion", "books", 1).into(),
@@ -5200,7 +5392,7 @@ mod source_cursor_tests {
             assert!(
                 s.sources_failed
                     .iter()
-                    .all(|(source, why)| source == "damaged" && why.contains("no such table")),
+                    .all(|(source, why)| source == "damaged" && why.contains(table)),
                 "without {table}: {:?}",
                 s.sources_failed
             );
@@ -5548,7 +5740,11 @@ mod source_cursor_tests {
             .unwrap();
         assert_eq!(index_row_count(&pool).await, 21);
 
-        let store = IndexedMarkdownStore::open(&rendered_root(root, "big")).unwrap();
+        let store = IndexedMarkdownStore::open(
+            &rendered_root(root, "big"),
+            datalib_schema::providers::Provider::Test,
+        )
+        .unwrap();
         let gone: Vec<String> = many.iter().map(|d| d.document_uuid.clone()).collect();
         store.remove_documents(&gone[..19]).unwrap();
         store.commit("test: most of big is gone").unwrap();
@@ -5659,7 +5855,11 @@ mod source_cursor_tests {
 
         // A second document left in the working set, the way a render that is
         // still running (or was killed) leaves one.
-        let store = IndexedMarkdownStore::open(&rendered_root(root, "src")).unwrap();
+        let store = IndexedMarkdownStore::open(
+            &rendered_root(root, "src"),
+            datalib_schema::providers::Provider::Test,
+        )
+        .unwrap();
         store.put_document(&doc("src", "md-2", "b")).unwrap();
         store.close();
 
@@ -6133,7 +6333,11 @@ mod work_tests {
     }
 
     fn emit_containers_of(root: &Path, source: &str) {
-        let store = IndexedMarkdownStore::open(&rendered_root(root, source)).unwrap();
+        let store = IndexedMarkdownStore::open(
+            &rendered_root(root, source),
+            datalib_schema::providers::Provider::Test,
+        )
+        .unwrap();
         let nodes: Vec<crate::processor::Emitted> = containers_of(source)
             .into_iter()
             .map(|n| RenderedNode::new(n, Provider::Slack, "Slack", "workspace", 1).into())

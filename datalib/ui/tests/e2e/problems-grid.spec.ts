@@ -13,6 +13,7 @@ import {
   SEARCH_ROWS,
   searchMenuItem,
   type GridApi,
+  entryChip,
 } from "./grid-helpers";
 
 type Problem = {
@@ -107,7 +108,7 @@ test("a step's counts sit beside its chip, and open its problems", async ({ page
   await page.goto("/data_sources");
   await expandGroup(page, source);
   const cell = nameCell(page, step);
-  await expect(cell.locator(`a.chip[data-entity="datalib:step/${step}"]`)).toBeVisible();
+  await expect(cell.locator(entryChip(step))).toBeVisible();
   await expect(red(page, step)).toHaveText(numbers(await problems(request, query!)));
   await red(page, step).first().dblclick();
   await expect(page.getByTestId("grid-search-input")).toHaveAttribute("data-query", query!);
@@ -166,8 +167,8 @@ test("a Document chip names its document and opens it beside the grid", async ({
     page,
     problem_uuid,
     async (row) => {
-      const chip = row.locator('[col-id="document_ref"] a.chip[data-doc]');
-      await expect(chip).toHaveAttribute("data-doc", `datalib:node/${document_uuid}`, {
+      const chip = row.locator('[col-id="document_ref"] a.chip[data-node]');
+      await expect(chip).toHaveAttribute("data-node", `datalib:node/${document_uuid}`, {
         timeout: 3_000,
       });
       await expect(chip).not.toContainText(document_uuid!);

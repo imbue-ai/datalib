@@ -69,13 +69,18 @@ pub struct MirrorIndex {
     pub name: &'static str,
     pub table: &'static str,
     pub columns: &'static [&'static str],
+    /// For the key the source declared on a table the mirror keys on a
+    /// stable column (`Z_PK` beside `ZUUID`): the mirror then refuses a
+    /// row the source would, and a render joining by it finds one row.
+    pub unique: bool,
 }
 
 impl MirrorIndex {
     pub fn create_sql(&self) -> String {
         let columns: Vec<String> = self.columns.iter().map(|c| plan::quote_ident(c)).collect();
         format!(
-            "CREATE INDEX IF NOT EXISTS {} ON {} ({})",
+            "CREATE {}INDEX IF NOT EXISTS {} ON {} ({})",
+            if self.unique { "UNIQUE " } else { "" },
             plan::quote_ident(self.name),
             plan::quote_ident(self.table),
             columns.join(", ")

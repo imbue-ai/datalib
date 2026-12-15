@@ -8,7 +8,7 @@ use std::collections::HashMap;
 use datalib_etl_doc_common::{Block, Inline, Marks, Table};
 use serde_json::Value;
 
-use crate::doc::{nest, style_marks, text_of, unknown_key, DocBody, ListItem};
+use crate::doc::{nest, style_marks, text_of, unknown_key, DocBody, ListItem, MissingImage};
 use crate::unsupported::Unsupported;
 
 /// The kinds of page element there are. A `line` and a
@@ -35,6 +35,7 @@ const ELEMENT_KEYS: &[&str] = &[
 pub fn convert(native: &Value, images: &HashMap<String, String>) -> DocBody {
     let mut cx = Cx {
         images,
+        slide: None,
         out: DocBody::default(),
     };
     for (i, slide) in array(native, "slides").iter().enumerate() {
@@ -45,6 +46,8 @@ pub fn convert(native: &Value, images: &HashMap<String, String>) -> DocBody {
 
 struct Cx<'a> {
     images: &'a HashMap<String, String>,
+    /// The `objectId` of the slide being read.
+    slide: Option<String>,
     out: DocBody,
 }
 
@@ -52,6 +55,10 @@ impl Cx<'_> {
     /// The slide's title as its heading ("Slide 3" where it has none),
     /// then everything else on it, then its speaker notes.
     fn slide(&mut self, pointer: &str, n: usize, slide: &Value) {
+        self.slide = object_id(slide);
+        if self.slide.is_none() {
+            self.out.headings_unkeyed.push(pointer.to_string());
+        }
         let elements = in_reading_order(slide, &format!("{pointer}/pageElements"));
         let title = elements.iter().find(|(_, el)| is_title(el));
         let heading = title
@@ -61,6 +68,7 @@ impl Cx<'_> {
         self.out.blocks.push(Block::Heading {
             level: 1,
             content: heading,
+            id: self.slide.clone(),
         });
         for (at, el) in &elements {
             if !is_title(el) {
@@ -126,24 +134,24 @@ impl Cx<'_> {
     /// An image by where its link was. `alt` is what it is called when
     /// the deck gives it no title or description.
     fn image(&mut self, el: &Value, pointer: &str, alt: &str) -> Inline {
+        let alt = name_of(el).unwrap_or(alt).to_string();
         let src = self.images.get(pointer).cloned();
         if src.is_none() {
-            self.out.images_missing.push(pointer.to_string());
+            self.out.images_missing.push(MissingImage {
+                pointer: pointer.to_string(),
+                name: alt.clone(),
+                id: object_id(el),
+                slide: self.slide.clone(),
+            });
         }
-        Inline::Image {
-            alt: name_of(el).unwrap_or(alt).to_string(),
-            src,
-        }
+        Inline::Image { alt, src }
     }
 
     /// The JSON of something not known, kept to show where it was, and
     /// reported.
     fn unsupported(&mut self, key: &str, pointer: &str, value: &Value) -> Block {
         let u = Unsupported::new(key, pointer, value);
-        let block = Block::Raw {
-            md: u.details(),
-            text: String::new(),
-        };
+        let block = Block::Page(u.details());
         self.out.unsupported.push(u);
         block
     }
@@ -178,6 +186,10 @@ fn in_reading_order<'v>(parent: &'v Value, pointer: &str) -> Vec<(String, &'v Va
             .then(at(a, "translateX").total_cmp(&at(b, "translateX")))
     });
     out
+}
+
+fn object_id(v: &Value) -> Option<String> {
+    v.get("objectId").and_then(Value::as_str).map(String::from)
 }
 
 fn placeholder(el: &Value) -> Option<&str> {
@@ -326,7 +338,7 @@ fn table(t: &Value) -> Option<Block> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use datalib_etl_doc_common::markdown;
+    use crate::markdown;
     use serde_json::json;
 
     fn text(paras: &[(&str, Option<Value>)]) -> Value {
@@ -386,7 +398,7 @@ mod tests {
         );
         assert_eq!(
             md,
-            "# Slide 1\n\nCrew:\n\n- Riker\n    - Data\n- Worf\n\n1. Scan\n1. Report"
+            "# Slide 1\n\nCrew:\n\n- Riker\n    - Data\n- Worf\n\n1. Scan\n2. Report"
         );
     }
 
@@ -414,13 +426,16 @@ mod tests {
         );
         assert_eq!(
             markdown(&body.blocks),
-            "# Slide 1\n\n![The Enterprise](blob:ship)\n\n\
-             | Officer | Post |\n| --- | --- |\n| Worf |  |\n\n*(image not downloaded: chart)*\n\n\
-             <details>\n\n<summary>Speaker notes</summary>\n\nMind the time.\n\n</details>"
+            "# Slide 1\n\n![The Enterprise](blob:ship)\n\n| Officer | Post |\n| --- | --- |\n| Worf | |\n\n*(image not downloaded: chart)*\n\n<details>\n\n<summary>Speaker notes</summary>\n\nMind the time.\n\n</details>"
         );
         assert_eq!(
             body.images_missing,
-            ["/slides/0/pageElements/2/sheetsChart/contentUrl"]
+            [MissingImage {
+                pointer: "/slides/0/pageElements/2/sheetsChart/contentUrl".to_string(),
+                name: "chart".to_string(),
+                id: Some("c".to_string()),
+                slide: None,
+            }]
         );
     }
 

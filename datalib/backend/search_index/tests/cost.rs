@@ -11,11 +11,13 @@ use datalib_sql_work::ByTag;
 /// A conversation of `n` messages under a heading that is no message's.
 fn chat(n: usize) -> IndexDoc {
     let mut sections = vec![IndexSection {
+        parts: Vec::new(),
         uuid: None,
         text: "# Ten Forward\n".into(),
         lead: None,
     }];
     sections.extend((0..n).map(|i| IndexSection {
+        parts: Vec::new(),
         uuid: Some(format!("m{i}")),
         text: format!("Riker\n\nmessage {i} about the warp core\n\n"),
         lead: Some("Riker".into()),
@@ -125,4 +127,44 @@ async fn an_appended_message_is_cut_alone_in_a_long_conversation() {
     for name in CUT_HASHES {
         assert_eq!(long[name].rows, 1_001, "{name}: one row per node filed");
     }
+}
+
+/// The rows `cut_nodes` walked to read one small document's nodes from a
+/// cache holding `others` documents besides it.
+async fn reading_one_cut_among(others: usize) -> u64 {
+    datalib_sql_work::budget::start_counting();
+    let dir = tempfile::tempdir().unwrap();
+    let cache = InferenceCache::open(&dir.path().join("cache.sqlite"))
+        .await
+        .unwrap();
+    let model = datalib_search_index::model_key();
+    let docs: Vec<ChunkedDoc> = (0..=others)
+        .map(|i| {
+            let doc = IndexDoc {
+                document_uuid: format!("d{i}"),
+                ..chat(2)
+            };
+            ChunkedDoc::cut(&doc, &four_bytes_a_token).unwrap()
+        })
+        .collect();
+    cache.file_chunks(&model, &docs).await.unwrap();
+    let (filed, counted) =
+        datalib_sql_work::counted(cache.cut_nodes(&model, &["d0".to_string()])).await;
+    assert_eq!(filed.unwrap()["d0"].len(), 3, "the document's three nodes");
+    cache.close().await;
+    counted.expect("this test counts").statements["search_index.chunks.list_cut_nodes_of_documents"]
+        .rows_scanned
+}
+
+/// Reading the nodes cut for a batch of documents walked every document
+/// the cache held for the model: 4 seconds a batch of 200 in a cache of
+/// 180,000, which an `embed` of a large source pays once a batch.
+#[tokio::test]
+async fn reading_a_documents_cut_nodes_costs_the_same_in_a_full_cache() {
+    let alone = reading_one_cut_among(0).await;
+    let crowded = reading_one_cut_among(2_000).await;
+    assert_eq!(
+        crowded, alone,
+        "rows walked beside 2,000 other documents, and alone"
+    );
 }

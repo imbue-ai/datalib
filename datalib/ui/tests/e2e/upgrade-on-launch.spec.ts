@@ -100,9 +100,7 @@ test("after the pass, the pill follows the re-runs the server started, asking no
   await page.route("**/api/manage/rows", (route) => route.abort());
   await launchWith(page, RERUNNING);
   await expect(searchbox(page)).toBeVisible();
-  await expect(page.getByTestId("upgrade-strip")).toHaveText(
-    /results in the app may be incomplete or broken/,
-  );
+  await expect(page.getByTestId("upgrade-strip")).toHaveText(/some documents may be missing/);
   const label = "Updating · re-running 3 sources";
   await page.getByRole("button", { name: label }).click();
   const menu = page.getByRole("dialog", { name: label });
@@ -158,8 +156,7 @@ test("a step the pass could not ask turns the pill red, not a dialog, until dism
  *  search was a sticky toast of its own, over a library the line under
  *  the toolbar already said was being updated. */
 test("an error while the upgrade runs turns its line red, not a toast", async ({ page }) => {
-  const refused =
-    "structured search: unified_grid_and_search_index/db.sqlite is in another shape than this build reads";
+  const refused = "structured search: disk I/O error";
   await page.route("**/applet/unified_grid_and_search_index/search?**", async (route) => {
     const real = await route.fetch();
     await route.fulfill({ response: real, json: { ...(await real.json()), errors: [refused] } });
@@ -172,7 +169,7 @@ test("an error while the upgrade runs turns its line red, not a toast", async ({
   await page.goto(EVERY_ROW);
 
   const strip = page.getByTestId("upgrade-strip");
-  const errors = strip.getByRole("button", { name: "1 error while it runs" });
+  const errors = strip.getByRole("button", { name: "1 error" });
   await expect(errors).toBeVisible();
   await expect(strip).toHaveClass(/datalib-upgrade-strip--errors/);
   await expect(page.locator(".datalib-toast")).toHaveCount(0);

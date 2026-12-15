@@ -8,8 +8,10 @@
 //! than on `emails`, is in this provider's INGEST.md.
 
 use std::borrow::Cow;
+use std::path::Path;
 
-use datalib_etl::blob_cas::CasEdgeRow as _;
+use anyhow::Context as _;
+use datalib_etl::blob_cas::{self, BlobCas, CasEdgeRow as _};
 use datalib_etl::doltlite_raw::{self as dr, Migration, WirePayload};
 use datalib_etl::read_marks::ReadMarkRow;
 use datalib_etl_macros::{CasEdgeRow, RawTable};
@@ -688,7 +690,48 @@ pub const LADDER: &[Migration] = &[
         name: "a whole read's settings are kept in read_settings, not as a file named ''",
         apply: |conn| Box::pin(keep_read_settings_apart(conn)),
     },
+    Migration {
+        version: 18,
+        name: "every stored .eml is typed message/rfc822",
+        apply: |conn| Box::pin(type_every_eml_as_a_message(conn)),
+    },
 ];
+
+/// A JMAP download stored each `.eml` under the type the server answered
+/// with, and Fastmail answers `text/plain`; the blob store takes apart
+/// only a row typed as a message, so no picture or attachment in one
+/// could be read. Every `.eml` an edge names is typed as one in the blob
+/// store beside this store, the one file a rung here writes besides its
+/// own.
+async fn type_every_eml_as_a_message(conn: &mut SqliteConnection) -> anyhow::Result<()> {
+    let emls: Vec<String> = sql!(
+        "email.migrate_type_emls.list_eml_hashes",
+        "SELECT DISTINCT blake3 FROM email_blobs WHERE blake3 IS NOT NULL"
+    )
+    .query_scalar()
+    .fetch_all(&mut *conn)
+    .await
+    .context("list the stored .eml files")?;
+    if emls.is_empty() {
+        return Ok(());
+    }
+    let main: String = sql!(
+        "email.migrate_type_emls.locate_store_file",
+        "SELECT file FROM pragma_database_list WHERE name = 'main'"
+    )
+    .query_scalar()
+    .fetch_one(&mut *conn)
+    .await
+    .context("find the file this store is")?;
+    let cas = BlobCas::open(&blob_cas::cas_path_for(Path::new(&main))).await?;
+    let retyped = cas.retype(&emls, "message/rfc822").await;
+    cas.close().await;
+    tracing::info!(
+        retyped = retyped?,
+        "typed every stored .eml as message/rfc822"
+    );
+    Ok(())
+}
 
 /// The edge an email's `blob_id` named is its `.eml`; one a relabel left
 /// behind goes, with its sidecar row and its problems. The column goes

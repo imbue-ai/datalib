@@ -8,6 +8,7 @@
 //! runner (`datalib-pipeline`) reads a step's stdout with [`read_line`],
 //! and `datalib-step` writes it with [`Emitter`].
 
+mod config_entries;
 mod emit;
 pub mod env;
 mod event;
@@ -21,6 +22,7 @@ mod tree_version;
 #[cfg(test)]
 mod tests;
 
+pub use config_entries::{ConfigEntries, ConfigGroup};
 pub use emit::Emitter;
 pub use event::{Event, FileSource, LogLevel, NeededFile};
 pub use invocation::{Invocation, InvocationError, ParamsError, Read, Verb};

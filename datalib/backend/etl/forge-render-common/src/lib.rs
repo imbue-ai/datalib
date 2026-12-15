@@ -3,7 +3,7 @@
 //! and their comments, reviews and discussion notes one stream of
 //! [`Comment`]s. A provider's parse fills in [`Parsed`] from its raw
 //! store; [`render_all`] writes one document per change request and its
-//! grid rows. What differs between forges is a [`ForgeProfile`].
+//! nodes. What differs between forges is a [`ForgeProfile`].
 
 mod datalib_nodes;
 mod markdown;
@@ -20,7 +20,7 @@ pub use datalib_etl_contact_common::{Account, AccountIds};
 use datalib_etl_forge_ingest_common::media::Hosts;
 use datalib_etl_render::grid_index::RenderedDocument;
 use datalib_etl_render::inputs::{Input, RawRange, RenderUnit, RenderUnits};
-use datalib_etl_render::processor::{Containers, RenderCtx};
+use datalib_etl_render::processor::{Containers, NodeName, RenderCtx};
 use datalib_handle::Handle;
 use datalib_schema::data_nodes::DataNodeRow;
 use datalib_schema::kinds::Kind;
@@ -65,6 +65,9 @@ pub struct ForgeProfile {
 #[derive(Debug, Clone)]
 pub struct ChangeRequest {
     pub uuid: String,
+    /// The forge's own numeric `id` for it, which `uuid` is minted from:
+    /// unlike its number, a renamed or moved repository keeps it.
+    pub id: i64,
     /// Its raw row's id: the render unit key every row of the document shares.
     pub row_id: String,
     /// The repository or project it belongs to.
@@ -226,6 +229,22 @@ pub fn emit_containers(
         || Ok(containers(parsed, stanza)),
     )?;
     Ok(())
+}
+
+/// The change request a raw record is, or is a file of, by its render
+/// unit, which is its raw key: its id embeds a number that key does not
+/// carry. A file's key names its owner before the last `#`.
+pub fn nodes_of_record(table: &str, id: &str, items: &str, files: &[&str]) -> Vec<NodeName> {
+    let item = if table == items {
+        Some(id)
+    } else if files.contains(&table) {
+        id.rsplit_once('#').map(|(owner, _)| owner)
+    } else {
+        None
+    };
+    item.map(|key| NodeName::RenderUnit(key.to_string()))
+        .into_iter()
+        .collect()
 }
 
 /// Each repository or project in [`Parsed::places`], as a node.
@@ -477,6 +496,7 @@ mod tests {
         };
         let cr = ChangeRequest {
             uuid: "pr".into(),
+            id: 1701,
             row_id: "pr".into(),
             container: "enterprise-d/warp".into(),
             container_node: Some(Container {

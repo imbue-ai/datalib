@@ -133,10 +133,10 @@ pub struct World {
 }
 
 impl World {
-    /// The bridge, a busy space with a thread and two files; a direct
-    /// message with Riker; and Tasha Yar's direct message, her account
-    /// deleted: her one message reads, from "Deleted User", and the
-    /// space refuses everything else.
+    /// Picard's account. The bridge, a busy space with a thread and two
+    /// files; a direct message with Riker; and Tasha Yar's direct
+    /// message, her account deleted: her one message reads, from
+    /// "Deleted User", and the space refuses everything else.
     pub fn before() -> Self {
         let mut bridge: Vec<Value> = (0..BRIDGE_MESSAGES as u64)
             .map(|n| message(BRIDGE, n, RIKER, &format!("Log entry {n}.")))

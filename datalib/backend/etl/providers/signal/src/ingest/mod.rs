@@ -68,7 +68,7 @@ pub struct FetchSummary {
     pub backups_read: Vec<String>,
     /// The last snapshot read, and what it held.
     pub snapshot: String,
-    /// Blake3 hex of that snapshot (see `schema_raw::SNAPSHOT_BLAKE3_RECIPE_DOC`).
+    /// Blake3 hex of that snapshot (see `schema_raw::INGESTED_BACKUPS_DDL`).
     pub snapshot_blake3: String,
     pub recipients: usize,
     pub chats: usize,
@@ -289,8 +289,8 @@ fn commit_date(backup_time_ms: u64) -> Option<String> {
     let date = i64::try_from(backup_time_ms)
         .ok()
         .filter(|&ms| ms > 0)
-        .and_then(chrono::DateTime::from_timestamp_millis)
-        .map(|t| t.to_rfc3339_opts(chrono::SecondsFormat::Secs, true));
+        .and_then(datalib_time::IsoOffsetTimestamp::from_unix_millis)
+        .map(|t| t.to_rfc9557_secs());
     if date.is_none() {
         tracing::warn!(
             backup_time_ms,

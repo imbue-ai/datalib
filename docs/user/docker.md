@@ -18,7 +18,7 @@ Generate a token, start the demo, open it — on macOS, in one go:
 export DATALIB_TOKEN=$(openssl rand -hex 16)
 docker run -d --rm --name datalib-demo \
   -p 127.0.0.1:8731:8731 -e DATALIB_TOKEN \
-  ghcr.io/imbue-ai/datalib@sha256:d5627532dd386097b17d59254eadf73cd82d0c4122391c671f9374195cba282b datalib-http /opt/datalib/demo &&
+  ghcr.io/imbue-ai/datalib@sha256:26763e110664187f7ff84fdaee735b0cb2d651d673177240a5c5b6ddb509d0ea datalib-http /opt/datalib/demo &&
   sleep 3 && open "http://127.0.0.1:8731/?token=$DATALIB_TOKEN"
 ```
 
@@ -56,7 +56,7 @@ page:
 
 <!-- doc-test: setup -->
 ```sh
-IMG=ghcr.io/imbue-ai/datalib@sha256:d5627532dd386097b17d59254eadf73cd82d0c4122391c671f9374195cba282b
+IMG=ghcr.io/imbue-ai/datalib@sha256:26763e110664187f7ff84fdaee735b0cb2d651d673177240a5c5b6ddb509d0ea
 PORT=8731                        # host port the web UI will be on
 TOKEN="$(openssl rand -hex 16)"  # the API token; the URL below carries it
 DATA_ROOT="$HOME/datalib-docker" # where your own data will go (step 2)
@@ -128,7 +128,7 @@ docker rm -f datalib-demo
 
 The first real source to try is one that needs no credentials: an
 export you already have. This walkthrough uses a Gmail `.mbox` from
-[Google Takeout](getting_your_data.md#google-takeout), at the `MBOX`
+[Google Takeout](sources/google_takeout.md#google-takeout), at the `MBOX`
 path you set above; any of the file-backed sources in
 [`all_sources.toml`](config_examples/all_sources.toml) works the same
 way.
@@ -184,6 +184,7 @@ id = "unified_grid_and_search_index"
 [[steps]]
 id = "unified_grid_and_search_index/unified_grid_and_search_index"
 command = "datalib-step run unified_grid_and_search_index"
+config_entries = true
 network = "any"
 inputs = ["*/render_markdown"]
 reads = "pinned"
@@ -287,7 +288,7 @@ is then readable only with `sudo`, which the `re-encrypt` below needs.
 
 Credentials you paste go in directly. For Claude.ai, copy the
 `sessionKey` cookie as described in
-[getting your data](getting_your_data.md#claude), then:
+[getting your data](sources/claude.md#claude), then:
 
 ```sh
 docker run --rm -v "$LATCHKEY_DIR:/root/.latchkey" "$IMG" \

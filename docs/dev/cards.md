@@ -144,14 +144,9 @@ any card.
 
 The bar over the view carries the card's controls
 (`components/CardControls.vue`): its help (?), and the 🤖 agent
-hand-off button, only on cards backed by a user-defined component (the
-source's callee is an alias in the `/api/lib` manifest — builtins live
-in the app bundle, so there's nothing an agent could modify). Pressing
-it walks the user through handing the component to a coding agent
-(`datalib/ui/src/handoff.ts` and `components/AgentHandoffModal.vue`): a
-step list whose first step copies a "wayfinder" prompt, plus a
-persisted "skip these steps next time" opt-out that turns the button
-into a straight copy.
+hand-off button, only on cards backed by a user-defined component. It
+walks the person through handing the component to a coding agent
+(`datalib/ui/src/handoff.ts` and `components/AgentHandoffModal.vue`).
 
 A new tab (＋, ⌘T) opens on `galleryView()` — the **new-card gallery**
 (`datalib/ui/src/cards/libs/galleryView.ts`). It lists, each with a
@@ -167,11 +162,6 @@ short description:
 3. a "build a component with an agent" entry that mints a fresh
    component seeded with `agentSeedView` (the in-card hand-off
    instructions) and repoints the card at it.
-
-The first two kinds are listed together, not kind by kind: the views
-of the data, then the developer tools (above), each group in
-alphabetical order by title (`byAudience` in `cards/catalog.ts`). The
-agent entry is last among the developer tools.
 
 A builtin in the gallery takes no arguments, so one that needs them
 offers a parameter-less stand-in: `documentView`'s is
@@ -194,17 +184,16 @@ export function galleryView(): CardRender {
 }
 ```
 
-The grid card retitles itself (`Search: <q>`) as the user searches,
-unless its source gives it a name (`searchView({ name: "Slack documents" })`,
-which is what Browse opens);
-the document card starts as "Document" and switches to the document's
-actual name once its fetch lands. This works the same for builtin
-factories and user-defined aliases. The host resets the title on every
-(re)compile, so a card that never calls `setTitle` — and the blank /
-error states — gets a best-effort fallback (`displayTitle`,
-`datalib/ui/src/cards/title.ts`): the bare factory/alias name for
-`name(...)`-shaped source, `new card` for a blank card, or a generic
-label for anything else.
+The grid card retitles itself (`Search: <q>`) as the user searches, unless
+its source gives it a name (`searchView({ name: "Slack documents" })`,
+which is what Browse opens); the document card starts as "Document" and
+switches to the document's actual name once its fetch lands. This works
+the same for builtin factories and user-defined aliases. The host resets
+the title on every (re)compile, so a card that never calls `setTitle` —
+and the blank / error states — gets a best-effort fallback
+(`displayTitle`, `datalib/ui/src/cards/title.ts`): the bare factory/alias
+name for `name(...)`-shaped source, `new card` for a blank card, or a
+generic label for anything else.
 
 ## CardCtx: what a card receives
 
@@ -230,12 +219,11 @@ log records. The scope ends at the first `await`, so a function in
 
 ### Help
 
-Every card should offer help: what it shows and how to work it, as
-HTML, through `ctx.setHelp` — usually right after `setTitle`. The bar
-over the view grows a "?" that opens it in a popup over the page
-(`CardControls.vue`; the text is kept per card id in `cards/help.ts`). A card with no help is a card that assumes its
-reader already knows it. The host clears the offer when the card is
-torn down, as it does the title.
+Every card should offer help: what it shows and how to work it, as HTML,
+through `ctx.setHelp` — usually right after `setTitle`. The bar over the
+view grows a "?" that opens it in a popup over the page
+(`CardControls.vue`; the text is kept per card id in `cards/help.ts`). The
+host clears the offer when the card is torn down, as it does the title.
 
 ### HostCommands
 
@@ -340,17 +328,22 @@ works like a web browser:
   and the bar reads the folder again on a `curated` live frame, so a
   change in the tree turns ★ back to ☆. A search has no place, so it is
   no favorite.
-- **A tab** shows two cards side by side: the **list column**, a list
-  of things, each of which opens beside it (a place's contents,
-  `nodeView`; a search, `searchView`; a table of rows, `gridView`; a
-  log, `logView`), and the **view**, any other card. Its edge drags to resize the list,
-  and the list button in the bar hides it. A card opened with ⌥ goes in
-  a **pane beside the view**, with its own ✕; what it opens stays there.
+- **A tab** shows two cards side by side: the **list column**, a list of
+  things, each of which opens beside it (a place and what is under it,
+  `nodeView`; a search, `searchView`; a table of rows, `gridView`; a log,
+  `logView`), and the **view**, any other card. Its edge drags to resize
+  the list, and the list button in the bar hides it. A card opened with ⌥
+  goes in a **pane beside the view**, with its own ✕; what it opens stays
+  there.
 - **The bar over the view** has Back and Forward (⌘[ and ⌘]), the
   **breadcrumbs**, ☆, and the card's controls. The breadcrumbs are
   where the view lives in the Library: the nodes `GET /library/path`
   answers for the view's `datalib:` name (`library.ts::treeNameOf`),
-  each a click away, then the view itself. A click beside them, or ⌘L,
+  then the view itself. Each is drawn as the Library tree draws it
+  (`nodeChip.ts::treeChipCell`): a group, a step or a place is its chip,
+  which a double-click goes to and a right-click gives its menu
+  (`docs/dev/chips.md` § "A node"); an area, an applet or a folder of
+  *Home* is a word a click goes to. A click beside them, or ⌘L,
   turns them into an **address bar**: it shows the view's `datalib:`
   name, or its card source when it has none, and Enter opens a
   `datalib:` name the way its link does (`router/cardOfName.ts`), or
@@ -369,8 +362,8 @@ how the click that asked was made:
   document in the view (`nodeView`'s `doc`, `library.ts::leadOf`).
 - **Any other card** goes in the view. Picked from the list, it keeps
   the list. Opened from anywhere else (a link in the view, a crumb, a
-  sidebar entry, the tree), it keeps the list until the tree says where the
-  card lives, and then the list column shows that place
+  sidebar entry, the tree), it keeps the list until the tree says where
+  the card lives, and then the list column shows that place
   (`BrowserView.vue::findPlace`), or nothing for a card with no place.
 - **A pick replaces a pick.** An open from the list or the tree is a
   new step, unless the step showing was itself picked from the same
@@ -438,420 +431,203 @@ wizard).
 
 ## Prebuilt views
 
-The factories in `ViewLibs` are the names card source can call
-besides components:
+The factories in `ViewLibs` are the names card source can call besides
+components. `cards/types.ts` has each one's arguments, and what a card
+does is in its own help; what follows is where each lives and what to
+know before changing it.
 
-- `dashboardView()` — the Dashboard, what a new window opens on: its
-  five sections one above the other, each as tall as what it holds, in
-  a page that scrolls (`cards/libs/dashboardSections.ts`). Each section
-  is also a card of its own, which the gallery lists among its
-  developer tools:
-  - `syncStatusView()` — when the library last synced, and Sync now /
-    Stop syncing; "Start your first sync" when its sources never have;
-  - `needsYouView()` — a source whose last sync failed or stopped, or
-    whose store holds errors or warnings, with the fix beside it;
-    nothing at all when nothing needs the person;
-  - `libraryView()` — the library's item count, its size on disk, and
-    a bar of what takes the space;
-  - `sourcesOverviewView()` — each source's state, when it synced, its
-    items and size; "No sources yet." and "Add source" in a library
-    without any;
-  - `latestActivityView()` — the newest documents by their own
-    timestamps.
+**The Dashboard**
 
-  Each section is a component (`cards/Dashboard*.ce.vue`) drawing from
-  `cards/useDashboard.ts`, which reads only `GET /api/manage/rows` and
-  the search; their decisions are `cards/dashboard.ts`, their look
-  `cards/dashboardCard.css`. A section card leaves the ground and the
-  space below it to the page it sits in.
-- `searchView(opts?: { q?, columns?, name?, view?, within?, withinName? })` —
-  "Search", one card (`cards/GridCard.ce.vue`) with two views of one
-  query, picked by two tabs at the end of the source chips' row, right
-  above what they switch: **List** (`cards/SearchList.ce.vue`: the
-  results as a list with the typed words marked; a pick opens the
-  result through `host.open`, which shows it in the view beside the
-  list) and **Table** (the grid below). A new search opens on the view
-  picked last, in any search, kept in the browser
-  (`cards/searchViewPref.ts`), and on the list before any was picked;
-  `view` in the card source insists on one, which a Browse does because
-  it names columns. A card whose view was picked keeps it in its own
-  state. A view stays mounted once shown, so switching keeps each one's
-  selection and scroll; a hidden view asks nothing and catches up when
-  shown. `within` holds the search to a place of the Library, by its
-  `datalib:` name, and to everything under it (`library.ts::placeTerm`:
-  `node:` for a node, `source:` for a source's data, which
-  `withinSource` names), and `withinName` is what the place is called;
-  the card is titled
-  "<search> in <place>", and the crumbs over it are the place's.
+- `dashboardView()` — what a new window opens on: five sections one above
+  the other (`cards/libs/dashboardSections.ts`), each also a card of its
+  own: `syncStatusView()`, `needsYouView()`, `libraryView()`,
+  `sourcesOverviewView()` and `latestActivityView()`. Each is a component
+  (`cards/Dashboard*.ce.vue`) drawing from `cards/useDashboard.ts`, which
+  reads only `GET /api/manage/rows` and the search; their decisions are
+  `cards/dashboard.ts`.
 
-  A search card has no box of its own, and neither has a place's list
-  (`nodeView`): the toolbar's (`components/CommandBox.vue`) is the box
-  of the one last used among those on screen (`search/searchCards.ts`).
-  What is typed there is a draft until Enter runs it, as an address bar
-  does in its tab. A card held to a place shows the place as a chip at
-  the start of the box ("in bridge ×"); × or Backspace in the empty box
-  takes it out, and Escape puts it back. What Enter does is one pure
-  decision (`whatEnterDoes`):
+**Looking through the library**
 
-  1. On a search card held to the place the box shows, or to none,
-     Enter runs the query in that card.
-  2. From a place's list, which holds only what is directly in the
-     place, Enter opens a search held to the place, and to everything
-     under it, as a new step of the tab (`host.open`), so Back returns
-     to the list.
-  3. With the place taken out, Enter opens a search of all your data as
-     a new step of the tab.
-  4. ⌘Enter opens the same search, place and all, in a new tab in front.
-  5. With no search card on screen, Enter opens a search in a tab of its
-     own (`surface.showCard`).
-
-  The box shows its card's query, but never over text someone typed
-  that they are still in the box with, or that a card arriving would
-  replace: the box is up before any card has mounted (`draftAfterMove`).
-  A card the toolbar asks for before the browser has mounted waits for
-  it (`registerSurface` in `surface.ts`). A click elsewhere followed by
-  another tab shows that tab's query, and Escape puts back the card's. A
-  source's own documents (`oneSource`) and a grid over any other table
-  keep a box beside them, which asks as it is typed in. Either box is the
-  one search field (`search/SearchField.vue`, on CodeMirror 6), which
-  the run log shares: it offers keys and values from the table's
-  `…/keys` and `…/values` and draws a source, group or step value as its
-  chip.
-  The arrow in the toolbar's box opens the advanced panel
-  (`components/SearchPanel.vue`): meaning on or off and its cutoff, one row
-  per document, the sources the results come from with their counts
-  (`/search/groups?by=source_ref`), which it leaves out once the search is
-  narrowed to one source, and filters to start. The query string is the
-  card's only record of a search (`cards/search.ts`): the panel reads all of
-  it from the query and writes it back, so what was clicked is what could have been
-  typed. Free text has one answer, whichever view shows it: the search
-  terms, the keyword index and the vectors merged by the server. A line
-  above the results says what part of the search could not answer
-  (`grid/searchCoverage.ts`, from `query_echo`). A **Sort** control beside the views' tabs orders either view
-  (best match, newest, oldest, largest, smallest, author, title;
-  `grid/searchSort.ts`). The card keeps one order, its `sort` state,
-  which the control and the table's headers both write and both views
-  read: the list shows before the grid exists, and Size is a hidden
-  column with no header to hold it. The list loads a page at a time as
-  its end scrolls near (an `IntersectionObserver` on the last item), on
-  the table's `grid/pagedWindow.ts`; when the index
-  moves it reads again as many rows as it holds, through the picked one,
-  so a sync costs nobody their place. Its table is the grid below, over the search: row click
-  opens the row's document via `host.open`, as does a double-click
-  on the document's chip that ends an In cell, at the row's own section; double-click on the row
-  opens it as a standalone single-column page in a new tab. In an
-  order newest first by a date (its own, or a Touched, Created or
-  Modified sort going down) the table opens at now: the first page
-  says how many rows are still to come (`now_at`, a calendar's
-  meetings ahead), and the grid scrolls so they lie just out of view
-  beyond the newest row that has happened (`grid/nowRow.ts`). A **Now**
-  button beside the row count scrolls back there. Any other order has
-  no now and no button; going oldest first, now is at the far end of
-  every row, which the grid would have to load to reach.
-  Persists `q`/`sel`/`cols`/`sort`/`view` state (a card saved before
-  `sort` keeps its order in `cols`, read once). A search given no `q` opens on
-  `is:document`, one row per document; the empty bar suggests filters
-  on the biggest source the index holds (`cards/searchDefaults.ts`).
-
-- `gridView(opts: { url, q?, columns?, name?, placeholder? })` — the
-  general-purpose grid: a search bar + a SlickGrid over `url`, a table
-  that pages, sorts and groups the way the search does (the Manage
-  screen's problems cell opens
-  `/applet/unified_grid_and_search_index/problems` this way). `url` is
-  required; without one the card says so and names `searchView()` for
-  the search. Since a link can write card source, `url` must be one of
-  the tables `cards/tableUrls.ts` names in full (`GRID_TABLES`); any
-  other is refused with a card error, before anything is fetched. Each
-  answer says which field names a row, which document a row opens and
-  whether the search index ranks its free text (`RowsSpec`). Persists
-  `q`/`sel`/`cols` state.
-- `documentView(documentUuid?, sectionUuid?)` — renders one document
-  (`/applet/unified_grid_and_search_index/doc/{documentUuid}`), highlighting and scrolling to
-  `sectionUuid`. It reads a long document a page at a time, in the
-  document's own order: the page around `sectionUuid`, else the first,
-  then the page above or below as the reader nears that end, drawn
-  beside what is there so the reader keeps their place
-  (`cards/pieceWindow.ts`); a document no longer than a page comes
-  whole. A different selection is a different card: the grid
-  opens a fresh card rather than mutating an existing one. Shows
-  doc-level outgoing edges and decorates span-level edge sources
-  (see [`edges.md`](edges.md)); clicking either opens the destination
-  via `host.open`. The body is drawn in a frame whose policy runs
-  no script (`cards/docFrame.ts`). Its links, clicks and selection
-  reach the card as events, and the frame scrolls itself. A click no
-  listener of the app's takes does nothing: no link follows itself,
-  whatever shape it has (`chatLink.ts` `finishFrameClick`). Above it, a
-  title bar that does not scroll (`cards/DocTitleBar.ce.vue`): the
-  source's mark, the title, the source's own page (↗), a 🔗 that copies
-  a link to the document, and a ⋯ menu — the same one on a right-click
-  of the bar — whose entries are `cards/documentMenu.ts`; Copy ID, for
-  the bare uuid, is there. Each message's header has its own 🔗, which
-  copies a link to the message. A link is the message's node,
-  `datalib:node/<Title>-<message>`: the title's words are the page's,
-  for a person to read, and a reader of the link skips them (`uri.ts`). The
-  page title inside the body keeps its text but not its own 🔗 or ↗,
-  which the bar has. A photo or video has no page: the applet that
-  serves `photo` draws it on demand, its picture and details from its
-  own routes, and the card draws that applet's component as the body,
-  in a shadow root of its own under the same title bar, where it
-  scrolls as a page does (`cards/photos.ts`). A pick from the search
-  list opens this card, so a photo is shown one way wherever it is opened.
-- `documentPickerView()` — parameter-less gallery stand-in for
-  `documentView`: lists every rendered document (`/applet/unified_grid_and_search_index/docs`) and
-  replaces itself with `documentView("<uuid>")` on pick.
-- `aliasView()` — the component library: every custom component in the
-  frontend store, by qualified name; a click opens it with its stored
-  arguments.
-- `dactalView(opts?: { load?, q? })` — DACTAL's query language and table
-  UI over a working set of search results; see [`dactal.md`](dactal.md).
-- `perseusView()` — a control panel over the Perseus editions: pick
-  versions and a locator, and it opens one reader card per version.
-- `sourceDagView()` — the sources' step graph, live while a sync runs.
-- `umapView(opts?: { q?: string; by?: string })` — the embedding map
-  (`cards/UmapCard.ce.vue`, over the applet's `/embedding_map`): every
-  document the `embed` steps embedded, placed by the `embedding_map`
-  step. The search bar takes the grid's grammar and greys out what it
-  does not match (`/embedding_map/matches`); a legend colours by one
-  field and isolates on hover; hovering a point previews it, clicking
-  opens `documentView` beside the card. Persists `q`/`by`/`sel`. The
-  pure half — colours, view, hit-testing — is `cards/embeddingMap.ts`.
-- `placesView(opts?: { q?: string })` — the places map
-  (`cards/PlacesCard.ce.vue`): the rows a search located, counted in H3
-  hexagons, drawn by MapLibre GL JS from vector tiles the applet answers
-  at `/cells/{z}/{x}/{y}` (`datalib/backend/h3_tiles/README.md`), over
+- `searchView({ q, columns, name, view })` — one card
+  (`cards/GridCard.ce.vue`) with two views of one query: **List**
+  (`cards/SearchList.ce.vue`) and **Table**, the grid below.
+  - A new search opens on the view picked last (`cards/searchViewPref.ts`);
+    `view` insists on one, which a Browse does because it names columns. A
+    view stays mounted once shown, so switching keeps each one's selection
+    and scroll; a hidden view asks nothing and catches up when shown.
+  - **It has no box of its own.** The toolbar's
+    (`components/CommandBox.vue`) is the box of the search card last used
+    among those on screen (`search/searchCards.ts`). What is typed there
+    is a draft until Enter runs it; ⌘Enter opens it in a new tab. The box
+    shows its card's query, but never over text someone typed that they
+    are still in the box with, or that a card arriving would replace: the
+    box is up before any card has mounted (`draftAfterMove`).
+  - **The query string is the card's only record of a search**
+    (`cards/search.ts`). The advanced panel (`components/SearchPanel.vue`)
+    and the source chips read it and write it back, so what was clicked is
+    what could have been typed.
+  - The card keeps one order, its `sort` state, which the **Sort** control
+    and the table's headers both write and both views read
+    (`grid/searchSort.ts`).
+  - Both views load a page at a time (`grid/pagedWindow.ts`). When the
+    index moves, the list reads again as many results as it holds, so a
+    sync costs nobody their place.
+  - In an order newest first by a date the table opens at now: the first
+    page says how many results are still to come (`now_at`, a calendar's
+    meetings ahead), and the grid scrolls past them (`grid/nowRow.ts`).
+    Any other order has no now: going oldest first, it is at the far end
+    of every row, which the grid would have to load to reach.
+  - A line above the results says what part of the search could not answer
+    (`grid/searchCoverage.ts`, from `query_echo`).
+- `gridView({ url, q, columns, name, placeholder })` — the same grid over
+  another table that pages, sorts and groups the way the search does, such
+  as the search applet's `/problems`, with a box beside it. The box, the
+  toolbar's and the run log's are one field (`search/SearchField.vue`, on
+  CodeMirror 6). Since a link can write card source, `url` must be one of
+  the tables `cards/tableUrls.ts` names in full (`GRID_TABLES`); any other
+  is refused before anything is fetched. Each answer says which field
+  names a row, which document a row opens and whether the search index
+  ranks its free text (`RowsSpec`).
+- `nodeView({ node, name, doc, q })` — one node of the Library tree
+  (`libs/nodeView.ts`): a Search card, in the list column, whose query
+  starts with the node's term, `under:<uuid>`, the node and everything
+  under it. `doc` is the document the node opens as, when it is one; it is
+  read until another is picked. `q` is the query it opens on: a pick in
+  the tree carries over the words in the toolbar's box
+  (`library.ts::placeQuery`). It runs only a query that still searches its
+  place (`library.ts::holdsPlace`); any other opens as a search of its
+  own. The card refuses any other shape of `node` or `doc`, since `node`
+  goes into a search and `doc` names a document to read (`nodeCardProps`).
+- `libraryTreeView()` — the Library tree down the sidebar, one per window
+  (`cards/LibraryCard.ce.vue`, its rules in `cards/library.ts`).
+  - The tree is `<vs-tree>`, VS Code's own tree as a custom element
+    (`third-party/vscode-tree/README.md`), which Bazel copies beside the
+    UI's sources as `vendor/vs-tree.js` and Vite loads as its own chunk.
+  - What a level holds and its order are the route's that answers it
+    ([`docs/user/applets.md`](../user/applets.md#the-library-tree)); the
+    card only draws them. Each node is asked for by its `datalib:` name,
+    and its id in the tree is the names from the top down to it, as a
+    file's path is, so a node shown twice (under a link of *Home*, say) is
+    two rows (`library.ts::treeNode`).
+  - Picking a node opens its card (`library.ts::paneSource`): a place or a
+    source's data its `nodeView`, a group or a step its `sourceView`, a
+    link what it names. A node that only holds others shows nothing. What
+    each way of picking does is one table, `TREE_PICKS`.
+  - Its menu and its drops change *Home* only (`library.ts::treeMenu`,
+    `dropOn`): they move its own folders and links, and add a link to
+    anything else.
+  - *Show in canonical location*, on a chip's menu, publishes
+    `library.reveal`: the tree opens each node on the path
+    `GET /library/path` answers, selects the last, and opens in the tab
+    the `open` it answers when the thing is no row of the tree.
+  - It reads *Home* again on a `curated` live frame, and every open level
+    on `index_changed` and `config_changed`, one read at a time and
+    keeping what is open.
+- `documentView(documentUuid, sectionUuid)` — one document, scrolled to
+  `sectionUuid` (`cards/DocCard.ce.vue`).
+  - It reads a long document a page at a time, around `sectionUuid`
+    (`cards/pieceWindow.ts`).
+  - A different selection is a different card: the grid opens a fresh card
+    rather than changing an existing one.
+  - **The body is drawn in a frame whose policy runs no script**
+    (`cards/docFrame.ts`). Its links, clicks and selection reach the card
+    as events. A click no listener of the app's takes does nothing: no
+    link follows itself, whatever shape it has
+    (`chatLink.ts::finishFrameClick`).
+  - Above it is a title bar that does not scroll
+    (`cards/DocTitleBar.ce.vue`), whose menu is `cards/documentMenu.ts`.
+  - Edges to other documents: [`edges.md`](edges.md).
+  - A photo or video has no body of its own: the card draws the component
+    of the applet that serves `photo` in its place, in a shadow root under
+    the same title bar (`cards/photos.ts`).
+- `documentPickerView()` — the gallery's stand-in for `documentView`:
+  lists every document and replaces itself with the one picked.
+- `umapView({ q, by })` — the embedding map (`cards/UmapCard.ce.vue`, its
+  rules in `cards/embeddingMap.ts`), over the applet's `/embedding_map`.
+- `placesView({ q, at, name })` — the places map
+  (`cards/PlacesCard.ce.vue`, its rules in `cards/placesMap.ts`): where a
+  search's results are, counted in H3 hexagons, drawn by MapLibre GL JS
+  from the applet's tiles (`datalib/backend/h3_tiles/README.md`) over
   Natural Earth's outlines and, while the library's switch is on,
-  OpenStreetMap's tiles (`/api/map_tiles`). MapLibre is loaded only when
-  a map opens. Double-clicking a hexagon opens `searchView` narrowed to
-  `place:<cell>`; **Search this area** narrows it to `bbox:`. The search
-  card's **Map** button opens it on that search. Persists `q`, the view
-  and the detail. The pure half — the tile URL, the view kept, fitting
-  to the data — is `cards/placesMap.ts`.
-- `galleryView()` — the new-card gallery (see "Titles and icons"
-  above): the views of the data, then the developer tools; replaces
-  itself with whatever the user picks.
-- `agentSeedView(name)` — the in-card hand-off instructions a freshly
-  minted, agent-bound component is seeded with (the gallery's agent
-  entry stores `() => agentSeedView("<name>")` as the alias source);
-  the agent's first save replaces it.
+  OpenStreetMap's tiles (`/api/map_tiles`). MapLibre is loaded only when a
+  map opens. `at` centres it on one point, marked.
+- `timeSeriesView()` — time series, picked from a list and drawn on one
+  chart (`cards/TimeSeriesCard.ce.vue`, its rules in
+  `cards/timeSeries.ts` and `cards/timeWindow.ts`), over the
+  `unified_time_series_index` applet ([`time_series.md`](time_series.md)).
+  Past one point a pixel it draws each bucket's mean with a band from its
+  minimum to its maximum, and a zoom asks the applet again. With *Align
+  starts* each line is drawn against the time since its own first point,
+  and is asked for its own stretch (`fetchAlignedPoints`). The picks and
+  the window are its state (two dates kept in UTC, so another zone on the
+  clock reads the same instants); the zoom is not.
+
+**People**
+
+- `personView(subject, { seenIn })` and `contactsView()`
+  (`cards/PersonCard.ce.vue`, `cards/ContactsCard.ce.vue`):
+  [`contacts.md`](contacts.md) §"In the UI".
+- `annotationsView({ label, target, name })` — the Annotations app
+  (`cards/AnnotationsCard.ce.vue`): its labels and what agents suggested;
+  what is filed under one label; or everything said about one thing.
+
+**Syncing**
+
+- `sourcesView({ add, packages })` — the Manage screen
+  (`cards/SourcesCard.ce.vue`, its logic in `cards/sourcesCardModel.ts`):
+  what `config.toml` declares as a tree, over `GET /api/manage/rows`,
+  drawn by `TableGrid`. What a row's actions do is `cards/rowActions.ts`,
+  shared with the Dashboard and a chip's menu; the card keeps only what
+  needs the config's text: edit, rename, remove, compare. The
+  `/data_sources` route is this card alone (`MANAGE_STACK` in
+  `router/index.ts`). What the screen makes of a config is
+  [`config_model.md`](config_model.md) §"What the Manage screen and the
+  wizard make of it".
+- `sourceView({ group, step })` — one source's sync
+  (`cards/SourceCard.ce.vue`), what a source's chip opens: the group's row,
+  then each step's with small charts over one run (`cards/TimeChart.ce.vue`;
+  which charts, and their arithmetic, are `cards/dashboardCharts.ts`), then
+  the run's log. The series are `GET /api/manage/groups/{id}/dashboard`.
+  What the source *holds* is not here: the tree keeps the two apart,
+  *Data › slack* and *Manage › Sources › slack*.
+- `logView({ run, step, launch, q, jumpToEnd })` — the run log
+  (`components/RunLogPanel.ce.vue` in `cards/LogCard.ce.vue`): one
+  process's lines, or a whole run's, over `/api/log`.
+- `logLineView(seq)` — one log line in full (`cards/LogLineCard.ce.vue`),
+  opened by selecting it. Its *keep* / *exclude* buttons narrow the log
+  beside it through the bus (`log.query`).
+- `historyView({ trees, title, source, compare })` — the commit history of
+  every doltlite store under some trees (`cards/HistoryCard.ce.vue`, over
+  `/api/pipeline/history`). With `source`, two commits of that source's
+  download store can be compared, which adds a diff group to the config
+  (the pairing rules are `config/compareCommits.ts`). Its counts are over
+  the tables that hold records, not Datalib's own
+  (`datalib_history::holds_records`).
+- `sourceDagView()` — the sources' step graph, live while a sync runs.
+- `configView()` — `config.toml` itself, saved through the backend's
+  loader. Reloads on the root's `config_changed` frame and, a beat sooner,
+  on the `config.written` bus topic.
+
+**The rest**
+
 - `tableView({ url })` — the typed table viewer over one of the app's
   tables that answer `{columns, rows}` (plus `tree: true` when each row
   carries a `path`): `TYPED_TABLES` in `cards/tableUrls.ts`, refused
   otherwise, as for `gridView`. See "Typed tables" below.
-- `sourcesView(opts?: { add?, packages? })` — the Manage screen as a card
-  (`cards/SourcesCard.ce.vue`); `add: true` opens it on the add-source
-  form, which is what the Dashboard's "Add source" does, and
-  `packages: true` on the Packages dialog, which is what the Library's
-  *Manage › Packages* shows. It shows the
-  tree of what `config.toml` declares over `GET /api/manage/rows`,
-  drawn by `TableGrid`, with the row actions and the dialogs they open
-  — the wizard, a removal's confirm — teleported to `<body>`. Its
-  header says how the last sync went, the config's notices are strips above the table, its status column reads
-  word first ("Failed · 2 hours ago"), and its rows follow the density. A
-  group row has a grip to drag it into a new place in the config
-  ([`config_model.md`](config_model.md) §"What the Manage screen and
-  the wizard make of it"). Through `host.open` it opens a `searchView(...)` for Browse, a `gridView(...)` for a problems count, a
-  `logView(...)` for a step's log or the server's, a `historyView(...)`
-  for a row's commit history, a `sourceView(...)` for a group's sync,
-  and `configView()`. What a row's actions do is
-  `cards/rowActions.ts`, shared with the dashboard; the card keeps only
-  what needs the config's text — edit, rename, remove, compare. The
-  `/data_sources` route is this card alone at 1.6× width (`MANAGE_STACK`
-  in `router/index.ts`). The card's logic is `cards/sourcesCardModel.ts`
-  (`useSourcesCard`); the component holds only the template and styles.
-- `sourceView({ group, step })` — one source's sync as one card
-  (`cards/SourceCard.ce.vue`), what a source's chip opens. The group's
-  Manage row is at the top: its chip, status, ETA, what it owes, items
-  and size; its actions are its chip's menu, the row's. Under it is each
-  step's row under the group's,
-  laid out vertically, each under its step chip, whose menu is the
-  row's, with small charts over one run
-  (`cards/TimeChart.ce.vue`, on the shared chart setup in §"Charts";
-  which charts, and their arithmetic, are `cards/dashboardCharts.ts`). The series are
-  `GET /api/manage/groups/{id}/dashboard`: every metric the step
-  reported, its warning and error lines counted up, and its tree's
-  size, for the newest run the group took part in or the one picked.
-  Every chart shares the group's time axis, one crosshair and one zoom
-  (uPlot's cursor sync, keyed per card): a drag across any chart zooms
-  them all, and a double-click on any goes back. A chart of several
-  lines has a legend that turns each on and off. The group's
-  log for that run is a collapsible `RunLogPanel` at the bottom.
-  `step` opens the card at that step's section. What the source holds
-  is not in this card: it is the source's data under *Data*, a
-  `nodeView` with `source`. The tree keeps the two apart: *Data ›
-  slack* opens the documents, *Manage › Sources › slack* this card, and
-  the source's config is its menu's *Edit settings…*.
-- `logView({ run, step, launch, q, jumpToEnd })` — the run log
-  (`components/RunLogPanel.ce.vue` in `cards/LogCard.ce.vue`): one
-  process's lines — a step's newest attempt, the runner, a launch of the
-  server — or a whole run's, with pickers to move between them and the
-  query bar over `/api/log`. The Manage card opens one in its tab for
-  a step or for the server. Selecting a line (a click, or the arrow
-  keys) opens `logLineView` via `host.open`, the way the grid
-  opens a document.
-- `historyView({ trees, title, source, compare })` — the commit
-  history of every doltlite store under some trees
-  (`cards/HistoryCard.ce.vue`, over `/api/pipeline/history`): store,
-  commit and table as a tree, read again whenever
-  `system/supervisor.sqlite` changes (the live stream's `dag` frame); a commit's run opens its `logView`. With `source`, two
-  commits of that source's download store can be selected and
-  compared, which adds a diff group to the config and syncs it;
-  `compare: true` opens with the newest two set up. The compare bar
-  names each side by the minute it was made and counts what the
-  commits between them added, deleted and modified, each summed on
-  its own. Every count on
-  the card is over the tables that hold records, not Datalib's own
-  (`datalib_history::holds_records`). The pairing rules are
-  `config/compareCommits.ts`.
-- `logLineView(seq)` — one log line in full (`cards/LogLineCard.ce.vue`,
-  over `/api/log/{seq}`): the message, the fields as a tree
-  (`cards/JsonTree.ce.vue`), the source link at the process's commit,
-  the process itself. Its *keep* / *exclude* buttons narrow the log
-  beside it through the bus (`log.query`, a token for the query bar).
-- `personView(subject, { seenIn })` — one person (`cards/PersonCard.ce.vue`,
-  its rules in `cards/person.ts`), by a handle, `contact:<id>` or
-  `page:<a contact's page>`: your contact, when they are one, and each
-  source's record of them from `/people`, a section per source, never
-  merged. The source named by `seenIn` —
-  where the chip that opened it was — leads, marked "seen here". A
-  person chip's double-click opens it (`personSource` in
-  `cards/cardSources.ts`); it offers the search for everything with
-  them, and *Add to contacts* with their handles ticked for someone who
-  is not in them, where a contacts app is configured.
-- `contactsView()` — every contact in the contacts app
-  (`cards/ContactsCard.ce.vue`), read straight from it
-  (`GET /applet/datalib_contacts/contacts`, a typed table) and read
-  again on the root's `curated` frame, so an edit made anywhere shows
-  at once. The person is a chip (a click links a handle), a filter
-  narrows by name, address, number or note, a box makes a new contact,
-  a double-click opens the person card and a right-click offers
-  everything with them. The contacts app's row on the Manage screen
-  opens it with Browse (`appletBrowseSource`), and the card gallery
-  lists it.
-- `timeSeriesView()` — every time series in the time-series index
-  (`cards/TimeSeriesCard.ce.vue`, rules in `cards/timeSeries.ts`), from
-  the `unified_time_series_index` applet. A list grouped by source picks
-  them, the time series about one document (an activity's) folded
-  under its name, newest first; each pick is drawn on one chart, one axis per quantity and two
-  at most. Values of one quantity are converted to one unit through the
-  factors the applet reads from their UCUM codes: a duration in hours or
-  minutes and a distance in km as suits its size, anything else in the
-  unit of the first time series on the axis. A time series of text is
-  listed but not drawn. The time window is a text box
-  (`TimeWindowPicker.ce.vue`, rules in `cards/timeWindow.ts`): focusing it
-  lists presets from `5m` to `1y` and `all`, and a person can type a
-  duration (`45m`, `2w`), `all`, or two dates joined by `to`, read in
-  the clock's zone. A duration ends at the newest point picked. A new
-  card shows all of it. The
-  points are asked for at about one per pixel: past that the applet
-  answers buckets, drawn as each bucket's mean with a band from its
-  minimum to its maximum. Hovering reads every line at that time. The
-  chart's legend (`PlotLegend`, §"Charts") names each line, and the
-  axis it is on when there are two; its × takes the line off the chart.
-  Dragging across the chart zooms in and asks the applet for that
-  stretch again at one point per pixel of the plot, so a zoom shows
-  finer data rather than stretched buckets; a double-click goes back to
-  the window. **Align starts** draws each line against the time since
-  its own first point, so two runs on different days start together at
-  0 and the axis reads `+10m` rather than a date; each time series is
-  then asked for its own stretch (`fetchAlignedPoints`). A duration
-  then means the first that much of each line; two dates do not apply,
-  and each line is drawn whole. The picks, the window (two dates kept
-  in UTC, so another zone on the clock reads the same instants) and
-  whether starts are aligned are the card's state, the zoom and the lines
-  turned off are not; it reads again on the root's
-  `time_series_index_changed` frame. The time-series applet's row on the
-  Manage screen opens it with Browse, and the card gallery lists it. Its
-  chart (`TimeSeriesChart.vue`) also draws the charts inside documents
-  (`docs/dev/time_series.md` §"Charts in documents").
-- `libraryTreeView()` — "Library" (`cards/LibraryCard.ce.vue`, its
-  rules in `cards/library.ts`): the library as a tree, the way an
-  editor's file panel shows a project. The tree is `<vs-tree>`, VS Code's
-  own tree as a custom element (`third-party/vscode-tree/README.md`),
-  which Bazel copies beside the UI's sources as `vendor/vs-tree.js` and
-  Vite loads as its own chunk when the card first draws; its colours are
-  the app's, through its `--vs-tree-*` variables. Every level is one
-  answer of `GET /applet/unified_grid_and_search_index/library/children`
-  (`docs/user/applets.md` § "The Library tree"), read when it is opened;
-  what a level holds and its order are that route's, and the card only
-  draws them (`library.ts::treeNode`). The top level is *Data*,
-  *Applets*, *Home* and *Manage*, and the tree opens on *Data* the
-  first time (`library.ts::FIRST_OPEN`). *Data* holds
-  each configured source's data in the config's order, drawn as the
-  source's chip; under each are its places: an account, a label, a
-  workspace, a channel, a folder, a page, a chat, each a level of places. A thread or a message
-  is no place, so it is not in the tree. *Applets* holds *Contacts*,
-  with each label your contacts carry under it as a node the contacts
-  applet places, and *Time series*, where the config runs their
-  applets. *Manage* holds *Sources* (its pane the Sources
-  table, under it each source's group and under that its steps), *Comparisons* (the `diff` groups), *Indexes* (the groups with
-  no type that run a step), *Applets* (every applet the config runs),
-  *Packages* and *config.toml*. *Home* holds the person's folders and
-  the links in them (`docs/user/applets.md` § "Home"): a link draws as
-  the chip of what it names with ↪ after it, opens onto what lies under
-  that, and once its target is gone draws greyed as the name it had.
-  The route is asked for each node by its `datalib:` name, and a row's
-  id in the tree is the names from the top down to it, as a file's path
-  is, so a node shown twice (under a link, an applet under *Applets* and
-  under *Manage*) is two rows (`library.ts::treeNode`). The tree's menu adds New folder…, Rename… and Remove for
-  Home's own, and *Add a link to Home* for anything else
-  (`library.ts::treeMenu`); dragging a row or a chip from elsewhere (a
-  `text/uri-list` naming a group, a step, an applet, a node or a document) onto
-  *Home* or a folder in it moves Home's own folders and links there and
-  links anything else (`library.ts::dropOn`, through `<vs-tree>`'s
-  `dragAndDrop`). After a change, and on a `curated` live frame, the card
-  reads *Home* again. On an `index_changed` or `config_changed` frame,
-  and after the live stream reconnects, it reads every open level again,
-  one read at a time and keeping what is open, so a source's places
-  appear as the index step fills them (`<vs-tree>`'s `refresh()`).
-  It is the sidebar's, one per window, below the fixed entries.
-  *Show in canonical location*, on the menu of a source's, a step's, a
-  node's, a document's or a contact's chip anywhere, shows the thing
-  where it lives (a link's, what it names): `surface.locate` publishes
-  `library.reveal`, and the tree opens each node on the path
-  `GET /library/path` answers, selects the last, and opens in the tab
-  the `open` the route answers when the thing is no row (a thread, a
-  contact).
-  A node that holds nothing has no arrow,
-  and "Loading…" stands in for the tree until its top answers. A group
-  and a step are their chips (`docs/dev/chips.md`), a step named as the
-  Sources table names it rather than as "<group> · <step>"; a source's
-  data is its group's chip, with its status and menu; a place is
-  its node's chip; the rest are their words. Chips are drawn into the
-  tree's own shadow root through its `renderLabel` and `extraCss`.
-  Picking a node opens its card in the tab (`library.ts::paneSource`),
-  a pick from the tree that replaces the last one rather than piling up
-  history (§"The browser"): a place its `nodeView`, in the list column;
-  a source's data the `nodeView` of its documents; a group its
-  `sourceView`, how it syncs; a step that card at its section; *Contacts* or a label `contactsView` held to it, an
-  applet its screen (`cardSources.ts::appletBrowseSource`), *Manage ›
-  Sources* `sourcesView()`, *Packages* `sourcesView({ packages: true })`,
-  *config.toml* `configView()`, a link what it names. A node that only
-  holds others (an area, *Comparisons*, *Indexes*, a folder of *Home*)
-  shows nothing; *Manage* shows the Sources table. A double-click on a chip
-  opens the chip's card and a right-click its menu, as everywhere. What
-  each way of picking does is one table, `TREE_PICKS`. What is open in
-  the tree and the node shown are the card's state.
-- `nodeView({ node, name, doc, source })` — one node of that tree, as
-  the Search card held to it (`libs/nodeView.ts`), shown in the list
-  column: `GridCard` with a `place`, whose terms every search it makes
-  carries and no box shows. They are `at:<uuid>` for a place, what is
-  directly in it, and for a source's data, which the search does not
-  know by its node, `source:<id>`, the whole of the source that
-  `source` names (`library.ts::placeTerm`). It opens as the list, newest first. It has
-  no box of its own: the toolbar's shows the place, and Enter there
-  opens a `searchView` held to the place and everything under it (see
-  `searchView` above). `doc` is the document
-  the node is, when it is one (a Notion page, a chat): it is read until
-  another is picked, and alone, with no list, where nothing else is
-  directly there. The card refuses any other shape of `node` or `doc`,
-  since `node` goes into a search and `doc` names a document to read
-  (`nodeCardProps`). A result whose name only repeats the place's (a
-  channel's threads are each named for the channel) is titled by its
-  author, else its first line (`search.ts::titleWithin`).
-- `configView()` — `config.toml` itself, edited directly, saved through
-  the backend's loader. Reloads on the root's `config_changed` frame
-  and, a beat sooner, on the `config.written` bus topic a card publishes
-  after writing the file.
+- `galleryView()` — the new-card gallery (§ "Titles and icons").
+- `aliasView()` — every custom component in the frontend store, by
+  qualified name; a click opens it with its stored arguments.
+- `agentSeedView(name)` — the hand-off instructions the gallery's agent
+  entry seeds a new component with; the agent's first save replaces them.
+- `dactalView({ load, q })` — DACTAL's query language and table UI over a
+  working set of search results: [`dactal.md`](dactal.md).
+- `perseusView()` — a control panel over the Perseus editions: pick
+  versions and a locator, and it opens one reader card per version.
+
+Adding a view is a factory in `datalib/ui/src/cards/libs/index.ts`, its
+type in `ViewLibs` and its entry in `cards/catalog.ts`. The factory
+captures its arguments and returns a `CardRender`; keep the heavy lifting
+in a `.ce.vue` component behind `vueCard`.
 
 ## Charts
 
@@ -992,7 +768,7 @@ own layout shape and decodes to nothing when it cannot be read.
 | `datetime` | an ISO stamp that is the record's (when a message was sent) | a date chip in the clock's zone and format; sorts on the instant |
 | `quantity` | `{value, unit, note, detail}` | one figure by its unit (`count` grouped, `seconds` as "25 min"), or `note` in its place — a word, muted — when there is none; the reasoning on hover |
 | `timeseries` | `{value, unit, samples, detail, window_secs}` | the value and its change over the window, over a sparkline scaled to its own range; each value names its own window, so minutes of bytes and days of items share a table |
-| `identity` | `{id, label, icon, detail, entity}` | icon + label, id on hover; the icon is a *token* (`slack`, `step:ingest`) the viewer maps to an asset. An id that is a person's handle as a URI (`mailto:…`), or an `entity` naming a group, a step (`datalib:group/slack`) or a node (`datalib:node/<uuid>`: a document, a row in one, a place), draws as a chip instead, see below |
+| `identity` | `{id, label, icon, detail, entity, group, step}` | icon + label, id on hover; the icon is a *token* (`slack`, `step:ingest`) the viewer maps to an asset. An id that is a person's handle as a URI (`mailto:…`), or an `entity` naming a node (`datalib:node/<uuid>`: a document, a row in one, a place, or a group or a step, which `group` or `step` then names by its config id), draws as a chip instead, see below |
 | `status` | `{key, label, at, last_success_at, detail}` | a glyph for the key (a spinner while running), when it got there, the reason on hover |
 | `identities` | `[identity, …]` | each drawn as `identity` draws one, side by side: their labels cut in the middle so each gets an even share of the cell (a short one leaves its room to the long ones), and those that would fall below a few characters folded into a "+N" whose tooltip names them (`chipFit.ts`). One plain identity alone reads as `identity` does |
 | `chips` | `[{kind, text, title}]` | a row of chips |
@@ -1019,19 +795,10 @@ cell — arrives with what the producer knows, and the viewer asks a
 resolver what it names now ([`chips.md`](chips.md) §"Resolving" says
 why; §"In a grid" how, and what a chip does on click).
 
-`GET /api/manage/rows` and the `unified_grid_and_search_index` applet's `/search` are
-the two producers. The applet resolves the search grid's Source
-identity itself, from `config.toml` (`applets/src/unified_grid_and_search_index/columns.rs`)
-— the group's name, led by the configured source's own mark, as the
-Manage screen's Name cell is — which is
-what keeps renaming a source free of a re-index. The cell styles live
-in `cards/tableGrid.css` rather than a component's `<style>`: a
-`.ce.vue`'s styles attach to the component for the card adapter to
-drop into a shadow root, so every card that draws typed cells passes
-the file as a style source.
-
-Adding a view = adding a factory to `ViewLibs` in
-`datalib/ui/src/cards/libs/index.ts` (and its name to the
-`ViewLibs` type). The factory's job is to capture its arguments and
-return a `CardRender`; keep the heavy lifting in a `.ce.vue` component
-behind `vueCard`.
+`GET /api/manage/rows` and the `unified_grid_and_search_index` applet's
+`/search` are the two producers. The applet reads a Source cell's name
+from `config.toml` as it answers, which is what keeps renaming a source
+free of a re-index. The cell styles live in `cards/tableGrid.css` rather
+than a component's `<style>`: a `.ce.vue`'s styles attach to the component
+for the card adapter to drop into a shadow root, so every card that draws
+typed cells passes the file as a style source.

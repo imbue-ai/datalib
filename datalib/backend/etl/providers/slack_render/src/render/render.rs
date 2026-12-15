@@ -1,6 +1,6 @@
 //! Slack render: convert parsed thread render units into the shared
-//! `chat-common` normalized model and delegate the markdown / grid-row /
-//! grid-row plumbing to [`datalib_etl_chat_common::render::render_all`].
+//! `chat-common` normalized model and delegate the markdown / node /
+//! node plumbing to [`datalib_etl_chat_common::render::render_all`].
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -15,12 +15,13 @@ use datalib_etl_chat_common::types::{
     NormalizedDoc, NormalizedReaction, Replies, UpstreamRef,
 };
 use datalib_etl_chat_common::unread::{is_unread, Marks};
-use datalib_etl_chat_common::{render_paged, Page, PageEnd, PagedChats, TextFormat};
+use datalib_etl_chat_common::{render_paged, Page, PageEnd, PagedChats};
+use datalib_etl_render::blocks;
 use datalib_etl_render::grid_index::RenderedDocument;
 use datalib_handle::Handle;
 
 use super::emoji::CustomEmoji;
-use super::mrkdwn::{mentioned_users, resolve_mentions, to_commonmark, Labels};
+use super::mrkdwn::{mentioned_users, Labels};
 use super::parse::{Shared, SlackStore, SlackThreadRenderUnit};
 use super::{cards, emoji};
 use super::{ids, slack_link, ts_to_ms, Channel, Message};
@@ -34,64 +35,9 @@ use datalib_schema::data_nodes::{DataNodeRow, Lineage};
 use datalib_schema::problems::{Problem, Reason, Severity};
 use datalib_schema::providers::Provider;
 
-/// Bump when the on-disk render layout changes in a way that must
-/// invalidate stale docs. v3: render via chat-common.
-/// v4: ids are minted through `datalib_id` (#216). Slack's scoping was
-///     already right, but the recipes changed their join character, so
-///     every uuid moved — `chat_uuid` among them, which names the
-///     output directory. A v3 tree cannot be updated in place; the
-///     render step discards it wholesale. See
-///     `DataProcessor::render_version`.
-/// v5: a `ts` we cannot parse is a null `created_at` instead of a
-///     real-looking `1970-01-01T00:00:00` — see
-///     `docs/dev/data_architecture_parse_and_render.md` §6. Any document
-///     holding such a row renders differently, so stale docs must go.
-/// v6: `account` is the login's email rather than the `T…` workspace
-///     id; the workspace moves to `org_name` / `org_uuid`.
-/// v7: every id carries its row's `created_at` in its leading bits
-///     (`datalib_id`'s v8 layout) and the configured source in its
-///     recipe. The raw store keys messages and threads by
-///     `{team}#{channel}#{ts}`, so an existing root resets and downloads
-///     again.
-/// v9: the author span carries the author's handle as `data-handle`.
-/// v10: each thread carries its authors' Slack profiles (title, email).
-/// v11: a `<@U…>` mention in a body is a chip link to the user.
-/// v12: a mention in code is `@Name`, not a link's markdown, and a `!`
-///     typed before a mention or link no longer makes it an image.
-/// v13: a permalink is on the workspace's own host (`auth.test`'s `url`),
-///     so it opens in that workspace, not the browser's current one.
-/// v14: emoji shortcodes are Slack's own names, skin tones included, and
-///     code keeps its shortcodes as typed.
-/// v15: the account's own profile is marked as the account, so search
-///     reads its handles as `me`.
-/// v16: a thread's root says how many replies Slack counts, and how many
-///     of them are not mirrored yet.
-/// v17: the read marks are read from `read_marks`. The output is the
-///     same, but the first render across the rung that made the table
-///     cannot tell which marks moved in that range (`read_marks::moved`),
-///     so every thread renders once.
-/// v18: a document says when its messages hold cards, link previews or
-///     forwards that are not shown.
-/// v19: a message's time is on its author's profile clock (`tz`).
-/// v20: a ``` block with code on its fence lines is closed, so it no
-///     longer turns the messages after it into code.
-/// v21: a thread sits in its channel, in its workspace.
-/// v22: a message's time names no clock (`Z`): a profile's zone is where
-///     its author is now, not where they were when they wrote it.
-/// v23: a message's blocks and attachments are drawn — a forward, a link
-///     preview, a bot's card — and only what is still not drawn is noted.
-/// v24: a bot's thread is titled by what its blocks show, and an image
-///     block whose address is not a web one keeps its label.
-/// v25: a bot's message is named by the name it posted under or its
-///     bot's, not "unknown".
-/// v26: each workspace and channel is emitted once, owning itself.
-/// v27: a DM or group DM sits under its workspace's `DMs`.
-/// v28: a reaction counted without names has no `author`; its count is
-///     its `item_count`.
-/// v30: each chat's render unit is its raw key, not its document uuid.
-/// v31: a workspace's own emoji whose image is held is drawn as that
-///     image, in a message's text and on its reaction.
-pub const RENDER_VERSION: u32 = 32;
+/// Bump when what this crate writes for a document changes, so that the
+/// documents already stored are rendered again.
+pub const RENDER_VERSION: u32 = 33;
 
 pub const SOURCE_LABEL: &str = "Slack";
 
@@ -105,7 +51,6 @@ fn profile() -> RenderProfile {
         reaction_kind: crate::kinds::SLACK_REACTION,
         chat_entity_kind: ids::KIND_THREAD,
         render_version: RENDER_VERSION,
-        text_format: TextFormat::Markdown,
         layout: datalib_etl_chat_common::Layout::Chat,
         remote_media: None,
     }
@@ -116,7 +61,6 @@ struct Lookups<'a> {
     shared: &'a Shared,
     user_labels: BTreeMap<String, String>,
     channel_labels: BTreeMap<String, String>,
-    workspace_name: Option<String>,
 }
 
 impl<'a> Lookups<'a> {
@@ -133,11 +77,6 @@ impl<'a> Lookups<'a> {
                 .iter()
                 .filter_map(|(id, c)| Some((id.clone(), c.name.clone()?)))
                 .collect(),
-            workspace_name: shared
-                .workspace
-                .as_ref()
-                .and_then(|w| w.team_name.clone())
-                .filter(|n| !n.trim().is_empty()),
         }
     }
 }
@@ -283,16 +222,9 @@ fn build_chat(
     };
     let channels = render_unit.inputs.lookup("channels", &shared.channels);
     let bots = render_unit.inputs.lookup("bots", &shared.bots);
-    let root: &Message = render_unit
-        .messages
-        .iter()
-        .find(|m| m.is_top_level)
-        .unwrap_or_else(|| {
-            render_unit
-                .messages
-                .first()
-                .expect("non-empty thread render unit")
-        });
+    let root_at = render_unit.messages.iter().position(|m| m.is_top_level);
+    let root_at = root_at.unwrap_or(0);
+    let root: &Message = &render_unit.messages[root_at];
     let (cname, is_dm) = channel_name(channels, labels.users, self_user_id, &root.channel_id);
     let named_after = channels
         .get(&root.channel_id)
@@ -302,7 +234,7 @@ fn build_chat(
         source_id,
         &root.team_id,
         &root.channel_id,
-        lookups.workspace_name.clone(),
+        shared.workspace_name(&root.team_id),
         cname,
         is_dm,
     );
@@ -348,16 +280,16 @@ fn build_chat(
         .collect();
     note_what_is_not_shown(&not_shown, &mut items);
 
-    // A thread is named for its first line. A bot's `text` is only its
-    // notification's summary of the blocks the page shows instead.
-    let headline = cards::draw(&root.raw_json, labels).headline;
-    let name = thread_title(headline.as_deref().unwrap_or(&root.text), labels);
+    // A thread is named for its first line.
+    let name = first_line_name(&blocks::words(&items[root_at].text).text)
+        .unwrap_or_else(|| "(empty thread)".to_string());
 
     NormalizedChat {
         named_after,
         id: render_unit.thread_key.clone(),
         containers,
         filed_under: Vec::new(),
+        kind: None,
         chat_uuid: thread_uuid.clone(),
         display: name,
         title: None,
@@ -490,7 +422,7 @@ pub fn containers(
         .as_ref()
         .and_then(|w| w.self_user_id.as_deref());
     let workspace =
-        |team_id: &str| workspace_node(source_id, team_id, lookups.workspace_name.clone());
+        |team_id: &str| workspace_node(source_id, team_id, shared.workspace_name(team_id));
     let mut out: BTreeMap<String, DataNodeRow> = BTreeMap::new();
     let teams = shared
         .workspace
@@ -507,7 +439,7 @@ pub fn containers(
             source_id,
             team_id,
             channel_id,
-            lookups.workspace_name.clone(),
+            shared.workspace_name(team_id),
             name,
             is_dm,
         );
@@ -529,26 +461,32 @@ fn people_of(source_id: &str, team_id: &str) -> DataNodeRow {
 /// What the directory reads, whole.
 pub const PEOPLE_READ: &[&str] = &["users", "workspaces"];
 
-/// Each workspace's `People`, under it, and a card there for everyone
-/// Slack listed in `users`. The account's own card is marked as the
-/// account.
+/// The login workspace's `People`, under it, and a card there for
+/// everyone Slack listed in `users`. A person from another organization
+/// (a Slack Connect partner) is listed with their own team's id, and
+/// their card sits here too: their team's workspace is not one the render
+/// writes. The account's own card is marked as the account; a store that
+/// names no login has no directory.
 pub fn directory(source_id: &str, shared: &Shared) -> (Vec<DataNodeRow>, Vec<ContactDoc>) {
-    let workspace_name = Lookups::new(shared).workspace_name;
-    let places = shared
-        .users
-        .values()
-        .map(|u| u.team_id.as_str())
-        .collect::<BTreeSet<&str>>()
-        .into_iter()
-        .map(|team_id| {
-            let workspace = workspace_node(source_id, team_id, workspace_name.clone());
-            people_of(source_id, team_id).under(&Lineage::top().below(&workspace))
-        })
-        .collect();
-    (places, people_cards(source_id, shared))
+    let Some(login) = &shared.workspace else {
+        return (Vec::new(), Vec::new());
+    };
+    let workspace = workspace_node(
+        source_id,
+        &login.team_id,
+        shared.workspace_name(&login.team_id),
+    );
+    let people = people_of(source_id, &login.team_id).under(&Lineage::top().below(&workspace));
+    let cards = people_cards(source_id, shared, &people);
+    let places = if cards.is_empty() {
+        Vec::new()
+    } else {
+        vec![people]
+    };
+    (places, cards)
 }
 
-fn people_cards(source_id: &str, shared: &Shared) -> Vec<ContactDoc> {
+fn people_cards(source_id: &str, shared: &Shared, people: &DataNodeRow) -> Vec<ContactDoc> {
     let self_user_id = shared
         .workspace
         .as_ref()
@@ -563,7 +501,7 @@ fn people_cards(source_id: &str, shared: &Shared) -> Vec<ContactDoc> {
                 doc_uuid: ids::user(source_id, &user.team_id, &contact.key).uuid,
                 contact,
                 group_label: "People".to_string(),
-                address_book: Some(people_of(source_id, &user.team_id)),
+                address_book: Some(people.clone()),
                 groups: Vec::new(),
                 member_handles: Vec::new(),
                 upstream_account: Some(user.team_id.clone()),
@@ -633,8 +571,7 @@ fn build_item(
     unread: bool,
 ) -> (NormalizedChatItem, Vec<String>) {
     let (author_display, author_kind) = author_of(m, labels.users, bots);
-    let drawn = cards::draw(&m.raw_json, labels);
-    let body = drawn.body(to_commonmark(m.text.trim_end(), labels));
+    let (text, not_shown) = cards::says(&m.raw_json, &m.text, labels);
     let attachments = build_attachments(&m.raw_json);
     let reactions = build_reactions(source_id, &m.raw_json, m, labels.users, labels.emoji);
     let kind = if attachments.is_empty() {
@@ -648,6 +585,7 @@ fn build_item(
     let mut problems = Vec::new();
     let date_ms = own_stamp_ms(Some(&m.ts), "ts", ts_to_ms, &mut problems);
     let item = NormalizedChatItem {
+        place: None,
         reply_to: None,
         message_uuid: msg_id.uuid.clone(),
         author_handle: m
@@ -660,7 +598,7 @@ fn build_item(
         // A `ts` names no clock, and a profile's `tz` is where its
         // author is now, not where they were when they wrote this.
         date_offset_secs: None,
-        text: (!body.trim().is_empty()).then_some(body),
+        text,
         kind,
         attachments,
         reactions,
@@ -687,7 +625,7 @@ fn build_item(
         mentions: mentioned_users(&m.text, &m.team_id),
         problems,
     };
-    (item, drawn.not_shown)
+    (item, not_shown)
 }
 
 /// Who wrote `m`: a user by their profile; else a bot by the name it
@@ -735,12 +673,6 @@ fn replies_of(m: &Message, held: u64, problems: &mut Vec<Problem>) -> Option<Rep
         return None;
     };
     Some(Replies { upstream, held })
-}
-
-fn thread_title(root_text: &str, labels: Labels<'_>) -> String {
-    // A ``` ends the line it is on, as the body draws it.
-    let resolved = resolve_mentions(root_text, labels).replace("```", "\n");
-    first_line_name(&resolved).unwrap_or_else(|| "(empty thread)".to_string())
 }
 
 // File / reaction extraction from raw_json → normalized model.
@@ -811,7 +743,7 @@ fn image_mime_for(filetype: &str) -> Option<String> {
 
 /// Expand a message's `reactions[]` into one [`NormalizedReaction`] per
 /// reacting user (resolved to a display label), so each is its own
-/// searchable grid row. A count-only reaction (no `users` list) yields a
+/// searchable node. A count-only reaction (no `users` list) yields a
 /// single row labelled with the count.
 fn build_reactions(
     source_id: &str,
@@ -912,6 +844,31 @@ mod reaction_tests {
         assert_eq!(shown, ["👍🏻", "🤔", ":ferengi-dance:"]);
     }
 
+    /// A thread is named for the first line its root shows: a ``` fence
+    /// is no part of it, and a bot's blocks are, not their summary.
+    #[test]
+    fn a_thread_is_named_for_the_first_line_its_root_shows() {
+        let name = |text: &str, raw_json: Value| {
+            let root = Message {
+                text: text.into(),
+                raw_json,
+                ..reacted(json!([]))
+            };
+            let render_unit = SlackThreadRenderUnit {
+                thread_key: "T1#C1#12604000100.000100".to_string(),
+                messages: vec![root],
+                blobs: Default::default(),
+                inputs: Inputs::default(),
+            };
+            let shared = Shared::default();
+            build_chat(&Lookups::new(&shared), "slack/ingest", &render_unit, "src").display
+        };
+        assert_eq!(name("```Kitchen\nx = 1```", json!({})), "Kitchen");
+        let blocks = json!({"blocks": [{"type": "header", "text":
+            {"type": "plain_text", "text": "Warp core *report* :rocket:"}}]});
+        assert_eq!(name("Summary", blocks), "Warp core *report* 🚀");
+    }
+
     /// The regression (#2317): a workspace's own emoji showed as its
     /// `:name:`, in a message's text and on its reaction, where Slack
     /// shows its image.
@@ -952,13 +909,10 @@ mod reaction_tests {
             urlencoding::encode(url)
         );
         assert_eq!(
-            item.text.as_deref(),
-            Some(
-                format!(
-                    "Profit <img class=\"emoji\" src=\"{address}\" alt=\":ferengi-dance:\" \
-                     title=\":ferengi-dance:\"> and :tribble:"
-                )
-                .as_str()
+            datalib_etl_render::blocks::draw(&item.text),
+            format!(
+                "Profit <img class=\"emoji\" src=\"{address}\" alt=\":ferengi-dance:\" \
+                     title=\":ferengi-dance:\"> and :tribble:\n\n"
             )
         );
         let reactions: Vec<(&str, Option<&str>)> = item
@@ -1006,7 +960,6 @@ mod reaction_tests {
             shared: &shared,
             user_labels: BTreeMap::new(),
             channel_labels: BTreeMap::new(),
-            workspace_name: None,
         };
         let render_unit = SlackThreadRenderUnit {
             thread_key: "T1#C1#12604000100.000100".to_string(),
@@ -1024,8 +977,14 @@ mod reaction_tests {
             row.sample,
             "2 messages here hold what is not shown: call block, attachment with nothing to show"
         );
-        assert_eq!(items[2].text.as_deref(), Some("Engage.\n\n> Make it so."));
-        assert_eq!(items[3].text.as_deref(), Some("Red alert"));
+        assert_eq!(
+            datalib_etl_render::blocks::draw(&items[2].text),
+            "Engage.\n\n> Make it so.\n\n"
+        );
+        assert_eq!(
+            datalib_etl_render::blocks::draw(&items[3].text),
+            "Red alert\n\n"
+        );
     }
 
     /// A message was put on its author's profile clock, which is where
@@ -1360,25 +1319,43 @@ mod tests {
         );
     }
 
-    /// A root opening with a ``` block was titled "```Kitchen".
+    /// Every workspace was named after the login's: a channel in another
+    /// organization's workspace sat under a second "Enterprise".
     #[test]
-    fn a_title_leaves_out_a_code_fence() {
-        let inputs = Inputs::default();
-        let none = BTreeMap::new();
-        let labels = Labels {
-            users: inputs.lookup("users", &none),
-            channels: inputs.lookup("channels", &none),
-            team_id: "T01",
-            emoji: None,
+    fn only_the_logins_workspace_has_its_name() {
+        let shared = Shared {
+            workspace: Some(super::super::Workspace {
+                row_id: "T1".into(),
+                team_id: "T1".into(),
+                team_name: Some("Enterprise".into()),
+                team_url: None,
+                self_user_id: None,
+            }),
+            ..Default::default()
         };
-        assert_eq!(thread_title("```Kitchen\nx = 1```", labels), "Kitchen");
+        let conversations = [("T1", "C1"), ("T_ROMULAN", "C2")]
+            .map(|(t, c)| (t.to_string(), c.to_string()))
+            .into();
+        let names: BTreeMap<String, Option<String>> = containers("src", &shared, &conversations)
+            .into_iter()
+            .filter(|n| n.kind == crate::kinds::SLACK_WORKSPACE)
+            .map(|n| (n.uuid, n.name))
+            .collect();
+        let workspace = |team: &str| ids::workspace("src", team).uuid;
+        assert_eq!(
+            names,
+            BTreeMap::from([
+                (workspace("T1"), Some("Enterprise".to_string())),
+                (workspace("T_ROMULAN"), Some("T_ROMULAN".to_string())),
+            ])
+        );
     }
 
-    /// Everyone Slack listed gets a card under their workspace's
+    /// Everyone Slack listed gets a card under the login workspace's
     /// `People`, which sits under the workspace; only the account's card
-    /// is the account.
+    /// is the account. A store that names no login has no directory.
     #[test]
-    fn everyone_has_a_card_under_their_workspaces_people() {
+    fn everyone_has_a_card_under_the_workspaces_people() {
         let user = |id: &str, name: &str| super::super::User {
             user_id: id.into(),
             team_id: "T1".into(),
@@ -1430,5 +1407,9 @@ mod tests {
                 ("Will Riker", Some(people.as_str()), false),
             ]
         );
+
+        shared.workspace = None;
+        let (places, cards) = directory("src", &shared);
+        assert!(places.is_empty() && cards.is_empty());
     }
 }

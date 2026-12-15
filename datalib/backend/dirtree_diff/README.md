@@ -19,9 +19,8 @@ bazelisk build //datalib/backend/dirtree_diff:dirtree_diff
 ## The short version: two trees, one database
 
 Scan each tree into its own branch of a single file, then diff the two
-branches. This is the arrangement the storage is designed for — the two
-scans share every identical subtree as the same content-addressed
-chunks, so the second one is nearly free.
+branches. The two scans share every identical subtree as the same
+content-addressed chunks, so the second one is nearly free.
 
 ```sh
 # 1. scan the first tree into scans.doltlite_db, on branch `before`
@@ -98,8 +97,7 @@ still on the right under another path. A `modified` entry is a path
 whose content changed, and expect `.DS_Store` among them, because Finder
 rewrites it.
 
-The same question in SQL, with `datalib-doltlite` (from the same
-release):
+The same question in SQL:
 
 ```zsh
 datalib-doltlite -readonly -box "$db" "
@@ -147,22 +145,9 @@ are read as remotes and the scratch file is deleted on exit (keep it
 with `--keep-scratch`). The two histories share no ancestor, and the
 diff does not need one — it is a tree diff, not a merge.
 
-### It is cheap, because the chunks dedup
-
-Two 20 000-row scans differing only by one moved top-level directory,
-each `dolt_gc`'d first:
-
-| | bytes |
-|---|---|
-| left scan alone | 1 834 175 |
-| right scan alone | 1 836 025 |
-| left + fetched right | 1 869 628 |
-
-Fetching the entire second scan cost **35 453 bytes — 1.9% of its
-standalone size**. The unified file holds both scans for 51% of what the
-two separate files cost. Identical subtrees are literally the same
-content-addressed chunks, so a scan of a mostly-unchanged tree is nearly
-free to bring alongside another.
+Fetching is cheap, because identical subtrees are the same
+content-addressed chunks: a second scan of 20 000 rows that differed by
+one moved directory added 35 KB to the scratch file, 1.9% of its own size.
 
 ### Two commits in one file work directly
 
@@ -174,9 +159,6 @@ database entirely. The viewer accepts any mix:
 # two independent scan files (unified via file:// fetch)
 datalib-dirtree-diff --left before.doltlite_db --right after.doltlite_db -o d.html
 
-# two branches of one file (diffed directly)
-datalib-dirtree-diff --left scans.doltlite_db#main --right scans.doltlite_db#nightly -o d.html
-
 # a branch in one file vs. a raw commit hash in another
 datalib-dirtree-diff --left a.doltlite_db#main --right b.doltlite_db#9447a1f5… -o d.html
 ```
@@ -187,18 +169,12 @@ anything is unified. `#REF` defaults to `HEAD`.
 
 ### Writing several roots into one file
 
-`file_inventory --branch <name>` scans a root into its own branch of a shared
-file, which is what `demo.sh` case 2 uses:
-
-```sh
-datalib-file-inventory --db scans.doltlite_db --root ./before --branch before
-datalib-file-inventory --db scans.doltlite_db --root ./after  --branch after
-```
-
-Each scan's `scan_meta.id` defaults to its root's directory name, so
-standalone runs need no identifier. Pass `--source-id` when you want to
-choose one — the pipeline does, because there a source's identity comes
-from its config entry and outlives any particular path.
+`datalib-file-inventory --branch <name>` scans a root into its own
+branch of a shared file, as in §"The short version". Each scan's
+`scan_meta.id` defaults to its root's directory name, so standalone runs
+need no identifier. Pass `--source-id` when you want to choose one — the
+pipeline does, because there a source's identity comes from its config
+entry and outlives any particular path.
 
 The checkout is file_inventory's `RawDb::checkout_branch`
 (`etl/providers/file_inventory/src/ingest/db.rs`), covered by file_inventory's
@@ -218,7 +194,7 @@ Move a directory and its digest is unchanged — it simply appears at a
 different path.
 
 The prolly diff reports that as a `removed` row and an `added` row
-carrying the **same digest**. Pairing them is the whole trick. Pairing
+carrying the **same digest**. Pairing them is what finds the move. It
 is greedy and prefers a candidate that kept its basename, so
 `docs/reports` pairs with `archive/reports` rather than with some
 unrelated directory that happens to hold identical bytes.
@@ -233,16 +209,9 @@ So the moves and copies among the directory rows are paired
 first, and the `files` diff is then read **leaving those subtrees
 out** — every file under a moved directory is implied by the
 directory, and the tree-hash guarantees the interiors match exactly.
-The page comes out identical; the rows simply never cross into Rust.
 
-Measured on two 500 000-file scans differing by one 50 000-file
-top-level rename (warm):
-
-| | rows read | wall |
-|---|---|---|
-| `dirs` diff | 23 | ~0 ms |
-| `files` diff, interiors included | 100 000 | 1.2 s end to end |
-| `files` diff, explained interiors skipped | 0 | **0.27 s** end to end |
+On two 500 000-file scans differing by one 50 000-file top-level
+rename, the skip takes the page from 1.2 s to 0.27 s.
 
 The skip is a `WHERE` clause on the key ranges, and it saves only the
 transfer: the engine walks the same chunks either way (0.22 s here;
@@ -387,8 +356,6 @@ note: scanning the corpus at 9447a1f522 for 3 unmatched digest(s) —
 Turn it off with `--no-copy-detection`, which downgrades those rows to a
 plain `deleted` / `new` — never the other way round.
 
-`--dup-threshold` costs one more full scan per side; `0` skips it.
-
 `--full-tree` renders unchanged entries too, and costs a full scan of
 both corpora. Without it the page holds only changed paths plus their
 ancestor directories, which is derived from the diff alone.
@@ -430,14 +397,6 @@ row survives the rollup. `tests/dirtree_diff_tests/store_test.rs` covers
 what only a real store can prove: that two independent files unify and
 diff across each other.
 
-### Fetching and reading share a connection
-
-The connection that fetched both scans into the empty scratch store can
-read `files` straight away, because doltlite registers the per-table
-modules on first use
-([what a read-only connection may do](/docs/dev/doltlite.md#what-a-read-only-connection-may-do)),
-so `store::unify` hands it back. `store_test.rs` pins that.
-
 ## What a subtree move costs, and why
 
 Both tables are keyed by **root-relative path**, which is what makes
@@ -469,8 +428,7 @@ Keying on path components instead (parent id + name) would turn the
 100 000-row diff into a single changed row. It would also cost the
 property the prolly diff currently leans on — a full-path PK means the
 clustered order *is* depth-first tree order, so a subtree is contiguous
-— and it would make every path read a recursive walk. Worth knowing the
-number before anyone reopens that debate.
+— and it would make every path read a recursive walk.
 
 ## Limits
 

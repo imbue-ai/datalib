@@ -5,6 +5,8 @@ import { quantityText } from "@/cards/cellRenderers";
 
 export type SyncingGroup = {
   id: string;
+  /// Its node, as its chip names it.
+  node: string | null;
   name: string;
   /// A source, as against the search index every source's sync reaches.
   source: boolean;
@@ -19,6 +21,7 @@ export function syncingGroups(rows: ManageRow[]): SyncingGroup[] {
     .filter((r) => r.kind === "group" && r.stop_request_ids.length > 0)
     .map((r) => ({
       id: r.id,
+      node: r.node,
       name: r.name.label,
       source: r.type !== null,
       progress: quantityText(r.eta) && `${quantityText(r.eta)} left`,

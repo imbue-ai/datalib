@@ -2218,6 +2218,8 @@ edges
     dst_anchor_uuid
     label
     kind
+kept_documents
+    document_uuid
 node_renders
     uuid
     renderer_version
@@ -2225,6 +2227,13 @@ node_renders
     text_hash_blake3
     front
     heading
+problem_nodes
+    uuid
+    source_id
+    scope_key
+    severity
+    code
+    step_id
 problems
     problem_uuid
     source_id

@@ -7,7 +7,7 @@ use datalib_etl::processor::PlanContext;
 use datalib_etl_notion_config::NotionRenderConfig;
 use datalib_etl_render::pages::block_on;
 use datalib_etl_render::processor::{
-    plan_source_render, Containers, RenderCtx, RenderProcessor, SourceRender,
+    plan_source_render, Containers, NodeName, RenderCtx, RenderProcessor, SourceRender,
 };
 
 use crate::render::render::render_notion;
@@ -35,6 +35,27 @@ impl SourceRender for NotionRender {
 
     fn render_version(&self) -> u32 {
         crate::render::render::RENDER_VERSION
+    }
+
+    fn nodes_of_record(&self, _source_id: &str, table: &str, id: &str) -> Vec<NodeName> {
+        use datalib_etl::blob_cas::CasEdgeRow;
+        use datalib_etl_notion::ingest::ids::{KIND_COMMENT, KIND_PAGE};
+        use datalib_etl_notion::ingest::schema_raw::{
+            NotionAttachmentRow, ATTACHMENTS, COMMENTS, PAGES, PAGE_COMMENTS, PAGE_MARKDOWN,
+            REMOTE_MEDIA,
+        };
+        let named = match table {
+            PAGES | PAGE_MARKDOWN | PAGE_COMMENTS => Some((KIND_PAGE, id)),
+            ATTACHMENTS | REMOTE_MEDIA => {
+                NotionAttachmentRow::owner_id_of(id).map(|page| (KIND_PAGE, page))
+            }
+            COMMENTS => Some((KIND_COMMENT, id)),
+            _ => None,
+        };
+        named
+            .map(|(kind, id)| NodeName::Upstream(kind, id.to_string()))
+            .into_iter()
+            .collect()
     }
 
     async fn run(&self, raw_path: &Path, ctx: &RenderCtx<'_>) -> Result<String> {

@@ -80,7 +80,8 @@ impl Params {
 }
 
 /// One document as both sides of the comparison see it: what the
-/// reference renderer produces, and what a store holds. `content` is
+/// reference renderer produces, and what a store holds of that, so not
+/// the rows the store files for its problems. `content` is
 /// what the `.md` file carries.
 #[derive(Debug, Clone)]
 struct Doc {
@@ -381,7 +382,7 @@ fn to_rendered(id: &str, doc: &Doc, version: u32) -> RenderedDocument {
                 .provider(Provider::Test)
                 .kind(datalib_schema::kinds::Kind::new("Synth"))
                 .source_label("Synth")
-                .body(text)
+                .words(text)
                 .document_uuid(Some(id.to_string()))
                 // The parent's own row, named by its uuid, is the document.
                 .is_document(uuid == id)
@@ -411,8 +412,9 @@ fn to_rendered(id: &str, doc: &Doc, version: u32) -> RenderedDocument {
         render_unit_key: Some(id.to_string()),
         render_version: version,
         rows,
-        sections: vec![datalib_etl_render::section::Section::unkeyed(
-            doc.content.clone(),
+        sections: vec![datalib_etl_render::section::Section::says(
+            None,
+            datalib_etl_render::blocks::markdown(&doc.content),
         )],
         front: Default::default(),
         edges,
@@ -629,6 +631,7 @@ fn docs_of(rendered: &[RenderedDocument]) -> BTreeMap<String, Doc> {
             let mut rows: Vec<(String, String)> = md
                 .rows
                 .iter()
+                .filter(|r| r.kind != datalib_etl_render::kinds::PROBLEM.label())
                 .map(|r| (r.uuid.clone(), r.preview.clone()))
                 .collect();
             rows.sort();
@@ -681,16 +684,17 @@ async fn index_docs(pool: &SqlitePool) -> BTreeMap<String, Doc> {
     let mut out = BTreeMap::new();
     for md in mds {
         let uuid: String = md.try_get(0).unwrap();
-        let mut rows: Vec<(String, String)> =
-            test_sql!("SELECT uuid, preview FROM datalib_nodes WHERE document_uuid = ?")
-                .query()
-                .bind(&uuid)
-                .fetch_all(pool)
-                .await
-                .unwrap()
-                .into_iter()
-                .map(|r| (r.try_get(0).unwrap(), r.try_get(1).unwrap()))
-                .collect();
+        let mut rows: Vec<(String, String)> = test_sql!(
+            "SELECT uuid, preview FROM datalib_nodes WHERE document_uuid = ? AND kind <> 'Problem'"
+        )
+        .query()
+        .bind(&uuid)
+        .fetch_all(pool)
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|r| (r.try_get(0).unwrap(), r.try_get(1).unwrap()))
+        .collect();
         rows.sort();
         let mut edges: Vec<(String, String)> =
             test_sql!("SELECT edge_uuid, dst_document_uuid FROM edges WHERE src_document_uuid = ?")
@@ -814,6 +818,7 @@ impl World {
             vec![Box::new(SynthRender::clone_of(synth))];
         let source = RenderSource {
             name: SOURCE.into(),
+            provider: datalib_schema::providers::Provider::Test,
             data_root: self.data_root.clone(),
             rendered_root: datalib_etl::layout::render_markdown_root(&self.data_root, SOURCE),
             now: NOW.into(),
@@ -864,7 +869,7 @@ fn assert_store_is(world: &World, want: &BTreeMap<String, Doc>, ctx: &str) {
     );
     let want_texts: BTreeMap<String, String> = want
         .iter()
-        .map(|(id, d)| (id.clone(), d.content.clone()))
+        .map(|(id, d)| (id.clone(), format!("{}\n", d.content)))
         .collect();
     assert_eq!(
         texts, want_texts,
@@ -1513,7 +1518,8 @@ async fn two_rendered_with_children(world: &mut World, synth: &SynthRender) {
 /// raw store's HEAD, and the tables it diffed to say it.
 fn reverse_lookup_now(world: &World) -> (crate::render::ReverseLookup, BTreeSet<String>) {
     let root = datalib_etl::layout::render_markdown_root(&world.data_root, SOURCE);
-    let store = IndexedMarkdownStore::open(&root).unwrap();
+    let store =
+        IndexedMarkdownStore::open(&root, datalib_schema::providers::Provider::Test).unwrap();
     let cursor = store
         .cursor()
         .unwrap()
@@ -1536,7 +1542,8 @@ fn reverse_lookup_now(world: &World) -> (crate::render::ReverseLookup, BTreeSet<
 /// Every input the store says `render units` were last built from.
 fn declared_inputs(world: &World, render_units: &[&str]) -> Vec<Input> {
     let root = datalib_etl::layout::render_markdown_root(&world.data_root, SOURCE);
-    let store = IndexedMarkdownStore::open(&root).unwrap();
+    let store =
+        IndexedMarkdownStore::open(&root, datalib_schema::providers::Provider::Test).unwrap();
     let inputs = store.inputs_of(render_units).unwrap();
     store.close();
     let mut all: Vec<Input> = inputs.into_values().flatten().collect();

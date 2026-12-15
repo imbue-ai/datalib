@@ -2,8 +2,6 @@
 
 One document per child, from the `kids`, `users` and `entries` tables
 (`../baby_connect/INGEST.md`). A child with no entry has no document.
-Months are a grouping a search chooses, not a document of their own
-(`docs/dev/plans/documents_to_blocks.md`).
 
 ## The document
 
@@ -24,11 +22,11 @@ it, which is what the clock on the wall read; one in the hour they
 repeat is the first of the two. With no `time_zone` the reading is
 taken as UTC and written `Z` (the clock unknown), the page says so, and
 each document carries a warning problem row
-(`entry_time_assumed_utc`), which the Manage row counts.
+(`entry_time_assumed_utc`).
 
-## Grid rows
+## Nodes
 
-| row | kind | notes |
+| node | kind | notes |
 |---|---|---|
 | the child | `Child` | the document; created and modified are its first and last entry |
 | an entry | the kind's name (`Nursing`, `Diary`, …) | `author` who logged it, with an `email:` handle when the account names their address; the body is the sentence and the note. Its child is the document it sits in (below) |

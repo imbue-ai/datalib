@@ -5,7 +5,7 @@
 
 use anyhow::{Context, Result};
 use async_trait::async_trait;
-use chrono::{DateTime, Utc};
+use jiff::{SignedDuration, Timestamp};
 use tracing::info;
 
 use datalib_etl::download_problems::RunProblem;
@@ -31,9 +31,9 @@ const WITHOUT_EMOJI: &str = "until then the workspace's custom emoji are not lis
 /// not be listed is a problem row, never a failed run.
 pub(super) async fn list(
     db: &RawDb,
-    now: &DateTime<Utc>,
+    now: &Timestamp,
     stamp: &IsoOffsetTimestamp,
-    list_every: chrono::Duration,
+    list_every: SignedDuration,
     progress: &datalib_etl::progress::Progress,
     latchkey: &LatchkeySettings,
 ) -> Result<Option<RunProblem>> {
@@ -42,7 +42,7 @@ pub(super) async fn list(
             info!(
                 event = "slack_fetch_emoji_skipped",
                 reason = "ttl",
-                age_s = age.num_seconds().max(0),
+                age_s = age.as_secs().max(0),
                 "the custom emoji listing is fresh enough; not re-listing"
             );
             return Ok(None);

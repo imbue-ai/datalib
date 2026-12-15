@@ -266,7 +266,7 @@ What that means for Datalib today:
 - **What you can do now:** run Datalib on a computer where you trust
   every program you run. Sign in with read-only access where the
   service offers it: a Google sign-in made in Datalib asks only to
-  read, and [Fastmail](getting_your_data.md#fastmail) offers read-only
+  read, and [Fastmail](sources/email.md#fastmail) offers read-only
   access too. A Google sign-in stored by an earlier Datalib keeps the
   access it was granted until you sign in to that service again. Sign
   out of a service you stop syncing: `latchkey auth clear <service>`.
@@ -443,7 +443,7 @@ The config lives at `config.toml` in your data root. Each source is a
 **group** with an `ingest` step (bring the data in) and a
 `render_markdown` step (turn it into readable markdown), plus a shared
 index step that fans in over everything rendered. Every step names the
-program it runs in `command`; datalib's own steps run
+program it runs in `command`; Datalib's own steps run
 `datalib-step run <function> <type>`, the type being the group's. A
 one-source config looks like this:
 
@@ -495,6 +495,7 @@ id = "unified_grid_and_search_index"
 [[steps]]
 id = "unified_grid_and_search_index/unified_grid_and_search_index"
 command = "datalib-step run unified_grid_and_search_index"
+config_entries = true
 network = "any"
 inputs = ["*/render_markdown"]
 reads = "pinned"
@@ -639,8 +640,9 @@ faster.
   first.
 - A `render_markdown` step per source: each conversation or document
   rendered into readable markdown, attachments included.
-- The `unified_grid_and_search_index` step: one row per message or document written into
-  the SQL store at `<data_root>/unified_grid_and_search_index/unified_grid_and_search_index/db.sqlite`,
+- The `unified_grid_and_search_index` step: one node per message or
+  document, written into the SQL store at
+  `<data_root>/unified_grid_and_search_index/unified_grid_and_search_index/db.sqlite`,
   then each source's words into the keyword search beside them.
 - An `embed` step per source: the embeddings of that source's part of
   search, which let a search match on meaning. Before the first
@@ -678,7 +680,7 @@ faster.
 │   └── …
 ├── datalib_curated/                # what you made by hand: contacts, annotations, Home's folders, muted problems
 ├── unified_grid_and_search_index/                  # the shared indexes, rebuildable
-│   ├── unified_grid_and_search_index/db.sqlite  #   grid rows + documents + edges + the search index
+│   ├── unified_grid_and_search_index/db.sqlite  #   nodes + documents + edges + the search index
 │   └── search_index/                #   each passage's vector, for search by meaning
 └── system/                         # everything that isn't a source
     ├── supervisor.sqlite           # syncs asked for, and which steps are up to date
@@ -735,23 +737,29 @@ need it stable across restarts.
 The token is needed behind a reverse proxy too. Nothing a proxy adds to
 a request stands in for it.
 
-The server answers only to a request sent to `localhost`, a name under
-`.localhost`, `127.0.0.1`, `[::1]` or one of the names Imbue Studio
-serves it under (a name under `.personal-imbue.com`, and
-`studio.imbue.com`), on any port; anything else gets a
-`421` naming the host it was sent to. That stops a web page that points
-a DNS name of its own at your machine from reading what the server
-answers. To reach it by another name, through a reverse proxy that
-passes its own `Host` on or from another machine, list the names in
-`DATALIB_ALLOWED_HOSTS`, separated by spaces or commas, with no port:
-for example `datalib.lan *.proxy.example 192.168.1.5`. `*.` allows every
-name under the one after it.
+A request that carries the token is answered whatever name it was sent
+to, so you can reach the app through a reverse proxy, or from another
+machine, by opening `/?token=<token>` there once. A request without the
+token is answered only when it was sent to `localhost`, a name under
+`.localhost`, `127.0.0.1` or `[::1]`, on any port; by any other name it
+gets a `421` naming the host it was sent to. That stops a web page that
+points a DNS name of its own at your machine from reading what the server
+answers without the token. The one exception is the DACTAL page's own
+files, which are the same on every install. To have the agent guides, or
+the page that says a token is needed, answered by another name too, list
+the name in `DATALIB_ALLOWED_HOSTS`, separated by spaces or commas, with
+no port: for example `datalib.lan *.proxy.example 192.168.1.5`. `*.`
+allows every name under the one after it.
 
 The app page refuses to be framed, so no other page can lay it under its
 own buttons. To show it inside another page (Imbue Studio does), set
 `DATALIB_FRAME_ANCESTORS` to the origins allowed to frame it, as a CSP
 `frame-ancestors` list: for example
-`http://localhost:* https://*.localhost:* https://studio.imbue.com`.
+`http://localhost:* https://studio.example.com`. Behind a proxy that
+adds a `frame-ancestors` of its own to every response, `https:` is
+enough: the browser enforces both, so the proxy's list decides.
+[Building an app on Datalib](building_on_datalib.md#showing-datalib-inside-your-app)
+says how to sign the frame in.
 
 ## 6. Re-syncing
 
@@ -806,7 +814,7 @@ the documents and the databases into open formats:
   the render stores under `<group>/render_markdown/` included.
   Attachments are not in those: their bytes live beside them in
   `<group>/ingest/blobs.sqlite`, which is plain SQLite already and
-  opens as it is. So is the grid's table,
+  opens as it is. So is the table of every node,
   `unified_grid_and_search_index/unified_grid_and_search_index/db.sqlite`, which is rebuilt from
   the stores and keeps no history; the same pipe makes a copy of it
   that opens anywhere.

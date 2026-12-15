@@ -21,9 +21,8 @@
 //! clock and is written with an explicit offset; a record stamp from Unix
 //! millis is written `Z`, and [`written_offset_secs`] reads a source's `Z`
 //! as no clock. The instant is a jiff `Timestamp`, and the RFC 3339 it
-//! reads and writes is chrono's, byte for byte (`rfc3339.rs`); chrono
-//! stays at the edges, in [`IsoOffsetTimestamp::inner`] and the strftime
-//! parsers.
+//! reads and writes is the spelling every stored stamp already has
+//! (`rfc3339.rs`).
 //!
 //! **A timestamp we cannot parse becomes a null, never a stand-in.** Every
 //! parse helper returns a `Result`, and callers are expected to let the
@@ -32,8 +31,10 @@
 //! sorts into a real position and answers `before:` / `after:` queries it
 //! should not.
 
-use chrono::{DateTime, Datelike, FixedOffset, Local, NaiveDate, TimeZone, Utc};
-use jiff::{tz::Offset, SignedDuration, Timestamp};
+use jiff::civil::{Date, DateTime};
+use jiff::fmt::strtime;
+use jiff::tz::{AmbiguousOffset, Offset, TimeZone};
+use jiff::{SignedDuration, Timestamp};
 use rfc3339::{Clock, Precision};
 use serde::{Deserialize, Serialize};
 use std::fmt;
@@ -59,11 +60,6 @@ pub struct IsoOffsetTimestamp {
     clock: Clock,
 }
 
-/// A chrono instant past [`IsoOffsetTimestamp`]'s range.
-#[derive(Debug, thiserror::Error)]
-#[error("{0} is outside the instants a timestamp holds (years -9999 to 9999)")]
-pub struct OutOfRange(String);
-
 impl IsoOffsetTimestamp {
     fn known(at: Timestamp, offset: Offset) -> Self {
         Self {
@@ -76,7 +72,31 @@ impl IsoOffsetTimestamp {
     /// for stamping `fetched_at_utc`, `created_at`, run-start markers, and
     /// the like. See module docs for why local-offset beats UTC.
     pub fn now_local() -> Self {
-        Self::try_from(Local::now().fixed_offset()).expect("the clock reads a year before 10000")
+        let at = Timestamp::now();
+        Self::known(at, TimeZone::system().to_offset(at))
+    }
+
+    /// `at` on a clock `offset` east of UTC; `None` for an offset of a
+    /// day or more, which RFC 3339 cannot write.
+    pub fn new(at: Timestamp, offset: Offset) -> Option<Self> {
+        Some(Self::known(
+            at,
+            rfc3339::offset_from_secs(offset.seconds())?,
+        ))
+    }
+
+    /// The instant `at` with no clock named, as a Unix stamp has none:
+    /// written `+00:00`, or `Z` in RFC 9557's spelling.
+    pub fn from_timestamp(at: Timestamp) -> Self {
+        Self {
+            at,
+            clock: Clock::Unknown,
+        }
+    }
+
+    /// `at` on UTC's clock, written `+00:00`.
+    pub fn utc(at: Timestamp) -> Self {
+        Self::known(at, Offset::UTC)
     }
 
     /// A Unix epoch-millisecond value (typical of chat upstreams: Signal,
@@ -130,6 +150,30 @@ impl IsoOffsetTimestamp {
         }
     }
 
+    /// The instant, whatever clock it was written on.
+    pub fn timestamp(&self) -> Timestamp {
+        self.at
+    }
+
+    /// The offset this stamp is shown in: UTC's where no clock is known.
+    pub fn offset(&self) -> Offset {
+        self.clock.offset()
+    }
+
+    /// The wall-clock time this stamp shows, in [`Self::offset`].
+    pub fn wall(&self) -> DateTime {
+        self.offset().to_datetime(self.at)
+    }
+
+    /// This stamp moved by `span`, on the same clock; `None` past the
+    /// range.
+    pub fn checked_add(&self, span: SignedDuration) -> Option<Self> {
+        Some(Self {
+            at: self.at.checked_add(span).ok()?,
+            clock: self.clock,
+        })
+    }
+
     fn write(&self, precision: Precision) -> String {
         rfc3339::write(
             self.at,
@@ -163,6 +207,14 @@ impl IsoOffsetTimestamp {
         self.to_rfc9557(Precision::Secs)
     }
 
+    pub fn to_rfc9557_millis(&self) -> String {
+        self.to_rfc9557(Precision::Millis)
+    }
+
+    pub fn to_rfc9557_micros(&self) -> String {
+        self.to_rfc9557(Precision::Micros)
+    }
+
     /// RFC 9557's spelling: `Z` where no clock is known, the offset
     /// otherwise.
     fn to_rfc9557(&self, precision: Precision) -> String {
@@ -189,21 +241,20 @@ impl IsoOffsetTimestamp {
         (utc, rfc3339::offset_text(self.clock.offset()))
     }
 
-    pub fn inner(&self) -> DateTime<FixedOffset> {
-        let offset = FixedOffset::east_opt(self.offset_secs()).expect("an offset within a day");
-        let nanos = self.at.as_nanosecond();
-        let (secs, subsec) = (
-            nanos.div_euclid(1_000_000_000),
-            nanos.rem_euclid(1_000_000_000),
-        );
-        DateTime::from_timestamp(secs as i64, subsec as u32)
-            .expect("chrono's range holds jiff's")
-            .with_timezone(&offset)
+    /// The instant in UTC, microseconds, `Z`: how `created_at_utc` and
+    /// every other column that is UTC by definition spells it.
+    pub fn to_utc_micros(&self) -> String {
+        utc_micros(self)
     }
 }
 
-/// Floored toward the past, as chrono's `timestamp_millis` is: a
-/// pre-1970 instant's part-millisecond counts back, not toward zero.
+/// `+02:00`: an offset as an RFC 3339 stamp writes it, to the minute.
+pub fn offset_rfc3339(offset: Offset) -> String {
+    rfc3339::offset_minutes(offset)
+}
+
+/// Floored toward the past: a pre-1970 instant's part-millisecond counts
+/// back, not toward zero (jiff's `as_millisecond` truncates).
 fn unix_millis(at: Timestamp) -> i64 {
     at.as_nanosecond().div_euclid(1_000_000) as i64
 }
@@ -227,7 +278,7 @@ impl Hash for IsoOffsetTimestamp {
 impl fmt::Debug for IsoOffsetTimestamp {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_tuple("IsoOffsetTimestamp")
-            .field(&self.inner())
+            .field(&self.to_rfc3339())
             .finish()
     }
 }
@@ -235,25 +286,6 @@ impl fmt::Debug for IsoOffsetTimestamp {
 impl fmt::Display for IsoOffsetTimestamp {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(&self.to_rfc3339())
-    }
-}
-
-impl TryFrom<DateTime<FixedOffset>> for IsoOffsetTimestamp {
-    type Error = OutOfRange;
-    fn try_from(dt: DateTime<FixedOffset>) -> Result<Self, OutOfRange> {
-        let out_of_range = || OutOfRange(dt.to_rfc3339());
-        let at = Timestamp::new(dt.timestamp(), dt.timestamp_subsec_nanos() as i32)
-            .map_err(|_| out_of_range())?;
-        let offset =
-            rfc3339::offset_from_secs(dt.offset().local_minus_utc()).ok_or_else(out_of_range)?;
-        Ok(Self::known(at, offset))
-    }
-}
-
-impl TryFrom<DateTime<Utc>> for IsoOffsetTimestamp {
-    type Error = OutOfRange;
-    fn try_from(dt: DateTime<Utc>) -> Result<Self, OutOfRange> {
-        Self::try_from(dt.fixed_offset())
     }
 }
 
@@ -293,11 +325,19 @@ fn invalid(input: &str, reason: impl fmt::Display) -> TimestampParseError {
     }
 }
 
-fn known_chrono(
-    input: &str,
-    dt: DateTime<FixedOffset>,
-) -> Result<IsoOffsetTimestamp, TimestampParseError> {
-    IsoOffsetTimestamp::try_from(dt).map_err(|_| invalid(input, rfc3339::OUT_OF_RANGE))
+/// A wall-clock time read as UTC's.
+fn assumed_utc(input: &str, wall: DateTime) -> Result<IsoOffsetTimestamp, TimestampParseError> {
+    Offset::UTC
+        .to_timestamp(wall)
+        .map(IsoOffsetTimestamp::utc)
+        .map_err(|_| invalid(input, rfc3339::OUT_OF_RANGE))
+}
+
+/// `s` as the wall-clock time `fmt` (strftime, as jiff reads it) spells.
+fn parse_wall(s: &str, fmt: &str) -> Result<DateTime, TimestampParseError> {
+    strtime::parse(fmt, s)
+        .and_then(|p| p.to_datetime())
+        .map_err(|e| invalid(s, e))
 }
 
 pub fn parse_strict(s: &str) -> Result<IsoOffsetTimestamp, TimestampParseError> {
@@ -316,49 +356,51 @@ pub fn parse_with_assumed_utc(s: &str) -> Result<IsoOffsetTimestamp, TimestampPa
     if let Ok(t) = parse_strict(s) {
         return Ok(t);
     }
-    let naive = chrono::NaiveDateTime::parse_from_str(s, "%Y-%m-%dT%H:%M:%S%.f")
-        .or_else(|_| chrono::NaiveDateTime::parse_from_str(s, "%Y-%m-%dT%H:%M:%S"))
-        .map_err(|e| invalid(s, e))?;
-    known_chrono(s, Utc.from_utc_datetime(&naive).fixed_offset())
+    assumed_utc(s, parse_wall(s, "%Y-%m-%dT%H:%M:%S%.f")?)
 }
 
-/// Parse a string with an arbitrary `chrono` strftime format. The
-/// format **must** include `%z` / `%:z` / `%#z` so the result carries
-/// an explicit offset — that's the contract we enforce on every
-/// parsed timestamp in the workspace.
+/// Parse a string with an arbitrary strftime format, as jiff reads one.
+/// The format **must** include `%z` / `%:z` so the result carries an
+/// explicit offset — that's the contract we enforce on every parsed
+/// timestamp in the workspace.
 pub fn parse_custom_strftime(
     s: &str,
     fmt: &str,
 ) -> Result<IsoOffsetTimestamp, TimestampParseError> {
     debug_assert!(
-        fmt.contains("%z") || fmt.contains("%:z") || fmt.contains("%#z"),
+        fmt.contains("%z") || fmt.contains("%:z"),
         "parse_custom_strftime format {fmt:?} lacks an offset spec — every parse path \
          must keep an explicit offset (use parse_with_assumed_utc for naive inputs)",
     );
-    let dt = DateTime::parse_from_str(s, fmt).map_err(|e| invalid(s, e))?;
-    known_chrono(s, dt)
+    let parsed = strtime::parse(fmt, s).map_err(|e| invalid(s, e))?;
+    let offset = parsed
+        .offset()
+        .ok_or_else(|| TimestampParseError::MissingOffset {
+            input: s.to_string(),
+        })?;
+    let at = parsed.to_timestamp().map_err(|e| invalid(s, e))?;
+    IsoOffsetTimestamp::new(at, offset).ok_or_else(|| invalid(s, rfc3339::OUT_OF_RANGE))
 }
 
-/// Parse a timestamp in an arbitrary `chrono` strftime format that carries
+/// Parse a timestamp in an arbitrary strftime format that carries
 /// **no offset**, assuming UTC.
 ///
 /// Inherits [`parse_with_assumed_utc`]'s restriction: only for a feed we have
 /// audited. It exists because some exports state their zone as a literal word
 /// rather than a numeric offset (Google Chat's `"… AM UTC"`, LinkedIn's
-/// `"2026-06-16 22:11:33 UTC"`), which chrono cannot turn into a
-/// `FixedOffset`. The format must not contain an offset spec — if the input
-/// can carry a real offset, use [`parse_custom_strftime`].
+/// `"2026-06-16 22:11:33 UTC"`), which no strftime spec reads as an
+/// offset. The format must not contain an offset spec — if the input can
+/// carry a real offset, use [`parse_custom_strftime`].
 pub fn parse_custom_strftime_assumed_utc(
     s: &str,
     fmt: &str,
 ) -> Result<IsoOffsetTimestamp, TimestampParseError> {
     debug_assert!(
-        !(fmt.contains("%z") || fmt.contains("%:z") || fmt.contains("%#z")),
+        !(fmt.contains("%z") || fmt.contains("%:z")),
         "parse_custom_strftime_assumed_utc format {fmt:?} has an offset spec — an input that \
          carries a real offset must be parsed with parse_custom_strftime, not assumed UTC",
     );
-    let naive = chrono::NaiveDateTime::parse_from_str(s, fmt).map_err(|e| invalid(s, e))?;
-    known_chrono(s, Utc.from_utc_datetime(&naive).fixed_offset())
+    assumed_utc(s, parse_wall(s, fmt)?)
 }
 
 /// Parse a bare `YYYY-MM-DD` date as **midnight UTC** of that day.
@@ -367,11 +409,14 @@ pub fn parse_custom_strftime_assumed_utc(
 /// offset, for human-typed CLI input (`--since 2026-01-15`) where rejecting
 /// friendly input is the only alternative. Never for upstream values.
 pub fn parse_yyyy_mm_dd_assumed_utc(s: &str) -> Result<IsoOffsetTimestamp, TimestampParseError> {
-    let naive = NaiveDate::parse_from_str(s, "%Y-%m-%d").map_err(|e| invalid(s, e))?;
-    let ndt = naive
-        .and_hms_opt(0, 0, 0)
-        .expect("00:00:00 is always a valid time-of-day");
-    known_chrono(s, Utc.from_utc_datetime(&ndt).fixed_offset())
+    let day = Date::strptime("%Y-%m-%d", s).map_err(|e| invalid(s, e))?;
+    assumed_utc(s, day.to_datetime(jiff::civil::Time::midnight()))
+}
+
+/// A day written `YYYY-MM-DD`, as strftime's `%Y-%m-%d` reads one (a
+/// month or a day may be one digit). `None` for anything else.
+pub fn parse_day(s: &str) -> Option<Date> {
+    Date::strptime("%Y-%m-%d", s).ok()
 }
 
 /// How much of an upstream epoch-millis stamp a provider keeps in the
@@ -408,7 +453,7 @@ impl RecordStampPrecision {
 /// than a stand-in.
 ///
 /// `precision` is per-provider and not a free choice: the value is stored
-/// on every grid row, so changing it rewrites that provider's whole tree.
+/// on every node, so changing it rewrites that provider's whole tree.
 pub fn record_stamp_from_unix_millis(
     ms: Option<i64>,
     precision: RecordStampPrecision,
@@ -419,7 +464,7 @@ pub fn record_stamp_from_unix_millis(
 /// [`record_stamp_from_unix_millis`] on the clock the source wrote the
 /// stamp in, `offset_secs` east of UTC, so the offset reaches the row.
 /// `None` is a source that names no clock at all (a Unix stamp): the
-/// instant in UTC with the local offset unknown, `Z` ([`UNKNOWN_OFFSET`]).
+/// instant in UTC with the local offset unknown, `Z`.
 pub fn record_stamp_from_unix_millis_at(
     ms: Option<i64>,
     offset_secs: Option<i32>,
@@ -427,12 +472,6 @@ pub fn record_stamp_from_unix_millis_at(
 ) -> Option<String> {
     record_stamp_on_clock(ms, offset_secs, precision, IsoOffsetTimestamp::to_rfc9557)
 }
-
-/// An instant whose UTC is known and whose local offset is not, as RFC
-/// 9557 §2 spells it: `Z`, where `+00:00` says the clock really was UTC.
-/// (RFC 3339 wrote this `-00:00`, which ISO 8601 refuses; RFC 9557 asks
-/// for `Z` instead.) A viewer shows such an instant on its reader's clock.
-pub const UNKNOWN_OFFSET: &str = "Z";
 
 fn record_stamp_on_clock(
     ms: Option<i64>,
@@ -483,11 +522,11 @@ pub fn display_ts_from_unix_millis(ms: Option<i64>) -> String {
 /// or the offset the stamp was written in where it is not UTC
 /// (`2026-01-06 08:00:00 +01:00`). Display only.
 pub fn full_ts(t: &IsoOffsetTimestamp) -> String {
-    let dt = t.inner();
-    if dt.offset().local_minus_utc() == 0 {
-        dt.format("%Y-%m-%d %H:%M:%S UTC").to_string()
+    let wall = t.wall().strftime("%Y-%m-%d %H:%M:%S");
+    if t.offset_secs() == 0 {
+        format!("{wall} UTC")
     } else {
-        dt.format("%Y-%m-%d %H:%M:%S %:z").to_string()
+        format!("{wall} {}", rfc3339::offset_text(t.offset()))
     }
 }
 
@@ -509,30 +548,30 @@ pub fn full_ts(t: &IsoOffsetTimestamp) -> String {
 ///
 /// Display only; nothing derived from it reaches the index.
 pub fn short_ts(t: &IsoOffsetTimestamp) -> String {
-    let dt = t.inner();
-    format!("{} at {}", short_date(dt.date_naive()), dt.format("%H:%M"))
+    let wall = t.wall();
+    format!("{} at {}", short_date(wall.date()), wall.strftime("%H:%M"))
 }
 
 /// A day with no time of day, in [`short_ts`]'s words: `Tue Apr 15th, 2369`.
-pub fn short_date(d: NaiveDate) -> String {
+pub fn short_date(d: Date) -> String {
     let day = d.day();
     format!(
         "{dow} {mon} {day}{ord}, {year}",
-        dow = d.format("%a"),
-        mon = d.format("%b"),
+        dow = d.strftime("%a"),
+        mon = d.strftime("%b"),
         ord = ordinal_suffix(day),
-        year = d.format("%Y"),
+        year = d.strftime("%Y"),
     )
 }
 
 /// A day written `YYYY-MM-DD`, in [`short_date`]'s words. `None` for
 /// anything else.
 pub fn short_day(s: &str) -> Option<String> {
-    let d = NaiveDate::parse_from_str(s, "%Y-%m-%d").ok()?;
-    (d.format("%Y-%m-%d").to_string() == s).then(|| short_date(d))
+    let d = parse_day(s)?;
+    (d.to_string() == s).then(|| short_date(d))
 }
 
-fn ordinal_suffix(day: u32) -> &'static str {
+fn ordinal_suffix(day: i8) -> &'static str {
     // The teens are the exception the last digit alone gets wrong:
     // 11th, 12th, 13th — not 11st, 12nd, 13rd.
     match (day % 100, day % 10) {
@@ -559,20 +598,17 @@ pub fn coerce_record_stamp(s: &str) -> Option<String> {
     if validate_iso_offset(s).is_ok() {
         return Some(s.to_string());
     }
-    // Basic forms: chrono's `%z` wants a numeric offset, so fold a trailing
-    // `Z` (UTC) to `+0000` first, then try with and without sub-seconds.
+    // Basic forms: `%z` wants a numeric offset, so fold a trailing `Z`
+    // (UTC) to `+0000` first. `%.f` reads sub-seconds where there are any;
+    // the offset may be written with a colon or without.
     let folded = match s.strip_suffix('Z').or_else(|| s.strip_suffix('z')) {
         Some(prefix) => format!("{prefix}+0000"),
         None => s.to_string(),
     };
-    for fmt in ["%Y%m%dT%H%M%S%z", "%Y%m%dT%H%M%S%.f%z"] {
-        if let Ok(dt) = DateTime::parse_from_str(&folded, fmt) {
-            return IsoOffsetTimestamp::try_from(dt)
-                .ok()
-                .map(|t| t.to_rfc3339_secs());
-        }
-    }
-    None
+    ["%Y%m%dT%H%M%S%.f%z", "%Y%m%dT%H%M%S%.f%:z"]
+        .iter()
+        .find_map(|fmt| parse_custom_strftime(&folded, fmt).ok())
+        .map(|t| t.to_rfc3339_secs())
 }
 
 /// The instant a stored record stamp (`datalib_nodes.created_at`, as the
@@ -610,12 +646,6 @@ fn utc_micros(t: &IsoOffsetTimestamp) -> String {
     rfc3339::write(t.at, Offset::UTC, Precision::Micros, rfc3339::Utc::Zulu)
 }
 
-fn utc_micros_chrono(dt: DateTime<FixedOffset>) -> Option<String> {
-    IsoOffsetTimestamp::try_from(dt)
-        .ok()
-        .map(|t| utc_micros(&t))
-}
-
 /// Normalize a user-typed time bound (the value behind a `before:` /
 /// `after:` / `since:` search filter) into the **same canonical UTC form**
 /// as the `created_at_utc` index column, so the two compare correctly as
@@ -627,14 +657,15 @@ fn utc_micros_chrono(dt: DateTime<FixedOffset>) -> Option<String> {
 /// shape: an RFC 3339 instant, a day (`2026-01-15`, `2026/01/15`), a month
 /// or a year (`2026-01`, `2026`, its first day), a day and time with no zone, an offset from now (`-30d`, the grammar a source's
 /// window uses), or a day as a person writes one (`Tuesday, April 3, 2026`).
-/// During a spring-forward gap the wall-clock instant does not exist
-/// locally; we take the earlier candidate.
+/// A wall-clock time the clocks skip (the hour of a spring-forward) is
+/// `None`; one they repeat (the hour they go back) is its earlier instant.
 pub fn normalize_user_time_to_utc(s: &str) -> Option<String> {
-    user_time_to_utc(s, Local::now())
+    user_time_to_utc(s, Timestamp::now(), &TimeZone::system())
 }
 
-/// [`normalize_user_time_to_utc`] with `now` given, for an offset from it.
-pub fn user_time_to_utc(s: &str, now: DateTime<Local>) -> Option<String> {
+/// [`normalize_user_time_to_utc`] with `now` given, for an offset from it,
+/// and the zone a time with no offset is read in.
+pub fn user_time_to_utc(s: &str, now: Timestamp, local: &TimeZone) -> Option<String> {
     let s = s.trim();
     if s.is_empty() {
         return None;
@@ -645,31 +676,38 @@ pub fn user_time_to_utc(s: &str, now: DateTime<Local>) -> Option<String> {
     }
     // 2. An offset from now, as a source's `since` writes one.
     if let Ok(window::TimeBound::Relative(span)) = window::TimeBound::parse(s) {
-        return utc_micros_chrono((now + span).fixed_offset());
+        return Some(utc_micros(&IsoOffsetTimestamp::utc(
+            now.checked_add(span).ok()?,
+        )));
     }
     // 3. Naive date-time → local wall-clock.
-    let naive = chrono::NaiveDateTime::parse_from_str(s, "%Y-%m-%dT%H:%M:%S%.f")
-        .or_else(|_| chrono::NaiveDateTime::parse_from_str(s, "%Y-%m-%dT%H:%M:%S"))
+    let wall = DateTime::strptime("%Y-%m-%dT%H:%M:%S%.f", s)
         .ok()
         // 4. Bare date → local midnight; `2026/11/01` is how Gmail's search
         // writes one, and people porting a Gmail query type it so.
         .or_else(|| {
-            NaiveDate::parse_from_str(s, "%Y-%m-%d")
-                .or_else(|_| NaiveDate::parse_from_str(s, "%Y/%m/%d"))
+            Date::strptime("%Y-%m-%d", s)
+                .or_else(|_| Date::strptime("%Y/%m/%d", s))
                 .ok()
-                .or_else(|| first_day(s))?
-                .and_hms_opt(0, 0, 0)
+                .or_else(|| first_day(s))
+                .map(|d| d.to_datetime(jiff::civil::Time::midnight()))
         })
         // 5. A day as a person writes or pastes one.
         .or_else(|| spoken::spoken(s))?;
-    let local = Local.from_local_datetime(&naive).earliest()?;
-    utc_micros_chrono(local.fixed_offset())
+    let at = match local.to_ambiguous_timestamp(wall).offset() {
+        AmbiguousOffset::Unambiguous { offset } => offset,
+        AmbiguousOffset::Gap { .. } => return None,
+        AmbiguousOffset::Fold { before, .. } => before,
+    }
+    .to_timestamp(wall)
+    .ok()?;
+    Some(utc_micros(&IsoOffsetTimestamp::utc(at)))
 }
 
 /// The day a bare year (`2026`) or month (`2026-10`, `2026/10`) starts on:
-/// what a person means by `before:2026`. chrono reads no date without a
+/// what a person means by `before:2026`. strftime reads no date without a
 /// day, so these are read by hand.
-fn first_day(s: &str) -> Option<NaiveDate> {
+fn first_day(s: &str) -> Option<Date> {
     let digits = |p: &str, n: usize| p.len() == n && p.bytes().all(|b| b.is_ascii_digit());
     let (year, month) = match s.split_once(['-', '/']) {
         None => (s, "1"),
@@ -679,7 +717,7 @@ fn first_day(s: &str) -> Option<NaiveDate> {
     if !digits(year, 4) {
         return None;
     }
-    NaiveDate::from_ymd_opt(year.parse().ok()?, month.parse().ok()?, 1)
+    Date::new(year.parse().ok()?, month.parse().ok()?, 1).ok()
 }
 
 pub fn validate_iso_offset(s: &str) -> Result<(), TimestampParseError> {
@@ -720,14 +758,8 @@ pub fn split_stamp(iso: &str) -> StoredStamp {
 /// it carries. [`split_stamp`] undone. A UTC value that will not parse is
 /// handed back as it is, and so is one whose offset will not.
 pub fn join_stamp(utc: &str, tz_offset: Option<&str>) -> String {
-    let (Ok(t), Some(Some(offset))) = (
-        parse_strict(utc),
-        tz_offset.map(|o| {
-            o.parse::<FixedOffset>()
-                .ok()
-                .and_then(|o| rfc3339::offset_from_secs(o.local_minus_utc()))
-        }),
-    ) else {
+    let (Ok(t), Some(Some(offset))) = (parse_strict(utc), tz_offset.map(rfc3339::offset_from_text))
+    else {
         return utc.to_string();
     };
     IsoOffsetTimestamp::known(t.at, offset).to_rfc3339()
@@ -915,32 +947,40 @@ mod tests {
         assert_eq!(local.known_offset_secs(), Some(local.offset_secs()));
     }
 
-    /// jiff counts a pre-1970 instant's part-second back toward zero,
-    /// chrono forward from the second before; `inner` panicked on one.
+    /// jiff counts a pre-1970 instant's part-second toward zero; the
+    /// millis a stamp reads back as are floored, as stored ids expect.
     #[test]
-    fn a_stamp_before_1970_reaches_chrono_as_the_same_instant() {
-        for s in [
-            "1969-12-31T23:59:59.250+00:00",
-            "1969-07-20T16:17:40.5-04:00",
-            "0001-01-01T00:00:00.000001Z",
+    fn a_stamp_before_1970_floors_its_millis() {
+        for (s, ms) in [
+            ("1969-12-31T23:59:59.250+00:00", -750),
+            ("1969-12-31T23:59:59.9995+00:00", -1),
+            ("1969-07-20T16:17:40.5-04:00", -14_182_939_500),
         ] {
             let t = parse_strict(s).unwrap();
-            assert_eq!(t.inner(), DateTime::parse_from_rfc3339(s).unwrap(), "{s}");
-            assert_eq!(IsoOffsetTimestamp::try_from(t.inner()).unwrap(), t, "{s}");
+            assert_eq!(t.to_unix_millis(), ms, "{s}");
+            assert_eq!(IsoOffsetTimestamp::new(t.timestamp(), t.offset()), Some(t));
         }
     }
 
-    /// chrono holds instants past year 9999; a timestamp refuses them
-    /// rather than moving them.
+    /// A stamp past jiff's last instant is refused rather than moved.
     #[test]
-    fn a_chrono_instant_past_the_range_is_refused() {
-        let last = DateTime::parse_from_rfc3339("9999-12-30T21:59:59Z").unwrap();
-        let t = IsoOffsetTimestamp::try_from(last).unwrap();
-        assert_eq!(t.inner(), last);
-        let past = DateTime::parse_from_rfc3339("9999-12-31T23:59:59Z").unwrap();
-        assert!(IsoOffsetTimestamp::try_from(past).is_err());
+    fn an_instant_past_the_range_is_refused() {
+        let last = parse_strict("9999-12-30T21:59:59Z").unwrap();
+        assert!(last.checked_add(SignedDuration::from_hours(1)).is_none());
         assert!(parse_strict("9999-12-31T23:59:59Z").is_err());
         assert_eq!(record_stamp_utc("9999-12-31T23:59:59Z"), None);
+    }
+
+    /// An offset of a day or more is not one RFC 3339 can write.
+    #[test]
+    fn a_stamp_refuses_an_offset_of_a_day() {
+        let at = Timestamp::UNIX_EPOCH;
+        assert!(IsoOffsetTimestamp::new(at, Offset::from_seconds(86_399).unwrap()).is_some());
+        assert!(IsoOffsetTimestamp::new(at, Offset::from_seconds(86_400).unwrap()).is_none());
+        assert_eq!(
+            IsoOffsetTimestamp::utc(at).to_rfc3339(),
+            "1970-01-01T00:00:00+00:00"
+        );
     }
 
     /// A Unix stamp names no clock, and `+00:00` claimed UTC was its
@@ -1155,38 +1195,49 @@ mod tests {
         assert!(normalize_user_time_to_utc("   ").is_none());
     }
 
+    fn los_angeles() -> TimeZone {
+        crate::NamedZone::get("America/Los_Angeles")
+            .unwrap()
+            .time_zone()
+    }
+
+    fn at(s: &str) -> Timestamp {
+        s.parse().unwrap()
+    }
+
     #[test]
     fn normalize_user_time_assumes_local_for_naive() {
-        use chrono::SecondsFormat;
-        // Naive input is interpreted in the local machine zone. We verify
-        // by computing the same instant through chrono's `Local`
-        // independently, so the test is machine-timezone-agnostic.
-        let expect_local = |y, mo, d, h, mi| {
-            let naive = NaiveDate::from_ymd_opt(y, mo, d)
-                .unwrap()
-                .and_hms_opt(h, mi, 0)
-                .unwrap();
-            Local
-                .from_local_datetime(&naive)
-                .earliest()
-                .unwrap()
-                .with_timezone(&Utc)
-                .to_rfc3339_opts(SecondsFormat::Micros, true)
-        };
+        let read = |s| user_time_to_utc(s, Timestamp::now(), &los_angeles());
         assert_eq!(
-            normalize_user_time_to_utc("2026-01-15T09:30:00").as_deref(),
-            Some(expect_local(2026, 1, 15, 9, 30).as_str())
+            read("2026-01-15T09:30:00").as_deref(),
+            Some("2026-01-15T17:30:00.000000Z")
+        );
+        assert_eq!(
+            read("2026-07-15T09:30:00.25").as_deref(),
+            Some("2026-07-15T16:30:00.250000Z")
         );
         // Bare date → local midnight.
         assert_eq!(
-            normalize_user_time_to_utc("2026-01-15").as_deref(),
-            Some(expect_local(2026, 1, 15, 0, 0).as_str())
+            read("2026-01-15").as_deref(),
+            Some("2026-01-15T08:00:00.000000Z")
         );
         // Gmail's spelling of a day, which a filter typed from a Gmail
         // query uses; it read as no date and the filter was dropped.
         assert_eq!(
-            normalize_user_time_to_utc("2026/01/15").as_deref(),
-            Some(expect_local(2026, 1, 15, 0, 0).as_str())
+            read("2026/01/15").as_deref(),
+            Some("2026-01-15T08:00:00.000000Z")
+        );
+    }
+
+    /// The hour the clocks skip names no instant; the hour they repeat
+    /// names its earlier one.
+    #[test]
+    fn user_time_in_a_clock_change() {
+        let read = |s| user_time_to_utc(s, Timestamp::now(), &los_angeles());
+        assert_eq!(read("2026-03-08T02:30:00"), None);
+        assert_eq!(
+            read("2026-11-01T01:30:00").as_deref(),
+            Some("2026-11-01T08:30:00.000000Z")
         );
     }
 
@@ -1194,22 +1245,19 @@ mod tests {
     /// starts at local midnight on its first day, as a bare day does.
     #[test]
     fn user_time_reads_a_bare_year_or_month_as_its_first_day() {
-        let now = Local::now();
-        let midnight = |y, m| {
-            utc_micros_chrono(
-                Local
-                    .with_ymd_and_hms(y, m, 1, 0, 0, 0)
-                    .earliest()
-                    .unwrap()
-                    .fixed_offset(),
-            )
-        };
-        assert_eq!(user_time_to_utc("2026", now), midnight(2026, 1));
-        assert_eq!(user_time_to_utc("1898", now), midnight(1898, 1));
-        assert_eq!(user_time_to_utc("2026-10", now), midnight(2026, 10));
-        assert_eq!(user_time_to_utc("2026/10", now), midnight(2026, 10));
+        let read = |s| user_time_to_utc(s, Timestamp::now(), &los_angeles());
+        assert_eq!(read("2026").as_deref(), Some("2026-01-01T08:00:00.000000Z"));
+        assert_eq!(read("1898").as_deref(), Some("1898-01-01T08:00:00.000000Z"));
+        assert_eq!(
+            read("2026-10").as_deref(),
+            Some("2026-10-01T07:00:00.000000Z")
+        );
+        assert_eq!(
+            read("2026/10").as_deref(),
+            Some("2026-10-01T07:00:00.000000Z")
+        );
         for refused in ["26", "20261", "2026-13", "2026-1", "2026-10-", "-2026"] {
-            assert_eq!(user_time_to_utc(refused, now), None, "{refused}");
+            assert_eq!(read(refused), None, "{refused}");
         }
     }
 
@@ -1217,36 +1265,22 @@ mod tests {
     /// from the moment of the search.
     #[test]
     fn user_time_reads_an_offset_from_now() {
-        let now = Local.with_ymd_and_hms(2026, 11, 9, 12, 0, 0).unwrap();
-        let back =
-            |d: i64| utc_micros_chrono((now - chrono::Duration::days(d)).fixed_offset()).unwrap();
-        assert_eq!(user_time_to_utc("-30d", now), Some(back(30)));
-        assert_eq!(user_time_to_utc("-2w", now), Some(back(14)));
-        assert_eq!(
-            user_time_to_utc("-12h", now),
-            utc_micros_chrono((now - chrono::Duration::hours(12)).fixed_offset())
-        );
-        assert_eq!(user_time_to_utc("30d", now), None, "the sign is required");
+        let now = at("2026-11-09T20:00:00Z");
+        let read = |s| user_time_to_utc(s, now, &los_angeles());
+        assert_eq!(read("-30d").as_deref(), Some("2026-10-10T20:00:00.000000Z"));
+        assert_eq!(read("-2w").as_deref(), Some("2026-10-26T20:00:00.000000Z"));
+        assert_eq!(read("-12h").as_deref(), Some("2026-11-09T08:00:00.000000Z"));
+        assert_eq!(read("30d"), None, "the sign is required");
     }
 
     /// A date pasted from a page or typed in words, quoted in the query.
     #[test]
     fn user_time_reads_a_day_in_words_as_local() {
-        let now = Local::now();
-        let midnight = utc_micros_chrono(
-            Local
-                .with_ymd_and_hms(2029, 4, 3, 0, 0, 0)
-                .earliest()
-                .unwrap()
-                .fixed_offset(),
-        )
-        .unwrap();
-        assert_eq!(
-            user_time_to_utc("Tuesday, April 3, 2029", now),
-            Some(midnight.clone())
-        );
-        assert_eq!(user_time_to_utc("Tue Apr 3rd, 2029", now), Some(midnight));
-        assert_eq!(user_time_to_utc("Monday, April 3, 2029", now), None);
+        let read = |s| user_time_to_utc(s, Timestamp::now(), &los_angeles());
+        let midnight = Some("2029-04-03T07:00:00.000000Z".to_string());
+        assert_eq!(read("Tuesday, April 3, 2029"), midnight);
+        assert_eq!(read("Tue Apr 3rd, 2029"), midnight);
+        assert_eq!(read("Monday, April 3, 2029"), None);
     }
 
     #[test]

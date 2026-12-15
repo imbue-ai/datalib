@@ -43,6 +43,8 @@ fn set_of<C: Column>(q: &ParsedQuery<C>) -> &'static str {
         Field::Column(key) => !t.negate && t.value != ANY_VALUE && starts_an_index(key.column),
         Field::At => !t.negate,
         Field::Under(_) => !t.negate && t.value != ANY_VALUE,
+        // Its table holds a row for each row of its kind alone.
+        Field::OfKind(_) => !t.negate,
         Field::Before
         | Field::After
         | Field::Is(_)
@@ -95,6 +97,7 @@ pub fn build_where<C: Column>(q: &ParsedQuery<C>) -> (String, Vec<String>) {
             Field::Text => text_clause(set, pk, term),
             Field::At => crate::at_node::clause(&term.value, term.arms, term.negate),
             Field::Under(under) => crate::under_node::clause(under, &term.value, term.negate),
+            Field::OfKind(column) => crate::kind_columns::clause(column, &term.value, term.negate),
             Field::Before | Field::After | Field::Is(_) | Field::Column(_) => {
                 (String::new(), Vec::new())
             }
@@ -230,8 +233,9 @@ pub const CELLS_INDEX: &str = "nodes_by_h3";
 /// resolution `bits` round to, and the values to bind. A row's cell is
 /// its stored finest cell with the bits applied, so nothing is stored per
 /// resolution. With `ranges`, only rows inside them are read, one walk of
-/// [`CELLS_INDEX`] per range; with `among`, only the rows whose uuids the
-/// one bound JSON array names.
+/// [`CELLS_INDEX`] per range, the ranges bound as one JSON array of
+/// `[first, last]` pairs so a tile may need any number of them; with
+/// `among`, only the rows whose uuids the one bound JSON array names.
 pub fn cell_counts_sql(
     datalib_nodes: &str,
     q: &ParsedQuery<DatalibNodeColumn>,
@@ -245,40 +249,38 @@ pub fn cell_counts_sql(
         .map(|clauses| format!(" AND {clauses}"))
         .unwrap_or_default();
     let col = DatalibNodeColumn::H3.as_str();
-    let wheres: Vec<String> = match ranges {
-        None => vec![format!("{col} IS NOT NULL")],
-        Some(ranges) => ranges
-            .iter()
-            .map(|r| format!("{col} BETWEEN {} AND {}", r.start(), r.end()))
-            .collect(),
-    };
     let mut params = Vec::new();
-    let arms: Vec<String> = wheres
-        .iter()
-        .map(|w| {
-            let mut arm = format!(
-                "SELECT ({col} & {keep}) | {set} AS cell, COUNT(*) AS n \
-                 FROM {datalib_nodes} INDEXED BY {CELLS_INDEX} WHERE {w}",
-                keep = bits.keep,
-                set = bits.set,
-            );
-            if let Some(uuids) = among {
-                arm.push_str(" AND uuid IN (SELECT value FROM json_each(?))");
-                params.push(uuids.to_string());
-            }
-            arm.push_str(&filter);
-            params.extend(filter_params.iter().cloned());
-            arm.push_str(" GROUP BY cell");
-            arm
-        })
-        .collect();
-    (
-        format!(
-            "SELECT cell, SUM(n) FROM ({}) GROUP BY cell",
-            arms.join(" UNION ALL ")
-        ),
-        params,
-    )
+    // The spans get column names of their own: `json_each`'s `key`,
+    // `value` and `path` would be ambiguous beside the filter's columns.
+    let (spans, from, located) = match ranges {
+        None => (String::new(), String::new(), format!("{col} IS NOT NULL")),
+        Some(ranges) => {
+            let pairs: Vec<[i64; 2]> = ranges.iter().map(|r| [*r.start(), *r.end()]).collect();
+            params.push(serde_json::to_string(&pairs).expect("integers encode"));
+            (
+                "WITH cell_spans(span_first, span_last) AS (\
+                 SELECT json_extract(value, '$[0]'), json_extract(value, '$[1]') \
+                 FROM json_each(?)) "
+                    .to_string(),
+                "cell_spans CROSS JOIN ".to_string(),
+                format!("{col} BETWEEN span_first AND span_last"),
+            )
+        }
+    };
+    let mut sql = format!(
+        "{spans}SELECT ({col} & {keep}) | {set} AS cell, COUNT(*) AS n \
+         FROM {from}{datalib_nodes} INDEXED BY {CELLS_INDEX} WHERE {located}",
+        keep = bits.keep,
+        set = bits.set,
+    );
+    if let Some(uuids) = among {
+        sql.push_str(" AND uuid IN (SELECT value FROM json_each(?))");
+        params.push(uuids.to_string());
+    }
+    sql.push_str(&filter);
+    params.extend(filter_params);
+    sql.push_str(" GROUP BY cell");
+    (sql, params)
 }
 
 fn documents_and_sources_only(q: &ParsedQuery<DatalibNodeColumn>) -> bool {
@@ -292,7 +294,8 @@ fn documents_and_sources_only(q: &ParsedQuery<DatalibNodeColumn>) -> bool {
             | Field::Text
             | Field::Names
             | Field::At
-            | Field::Under(_) => false,
+            | Field::Under(_)
+            | Field::OfKind(_) => false,
         })
 }
 
@@ -828,19 +831,19 @@ mod tests {
         assert_eq!(params, ["M-ncc1701-0042"]);
     }
 
-    /// `node:` takes a Notion page's id at the end of its slug or link,
+    /// `under:` takes a Notion page's id at the end of its slug or link,
     /// without dashes, as "Filter by Notion Page" writes it, and keeps the
     /// page and every row under it, a sub-page's and a comment's included.
     #[test]
-    fn node_takes_a_page_id_at_the_end_of_its_slug() {
+    fn under_takes_a_page_id_at_the_end_of_its_slug() {
         let (sql, params) = build_where(&parse_query(
-            "node:Away-Team-1701d000abcd4e00a0000000000000ef",
+            "under:Away-Team-1701d000abcd4e00a0000000000000ef",
         ));
         let (by_id, by_id_params) =
-            build_where(&parse_query("node:1701d000-abcd-4e00-a000-0000000000ef"));
+            build_where(&parse_query("under:1701d000-abcd-4e00-a000-0000000000ef"));
         assert_eq!((&sql, &params), (&by_id, &by_id_params));
-        assert!(sql.contains("WITH RECURSIVE below"), "{sql}");
-        assert_eq!(params, ["1701d000-abcd-4e00-a000-0000000000ef"; 2]);
+        assert!(sql.contains("node_descendants"), "{sql}");
+        assert_eq!(params, ["1701d000-abcd-4e00-a000-0000000000ef"; 4]);
     }
 
     /// A pasted uuid keeps its row and its document's rows through `rows`,

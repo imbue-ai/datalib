@@ -1,11 +1,11 @@
-//! A photo as a document: its grid row and search terms, its front matter,
+//! A photo as a document: its node and search terms, its front matter,
 //! the text a diff of two renders compares, and the `RenderedDocument` the
 //! render store keeps it in. Pure; a source's render crate builds the
 //! [`PhotoDoc`] and emits what this returns.
 
+use datalib_etl_render::blocks::{self, name, text, Block};
 use datalib_etl_render::front_matter::Front;
 use datalib_etl_render::grid_index::RenderedDocument;
-use datalib_etl_render::html::{escape_md_block, escape_name_inline};
 use datalib_etl_render::section::Section;
 use datalib_photo_schema::{MediaKind, NormalizedPhoto, OffsetFrom};
 use datalib_schema::data_nodes::DataNodeRow;
@@ -29,6 +29,9 @@ pub struct PhotoSource {
     /// The upstream record a photo is, as its row names it: `image`, `asset`.
     pub entity_kind: &'static str,
     pub render_version: u32,
+    /// Where a photo read as UTC had no zone, said after "the photo
+    /// records no time zone": ` in the library`.
+    pub no_time_zone: &'static str,
 }
 
 /// One photo as its source describes it.
@@ -55,8 +58,16 @@ pub fn build(source: &PhotoSource, mut doc: PhotoDoc) -> Built {
     doc.photo.albums = doc.albums.iter().map(|a| a.join(PATH_SEPARATOR)).collect();
     let mut problems = Vec::new();
     let row = datalib_node(source, &doc, &mut problems);
+    if doc.photo.offset_from == Some(OffsetFrom::AssumedUtc) {
+        problems.push(crate::problems::assumed_utc(
+            &doc.photo.source_id,
+            &doc.photo.uuid,
+            source.no_time_zone,
+            source.render_version,
+        ));
+    }
     let front = front(source, &doc);
-    let section = Section::keyed(&doc.photo.uuid, summary(&doc.photo));
+    let section = Section::says(Some(&doc.photo.uuid), summary(&doc.photo));
     Built {
         photo: doc.photo,
         row,
@@ -145,7 +156,7 @@ fn datalib_node(
         .touched_at(photo.captured_at.clone().or(photo.edited_at_utc.clone()))
         .author(photo.creator.clone())
         .name(Some(subject(photo)))
-        .body(photo.caption.clone().unwrap_or_default())
+        .words(photo.caption.clone().unwrap_or_default())
         .document_uuid(Some(photo.uuid.clone()))
         .upstream_id(Some(doc.upstream_id.clone()))
         .upstream_entity_kind(Some(source.entity_kind.to_string()))
@@ -232,49 +243,35 @@ fn pick_word(pick: i8) -> Option<&'static str> {
 
 /// The photo's page as text: what a diff of two renders compares and
 /// free-text search reads.
-fn summary(photo: &NormalizedPhoto) -> String {
-    let mut out = format!("# {}\n\n", escape_name_inline(&subject(photo)));
-    if let Some(caption) = &photo.caption {
-        out.push_str(&format!("{}\n\n", escape_md_block(caption)));
-    }
-    let mut line = |label: &str, value: String| {
-        if !value.is_empty() {
-            out.push_str(&format!("- {label}: {}\n", escape_name_inline(&value)));
-        }
-    };
-    line("File", photo.file_name.clone());
-    line("Taken", photo.captured_at.clone().unwrap_or_default());
-    line(
-        "Keywords",
-        photo
-            .keywords
-            .iter()
-            .map(|k| k.join(" > "))
-            .collect::<Vec<_>>()
-            .join(", "),
-    );
-    line(
-        "People",
-        photo
-            .people
-            .iter()
-            .map(|p| p.name.as_str())
-            .collect::<Vec<_>>()
-            .join(", "),
-    );
-    line("Albums", photo.albums.join(", "));
-    line("Place", photo.place.names().collect::<Vec<_>>().join(", "));
-    line(
-        "Rating",
-        photo
-            .rating
-            .map(|r| "★".repeat(r as usize))
-            .unwrap_or_default(),
-    );
-    if photo.favorite {
-        line("Favorite", "♥".to_string());
-    }
-    out
+fn summary(photo: &NormalizedPhoto) -> Vec<Block> {
+    let listed = |names: Vec<&str>| names.join(", ");
+    let keywords: Vec<String> = photo.keywords.iter().map(|k| k.join(" > ")).collect();
+    let rating = photo.rating.map(|r| "★".repeat(r as usize));
+    let lines = [
+        ("File", photo.file_name.clone()),
+        ("Taken", photo.captured_at.clone().unwrap_or_default()),
+        ("Keywords", keywords.join(", ")),
+        (
+            "People",
+            listed(photo.people.iter().map(|p| p.name.as_str()).collect()),
+        ),
+        ("Albums", photo.albums.join(", ")),
+        ("Place", listed(photo.place.names().collect())),
+        ("Rating", rating.unwrap_or_default()),
+        (
+            "Favorite",
+            if photo.favorite { "♥" } else { "" }.to_string(),
+        ),
+    ];
+    let lines = lines.into_iter().filter(|(_, value)| !value.is_empty());
+    let mut says = vec![Block::Heading(1, vec![name(subject(photo))])];
+    says.extend(blocks::typed(photo.caption.as_deref().unwrap_or("")));
+    says.push(blocks::bullets(
+        lines
+            .map(|(label, value)| vec![text(format!("{label}: ")), name(value)])
+            .collect(),
+    ));
+    says
 }
 
 #[cfg(test)]
@@ -287,6 +284,7 @@ pub(crate) mod tests {
         label: "Test",
         entity_kind: "image",
         render_version: 1,
+        no_time_zone: " in the test",
     };
 
     pub(crate) fn photo(file_name: &str) -> NormalizedPhoto {
@@ -353,7 +351,7 @@ pub(crate) mod tests {
                 vec![vec![hide.to_string()]],
             ),
         );
-        let md = &built.section.md;
+        let md = &built.section.md();
         assert!(!md.contains('<'), "{md}");
         assert!(
             md.starts_with("# &lt;div style=\"display:none\"&gt;warp\n\nEngage.\n"),

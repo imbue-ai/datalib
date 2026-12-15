@@ -69,6 +69,7 @@ name = "Grid and Search Index"
 [[steps]]
 id = "unified_grid_and_search_index/unified_grid_and_search_index"
 command = "datalib-step run unified_grid_and_search_index"
+config_entries = true
 network = "any"
 inputs = ["*/render_markdown"]
 reads = "pinned"
@@ -429,9 +430,9 @@ inputs = ["unified_grid_and_search_index/unified_grid_and_search_index"]
 reads = "files"
 locks = ["embedder"]
 
-# Every occurrence of every event in a window of days around now, one row
-# each, the way Google's `singleEvents=true` lists them, in
-# render_occurrences/occurrences.doltlite_db. The window moves when the
+# Every occurrence of every event, from the first to 400 days from now,
+# one row each, the way Google's `singleEvents=true` lists them, in
+# render_occurrences/occurrences.doltlite_db. The last day moves when the
 # step runs, which is when ingest has stored something new.
 [[steps]]
 id = "calendar-google/render_occurrences"
@@ -441,8 +442,8 @@ inputs = ["calendar-google/ingest"]
 reads = "pinned"
 
 [steps.params]
-days_back = 30    # the default
-days_ahead = 400  # the default
+days_ahead = 400   # the default
+# days_back = 30   # list only this many days back; leave it out for the entire past
 
 # --- calendar by `fastmail` ---------------------------------------------
 
@@ -503,9 +504,9 @@ inputs = ["unified_grid_and_search_index/unified_grid_and_search_index"]
 reads = "files"
 locks = ["embedder"]
 
-# Every occurrence of every event in a window of days around now, one row
-# each, the way Google's `singleEvents=true` lists them, in
-# render_occurrences/occurrences.doltlite_db. The window moves when the
+# Every occurrence of every event, from the first to 400 days from now,
+# one row each, the way Google's `singleEvents=true` lists them, in
+# render_occurrences/occurrences.doltlite_db. The last day moves when the
 # step runs, which is when ingest has stored something new.
 [[steps]]
 id = "calendar-fastmail/render_occurrences"
@@ -515,8 +516,8 @@ inputs = ["calendar-fastmail/ingest"]
 reads = "pinned"
 
 [steps.params]
-days_back = 30    # the default
-days_ahead = 400  # the default
+days_ahead = 400   # the default
+# days_back = 30   # list only this many days back; leave it out for the entire past
 
 # --- calendar by `caldav` -----------------------------------------------
 
@@ -577,9 +578,9 @@ inputs = ["unified_grid_and_search_index/unified_grid_and_search_index"]
 reads = "files"
 locks = ["embedder"]
 
-# Every occurrence of every event in a window of days around now, one row
-# each, the way Google's `singleEvents=true` lists them, in
-# render_occurrences/occurrences.doltlite_db. The window moves when the
+# Every occurrence of every event, from the first to 400 days from now,
+# one row each, the way Google's `singleEvents=true` lists them, in
+# render_occurrences/occurrences.doltlite_db. The last day moves when the
 # step runs, which is when ingest has stored something new.
 [[steps]]
 id = "calendar-caldav/render_occurrences"
@@ -589,8 +590,8 @@ inputs = ["calendar-caldav/ingest"]
 reads = "pinned"
 
 [steps.params]
-days_back = 30    # the default
-days_ahead = 400  # the default
+days_ahead = 400   # the default
+# days_back = 30   # list only this many days back; leave it out for the entire past
 
 # --- calendar by `calendly` ---------------------------------------------
 
@@ -647,9 +648,9 @@ inputs = ["unified_grid_and_search_index/unified_grid_and_search_index"]
 reads = "files"
 locks = ["embedder"]
 
-# Every meeting in a window of days around now, one row each, in
+# Every meeting, from the first to 400 days from now, one row each, in
 # render_occurrences/occurrences.doltlite_db, the way the other calendar
-# methods list their occurrences. The window moves when the step runs,
+# methods list their occurrences. The last day moves when the step runs,
 # which is when ingest has stored something new.
 [[steps]]
 id = "calendar-calendly/render_occurrences"
@@ -659,8 +660,8 @@ inputs = ["calendar-calendly/ingest"]
 reads = "pinned"
 
 [steps.params]
-days_back = 30    # the default
-days_ahead = 400  # the default
+days_ahead = 400   # the default
+# days_back = 30   # list only this many days back; leave it out for the entire past
 
 # --- calendar by `ics` --------------------------------------------------
 
@@ -701,9 +702,9 @@ inputs = ["unified_grid_and_search_index/unified_grid_and_search_index"]
 reads = "files"
 locks = ["embedder"]
 
-# Every occurrence of every event in a window of days around now, one row
-# each, the way Google's `singleEvents=true` lists them, in
-# render_occurrences/occurrences.doltlite_db. The window moves when the
+# Every occurrence of every event, from the first to 400 days from now,
+# one row each, the way Google's `singleEvents=true` lists them, in
+# render_occurrences/occurrences.doltlite_db. The last day moves when the
 # step runs, which is when ingest has stored something new.
 [[steps]]
 id = "calendar-ics/render_occurrences"
@@ -713,8 +714,8 @@ inputs = ["calendar-ics/ingest"]
 reads = "pinned"
 
 [steps.params]
-days_back = 30    # the default
-days_ahead = 400  # the default
+days_ahead = 400   # the default
+# days_back = 30   # list only this many days back; leave it out for the entire past
 
 # --- chatgpt by `api` ---------------------------------------------------
 
@@ -1898,8 +1899,8 @@ file_ids = [               # only these files, as a bare id or a pasted docs.goo
   "https://docs.google.com/document/d/1PicardCaptainsLogStardate41153/edit",
 ]
 
-# Each Doc as one document, its comment threads folded in; Sheets and
-# Slides are kept but not rendered yet. No options.
+# Each Doc, Sheet and Slides deck as one document, its comment threads
+# folded in. No options.
 [[steps]]
 id = "google_drive/render_markdown"
 command = "datalib-step run render_markdown google_drive"

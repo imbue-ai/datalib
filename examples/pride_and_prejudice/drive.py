@@ -54,6 +54,7 @@ class DocWriter:
         self.content: list[dict] = [{"sectionBreak": {"sectionStyle": {}}}]
         self.inline_objects: dict[str, dict] = {}
         self.people = 0
+        self.headings = 0
 
     def runs(self, text: str) -> list[dict]:
         out, at = [], 0
@@ -94,6 +95,11 @@ class DocWriter:
     ) -> dict:
         elements = self.runs(text) + [self.run("\n")]
         p = {"elements": elements, "paragraphStyle": {"namedStyleType": named}}
+        if named == "TITLE" or named.startswith("HEADING_"):
+            # Docs gives every heading an id of its own, kept through edits
+            # to its text; the render keys the heading's row by it.
+            self.headings += 1
+            p["paragraphStyle"]["headingId"] = f"h.pp{self.headings}"
         if bullet:
             p["bullet"] = bullet
         return {"paragraph": p}

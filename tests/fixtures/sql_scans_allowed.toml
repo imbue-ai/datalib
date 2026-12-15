@@ -93,6 +93,11 @@ why = "Read by the CardDAV and CalDAV downloads (contacts.list_account_addressbo
 
 [[index_unread]]
 store = "\\*/ingest/entities\\.doltlite_db"
+index = "zadditionalassetattributes_by_pk"
+why = "Read by the Photos render's scan of what changed (apple_photos_render.list_assets_of_attributes), which runs only on a render after an earlier one; the fixture renders each source once."
+
+[[index_unread]]
+store = "\\*/ingest/entities\\.doltlite_db"
 index = "thread_members_by_thread"
 why = "Read by the Gmail API download's thread counts (email.listed.*), which the fixture does not run: its email is an mbox."
 
@@ -115,11 +120,6 @@ why = "Suspect: no reader found in the tree. The time-series applet reads these 
 store = "\\*/render_occurrences/occurrences\\.doltlite_db"
 index = "occurrences_by_start|occurrences_by_series"
 why = "Suspect: no reader found in the tree. The calendar's occurrences are read by the app; check its queries before dropping them."
-
-[[index_unread]]
-store = "\\*/render_markdown/indexed_markdown\\.doltlite_db"
-index = "entity_items_by_item"
-why = "Suspect: its comment says a document's banner reads it, but no statement in the tree names it or reads entity_items by item_uuid."
 
 [[index_unread]]
 store = "\\*/render_markdown/indexed_markdown\\.doltlite_db"
@@ -176,6 +176,61 @@ why = "Each step's newest invocation, for the Manage screen: it walks `invocatio
 statement = "/* sql:search_index.store.delete_passes_of_dropped_sources */ DELETE FROM search_sources WHERE source_id NOT IN (SELECT value FROM json_each(?))"
 files = ["*/unified_grid_and_search_index/db.sqlite"]
 why = "Once per index pass: `search_sources` holds one row per source."
+
+[[scan]]
+statement = "/* sql:etl.render.counts.count_own */ INSERT INTO temp.counts_own (uuid, was, now) SELECT k.uuid, coalesce(c.own, 0), CASE WHEN n.uuid IS NULL THEN 0 WHEN n.document_uuid IS NULL THEN 1 WHEN n.document_uuid <> n.uuid THEN 0 ELSE (SELECT count(*) FROM datalib_nodes d INDEXED BY nodes_by_document WHERE d.document_uuid = n.uuid) END FROM temp.counts_candidates k LEFT JOIN datalib_nodes n INDEXED BY sqlite_autoindex_datalib_nodes_1 ON n.uuid = k.uuid LEFT JOIN node_counts c ON c.node_uuid = k.uuid WHERE n.uuid IS NULL OR n.document_uuid IS NULL OR n.document_uuid = n.uuid OR c.own > 0"
+files = ["*/unified_grid_and_search_index/db.sqlite"]
+why = "Reads this follow's own staging table, `temp.counts_candidates`, whole by design; each row's node and count are seeks."
+
+[[scan]]
+statement = "/* sql:etl.render.counts.give_own_change */ INSERT INTO node_counts (node_uuid, own, items) SELECT a.ancestor_uuid, 0, sum(o.now - o.was) FROM temp.counts_own o CROSS JOIN node_descendants a INDEXED BY node_descendants_by_node WHERE a.node_uuid = o.uuid GROUP BY a.ancestor_uuid ON CONFLICT (node_uuid) DO UPDATE SET items = items + excluded.items"
+files = ["*/unified_grid_and_search_index/db.sqlite"]
+why = "Reads this follow's own staging table, `temp.counts_own`, whole by design; each node's ancestors are a seek on `node_descendants_by_node`."
+
+[[scan]]
+statement = "/* sql:etl.render.counts.keep_changed_own */ DELETE FROM temp.counts_own WHERE now = was"
+files = ["*/unified_grid_and_search_index/db.sqlite"]
+why = "Reads this follow's own staging table, `temp.counts_own`, whole by design."
+
+[[scan]]
+statement = "/* sql:etl.render.counts.note_own_lowered */ INSERT OR IGNORE INTO temp.counts_touched (uuid) SELECT uuid FROM temp.counts_own WHERE now < was"
+files = ["*/unified_grid_and_search_index/db.sqlite"]
+why = "Reads this follow's own staging table, `temp.counts_own`, whole by design."
+
+[[scan]]
+statement = "/* sql:etl.render.counts.set_own */ INSERT INTO node_counts (node_uuid, own, items) SELECT uuid, now, 0 FROM temp.counts_own WHERE true ON CONFLICT (node_uuid) DO UPDATE SET own = excluded.own"
+files = ["*/unified_grid_and_search_index/db.sqlite"]
+why = "Reads this follow's own staging table, `temp.counts_own`, whole by design; each node is a seek on `node_counts`."
+
+[[scan]]
+statement = "/* sql:etl.render.counts.stage_candidates */ INSERT OR IGNORE INTO temp.counts_candidates (uuid) SELECT uuid FROM temp.descendants_touched UNION SELECT n.document_uuid FROM datalib_nodes n INDEXED BY sqlite_autoindex_datalib_nodes_1 WHERE n.uuid IN (SELECT uuid FROM temp.descendants_touched) AND n.document_uuid IS NOT NULL"
+files = ["*/unified_grid_and_search_index/db.sqlite"]
+why = "Reads this follow's own staging table, `temp.descendants_touched`, whole by design; each row's document is a seek."
+
+[[scan]]
+statement = "/* sql:etl.render.descendants.find_moved */ INSERT OR IGNORE INTO temp.descendants_redo (uuid) SELECT node_uuid FROM (SELECT node_uuid, ancestor_uuid FROM temp.descendants_fresh EXCEPT SELECT a.node_uuid, a.ancestor_uuid FROM node_descendants a INDEXED BY node_descendants_by_node WHERE a.node_uuid IN (SELECT uuid FROM temp.descendants_touched)) UNION SELECT node_uuid FROM (SELECT a.node_uuid, a.ancestor_uuid FROM node_descendants a INDEXED BY node_descendants_by_node WHERE a.node_uuid IN (SELECT uuid FROM temp.descendants_touched) EXCEPT SELECT node_uuid, ancestor_uuid FROM temp.descendants_fresh)"
+files = ["*/unified_grid_and_search_index/db.sqlite"]
+why = "Reads this follow's own staging tables, `temp.descendants_fresh` and `temp.descendants_touched`, whole by design; `node_descendants` is read by seeks on the rows touched."
+
+[[scan]]
+statement = "/* sql:etl.render.descendants.is_empty_beside_rows */ SELECT NOT EXISTS (SELECT 1 FROM node_descendants) AND EXISTS (SELECT 1 FROM datalib_nodes)"
+files = ["*/unified_grid_and_search_index/db.sqlite"]
+why = "Once per index pass; each `EXISTS` stops at the first row it finds."
+
+[[scan]]
+statement = "/* sql:etl.render.descendants.note_walked */ INSERT OR IGNORE INTO temp.descendants_walked (uuid) SELECT uuid FROM temp.descendants_from"
+files = ["*/unified_grid_and_search_index/db.sqlite"]
+why = "Reads this follow's own staging table, `temp.descendants_from`, whole by design."
+
+[[scan]]
+statement = "/* sql:etl.render.descendants.redo_below_moved */ INSERT OR IGNORE INTO temp.descendants_redo (uuid) SELECT uuid FROM temp.descendants_from"
+files = ["*/unified_grid_and_search_index/db.sqlite"]
+why = "Reads this follow's own staging table, `temp.descendants_from`, whole by design."
+
+[[scan]]
+statement = "/* sql:etl.render.descendants.walk_touched */ INSERT INTO temp.descendants_from (uuid) SELECT uuid FROM temp.descendants_touched"
+files = ["*/unified_grid_and_search_index/db.sqlite"]
+why = "Reads this follow's own staging table, `temp.descendants_touched`, whole by design."
 
 [[scan]]
 statement = "/* sql:etl.render.terms.keep_dropped_values_still_used */ DELETE FROM temp.dropped WHERE EXISTS (SELECT 1 FROM terms t WHERE t.val_id = dropped.val_id)"
@@ -328,9 +383,44 @@ files = ["*/render_markdown/indexed_markdown.doltlite_db"]
 why = "Reads every row by design: the statement has no WHERE."
 
 [[scan]]
-statement = "/* sql:etl.render.store.list_renderer_versions */ SELECT DISTINCT renderer_version FROM node_renders WHERE renderer_version IS NOT NULL AND uuid NOT IN ( SELECT scope_key FROM problems INDEXED BY problems_by_scope WHERE scope_kind = ? AND stage = ? AND reason IN (SELECT value FROM json_each(?)))"
+statement = "/* sql:etl.render.store.list_renderer_versions */ SELECT DISTINCT renderer_version FROM node_renders WHERE renderer_version IS NOT NULL AND uuid NOT IN (SELECT document_uuid FROM kept_documents)"
 files = ["*/render_markdown/indexed_markdown.doltlite_db"]
-why = "Twice per render pass: which versions every document and every node in no document carries, so it reads every row of node_renders, which holds no text. The problems it leaves out are read once, as a set."
+why = "Twice per render pass: which versions every document and every node in no document carries, so it reads every row of node_renders, which holds no text. The documents a run kept are read once, as a set."
+
+[[scan]]
+statement = "/* sql:etl.render.store.find_any_problem_node */ SELECT 1 FROM problem_nodes LIMIT 1"
+files = ["*/render_markdown/indexed_markdown.doltlite_db"]
+why = "Once per open of a store by its owner, and it reads one row: whether the store's problems have been filed as nodes."
+
+[[scan]]
+statement = "/* sql:etl.render.store.list_scopes_of_problems */ SELECT DISTINCT scope_key FROM problems WHERE stage <> ? AND severity <> ?"
+files = ["*/render_markdown/indexed_markdown.doltlite_db"]
+why = "Once per open of a store by its owner, and only while it has no problem filed as a node: what an earlier build's problems are of. With none to file the table holds only what is not filed, the findings that lost nothing."
+
+[[scan]]
+statement = "/* sql:etl.render.store.list_problem_nodes */ SELECT uuid FROM problem_nodes"
+files = ["*/render_markdown/indexed_markdown.doltlite_db"]
+why = "Once at the sweep after a full walk, which reads every node the store holds: the problems are the store's own and no walk produces them, so the sweep passes them over."
+
+[[scan]]
+statement = "/* sql:etl.render.store.read_problem_nodes_of_step */ SELECT * FROM problem_nodes WHERE step_id = ?"
+files = ["*/render_markdown/indexed_markdown.doltlite_db"]
+why = "Once per render pass: what the download's problems were filed as, compared whole with what they are now so that only what differs is written. The rest of the table is the render's own problems, so an index would save little."
+
+[[scan]]
+statement = "/* sql:datalib_step.render.read_download_problems */ SELECT * FROM problems ORDER BY problem_uuid"
+files = ["*/ingest/entities.doltlite_db"]
+why = "Once per render pass, to file each as a node. Every one is asked again: what would hold a record may have rendered, or gone, since the last pass, which no change to the problem itself shows."
+
+[[scan]]
+statement = "/* sql:etl.render.store.read_entity_items */ SELECT entity_key, item_uuid FROM entity_items"
+files = ["*/render_markdown/indexed_markdown.doltlite_db"]
+why = "Once per render pass: which node each of the download's problems was linked to, compared whole with what they are now so that only what differs is written."
+
+[[scan]]
+statement = "/* sql:etl.render.store.read_problem_nodes */ SELECT * FROM problem_nodes ORDER BY uuid"
+files = ["*/render_markdown/indexed_markdown.doltlite_db"]
+why = "The index reads a source's problems whole only in a pass that reads its store whole (a first index, or a rebuild); a later pass reads the ones that changed, by uuid."
 
 [[scan]]
 statement = "/* sql:etl.render.first_page_of_keys */ SELECT DISTINCT thread_id FROM emails INDEXED BY emails_by_thread WHERE thread_id IS NOT NULL ORDER BY thread_id LIMIT ?1"
@@ -1025,7 +1115,7 @@ files = ["*/render_markdown/indexed_markdown.doltlite_db"]
 why = "Once per render pass: the render store's own problems by severity, a few rows beside the documents."
 
 [[scan]]
-statement = "/* sql:etl.render.grid.list_documents_by_source */ SELECT source_id, uuid AS document_uuid FROM datalib_nodes INDEXED BY documents_by_source WHERE is_document = 1 UNION ALL SELECT n.source_id, n.uuid AS document_uuid FROM datalib_nodes n INDEXED BY nodes_by_document WHERE n.document_uuid IS NULL"
+statement = "/* sql:etl.render.grid.list_documents_by_source */ SELECT source_id, uuid AS document_uuid FROM datalib_nodes INDEXED BY documents_by_source WHERE is_document = 1 UNION ALL SELECT n.source_id, n.uuid AS document_uuid FROM datalib_nodes n INDEXED BY nodes_by_document WHERE n.document_uuid IS NULL AND n.provider <> ?1 AND n.uuid NOT IN (SELECT uuid FROM problems_filed_here)"
 files = ["*/unified_grid_and_search_index/db.sqlite"]
 why = "Reads every row by design: the statement has no WHERE that an index answers. Once a pass, every document and every node in no document the index holds, by source: all of `documents_by_source`, one entry a document, and the rows `nodes_by_document` holds under a null `document_uuid`."
 
@@ -1510,6 +1600,11 @@ files = ["*/ingest/entities.doltlite_db"]
 why = "A render with no cursor to diff from (the first, or after a reset or a new render version) renders every note. Later renders read the notes they render by key (`markdown.list_notes_named`)."
 
 [[scan]]
+statement = "/* sql:markdown.list_notes_with_ids */ SELECT id, text FROM markdown_files WHERE instr(text, '{') > 0 OR instr(text, '^') > 0 OR instr(text, 'id:') > 0 ORDER BY id"
+files = ["*/ingest/entities.doltlite_db"]
+why = "Once per render pass: the ids every note that may give one gives (markdown_render TRANSLATE.md §\"Ids\"), which a link inside a note is resolved by. It reads every note's text to find the few that hold an id's mark; no index can answer a substring."
+
+[[scan]]
 statement = "/* sql:markdown.list_note_paths */ SELECT id FROM markdown_files ORDER BY id"
 files = ["*/ingest/entities.doltlite_db"]
 why = "Once per render pass: every note's path, which a link inside a note is resolved against (markdown_render TRANSLATE.md §\"Links\"). Keys only, no text."
@@ -1520,54 +1615,49 @@ files = ["*/ingest/entities.doltlite_db"]
 why = "Once per render pass, of a table of one row."
 
 [[scan]]
+statement = "/* sql:etl.doltlite_raw.list_keys_by_column */ SELECT CAST(t.\"Z_PK\" AS INTEGER), CAST(\"t\".\"ZUUID\" AS TEXT) FROM \"ZGENERICALBUM\" t"
+files = ["*/ingest/entities.doltlite_db"]
+why = "The Photos render maps each album, keyword and person `Z_PK` to the key the mirror names its row by, to declare the rows a photo names; once per run that finds the library changed, over tables that stay small beside the photos."
+
+[[scan]]
+statement = "/* sql:etl.doltlite_raw.list_keys_by_column */ SELECT CAST(t.\"Z_PK\" AS INTEGER), CAST(\"t\".\"ZUUID\" AS TEXT) FROM \"ZKEYWORD\" t"
+files = ["*/ingest/entities.doltlite_db"]
+why = "The Photos render maps each album, keyword and person `Z_PK` to the key the mirror names its row by, to declare the rows a photo names; once per run that finds the library changed, over tables that stay small beside the photos."
+
+[[scan]]
+statement = "/* sql:etl.doltlite_raw.list_keys_by_column */ SELECT CAST(t.\"Z_PK\" AS INTEGER), CAST(\"t\".\"Z_PK\" AS TEXT) FROM \"ZPERSON\" t"
+files = ["*/ingest/entities.doltlite_db"]
+why = "The Photos render maps each album, keyword and person `Z_PK` to the key the mirror names its row by, to declare the rows a photo names; once per run that finds the library changed, over tables that stay small beside the photos."
+
+[[scan]]
+statement = "/* sql:etl.render.first_page_of_keys */ SELECT DISTINCT ZUUID FROM ZASSET INDEXED BY zasset_by_uuid WHERE ZUUID IS NOT NULL ORDER BY ZUUID LIMIT ?1"
+files = ["*/ingest/entities.doltlite_db"]
+why = "A full render pages through every photo, by design; a narrowed pass names its photos."
+
+[[scan]]
 statement = "/* sql:apple_photos_render.list_albums */ SELECT CAST(Z_PK AS INTEGER) AS pk, CAST(ZUUID AS TEXT) AS uuid, CAST(ZKIND AS INTEGER) AS kind, CAST(ZTRASHEDSTATE AS INTEGER) AS trashed, CAST(ZPARENTFOLDER AS INTEGER) AS parent, CAST(ZTITLE AS TEXT) AS title FROM ZGENERICALBUM"
 files = ["*/ingest/entities.doltlite_db"]
-why = "The Photos render reads each table it projects whole and joins them in memory, once per run that finds the library changed: every photo's document draws on all of them (`apple_photos_render/src/read.rs`)."
-
-[[scan]]
-statement = "/* sql:apple_photos_render.list_asset_attributes */ SELECT CAST(Z_PK AS INTEGER) AS pk, CAST(ZASSET AS INTEGER) AS asset, CAST(ZORIGINALFILENAME AS TEXT) AS original_file_name, CAST(ZTITLE AS TEXT) AS title, CAST(ZTIMEZONEOFFSET AS INTEGER) AS offset, CAST(ZORIGINALWIDTH AS INTEGER) AS width, CAST(ZORIGINALHEIGHT AS INTEGER) AS height FROM ZADDITIONALASSETATTRIBUTES"
-files = ["*/ingest/entities.doltlite_db"]
-why = "The Photos render reads each table it projects whole and joins them in memory, once per run that finds the library changed: every photo's document draws on all of them (`apple_photos_render/src/read.rs`)."
-
-[[scan]]
-statement = "/* sql:apple_photos_render.list_assets */ SELECT CAST(Z_PK AS INTEGER) AS pk, CAST(ZUUID AS TEXT) AS uuid, CAST(ZKIND AS INTEGER) AS kind, CAST(ZFAVORITE AS INTEGER) AS favorite, CAST(ZTRASHEDSTATE AS INTEGER) AS trashed, CAST(ZDATECREATED AS REAL) AS created, CAST(ZMODIFICATIONDATE AS REAL) AS modified, CAST(ZDURATION AS REAL) AS duration, CAST(ZLATITUDE AS REAL) AS lat, CAST(ZLONGITUDE AS REAL) AS lng, CAST(ZDIRECTORY AS TEXT) AS directory, CAST(ZFILENAME AS TEXT) AS file_name FROM ZASSET"
-files = ["*/ingest/entities.doltlite_db"]
-why = "The Photos render reads each table it projects whole and joins them in memory, once per run that finds the library changed: every photo's document draws on all of them (`apple_photos_render/src/read.rs`)."
-
-[[scan]]
-statement = "/* sql:apple_photos_render.list_captions */ SELECT CAST(ZASSETATTRIBUTES AS INTEGER) AS attributes, CAST(ZLONGDESCRIPTION AS TEXT) AS caption FROM ZASSETDESCRIPTION"
-files = ["*/ingest/entities.doltlite_db"]
-why = "The Photos render reads each table it projects whole and joins them in memory, once per run that finds the library changed: every photo's document draws on all of them (`apple_photos_render/src/read.rs`)."
-
-[[scan]]
-statement = "/* sql:apple_photos_render.list_exif */ SELECT CAST(ZASSET AS INTEGER) AS asset, CAST(ZISO AS REAL) AS iso, CAST(ZAPERTURE AS REAL) AS aperture, CAST(ZSHUTTERSPEED AS REAL) AS shutter, CAST(ZFOCALLENGTH AS REAL) AS focal, CAST(ZCAMERAMAKE AS TEXT) AS make, CAST(ZCAMERAMODEL AS TEXT) AS model, CAST(ZLENSMODEL AS TEXT) AS lens FROM ZEXTENDEDATTRIBUTES"
-files = ["*/ingest/entities.doltlite_db"]
-why = "The Photos render reads each table it projects whole and joins them in memory, once per run that finds the library changed: every photo's document draws on all of them (`apple_photos_render/src/read.rs`)."
-
-[[scan]]
-statement = "/* sql:apple_photos_render.list_faces */ SELECT CAST(ZASSETFORFACE AS INTEGER) AS asset, CAST(ZPERSONFORFACE AS INTEGER) AS person FROM ZDETECTEDFACE"
-files = ["*/ingest/entities.doltlite_db"]
-why = "The Photos render reads each table it projects whole and joins them in memory, once per run that finds the library changed: every photo's document draws on all of them (`apple_photos_render/src/read.rs`)."
+why = "The Photos render reads the albums, keywords and people whole on each run that finds the library changed: they are the tree every photo is filed in, emitted as one unit, and they stay small beside the photos (`apple_photos_render/src/read.rs::load_library`)."
 
 [[scan]]
 statement = "/* sql:apple_photos_render.list_join_pairs */ SELECT CAST(\"Z_1ASSETATTRIBUTES\" AS INTEGER) AS l, CAST(\"Z_52KEYWORDS\" AS INTEGER) AS r FROM \"Z_1KEYWORDS\""
 files = ["*/ingest/entities.doltlite_db"]
-why = "The Photos render reads each table it projects whole and joins them in memory, once per run that finds the library changed: every photo's document draws on all of them (`apple_photos_render/src/read.rs`)."
+why = "The Photos render reads the album and keyword join tables whole on each run that finds the library changed, two integers a row, to file each photo of a page under its albums and keywords and to find the photos of a changed album or keyword (`apple_photos_render/src/read.rs::load_library`)."
 
 [[scan]]
 statement = "/* sql:apple_photos_render.list_join_pairs */ SELECT CAST(\"Z_33ALBUMS\" AS INTEGER) AS l, CAST(\"Z_3ASSETS\" AS INTEGER) AS r FROM \"Z_33ASSETS\""
 files = ["*/ingest/entities.doltlite_db"]
-why = "The Photos render reads each table it projects whole and joins them in memory, once per run that finds the library changed: every photo's document draws on all of them (`apple_photos_render/src/read.rs`)."
+why = "The Photos render reads the album and keyword join tables whole on each run that finds the library changed, two integers a row, to file each photo of a page under its albums and keywords and to find the photos of a changed album or keyword (`apple_photos_render/src/read.rs::load_library`)."
 
 [[scan]]
 statement = "/* sql:apple_photos_render.list_keywords */ SELECT CAST(Z_PK AS INTEGER) AS pk, CAST(ZUUID AS TEXT) AS uuid, CAST(ZTITLE AS TEXT) AS title FROM ZKEYWORD"
 files = ["*/ingest/entities.doltlite_db"]
-why = "The Photos render reads each table it projects whole and joins them in memory, once per run that finds the library changed: every photo's document draws on all of them (`apple_photos_render/src/read.rs`)."
+why = "The Photos render reads the albums, keywords and people whole on each run that finds the library changed: they are the tree every photo is filed in, emitted as one unit, and they stay small beside the photos (`apple_photos_render/src/read.rs::load_library`)."
 
 [[scan]]
 statement = "/* sql:apple_photos_render.list_people */ SELECT CAST(Z_PK AS INTEGER) AS pk, CAST(ZPERSONUUID AS TEXT) AS uuid, CAST(ZFULLNAME AS TEXT) AS full_name, CAST(ZDISPLAYNAME AS TEXT) AS display_name FROM ZPERSON"
 files = ["*/ingest/entities.doltlite_db"]
-why = "The Photos render reads each table it projects whole and joins them in memory, once per run that finds the library changed: every photo's document draws on all of them (`apple_photos_render/src/read.rs`)."
+why = "The Photos render reads the albums, keywords and people whole on each run that finds the library changed: they are the tree every photo is filed in, emitted as one unit, and they stay small beside the photos (`apple_photos_render/src/read.rs::load_library`)."
 
 [[scan]]
 statement = "/* sql:etl.sqlite_mirror.count_distinct_key_values */ SELECT COUNT(*) AS n, COUNT(DISTINCT \"ZUUID\") AS distinct_n, COUNT(\"ZUUID\") AS non_null FROM \"datalib_mirror_src\".\"ZASSET\""
@@ -1783,3 +1873,23 @@ why = "A render reads this lookup table whole on every pass to name what it draw
 statement = "/* sql:google_chat_render.list_payloads */ SELECT id, json(payload) FROM users WHERE payload IS NOT NULL ORDER BY id"
 files = ["*/ingest/entities.doltlite_db"]
 why = "A render reads this lookup table whole on every pass to name what it draws: one row per person a message names, few beside the messages."
+
+[[scan]]
+statement = "/* sql:etl.render.grid.list_groups_with_problems */ SELECT r.group_id, c.source_id IS NOT NULL FROM step_problem_reads r LEFT JOIN source_cursors c ON c.source_id = r.group_id"
+files = ["*/unified_grid_and_search_index/db.sqlite"]
+why = "Once per index pass: a row a group, with whether the index has read a render of it, which says which of its stores' problems the index files."
+
+[[scan]]
+statement = "/* sql:etl.render.grid.list_problems_filed_here */ SELECT uuid FROM problems_filed_here"
+files = ["*/unified_grid_and_search_index/db.sqlite"]
+why = "Once per index pass: the problems the index filed itself, those no render store files, compared whole with what the steps say now. A render's own are not in the table."
+
+[[scan]]
+statement = "/* sql:etl.render.grid.read_nodes_of_problems_filed_here */ SELECT n.* FROM problems_filed_here f CROSS JOIN datalib_nodes n INDEXED BY sqlite_autoindex_datalib_nodes_1 ON n.uuid = f.uuid"
+files = ["*/unified_grid_and_search_index/db.sqlite"]
+why = "Once per index pass, as list_problems_filed_here: the node of each, found by its id."
+
+[[scan]]
+statement = "/* sql:etl.render.grid.read_problem_nodes_filed_here */ SELECT p.* FROM problems_filed_here f CROSS JOIN problem_nodes p INDEXED BY sqlite_autoindex_problem_nodes_1 ON p.uuid = f.uuid"
+files = ["*/unified_grid_and_search_index/db.sqlite"]
+why = "Once per index pass, as list_problems_filed_here: what only a problem has, found by its id."

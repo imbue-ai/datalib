@@ -165,6 +165,7 @@ async fn mirror_pk(pool: &SqlitePool, table: &str) -> Vec<String> {
 
 const CATALOG_TABLES: &[&str] = &[
     "Adobe_AdditionalMetadata",
+    "Adobe_imageDevelopSettings",
     "Adobe_images",
     "AgHarvestedExifMetadata",
     "AgHarvestedIptcMetadata",
@@ -214,7 +215,7 @@ async fn first_ingest_lands_every_table_and_row() -> Result<()> {
     }
     assert_eq!(
         stats.rows,
-        4 + 4 + 2 + 2 + 6 + 6 + 5 + 5 + 4 + 3 + 2 + 4 + 12 + 5 + 10 + 2 + 1 + 1 + 4 + 2 + 1,
+        4 + 2 + 4 + 2 + 2 + 6 + 6 + 5 + 5 + 4 + 3 + 2 + 4 + 12 + 5 + 10 + 2 + 1 + 1 + 4 + 2 + 1,
         "total rows mirrored"
     );
     pool.close().await;
@@ -260,6 +261,7 @@ const BY_FILE_FORMAT: MirrorIndex = MirrorIndex {
     name: "adobe_images_by_file_format",
     table: "Adobe_images",
     columns: &["fileFormat"],
+    unique: false,
 };
 
 /// An index a provider names is made on its table, and made again by

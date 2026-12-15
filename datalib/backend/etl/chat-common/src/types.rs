@@ -1,6 +1,7 @@
 //! Normalized chat types. Each provider populates these from its own
 //! row model before handing off to [`crate::render::render_all`].
 
+use datalib_etl_render::blocks::Block;
 use datalib_etl_render::inputs::Input;
 use datalib_schema::problems::{Problem, Reason};
 use serde::Serialize;
@@ -223,9 +224,11 @@ pub struct NormalizedChatItem {
     /// names an instant with no clock of its own (a Unix stamp, a Slack
     /// `ts`); the header and the row's `created_at` are then UTC.
     pub date_offset_secs: Option<i32>,
-    /// Optional message body. Text items always carry this; attachment
+    /// What the item says, in the form its text came in
+    /// (`datalib_etl_render::blocks`): typed text, someone's markdown, or
+    /// blocks the provider built. Text items always carry this; attachment
     /// items use it as the caption; system items use it as the summary.
-    pub text: Option<String>,
+    pub text: Vec<Block>,
     pub kind: ItemKind,
     pub attachments: Vec<NormalizedAttachment>,
     pub reactions: Vec<NormalizedReaction>,
@@ -283,10 +286,14 @@ pub struct NormalizedChatItem {
     /// Drawn as one line under the item. `None` for an item that heads
     /// no thread, and for every provider without such a count.
     pub replies: Option<Replies>,
+    /// A place the item shares (a pinned location, a live location), drawn
+    /// after its text as a `geo:` link and kept on its row, so the map and
+    /// `place:` find it. `None` for an item that shares none.
+    pub place: Option<SharedPlace>,
     /// What the provider could not do with this item while normalizing
     /// it — a stamp upstream sent that would not parse, a field left
     /// empty for want of a shape. Each becomes a `problems` row on the
-    /// document, keyed to this item, when the grid rows are built. See
+    /// document, keyed to this item, when the nodes are built. See
     /// [`crate::own_stamp_ms`] for the common case.
     pub problems: Vec<Problem>,
 }
@@ -298,6 +305,18 @@ impl NormalizedChatItem {
     pub fn is_message(&self) -> bool {
         !self.is_aside && !matches!(self.kind, ItemKind::System)
     }
+}
+
+/// A place a message shares, where its source says.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct SharedPlace {
+    /// What the source calls it (a place's name and address), if anything.
+    pub name: Option<String>,
+    pub lat: f64,
+    pub lon: f64,
+    /// A live location, at where its sharing ended where the source
+    /// keeps that, else where it began.
+    pub live: bool,
 }
 
 /// How many replies a thread has upstream, against how many the mirror
@@ -411,6 +430,10 @@ pub struct NormalizedChat {
     /// Stable per-chat UUID minted by the provider. Same value across
     /// every render unit of this chat.
     pub chat_uuid: String,
+    /// Its documents' kind, where it is not `RenderProfile::chat_kind`: a
+    /// named Google Chat space, which `channel:` finds, beside the direct
+    /// messages and group chats it does not. `None` → `chat_kind`.
+    pub kind: Option<datalib_schema::kinds::Kind>,
     /// The nodes above the chat, top first: a Slack thread's workspace and
     /// channel. They only say where the chat sits; the source emits each
     /// on its own (`RenderCtx::emit_node`). Empty for a chat with nothing

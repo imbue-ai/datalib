@@ -1,4 +1,3 @@
-use chrono::NaiveDate;
 use datalib_etl_calendar::ingest::db::{LoadedCalendar, LoadedCalendlyEvent};
 use serde_json::json;
 
@@ -10,14 +9,13 @@ const LA: &str = "America/Los_Angeles";
 
 fn window(from: &str, until: &str) -> Window {
     let p = |s: &str| {
-        NaiveDate::parse_from_str(s, "%Y-%m-%d")
+        let midnight = datalib_time::parse_day(s)
             .unwrap()
-            .and_hms_opt(0, 0, 0)
-            .unwrap()
-            .and_utc()
+            .to_datetime(jiff::civil::Time::midnight());
+        jiff::tz::Offset::UTC.to_timestamp(midnight).unwrap()
     };
     Window {
-        from: p(from),
+        from: Some(p(from)),
         until: p(until),
     }
 }
@@ -283,7 +281,8 @@ fn a_moved_occurrence_is_listed_where_it_moved_to() {
 }
 
 /// An invitation to one occurrence of someone else's series comes as
-/// the changed occurrence alone.
+/// the changed occurrence alone, and so does one still confirmed after
+/// its series was cancelled.
 #[test]
 fn an_invitation_to_one_occurrence_is_listed_alone() {
     let parsed = google(vec![
@@ -453,11 +452,23 @@ async fn the_store_holds_the_last_pass_and_its_window() {
         "start": at("2026-10-01T15:00:00-07:00"), "end": at("2026-10-01T15:30:00-07:00"),
         "recurrence": ["RRULE:FREQ=DAILY"]
     })]);
-    for (from, until, want) in [
-        ("2026-10-01", "2026-10-04", 3),
-        ("2026-10-02", "2026-10-04", 2),
+    let until = window("2026-10-01", "2026-10-04");
+    for (w, want, want_from) in [
+        (until, 3, Some("2026-10-01T00:00:00Z")),
+        (
+            window("2026-10-02", "2026-10-04"),
+            2,
+            Some("2026-10-02T00:00:00Z"),
+        ),
+        (
+            Window {
+                from: None,
+                ..until
+            },
+            3,
+            None,
+        ),
     ] {
-        let w = window(from, until);
         let pool = store::open(&db).await.unwrap();
         store::replace(&pool, &list(&parsed, &w), &w).await.unwrap();
         doltlite_raw_commit(&pool).await;
@@ -466,14 +477,14 @@ async fn the_store_holds_the_last_pass_and_its_window() {
             .fetch_one(&pool)
             .await
             .unwrap();
-        let from_utc: String = test_sql!("SELECT from_utc FROM occurrences_window")
+        let from_utc: Option<String> = test_sql!("SELECT from_utc FROM occurrences_window")
             .query_scalar()
             .fetch_one(&pool)
             .await
             .unwrap();
         pool.close().await;
         assert_eq!(n, want);
-        assert_eq!(from_utc, format!("{from}T00:00:00Z"));
+        assert_eq!(from_utc.as_deref(), want_from);
     }
 }
 

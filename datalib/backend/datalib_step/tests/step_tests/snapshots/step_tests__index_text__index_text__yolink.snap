@@ -32,13 +32,12 @@ Per-sample consumption, and the meter's lifetime total on a chart of its own.
 
 2 series · 576 points · Mon Apr 14th, 2369 at 00:00 — Mon Apr 14th, 2369 at 23:55
 
-
 --- chunk 1
 title: YoLink sensors — yolink | text: Source: YoLink
 
 ## Devices
 
-Per-device read credentials (`family_device_id`, `device_udid`) are deliberately omitted: the pair grants access to that device's entire history.
+Per-device read credentials (family_device_id, device_udid) are deliberately omitted: the pair grants access to that device's entire history.
 ### deck_12_water_main
 
 *watermeter · configured from Mon Apr 14th, 2369 at 00:00 · last reading Mon Apr 14th, 2369 at 23:55*

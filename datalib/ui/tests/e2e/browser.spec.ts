@@ -39,7 +39,7 @@ const results = (page: Page) => listColumn(page).locator(".sc-result");
 
 async function openBridge(page: Page) {
   await treeRow(page, "slack").click();
-  await treeRow(page, "Slack Workspace").click();
+  await treeRow(page, "USS Enterprise NCC-1701-D").click();
   await treeRow(page, "bridge").click();
   // slack's own list is a place's too, and holds the same result: wait for
   // bridge by name.

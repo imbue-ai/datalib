@@ -115,6 +115,13 @@ time.date-chip {
   padding: 0 0.3em;
   cursor: default;
 }
+/* A place (placeChip.ts): led by a pin, no fill, like a date: nothing
+   resolves it. */
+a.chip.place-chip {
+  padding: 0 0.3em 0 0.1em;
+  cursor: default;
+}
+
 /* A table's date cell (`fittingDateCell`): the whole date where the
    column has room, `2369-04-14 12:05` where it has less, the day alone
    where it has less still. */

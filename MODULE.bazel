@@ -4,8 +4,8 @@ Version policy: 7-day burn-in. We avoid versions released in the last 7
 days because hot releases are where regressions hide. When bumping a
 bazel_dep or a toolchain, check the upstream release date and prefer
 the newest version that is at least 7 days old. Today's working
-reference (2026-11-02): rules_python 2.4.5, rules_rust 0.75.0,
-Rust 1.99.1, Bazel 9.3.1. Keep rules_rust new enough to list RUST_VERSION
+reference (2026-12-15): rules_python 2.5.2, rules_rust 0.75.0,
+Rust 1.99.1, Bazel 9.3.3. Keep rules_rust new enough to list RUST_VERSION
 in its known_shas.bzl: without a checksum the toolchain download skips
 Bazel's repository cache, so every new worktree fetches it again.
 
@@ -33,16 +33,18 @@ module(
 #
 # Not 2.10.x: its archiver wrapper overwrites an archive that cc-rs
 # appends to in batches, so ring's C objects vanish and the link fails
-# (bazelbuild/rules_rust#4336).
-bazel_dep(name = "apple_support", version = "2.11.0")
+# (bazelbuild/rules_rust#4336; fixed in 2.11.0 by apple_support#670).
+# Not below 2.13.0 while rules_cc is 0.2.29 or later: 2.13.0 carries
+# "Fix rules_cc 0.2.29 compat" (apple_support#698).
+bazel_dep(name = "apple_support", version = "2.13.0")
 
 # Rules Shell — provides sh_binary etc. (split out of bazel core in Bazel 8/9).
-bazel_dep(name = "rules_shell", version = "0.8.0")
+bazel_dep(name = "rules_shell", version = "0.10.0")
 
 # Rules CC — needed for the cc_library that compiles doltlite's
 # amalgamation. Pulled in transitively by rules_rust today but worth
 # declaring explicitly since our own BUILD files use it directly.
-bazel_dep(name = "rules_cc", version = "0.2.27")
+bazel_dep(name = "rules_cc", version = "0.2.29")
 bazel_dep(name = "platforms", version = "1.1.0")
 
 # Bazel Skylib — for `build_test`, which compiles a target without
@@ -309,6 +311,7 @@ SAMPLE_LIBRARIES = [
     ("0.59.0", "ba864c2c83a54491ab855939f5878bbff1811e87b5f62887c4a788b5e2c2be84"),
     ("0.60.0", "9464ce305eef91fdcbd609ffa7f18e58bc94eff8921df40e2cb129f8b6bfe7af"),
     ("0.61.0", "385e5dde72d772e200a6aead3db44f38a33ab6200f2bee78fb8db3f15b628f0e"),
+    ("0.62.0", "6b7a96934183947ac1f90c62ed0c644ce8afb65cc9284bf0d6acf03f643e6323"),
 ]
 
 [
@@ -355,7 +358,7 @@ filegroup(
 # whenever `//...` is analysed, needed or not.
 
 # Rules Python — pinned to a recent stable. uv.lock ingestion via pip.parse.
-bazel_dep(name = "rules_python", version = "2.4.5")
+bazel_dep(name = "rules_python", version = "2.5.2")
 
 PYTHON_VERSION = "3.13"
 
@@ -527,13 +530,14 @@ register_toolchains("@rust_toolchains//:all")
 # resolved cc toolchain. The toolchain enables
 # `fully_static_link`, which is what makes the shipped binaries run on
 # any Linux, glibc or musl, with no runtime deps. Exec platforms
-# covered upstream: linux + macOS, x86_64 + arm64.
+# covered upstream: Linux on x86_64 and arm64, and Apple Silicon macs;
+# Intel macs have none since 0.2.0.
 #
 # `extra_target_compatible_with` stamps the same `//platforms:musl`
 # constraint the rust musl toolchains use onto the cc toolchains, so
 # only an explicit `--config=musl-*` build resolves them; every other
 # Linux build gets the LLVM toolchain registered below.
-bazel_dep(name = "toolchains_musl", version = "0.1.29")
+bazel_dep(name = "toolchains_musl", version = "0.2.0")
 
 toolchains_musl = use_extension("@toolchains_musl//:toolchains_musl.bzl", "toolchains_musl")
 toolchains_musl.config(
@@ -542,7 +546,8 @@ toolchains_musl.config(
 use_repo(toolchains_musl, "musl_toolchains_hub")
 
 # Register the musl cc toolchains from the ROOT module, and ahead of the
-# LLVM one below. Resolution takes the first registered toolchain that
+# LLVM one below. toolchains_musl registers none itself since 0.2.0, so
+# without this line nothing would. Resolution takes the first registered toolchain that
 # matches, and a toolchain that only asks for `linux + <cpu>` matches
 # the musl platforms too: a glibc toolchain winning them links musl
 # objects against glibc and dies on `__memcpy_chk` / `fopen64`.
@@ -558,7 +563,7 @@ register_toolchains("@musl_toolchains_hub//:all")
 # built in a cloud VM differed, and so did the cache key of everything
 # built on them. Registered after the musl toolchains: these match any
 # Linux platform of their CPU, the musl ones included.
-bazel_dep(name = "llvm", version = "0.8.26")
+bazel_dep(name = "llvm", version = "0.8.27")
 
 llvm_toolchain = use_extension("@llvm//extensions:toolchain.bzl", "toolchain")
 llvm_toolchain.exec(arch = "x86_64", os = "linux")
@@ -670,12 +675,12 @@ crate.annotation(
 # bundle (consumed by datalib_http via rust-embed) is produced by
 # Bazel without any host pnpm/Node. Mirrors the install snippet
 # published with aspect_rules_js v3.1.2 (released 2026-05-13).
-bazel_dep(name = "aspect_rules_js", version = "3.5.2")
+bazel_dep(name = "aspect_rules_js", version = "3.6.1")
 # Pulled in transitively by aspect_rules_js, but we use it directly
 # (`copy_to_bin`, `copy_file`, `copy_to_directory`, platform
 # transitions). This is the module 2.x called `aspect_bazel_lib`; don't
 # bring that name back, it carries a second set of the same toolchains.
-bazel_dep(name = "bazel_lib", version = "3.7.2")
+bazel_dep(name = "bazel_lib", version = "3.9.0")
 
 # rules_nodejs is already in the graph transitively (via aspect_rules_js);
 # declared explicitly so we can `use_repo` the host Node toolchain repo.

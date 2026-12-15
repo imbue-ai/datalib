@@ -1312,6 +1312,13 @@ time.date-chip {
   padding: 0 0.3em;
   cursor: default;
 }
+/* A place (placeChip.ts): led by a pin, no fill, like a date: nothing
+   resolves it. */
+a.chip.place-chip {
+  padding: 0 0.3em 0 0.1em;
+  cursor: default;
+}
+
 /* A table's date cell (`fittingDateCell`): the whole date where the
    column has room, `2369-04-14 12:05` where it has less, the day alone
    where it has less still. */
@@ -1927,7 +1934,6 @@ fn realign(coil: &amp;mut Coil) {
 <p>Here is the fix:</p>
 <pre><code class="language-rust"><span class="hljs-keyword">fn</span> <span class="hljs-title function_">realign</span>(coil: &amp;<span class="hljs-keyword">mut</span> Coil) {
     coil.phase += <span class="hljs-number">0.5</span>;
-
 </code></pre>
 </div><div id="m-00000000-0000-8000-8000-0000000e0002" data-section-uuid="00000000-0000-8000-8000-0000000e0002" class="msg msg--claude"><h2><span class="msg-author">Picard</span> <time class="msg-ts" datetime="2369-05-14T16:10:00Z" title="2369-05-14 16:10:00 UTC">Wed May 14th, 2369 at 16:10</time></h2>
 <p>Make it so.</p>
@@ -1941,7 +1947,6 @@ sensor sweep: 3 contacts bearing 112 mark 4</pre>
 <div class="chat-body markdown-body"><h1 class="page-title" data-page-title-uuid="00000000-0000-8000-8000-0000000e00d1">Ten Forward</h1>
 <div id="m-00000000-0000-8000-8000-0000000e0001" data-section-uuid="00000000-0000-8000-8000-0000000e0001" class="msg msg--claude"><h2><span class="msg-author">Quark</span> <time class="msg-ts" datetime="2369-05-14T16:10:00Z" title="2369-05-14 16:10:00 UTC">Wed May 14th, 2369 at 16:10</time></h2>
 <pre>sensor sweep: 3 contacts bearing 112 mark 4
-
 </pre>
 </div><div id="m-00000000-0000-8000-8000-0000000e0002" data-section-uuid="00000000-0000-8000-8000-0000000e0002" class="msg msg--claude"><h2><span class="msg-author">Picard</span> <time class="msg-ts" datetime="2369-05-14T16:10:00Z" title="2369-05-14 16:10:00 UTC">Wed May 14th, 2369 at 16:10</time></h2>
 <p>Make it so.</p>

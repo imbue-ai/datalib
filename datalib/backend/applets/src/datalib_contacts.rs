@@ -443,6 +443,8 @@ fn contacts_table(
                 icon: None,
                 detail: None,
                 entity: None,
+                group: None,
+                step: None,
             };
             json!({
                 "key": c.key,

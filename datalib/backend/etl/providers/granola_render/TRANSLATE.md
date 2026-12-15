@@ -33,7 +33,7 @@ Granola. Its items, in order:
 
 The summary and the notes are headed by their name
 (`AuthorKind::NoAuthor`), not a person: no one wrote them as a turn,
-and their rows have no `author`. So is an invitation with no organizer,
+and their nodes have no `author`. So is an invitation with no organizer,
 headed "Meeting".
 
 A turn's clock (`[09:00:04]`) is on the meeting's date and in its
@@ -46,7 +46,7 @@ turn.
 | in Granola | in the document |
 |---|---|
 | the organizer | the invitation's author; `email:` handle when it has an address |
-| each attendee | a recipient of the invitation (`to:` in search, a participant of the document); `email:` handle when it has an address |
+| each attendee | a recipient of the invitation, and so a participant of the document; `email:` handle when it has an address |
 | `Microphone` | "Me", the account (`AuthorKind::Account`) |
 | `System audio (spk1)`, `Speaker A`, … | the label as Granola wrote it, a stand-in: Granola names no one |
 | the account's address (`get_account_info`) | the account's contact with `me:self`, and each document's handles for the account |
@@ -58,12 +58,12 @@ appears it is "Me": its contact then has the same names in every
 document. `Microphone` is the account's own microphone, so its turns are the
 account's; in a meeting held in one room it also picks up everyone else
 there. The other labels say which audio a voice came in on, not who
-spoke, so they are not search participants, and two of them in a row
+spoke, so they are not participants, and two of them in a row
 each get a header.
 
-## Grid rows
+## Nodes
 
-| row | kind |
+| node | kind |
 |---|---|
 | the meeting (the document) | `Granola Meeting` |
 | the invitation | `Granola Invitation` |

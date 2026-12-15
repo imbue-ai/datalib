@@ -11,9 +11,11 @@ rust_library(
     visibility = ["//datalib:__subpackages__"],
     deps = [
         "//datalib/backend/config:datalib_config",
+        "//datalib/backend/step_protocol:datalib_step_protocol",
         "@datalib_crates//:anyhow",
         "@datalib_crates//:blake3",
         "@datalib_crates//:serde",
+        "@datalib_crates//:serde_json",
     ],
 )
 
@@ -23,7 +25,6 @@ rust_test(
     crate = ":datalib_step_graph",
     edition = "2021",
     deps = [
-        "@datalib_crates//:serde_json",
         "@datalib_crates//:toml",
     ],
 )

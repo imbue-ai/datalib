@@ -1,20 +1,19 @@
 # Time series
 
-A source whose data is numbers over time renders it twice: as documents, by `render_markdown`, and as
-time series, by `render_time_series`. This doc covers the time-series
-path: the stores, how points are encoded, units, the index and the
-applet.
+A source whose data is numbers over time has a `render_time_series`
+step, which writes those numbers to a store of their own. This doc
+covers that path: the stores, how points are encoded, units, the index
+and the applet.
 
 Three sources do:
 
 - **Garmin:** its daily metrics, its weigh-ins and each activity's
   per-second samples from the activity's FIT file
   (`datalib/backend/etl/providers/garmin_render/TRANSLATE.md`).
-- **YoLink** and **AirVisual:** one time series per device and metric,
-  in the unit the raw store holds it, about the device's row on the
-  source's page. Both go through
-  `datalib/backend/etl/timeseries_render/src/time_series.rs`, which
-  takes each metric's UCUM unit from the provider's metric table
+- **YoLink** and **AirVisual:** one time series per device and metric, in
+  the unit the raw store holds it, about the device's node. Both go
+  through `datalib/backend/etl/timeseries_render/src/time_series.rs`,
+  which takes each metric's UCUM unit from the provider's metric table
   (`MetricSpec::unit`).
 
 ## The path
@@ -38,8 +37,8 @@ Three sources do:
   will not parse, or one the blob store no longer holds) costs only its
   own time series: it is a warning row in the store's `problems`, stage
   `time_series` (`datalib_etl_time_series::unreadable_problems`), read
-  there, where the step's Manage row counts it
-  (`etl/README.md` §"Problems stay in the step that found them").
+  there, where the step's Manage row counts it, and filed under the
+  record's node by the index (`etl/README.md` §"Problems stay in the step that found them").
 - **`time_series_index`** (same file) reads each source store its
   `inputs` name (`*/render_time_series`) at that store's newest commit. It copies the store's
   rows and records the store's path and that commit. It copies no
@@ -59,10 +58,10 @@ Two tables (`datalib/backend/time_series_schema/src/`), and the
 | --- | --- |
 | `source_id`, `ts_key` | The primary key. `ts_key` is local to the source's store and keys its chunks |
 | `time_series_id` | Stable across renders: minted by the provider from the source id and `name` (`docs/dev/entity_ids.md`) |
-| `about_uuid` | The document the time series belongs to (an activity), or null for one about the source as a whole |
-| `about_name` | What a list calls that document, such as `Morning run · 2369-04-14`; the card groups a document's time series under it |
+| `about_uuid` | The node the time series belongs to (an activity, a device), or null for one about the source as a whole |
+| `about_name` | What a list calls that node, such as `Morning run · 2369-04-14` |
 | `name` | The provider's key for what is measured, such as `resting_hr`; unique within the source and `about_uuid` |
-| `human_name` | What is measured, as a person says it, such as `Resting HR`. A chart names a line by whichever of this and `about_name` (or the source, when there is none) tells it apart from the lines beside it: five YoLink temperatures are labelled by device |
+| `human_name` | What is measured, as a person says it, such as `Resting HR`.  |
 | `unit` | A UCUM code (§"Units") |
 | `value_type` | `integer`, `float` or `text` (`ValueType`) |
 | `time_kind` | `instant`: `t` is unix milliseconds. `day`: `t` is days since 1970-01-01, a calendar day as the person lived it, never stored as midnight UTC (`TimeKind`) |
@@ -206,29 +205,18 @@ its `time_series_sources` row are deleted.
 
 ## The applet
 
-`datalib-applet unified_time_series_index`, behind the gateway at
-`/applet/unified_time_series_index/`:
+`datalib-applet unified_time_series_index`; its routes are in
+[`docs/user/applets.md`](../user/applets.md#unified_time_series_index).
+The bucketing is `read::answer`
+(`datalib/backend/etl/time_series/src/read.rs`), a pure function over the
+chunks that overlap the range.
 
-| Route | Answers |
-| --- | --- |
-| `GET /time_series?source_id=&q=` | Every time series' row, with its unit read: `unit_label`, `quantity`, `unit_factor`, `unit_offset` |
-| `GET /time_series/{id}` | One |
-| `POST /points` `{ids, from, to, budget}` | Per id, the points in `[from, to]`, or past `budget` points, at most `budget` buckets of min, max and mean. Ids the index lacks come back in `missing`, ones whose store cannot be read in `unreadable`, with the reason |
-
-`from` and `to` are in each time series' own `t`. The bucketing is
-`read::answer` (`datalib/backend/etl/time_series/src/read.rs`), a pure
-function over the chunks that overlap the range.
-
-The Time series card (`docs/dev/cards.md`, `timeSeriesView()`) draws
-what the applet answers. It asks for points with a `budget` of the
-chart's width in pixels, and asks again at the plot's width for the
-range a zoom picks, so the applet's buckets are never wider than a
-pixel. It converts every value to SI units with
-`unit_factor` and `unit_offset`, gives each quantity its own axis (two
-at most), and prints each axis in a unit that suits it. With starts
-aligned it moves each time series back by its own `first_t`, so lines
-recorded on different days start together at 0 (`alignedAnswer` in
-`datalib/ui/src/cards/timeSeries.ts`).
+The Time series card (`timeSeriesView()`, its rules in
+`datalib/ui/src/cards/timeSeries.ts`) asks for points with a `budget` of
+the chart's width in pixels, and asks again for the range a zoom picks,
+so a bucket is never wider than a pixel. It converts every value to SI
+units with `unit_factor` and `unit_offset` and gives each quantity its
+own axis, two at most.
 
 ## Charts in documents
 
@@ -239,33 +227,11 @@ A render that wants a chart on a page writes
 ```
 
 naming the time series to draw (`time_series_chart` in
-`datalib/backend/etl/timeseries_render/src/time_series.rs`). The page
-stays markdown with an inert element in it; the backend never parses it
-back (AGENTS.md §"Rendered markdown is never parsed back").
-
-The document view draws it. After each paint of a document's body,
-`mountTimeSeries` (`datalib/ui/src/cards/timeSeriesEmbed.ts`) mounts a
-`TimeSeriesEmbed` into every such element that has none. The embed asks
-the applet for those time series and their points over everything they
-hold, and draws them with `TimeSeriesChart`, the chart the Time series
-card uses (`docs/dev/cards.md` §"Charts"), with its legend and zoom. The
-document's frame runs no script of its own, so the chart is the app's
-code reaching into it, the same way chips and the copy buttons are; its
-styles, uPlot's among them, are in the frame's own stylesheet. A time series
-the index does not hold is left out, and a chart with none says so. On a
-root that runs no time-series applet, `fetchTimeSeries` answers null
-(the gateway's 502 "no applet" is what `api.ts::appletAbsent` reads): the
-chart says so in a sentence, and either note takes only its own line,
-not the chart's height. The Time series card says the same in place of
-its list (`timeSeries.ts::emptyListNote`).
-
-What draws where:
-
-- **The sensor page** (YoLink, AirVisual): a chart per quantity, and a
-  second one where the metric table puts some of the quantity's metrics
-  on the right (YoLink's water meter total).
-- **Garmin:** the overview's weight and body fat, a chart per quantity
-  on each family page, and an activity's heart rate and speed.
+`datalib/backend/etl/timeseries_render/src/time_series.rs`). The document
+view puts a chart in each such element
+(`datalib/ui/src/cards/timeSeriesEmbed.ts`). A time series the index does
+not hold is left out; with none left, or on a library that runs no
+time-series applet, a sentence says so in the chart's place.
 
 ## Rebuilding
 

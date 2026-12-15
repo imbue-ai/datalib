@@ -3,7 +3,7 @@ use super::*;
 fn item(author: &str, created_at: &str, text: &str) -> Piece {
     Piece {
         uuid: Some(format!("m-{author}")),
-        text: text.into(),
+        words: text.into(),
         author: Some(author.into()).filter(|a: &String| !a.is_empty()),
         created_at: Some(created_at.into()).filter(|t: &String| !t.is_empty()),
         ..Piece::default()
@@ -44,8 +44,7 @@ fn golden() -> Vec<Piece> {
     let mut slack = item(
         "Data",
         "2026-03-03T22:05:00Z",
-        "[@Jean-Luc Picard](slack://user?team=T_NCC1701D&id=U_PICARD \"@Jean-Luc Picard \
-         (slack:T_NCC1701D/U_PICARD)\"), acknowledged.",
+        "@Jean-Luc Picard, acknowledged.",
     );
     slack.author_handle = Some("slack:T_NCC1701D/U_DATA".into());
     vec![
@@ -55,7 +54,7 @@ fn golden() -> Vec<Piece> {
         item("", "", "A note with no author and no time."),
         Piece {
             uuid: None,
-            text: "<div>Page 2: the warp core schematic</div>\n".into(),
+            words: "Page 2: the warp core schematic\n".into(),
             framed: true,
             ..Piece::default()
         },
@@ -65,8 +64,8 @@ fn golden() -> Vec<Piece> {
         item(
             "Worf",
             "2026-03-06T08:00:00-08:00",
-            "<details><summary>Tool use: phaser_check</summary>\n\n&lt;armed&gt; \\| ready\n\n\
-             thread '<unnamed>' panicked; a Vec<String> of <T>\n\n</details>",
+            "Tool use: phaser_check\n\n<armed> | ready &amp; *able*\n\n\
+             thread '<unnamed>' panicked; a Vec<String> of <T>",
         ),
     ]
 }
@@ -95,29 +94,23 @@ fn a_name_that_carries_its_address_names_it_once() {
     );
 }
 
-/// A page as a renderer keeps it: one piece whole, tags, links and
-/// escapes and all, and the facts its front matter holds.
+/// A page as its reader hands it over: each piece whole, and the facts
+/// its front matter holds.
 fn golden_page() -> (Vec<Piece>, Facts) {
-    let text = "<h1 class=\"page-title\" data-page-title-uuid=\"p\">Senior staff \
-                <a class=\"source-link\" href=\"https://calendar.test/e\" target=\"_blank\">↗</a></h1>\n\n\
-                | | |\n| --- | --- |\n\
-                | When | <span class=\"time-range\"><time datetime=\"2026-03-03T09:00:00-08:00\" \
-                title=\"2026-03-03 09:00:00 -08:00\">Tue Mar 3rd, 2026 at 09:00</time></span> |\n\
-                | Organizer | [Will Riker](mailto:riker@enterprise.test \"Will Riker <riker@enterprise.test>\") |\n\n\
-                <dl class=\"contact-fields\">\n<dt>Room</dt><dd>Observation&nbsp;lounge</dd>\n</dl>\n\n\
-                Saucer \\| drive section &amp; [the log](datalib:node/x \"Log\")<br>Q&A &bogus;\n\n\
-                `<b>kept</b> &amp;` and <https://enterprise.test> and <picard@enterprise.test>\n";
+    let text = "Senior staff\n\n\
+                When | Tue Mar 3rd, 2026 at 09:00\n\
+                Organizer | Will Riker <riker@enterprise.test>\n\n\
+                Room: Observation\u{a0}lounge\n";
     let page = vec![
         Piece {
             uuid: None,
-            text: text.into(),
+            words: text.into(),
             framed: true,
             ..Piece::default()
         },
         Piece {
             uuid: Some("m-2".into()),
-            text: "---\nnot: front matter\n---\n<div id=\"m-2\">Page 2 &lt;draft&gt;</div>\n"
-                .into(),
+            words: "---\nnot: front matter\n---\nPage 2 <draft>\n".into(),
             framed: true,
             ..Piece::default()
         },
@@ -152,11 +145,8 @@ fn drawn_golden() -> String {
         .collect()
 }
 
-/// A page was indexed as its rendered markdown: tags
-/// and their ids, link targets and escapes, half of each chunk on some
-/// pages, and words like `class` and `data` matched every page. It is
-/// drawn as the words a person reads, after a line of the facts worth
-/// searching for.
+/// A page is drawn after a line of the facts worth searching for, each
+/// piece whole, its words as they come: `<draft>` is text.
 #[test]
 fn a_page_opens_with_its_facts_and_reads_as_its_words() {
     let (page, facts) = golden_page();
@@ -165,11 +155,9 @@ fn a_page_opens_with_its_facts_and_reads_as_its_words() {
         drawn[0].text,
         "Source: Calendar\nIn: Bridge (Calendar)\nKind: Recurring Event\n\n\
          Senior staff\n\n\
-         | When | Tue Mar 3rd, 2026 at 09:00 |\n\
-         | Organizer | Will Riker <riker@enterprise.test> |\n\n\
-         Room: Observation\u{a0}lounge\n\n\
-         Saucer | drive section & the log\nQ&A &bogus;\n\n\
-         `<b>kept</b> &amp;` and <https://enterprise.test> and <picard@enterprise.test>\n"
+         When | Tue Mar 3rd, 2026 at 09:00\n\
+         Organizer | Will Riker <riker@enterprise.test>\n\n\
+         Room: Observation\u{a0}lounge\n"
     );
     assert_eq!(drawn[0].lead, None);
     assert_eq!(
@@ -185,12 +173,12 @@ fn the_facts_open_the_first_piece_with_words() {
     let (_, facts) = golden_page();
     let page = [
         Piece {
-            text: String::new(),
+            words: String::new(),
             framed: true,
             ..Piece::default()
         },
         Piece {
-            text: "# Senior staff\n".into(),
+            words: "# Senior staff\n".into(),
             framed: true,
             ..Piece::default()
         },
@@ -201,28 +189,6 @@ fn the_facts_open_the_first_piece_with_words() {
         drawn[1].text.starts_with("Source: Calendar\n"),
         "{}",
         drawn[1].text
-    );
-}
-
-/// A message's body carried its renderer's markup to the index: every
-/// thinking block and tool call wrapped in `<details><summary>`, a voice
-/// note's `<audio>`, a `<time>`, an SMS's `&lt;#&gt;`. It is drawn as its
-/// words, as a page is; a conversation has no facts line.
-#[test]
-fn a_message_is_drawn_as_its_words_and_has_no_facts_line() {
-    let (_, facts) = golden_page();
-    let body = item(
-        "Data",
-        "2026-03-03T22:05:00Z",
-        "<details><summary>Tool use: tricorder_scan</summary>\n\n\
-         &lt;#&gt; code \\| <b>x</b> at <time datetime=\"2369-01-01\">1 Jan</time>\n\n\
-         <audio controls src=\"/data/x/blob/1\"></audio>\n\n`<b>kept</b>`\n\n</details>",
-    );
-    let drawn = draw(&[body], &facts);
-    assert_eq!(
-        drawn[0].text,
-        "Data — Tue 3 Mar 2026 22:05\n\nTool use: tricorder_scan\n\n\
-         <#> code | x at 1 Jan\n\n`<b>kept</b>`\n\n"
     );
 }
 
@@ -239,37 +205,6 @@ fn a_page_has_a_head_and_a_conversation_does_not() {
         .text
         .starts_with(&head(&page, &facts).unwrap()));
     assert_eq!(head(&golden(), &facts), None);
-}
-
-/// A `<word>` was taken for a tag whatever the word, so a panic's
-/// `thread '<unnamed>'` was indexed as `thread ''`. Only HTML's own
-/// elements are tags; any other `<word>` is text.
-#[test]
-fn only_an_html_element_is_a_tag() {
-    for (body, drawn) in [
-        ("thread '<unnamed>' panicked", "thread '<unnamed>' panicked"),
-        ("a Vec<String> of <T>", "a Vec<String> of <T>"),
-        ("<b>bold</b> and <Summary>S</Summary>", "bold and S"),
-        ("<custom-tag>x</custom-tag>", "<custom-tag>x</custom-tag>"),
-    ] {
-        assert_eq!(flatten(body), drawn, "{body}");
-    }
-}
-
-/// A link whose text spans lines, as a mail's HTML converts to
-/// (`[[\n\nFollow](…)](…)`), was left as written, its addresses and all,
-/// since links were found one line at a time.
-#[test]
-fn a_link_whose_text_spans_lines_is_drawn_as_its_text() {
-    assert_eq!(
-        flatten("[[ \n\n Follow](https://x.test/follow?id=1701)](https://x.test/track?u=2)\nnext"),
-        " \n\n Follow\nnext"
-    );
-    assert_eq!(
-        flatten("a [ bracket that\nnever closes\nand more"),
-        "a [ bracket that\nnever closes\nand more",
-        "an unclosed bracket stays as written"
-    );
 }
 
 /// The source is named as its renderer labels it, else by the product's
@@ -404,6 +339,16 @@ const DRAWN: &[(u32, &str)] = &[
         9,
         "c6c9bd402a6def5d58042d6d879f42b6231ec2c0b768cb30ecef8c6fd198495c",
     ),
+    // A piece comes as plain words, so the golden's are words too.
+    (
+        10,
+        "24cac9bbd66ea2018cdbbeaf63f10344faf751a1cfbddcb83beff0f8f9c45593",
+    ),
+    // The same drawing, of a piece that comes with its structure marked.
+    (
+        11,
+        "24cac9bbd66ea2018cdbbeaf63f10344faf751a1cfbddcb83beff0f8f9c45593",
+    ),
 ];
 
 /// The guard on [`INDEX_TEXT_VERSION`]: a drawing that changes while the
@@ -468,7 +413,7 @@ fn a_date_keeps_the_offset_it_was_written_in() {
 }
 
 #[test]
-fn a_framed_piece_is_drawn_as_its_words_and_an_empty_item_as_its_envelope() {
+fn a_framed_piece_is_drawn_whole_and_an_empty_item_as_its_envelope() {
     let drawn = draw(&golden(), &Facts::default());
     assert_eq!(drawn[4].text, "Page 2: the warp core schematic\n");
     assert_eq!(drawn[4].lead, None);
@@ -476,37 +421,4 @@ fn a_framed_piece_is_drawn_as_its_words_and_an_empty_item_as_its_envelope() {
     assert_eq!(drawn[3].lead, None);
     assert_eq!(drawn[3].text, "A note with no author and no time.\n\n");
     assert_eq!(draw(&[item("", "", "")], &Facts::default())[0].text, "");
-}
-
-/// A body's links say what a person reads: a mention its name, an email
-/// or phone link the address beside it, an image its alt text, a shared
-/// link its text. Code keeps its brackets.
-#[test]
-fn a_bodys_links_are_drawn_as_their_text() {
-    for (body, drawn) in [
-        (
-            "[@Geordi](slack://user?team=T&id=U \"@Geordi (slack:T/U)\") ready?",
-            "@Geordi ready?",
-        ),
-        (
-            "ask [Deanna Troi](mailto:troi@enterprise.starfleet \"Deanna Troi\")",
-            "ask Deanna Troi <troi@enterprise.starfleet>",
-        ),
-        ("call [+17015550101](tel:+17015550101)", "call +17015550101"),
-        (
-            "![a tribble](/data/x/blob/1) and [the log](https://x.test/a)",
-            "a tribble and the log",
-        ),
-        (
-            "`arr[i](x)` stays, [Q] is no link",
-            "`arr[i](x)` stays, [Q] is no link",
-        ),
-        ("```\n[a](b)\n```\n[a](b)", "```\n[a](b)\n```\na"),
-        (
-            "[nested [brackets]](https://x.test \"a ) in a title\")",
-            "nested [brackets]",
-        ),
-    ] {
-        assert_eq!(flatten(body), drawn, "{body}");
-    }
 }

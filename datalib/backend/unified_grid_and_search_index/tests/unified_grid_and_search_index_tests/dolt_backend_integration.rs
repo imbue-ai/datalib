@@ -15,6 +15,7 @@ use datalib_unified_grid_and_search_index::db::{
 use datalib_unified_grid_and_search_index::dolt_repo::{listing_sql, DoltRepo};
 use datalib_unified_grid_and_search_index::grid_columns::GridColumn;
 use datalib_unified_grid_and_search_index::group::{group_sql, where_within, Within};
+use datalib_unified_grid_and_search_index::kind_columns::RowValue;
 use datalib_unified_grid_and_search_index::problems::{Ids, ProblemsQuery};
 use datalib_unified_grid_and_search_index::query::{parse_query, ParsedQuery};
 use datalib_unified_grid_and_search_index::repo::{DocumentStore, IndexRepo, LocatedProblem};
@@ -71,7 +72,7 @@ pub(crate) async fn insert_rows(writer: &sqlx::SqlitePool, rows: &[DatalibNode])
         row.bind_into(sql.query())
             .execute(writer)
             .await
-            .expect("insert grid row");
+            .expect("insert node");
     }
 }
 
@@ -89,7 +90,7 @@ fn chat_row_at(uuid: &str, source: &str, created_at: &str) -> DatalibNode {
         .is_document(true)
         .created_at(Some(created_at.to_string()))
         .name(Some("Test conv".to_string()))
-        .body("summary")
+        .words("summary")
         .source_url(Some(format!("https://claude.ai/chat/{uuid}")))
         .document_uuid(Some(uuid.to_string()))
         .build()
@@ -215,7 +216,7 @@ async fn dolt_repo_round_trip_search_and_chat_meta() {
         .created_at(Some("2026-04-01T10:01:00+00:00".to_string()))
         .author(Some("acct-a".to_string()))
         .message_index(Some(0))
-        .body("hello there")
+        .words("hello there")
         .document_uuid(Some("c-1".to_string()))
         .build()
         .unwrap();
@@ -547,7 +548,7 @@ async fn every_wire_field_survives_the_round_trip() {
         .phone(Some("+1 202 555 0101".to_string()))
         .name(Some("Captain's Log".to_string()))
         .message_index(Some(0))
-        .body("Stardate 47988.1")
+        .words("Stardate 47988.1")
         .source_url(Some("https://claude.ai/chat/row-1".to_string()))
         .upstream_id(Some("row-1".to_string()))
         .upstream_entity_kind(Some("conversation".to_string()))
@@ -616,8 +617,8 @@ async fn every_wire_field_survives_the_round_trip() {
         assert!(wire.get(key).is_none(), "{key}: {wire}");
     }
     // Set from the card `contact_records` holds for the row's document,
-    // which this one has none of.
-    let not_the_rows = ["contact"];
+    // which this one has none of, or what only a problem has.
+    let not_the_rows = ["contact", "severity", "code", "step_id"];
     for (key, value) in wire.as_object().unwrap() {
         if not_the_rows.contains(&key.as_str()) {
             continue;
@@ -762,23 +763,28 @@ async fn every_filter_key_is_served_by_an_index() {
             _ => unserved.push(format!("{q:?} (not served by its location): {plan:?}")),
         }
     }
-    // A key that walks the tree finds its nodes by name among the rows
-    // not inside a document, goes down through those rows alone, and from
-    // a row inside a document down every child. The rows come out by node
-    // and are sorted after. `at:` reads a node's own rows and what is
-    // filed there off the document's index.
+    // A key that keeps the rows under a node finds its nodes by name among
+    // the rows not inside a document, reads what is under them off
+    // `node_descendants` by its key, and goes down from a row inside a
+    // document filed under one of them, or named, through every child.
+    // The rows come out by node and are sorted after. `at:` reads a
+    // node's own rows and what is filed there off the document's index.
     let node = "00000000-0000-4000-8000-000000000001";
     let by_name = "nodes_outside_documents_by_name";
-    let walk = ["nodes_outside_documents_by_parent", "nodes_by_parent"];
+    let walk = ["PRIMARY KEY", "nodes_by_parent", "node_filings_by_under"];
     for (q, wanted) in [
         ("channel:x".to_string(), [&[by_name][..], &walk].concat()),
         ("subject:x".to_string(), [&[by_name][..], &walk].concat()),
-        (format!("node:{node}"), walk.to_vec()),
+        (format!("under:{node}"), walk.to_vec()),
         (format!("at:{node}"), vec!["nodes_in_document"]),
     ] {
         let plan = plan_of(&writer, &q).await;
         for index in wanted {
-            if !plan.iter().any(|d| d.contains(&format!("INDEX {index} "))) {
+            let served = |d: &String| {
+                d.contains(&format!("INDEX {index} "))
+                    || (index == "PRIMARY KEY" && d.contains("USING PRIMARY KEY (ancestor_uuid=?)"))
+            };
+            if !plan.iter().any(served) {
                 unserved.push(format!("{q:?} (not served by {index}): {plan:?}"));
             }
         }
@@ -853,7 +859,11 @@ fn statements_of(
         (
             "groups",
             (
-                group_sql("datalib_nodes", &where_sql, &[DatalibNodeColumn::Author]),
+                group_sql(
+                    "datalib_nodes",
+                    &where_sql,
+                    &[RowValue::Column(DatalibNodeColumn::Author)],
+                ),
                 params,
             ),
         ),
@@ -911,7 +921,7 @@ async fn beside_a_key_a_source_is_tested_never_walked() {
             let index = searched_index(&alone).expect("served alone").to_string();
             let covered = !NAMES_ONE_THING.contains(&key.key);
             let held = |column| Within {
-                column,
+                by: RowValue::Column(column),
                 value: Some("x".to_string()),
             };
             for beside in BESIDE {
@@ -954,7 +964,7 @@ async fn beside_a_key_a_source_is_tested_never_walked() {
                     (
                         format!("at:{node}{beside}"),
                         vec![Within {
-                            column: DatalibNodeColumn::SourceId,
+                            by: RowValue::Column(DatalibNodeColumn::SourceId),
                             value: Some("x".to_string()),
                         }],
                     ),
@@ -1209,7 +1219,7 @@ async fn an_entity_problem_is_located_at_its_items_document() {
         .provider(Provider::Slack)
         .kind(datalib_schema::kinds::Kind::new("Slack Message"))
         .source_label("Slack")
-        .body("a file")
+        .words("a file")
         .document_uuid(Some("md-2".to_string()))
         .build()
         .unwrap();
@@ -1348,6 +1358,38 @@ async fn a_cell_finds_the_rows_located_in_it() {
         .await
         .unwrap();
     assert_eq!(counts, vec![(datalib_h3::stored(region), 2)]);
+
+    // A tile at a fine resolution can need more ranges than SQLite joins
+    // `SELECT`s by `UNION ALL` (500): they are bound as one value, and each
+    // is still a walk of the index, never a scan of the table.
+    let many: Vec<_> = (0..600i64)
+        .map(|k| k * 10..=k * 10 + 1)
+        .chain(near_bay.iter().cloned())
+        .collect();
+    let counts = repo
+        .cell_counts(&parse_query(""), Resolution::Two, Some(&many), None)
+        .await
+        .unwrap();
+    assert_eq!(counts, vec![(datalib_h3::stored(region), 2)]);
+    let (sql, params) = datalib_unified_grid_and_search_index::db::cell_counts_sql(
+        "datalib_nodes",
+        &parse_query("is:document"),
+        datalib_h3::parent_bits(Resolution::Two),
+        Some(&many),
+        None,
+    );
+    let plan = explain(&writer, &sql, &params).await;
+    assert!(
+        plan.iter()
+            .any(|d| d.starts_with("SEARCH datalib_nodes USING")
+                && d.contains("INDEX nodes_by_h3 (h3>? AND h3<?)")),
+        "{plan:?}"
+    );
+    assert!(
+        plan.iter().all(|d| !d.starts_with("SCAN datalib_nodes")),
+        "{plan:?}"
+    );
+
     let counts = repo
         .cell_counts(
             &parse_query(&format!("place:{cell}")),

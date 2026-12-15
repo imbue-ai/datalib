@@ -93,17 +93,22 @@ crate::closed_set! {
         /// The download once stored this attachment's bytes, and they are
         /// gone; it renders without them.
         BlobMissing = "blob_missing",
-        /// A limit in the config said not to fetch this record. Nothing
-        /// failed, but the record is not in the mirror.
+        /// A size limit said not to fetch this record or a part of it:
+        /// the config's, the download's own, or the service's (an export
+        /// Google will not make past 10 MB). Nothing failed, but what it
+        /// covers is not in the mirror.
         OverSizeLimit = "over_size_limit",
         /// What was asked for is not there: a configured entry (a label,
         /// a channel) upstream does not have, or a file a record names
         /// that is missing from the export or the folder.
         NotFound = "not_found",
-        /// A configured entry that exists and this credential cannot read.
+        /// Something that exists and this credential may not read: a
+        /// configured entry, or a part of a record its owner keeps from
+        /// this account (a Drive file with download turned off).
         Forbidden = "forbidden",
         /// A setting the run did not use because another one the config
-        /// gives takes its place.
+        /// gives takes its place, or an id a record gives itself that
+        /// another record already has.
         Ignored = "ignored",
         /// A unit a render looked at produced no document, though its rows
         /// are still upstream; an earlier document is kept.

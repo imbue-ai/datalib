@@ -2,8 +2,14 @@
 source: datalib/backend/unified_grid_and_search_index/tests/unified_grid_and_search_index_tests/fixture_terms_snapshot.rs
 expression: source.render()
 ---
+00000000-0000-817f-829f-035f54d7736e  Source Data
+  title: slack-diff
+00000000-0000-83d9-92b1-9004968d8c54  Comparison
+  title: slack-diff
 00000000-0000-87ab-a60d-1f9a44cf9350  Slack Channel
   title: bridge
+00000000-0000-8a01-ac58-6893ae32a5b1  Step
+  title: slack-diff/render_markdown
 00000000-0000-8a9d-8cd0-3cf7667cb21b  Slack Workspace
   title: USS Enterprise NCC-1701-D
 00000000-0000-8209-b9a9-5e8e8a2f0239  Slack Thread
@@ -34,7 +40,7 @@ expression: source.render()
   from: slack:T_NCC1701D/U_WORF
   author: Worf
 00000000-0000-8827-877d-5fdc4dc4394b  Slack Thread
-  title: I recommend raising shields *now*, Captain.
+  title: I recommend raising shields now, Captain.
   participant: slack:T_NCC1701D/U_PICARD
   participant: slack:T_NCC1701D/U_WORF
 0b7698f7-7280-8aef-a980-fc3c5f4bf06a  Slack Reaction

@@ -1,10 +1,7 @@
 //! One activity as a person reads it: what it was, when, and the
 //! numbers Garmin summarised it with. Pure; `render.rs` writes it.
 
-use std::fmt::Write as _;
-
-use datalib_etl_render::html::escape_md_inline;
-use datalib_etl_render::message::stamp_text_html;
+use datalib_etl_render::blocks::{self, text as plain, Block, Inline};
 use datalib_etl_timeseries_render::text::thousands;
 use serde_json::Value;
 
@@ -177,32 +174,30 @@ fn pace(type_key: Option<&str>, distance_m: Option<f64>, secs: Option<f64>) -> O
 }
 
 /// The body of the activity's page, below its title.
-pub fn body(out: &mut String, a: &Activity, device: Option<&str>) {
-    out.push_str("| | |\n| --- | --- |\n");
-    for (label, value) in a.facts() {
+pub fn body(a: &Activity, device: Option<&str>) -> Block {
+    let summary = a.facts().into_iter().map(|(label, value)| {
         let value = match (label, a.start_iso()) {
-            ("Start", Some(start)) => stamp_text_html(&start),
-            _ => escape_md_inline(&value),
+            ("Start", Some(start)) => Inline::Time(start),
+            _ => plain(value),
         };
-        let _ = writeln!(out, "| {label} | {value} |");
-    }
-    if let Some(d) = device {
-        let _ = writeln!(out, "| Device | {} |", escape_md_inline(d));
-    }
-    let _ = writeln!(
-        out,
-        "| Original FIT file | {} |",
-        if a.fit_blake3.is_some() {
-            "kept"
-        } else {
-            "not downloaded"
-        }
-    );
-    let _ = writeln!(out, "| Garmin activity id | {} |", escape_md_inline(&a.id));
-    out.push('\n');
+        (label, vec![value])
+    });
+    let fit = match a.fit_blake3 {
+        Some(_) => "kept",
+        None => "not downloaded",
+    };
+    let rest = [
+        ("Device", device),
+        ("Original FIT file", Some(fit)),
+        ("Garmin activity id", Some(a.id.as_str())),
+    ];
+    let rest = rest
+        .into_iter()
+        .filter_map(|(label, value)| Some((label, vec![plain(value?)])));
+    blocks::facts(summary.chain(rest))
 }
 
-/// The grid row's text: the name, then the facts on one line.
+/// The node's text: the name, then the facts on one line.
 pub fn row_text(a: &Activity) -> String {
     let facts: Vec<String> = a
         .facts()
@@ -277,8 +272,7 @@ mod tests {
     #[test]
     fn text_from_garmin_is_escaped_in_the_table() {
         let a = activity(json!({"locationName": "<b>Ten</b> Forward | bar"}));
-        let mut out = String::new();
-        body(&mut out, &a, Some("<i>x</i>"));
+        let out = datalib_etl_render::blocks::draw(&[body(&a, Some("<i>x</i>"))]);
         assert!(!out.contains("<b>") && !out.contains("<i>"), "{out}");
         assert!(out.contains("\\|"), "{out}");
     }

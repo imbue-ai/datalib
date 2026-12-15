@@ -15,14 +15,13 @@ Farpoint Station, stardate 41153.7
 Speaker notes
 
 Keep it short; the captain wants us down by 0900.
-
 # Who goes
 
 Away team:
 
 - Commander Riker
 - Lieutenant Commander Data
-    - Tricorder sweeps of the lower levels
+  - Tricorder sweeps of the lower levels
 - Lieutenant Yar
 💬 2 comments on “Tricorder sweeps of the lower levels”
 
@@ -37,9 +36,17 @@ Report to **Transporter Room 3** at 0845.
 
 Farpoint Station from orbit
 
+*(image not downloaded: The Bandi city, simulated)*
+
+*(image not downloaded: The tunnels below it, simulated)*
+
 Speaker notes
 
 Data has asked to study the station's power grid.
+
+--- chunk 1
+title: Away team briefing | text: Source: Google Drive
+In: My Drive › Senior staff (Folder)
 
 # Schedule
 
@@ -54,9 +61,7 @@ In: People
 
 # Jean-Luc Picard <picard@enterprise.starfleet>
 
-Email:
-
-picard@enterprise.starfleet
+Email: picard@enterprise.starfleet
 
 === google-drive 00000000-0000-855b-b800-796e1b9e77f3 Warp core maintenance schedule
 --- chunk 0
@@ -102,7 +107,7 @@ In: My Drive › Senior staff (Folder)
 Led by William Riker <riker@enterprise.starfleet>, per the Away team protocols.
 
 - Lieutenant Worf, security
-    - Phaser on stun
+  - Phaser on stun
 - Data, operations
 💬 1 comment on “Phaser on stun”
 
@@ -111,7 +116,7 @@ Led by William Riker <riker@enterprise.starfleet>, per the Away team protocols.
 
 Stun only. Q is watching.
 1. Beam down
-1. Report to the bridge
+2. Report to the bridge
 
 | Station | Officer |
 | Conn | Wesley Crusher |
@@ -149,7 +154,6 @@ Engineering notes
 # Warp core
 
 Dilithium matrix realigned. *Do not* vent the plasma.
-
 # Holodeck
 
 Program 3 needs a safety interlock.

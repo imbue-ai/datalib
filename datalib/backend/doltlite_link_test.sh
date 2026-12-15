@@ -29,13 +29,6 @@ if [[ -n "${DATALIB_BIN_DIR:-}" ]]; then
     shell="${DATALIB_BIN_DIR}/datalib-doltlite"
     vcf="${DATALIB_VCF_DIR:?set DATALIB_VCF_DIR alongside DATALIB_BIN_DIR}/Bridge.vcf"
 else
-    f=bazel_tools/tools/bash/runfiles/runfiles.bash
-    # shellcheck disable=SC1090
-    source "${RUNFILES_DIR:-/dev/null}/$f" 2>/dev/null \
-      || source "$(grep -sm1 "^$f " "${RUNFILES_MANIFEST_FILE:-/dev/null}" | cut -f 2- -d ' ')" 2>/dev/null \
-      || source "$0.runfiles/$f" 2>/dev/null \
-      || source "$0.runfiles/_main/$f" 2>/dev/null \
-      || { echo >&2 "ERROR: cannot find bazel runfiles bootstrap"; exit 1; }
     dag="$(rlocation _main/datalib/backend/bin_unstamped/datalib-pipeline)"
     shell="$(rlocation _main/datalib/backend/bin_unstamped/datalib-doltlite)"
     vcf="$(rlocation _main/datalib/backend/etl/providers/contacts/tests/fixtures/carddav_tng/Bridge.vcf)"
@@ -78,6 +71,7 @@ id = "unified_grid_and_search_index"
 [[steps]]
 id = "unified_grid_and_search_index/unified_grid_and_search_index"
 command = "datalib-step run unified_grid_and_search_index"
+config_entries = true
 inputs = ["contacts/render_markdown"]
 reads = "pinned"
 [steps.params]

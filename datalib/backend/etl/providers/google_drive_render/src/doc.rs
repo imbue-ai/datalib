@@ -8,6 +8,7 @@ use std::collections::HashMap;
 use datalib_etl_doc_common::{Block, Inline, Marks, Table};
 use datalib_etl_render::html::without_bidi_controls;
 use datalib_handle::Handle;
+use datalib_id::composite_key;
 use serde_json::Value;
 
 use crate::unsupported::Unsupported;
@@ -17,8 +18,23 @@ use crate::unsupported::Unsupported;
 pub struct DocBody {
     pub blocks: Vec<Block>,
     pub unsupported: Vec<Unsupported>,
-    /// Images the JSON names whose bytes the store does not hold.
-    pub images_missing: Vec<String>,
+    pub images_missing: Vec<MissingImage>,
+    /// Headings with no `headingId` (or in a tab with no `tabId`), or
+    /// slides with no `objectId`, which nothing can key a row on.
+    pub headings_unkeyed: Vec<String>,
+}
+
+/// An image the JSON names whose bytes the store does not hold.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MissingImage {
+    /// Where its link was.
+    pub pointer: String,
+    /// What it is called, as the page shows it.
+    pub name: String,
+    /// Its id within the file.
+    pub id: Option<String>,
+    /// The `objectId` of the slide it is on, in a deck.
+    pub slide: Option<String>,
 }
 
 /// Families Docs offers that are monospace. A run in one is code.
@@ -120,6 +136,8 @@ pub(crate) struct ListItem {
 /// What one tab's elements need from the tab around them.
 struct Tab<'v> {
     pointer: String,
+    /// Its `tabId`.
+    id: Option<&'v str>,
     doc: &'v Value,
 }
 
@@ -157,6 +175,23 @@ struct Paragraph {
 }
 
 impl Cx<'_> {
+    /// A heading's id within the Doc: its tab's `tabId`, then its own
+    /// `headingId`; a tab's own heading has the tab's alone.
+    fn heading_id(&mut self, tab: &Tab, heading_id: Option<&str>, pointer: &str) -> Option<String> {
+        let Some(tab_id) = tab.id else {
+            return self.unkeyed_heading(pointer);
+        };
+        Some(match heading_id {
+            Some(h) => composite_key(&[tab_id, h]),
+            None => composite_key(&[tab_id]),
+        })
+    }
+
+    fn unkeyed_heading(&mut self, pointer: &str) -> Option<String> {
+        self.out.headings_unkeyed.push(pointer.to_string());
+        None
+    }
+
     fn push(&mut self, block: Block) {
         self.end_list();
         self.out.blocks.push(block);
@@ -174,6 +209,7 @@ impl Cx<'_> {
         };
         let tab_cx = Tab {
             pointer: format!("{pointer}/documentTab"),
+            id: tab.pointer("/tabProperties/tabId").and_then(Value::as_str),
             doc,
         };
         if titled {
@@ -181,9 +217,11 @@ impl Cx<'_> {
                 .pointer("/tabProperties/title")
                 .and_then(Value::as_str)
                 .unwrap_or("Untitled tab");
+            let id = self.heading_id(&tab_cx, None, &format!("{pointer}/tabProperties"));
             self.push(Block::Heading {
                 level: 1,
                 content: vec![Inline::plain(&without_bidi_controls(title))],
+                id,
             });
         }
         let body = doc
@@ -275,7 +313,17 @@ impl Cx<'_> {
             _ => None,
         };
         let block = match heading {
-            Some(level) => Block::Heading { level, content },
+            Some(level) => {
+                let heading_id = p
+                    .pointer("/paragraphStyle/headingId")
+                    .and_then(Value::as_str)
+                    .filter(|id| !id.is_empty());
+                let id = match heading_id {
+                    Some(h) => self.heading_id(tab, Some(h), pointer),
+                    None => self.unkeyed_heading(pointer),
+                };
+                Block::Heading { level, content, id }
+            }
             None if style == Some("SUBTITLE") => Block::Para(
                 content
                     .into_iter()
@@ -477,7 +525,12 @@ impl Cx<'_> {
         );
         let src = self.images.get(&pointer).cloned();
         if src.is_none() {
-            self.out.images_missing.push(pointer);
+            self.out.images_missing.push(MissingImage {
+                pointer,
+                name: alt.to_string(),
+                id: Some(composite_key(&[tab.id.unwrap_or_default(), id])),
+                slide: None,
+            });
         }
         Ok(Inline::Image {
             alt: alt.to_string(),
@@ -626,10 +679,7 @@ impl Cx<'_> {
     /// reported.
     fn unsupported(&mut self, key: &str, pointer: &str, value: &Value) -> Block {
         let u = Unsupported::new(key, pointer, value);
-        let block = Block::Raw {
-            md: u.details(),
-            text: String::new(),
-        };
+        let block = Block::Page(u.details());
         self.out.unsupported.push(u);
         block
     }
@@ -810,7 +860,7 @@ pub(crate) fn style_marks(ts: Option<&Value>) -> Marks {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use datalib_etl_doc_common::markdown;
+    use crate::markdown;
     use serde_json::json;
 
     fn doc(content: Value) -> Value {
@@ -849,6 +899,32 @@ mod tests {
         assert_eq!(
             md,
             "# Captain's log\n\n## Stardate 41153.7\n\nWe are departing Farpoint."
+        );
+    }
+
+    /// A heading carries its tab's id and its own `headingId`, and one
+    /// with no `headingId` carries none and is reported.
+    #[test]
+    fn a_heading_is_known_by_its_tab_and_heading_id() {
+        let mut keyed = styled_para("HEADING_1", "Bridge\n");
+        keyed["paragraph"]["paragraphStyle"]["headingId"] = json!("h.bridge");
+        let body = convert(
+            &doc(json!([keyed, styled_para("HEADING_2", "Unkeyed\n")])),
+            &HashMap::new(),
+        );
+        let ids: Vec<Option<&str>> = body
+            .blocks
+            .iter()
+            .map(|b| match b {
+                Block::Heading { id, .. } => id.as_deref(),
+                _ => panic!("{b:?}"),
+            })
+            .collect();
+        let bridge = composite_key(&["t.0", "h.bridge"]);
+        assert_eq!(ids, [Some(bridge.as_str()), None]);
+        assert_eq!(
+            body.headings_unkeyed,
+            ["/tabs/0/documentTab/body/content/1/paragraph"]
         );
     }
 
@@ -985,7 +1061,12 @@ mod tests {
             markdown(&body.blocks),
             "*(image not downloaded: NCC-1701-D)*"
         );
-        assert_eq!(body.images_missing, vec![pointer.to_string()]);
+        let missing: Vec<&str> = body
+            .images_missing
+            .iter()
+            .map(|m| m.pointer.as_str())
+            .collect();
+        assert_eq!(missing, [pointer]);
     }
 
     #[test]
@@ -1070,6 +1151,6 @@ mod tests {
     #[test]
     fn a_soft_line_break_is_a_line_break() {
         let md = render(json!([styled_para("NORMAL_TEXT", "Picard\u{b}Riker\n")]));
-        assert_eq!(md, "Picard<br>\nRiker");
+        assert_eq!(md, "Picard<br>Riker");
     }
 }

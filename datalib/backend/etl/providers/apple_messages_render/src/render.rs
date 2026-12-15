@@ -9,6 +9,7 @@
 //! database. Attachments are named, not copied (INGEST.md says why), so
 //! each renders as a placeholder carrying its path.
 
+use datalib_etl_render::blocks::typed;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::Path;
 
@@ -22,7 +23,6 @@ use datalib_etl_chat_common::types::{
     NormalizedDoc, NormalizedReaction, Recipient, UpstreamRef,
 };
 use datalib_etl_chat_common::unread::{integer_order, is_unread, Marks, ReadMark};
-use datalib_etl_chat_common::TextFormat;
 use datalib_etl_render::grid_index::RenderedDocument;
 use datalib_etl_render::inputs::{changed_rows, Inputs, RawRange, RenderUnit, RenderUnits};
 use datalib_etl_render::pages::{block_on, pages_of_rows, PageSize};
@@ -37,18 +37,8 @@ use sqlx::Row;
 use crate::typedstream::attributed_body_text;
 use datalib_sql::{sql, sql_id, Sql};
 
-/// v2: every id carries its row's `created_at` in its leading bits
-///     (`datalib_id`'s v8 layout).
-/// v4: the author span carries the author's handle as `data-handle`.
-/// v5: a `+1` number without ten digits after the 1 has no handle.
-/// v6: a message someone else sent is to the account (`to:me`).
-/// v7: a body that cannot be decoded is a problem on its message.
-/// v8: a body archived as an NSMutableAttributedString decodes; a
-///     message in no chat is a problem.
-/// v9: a chat is one document, keyed on the chat's own uuid, rather than
-///     one per month; an inline reply is a reply edge to its thread's
-///     first message.
-/// v10: each chat's render unit is its raw key, not its document uuid.
+/// Bump when what this crate writes for a document changes, so that the
+/// documents already stored are rendered again.
 pub const RENDER_VERSION: u32 = 10;
 
 pub const STAMP_PRECISION: RecordStampPrecision = RecordStampPrecision::Seconds;
@@ -103,7 +93,6 @@ fn profile() -> RenderProfile {
         reaction_kind: crate::kinds::MESSAGES_TAPBACK,
         chat_entity_kind: ENTITY_KIND_CONVERSATION,
         render_version: RENDER_VERSION,
-        text_format: TextFormat::Plain,
         layout: datalib_etl_chat_common::Layout::Chat,
         remote_media: None,
     }
@@ -731,11 +720,14 @@ impl ChatBuild {
             (None, true) => ItemKind::Text,
         };
         let mut problems = Vec::new();
-        let text = body_text(r.get("text"), r.get("attributedBody"), &mut problems);
+        let text = body_text(r.get("text"), r.get("attributedBody"), &mut problems)
+            .map(|t| typed(&t))
+            .unwrap_or_default();
         if let Some(target) = r.get::<Option<String>, _>("thread_originator_guid") {
             self.replies.push((self.items.len(), target));
         }
         self.items.push(NormalizedChatItem {
+            place: None,
             reply_to: None,
             message_uuid: message_uuid(source_id, &guid, date_ms),
             author_handle,
@@ -825,6 +817,7 @@ impl ChatBuild {
             inputs: self.inputs.declared(),
             containers: Vec::new(),
             filed_under: Vec::new(),
+            kind: None,
             chat_uuid,
             external_id: Some(self.guid.clone()),
             id: self.guid,

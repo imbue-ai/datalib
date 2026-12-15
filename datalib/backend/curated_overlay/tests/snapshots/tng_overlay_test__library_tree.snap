@@ -29,7 +29,7 @@ Data  [area]
     USS Enterprise NCC-1701-D  [Slack Workspace]
       bridge  [Slack Channel]
         - Captain's Log, Stardate 47988.1.  (Slack Thread)
-        - I recommend raising shields *now*, Captain.  (Slack Thread)
+        - I recommend raising shields now, Captain.  (Slack Thread)
         - Mr. Data, status report.  (Slack Thread)
         - New combadge prototypes — thoughts?  (Slack Thread)
         - Shields up. Red alert.  (Slack Thread)
@@ -47,6 +47,7 @@ Data  [area]
         - Warp core efficiency at 99.7%.  (Slack Thread)
       People  [People]
         - Jean-Luc Picard  (Contact)
+        - Leah Brahms  (Contact)
         - Lt. Cmdr. Data  (Contact)
         - Slackbot  (Contact)
         - William T. Riker  (Contact)
@@ -164,7 +165,7 @@ Data  [area]
       - Gemini  (Gemini Activity)
     Google Chat  [Google Product]
       - Jean-Luc Picard, William Riker  (Google Chat)
-      - Ten Forward regulars  (Google Chat)
+      Ten Forward regulars  [Google Chat Space] · document
     Google Maps  [Google Product]
       - Google Maps  (Google Maps Activity)
       - Away team favourites  (Google Maps List)
@@ -210,6 +211,7 @@ Data  [area]
       - Hull Integrity Survey  (PDF Document)
       - warp_core_manual.pdf  (PDF Document)
     holodeck  [Folder]
+      - A record of pdf_paths could not be fetched from the source: classify: Invalid PDF structure (holodeck/corrupt.pdf)  (Problem)
   garmin  [data]
   ship-air  [data]
   facebook  [data]
@@ -257,14 +259,18 @@ Data  [area]
     Bridge  [Calendar]
       - Senior staff briefing — Borg incursion  (Changed Occurrence)
       - Starfleet Academy guest lecture: first contact protocols  (Changed Occurrence)
+      - Away team: Lord Howe Island tide survey  (Event)
       - Reception for the Klingon delegation  (Event)
       - Shore leave on Risa  (Event)
       - Officers' poker night  (Recurring Event)
       - Senior staff briefing  (Recurring Event)
     Engineering  [Calendar]
       - Dilithium shipment arrives  (Event)
+      - Reception for the Klingon delegation  (Event)
       - Data's activation day  (Recurring Event)
       - Warp core maintenance  (Recurring Event)
+    Ten Forward  [Calendar]
+      - Reception for the Klingon delegation  (Event)
   google-drive  [data]
     Enterprise-D Engineering  [Shared Drive]
       Engineering  [Folder]
@@ -348,13 +354,18 @@ Data  [area]
       - Beverly Crusher  (Contact)
       - Data  (Contact)
       - Deanna Troi  (Contact)
+      - Deleted User  (Contact)
       - Geordi La Forge  (Contact)
+      - Guinan  (Contact)
       - Jean-Luc Picard  (Contact)
+      - Ship's Computer  (Contact)
       - William Riker  (Contact)
-    Senior Staff  [Google Chat] · document
-    Beverly Crusher, Deanna Troi, Jean-Luc Picard  [Google Chat] · document
-    Jean-Luc Picard, William Riker  [Google Chat] · document
-    Deleted User, Jean-Luc Picard  [Google Chat] · document
+    Senior Staff  [Google Chat Space] · document
+    Beverly Crusher, Deanna Troi, Guinan  [Google Chat] · document
+    William Riker  [Google Chat] · document
+    Deleted User  [Google Chat] · document
+    Data  [Google Chat] · document
+    Ship's Computer  [Google Chat] · document
   granola  [data]
     Ten Forward: poker night  [Granola Meeting] · document
     Ready room: Lieutenant Barclay  [Granola Meeting] · document
@@ -425,7 +436,7 @@ Home  [area]
     bridge  [link] → datalib:node/00000000-0000-8f60-ba32-16c7cfd5d914
     Bridge Operations Handbook  [link] · document → datalib:node/0b75b842-ba60-8131-881b-f4b981d5c44a
     Missions  [link] → datalib:node/00000000-0000-8395-83d6-5ff519acb829
-    tng_email  [link] → datalib:group/tng_email
+    tng_email  [link] → datalib:node/00000000-0000-89b2-ad8c-7e69c40674a6
   Contacts  [link] → datalib:applet/datalib_contacts
   Senior staff (Datalib)  [link] → datalib:node/[label Senior staff (Datalib)]
   ten-forward  [link] → datalib:node/00000000-0000-81e6-aaab-37bb9584a20e
@@ -568,7 +579,7 @@ Manage  [area]
       embed  [step]
       USS Enterprise NCC-1701-D  [Slack Workspace]
         bridge  [Slack Channel]
-          - I recommend raising shields *now*, Captain.  (Slack Thread)
+          - I recommend raising shields now, Captain.  (Slack Thread)
           - Mr. Data, status report.  (Slack Thread)
           - Shields up. Red alert.  (Slack Thread)
   Indexes  [area]

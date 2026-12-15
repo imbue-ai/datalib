@@ -132,6 +132,11 @@ export type SearchRow = {
   // The row's picture, as a `datalib:photo/<id>` name (`uri.ts`). Null on
   // a row with none of its own.
   image: string | null;
+  // On a problem's own row (`kind:Problem`): `error` or `warning`, what
+  // went wrong in one word, and the step that found it. Null elsewhere.
+  severity: string | null;
+  code: string | null;
+  step_id: string | null;
   // Rank score. Present when the row came from a ranked free-text
   // search; omitted for a query of structured terms alone.
   score?: number;
@@ -191,6 +196,8 @@ export type RowsResponse<Row> = RowsSpec & {
   // surface a 500. `api.ts` raises each as a toast so the user sees
   // them; the field is omitted when empty (serde `skip_serializing_if`).
   errors?: string[];
+  // The errors are a refusal, until an upgrade has rebuilt the index.
+  not_now?: boolean;
   // Why the query cannot be read as typed (the search's alone). Not an
   // error: mid-keystroke it is usually a filter not finished yet.
   refused?: string[];
@@ -209,7 +216,7 @@ export type SearchResponse = RowsResponse<SearchRow> & { query_echo: QueryEcho }
 // scrolling/highlighting uses the `<div data-section-uuid="…">`
 // wrappers the renderer emits (one per message, plus nested ones for
 // tool_use / tool_result / thinking blocks). The attribute value is
-// the same as the grid row's `uuid` column.
+// the same as the node's `uuid` column.
 // One row from the `edges` table joined with the destination
 // markdown's title. The backend produces this list on every
 // `{UNIFIED_GRID_AND_SEARCH_INDEX}/doc/{uuid}` response — see `EdgeRowOut` in
@@ -293,7 +300,7 @@ export type DocumentResponse = {
   source_label: string | null;
   source_url: string | null;
   /// The configured source this document came from, as the grid's
-  /// Source column shows it; null when no grid row points at the doc.
+  /// Source column shows it; null when no node points at the doc.
   source_ref: Identity | null;
   /// The picture the document is, where it is one (`datalib:photo/…`):
   /// such a document has no page, and `pieces` is empty.
@@ -456,6 +463,10 @@ export type LibraryChild = {
   /// A word drawn after the label: how much is filed under a person's
   /// label.
   description?: string;
+  /// How many rows of the index are below it, at any depth: what
+  /// `under:` it finds besides itself. Absent for a node the index holds
+  /// nothing below.
+  items?: number;
   has_children: boolean;
   /// The document a place is, when it is one.
   doc?: string;
@@ -464,6 +475,8 @@ export type LibraryChild = {
   /// The source whose data this node is, or a link names: drawn as that
   /// source's group, which lives under Manage › Sources.
   source?: string;
+  /// That source's group's node, as its chip names it.
+  source_node?: string;
   /// A folder or a link a person keeps under Home.
   home?: boolean;
   /// What a link names, a `datalib:` name.
@@ -472,7 +485,22 @@ export type LibraryChild = {
   gone?: boolean;
   /// A label a person made, in the Annotations app: drawn with ✊.
   annotation_label?: boolean;
+  /// The group of the config this node is, or a link names, by its id.
+  group?: string;
+  /// The step of the config this node is, or a link names, by its id.
+  step?: string;
+  /// Who a conversation with no name of its own is named after, the most
+  /// active first: by handle, and the name it showed for each.
+  people?: NamedPerson[];
+  /// Who wrote it, by handle: a message's sender.
+  author?: string;
+  /// A node of a source's tree, which the index holds.
+  indexed?: boolean;
 };
+
+/// Someone a node is named after; one with no handle is known by the name
+/// shown alone.
+export type NamedPerson = { handle?: string; shown: string };
 
 /// What lies directly under one node of the Library tree, whatever kind
 /// it is; `null` asks for the top.
@@ -490,6 +518,20 @@ export async function fetchLibraryChildren(
 export async function fetchLibraryNode(node: string, signal?: AbortSignal): Promise<LibraryChild> {
   const path = `${UNIFIED_GRID_AND_SEARCH_INDEX}/library/node?node=${encodeURIComponent(node)}`;
   return (await getJson<{ node: LibraryChild }>(path, signal, { toast: false })).node;
+}
+
+/// Each of `names` as `fetchLibraryNode` answers it, by the name it was
+/// asked by, but for whether it opens, which is not read; a name of
+/// nothing in this library is absent. What a node chip is drawn from.
+export async function fetchLibraryNodes(names: string[]): Promise<Map<string, LibraryChild>> {
+  const r = await fetch(`${UNIFIED_GRID_AND_SEARCH_INDEX}/library/nodes`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ names }),
+  });
+  if (!r.ok) throw new Error(`library/nodes → ${r.status}: ${await r.text()}`);
+  const body = (await r.json()) as { nodes: Record<string, LibraryChild> };
+  return new Map(Object.entries(body.nodes));
 }
 
 /// Where a node of the Library tree lives, its canonical path: the nodes
@@ -757,7 +799,7 @@ async function getJson<T>(
 }
 
 function toastFailure(err: ApiError): void {
-  pushToast(err.message, "error", null, isNotNow(err) ? "info" : "error");
+  pushToast(err.message, "error", null, isNotNow(err));
 }
 
 // Only a body that says it is JSON is read as JSON: some same-origin
@@ -868,7 +910,7 @@ export async function fetchRows<Row>(
   // as its own toast — the dedupe window in `pushToast` keeps repeated
   // keystroke-driven searches from spamming the tray.
   if (r.errors && r.errors.length > 0) {
-    for (const e of r.errors) pushToast(e);
+    for (const e of r.errors) pushToast(e, "error", null, r.not_now);
   }
   return r;
 }
@@ -898,6 +940,7 @@ export type GroupsResponse<Row = SearchRow> = {
   search_error?: string | null;
   search_index_missing?: boolean;
   errors: string[];
+  not_now?: boolean;
   refused?: string[];
 };
 
@@ -914,7 +957,7 @@ export async function fetchGroups<Row = SearchRow>(
   const r = await getJson<GroupsResponse<Row>>(`${url}/groups?${params.toString()}`, signal, {
     toast: false,
   });
-  for (const e of r.errors) pushToast(e);
+  for (const e of r.errors) pushToast(e, "error", null, r.not_now);
   if (r.truncated)
     pushToast("There are more groups than the grid can show; the rest are left out.");
   return r;
@@ -1480,10 +1523,13 @@ export type Identity = {
   label: string;
   icon?: string | null;
   detail?: string | null;
-  /// The group, step or node this names, as a chip's URI
-  /// (`datalib:group/slack`, `datalib:node/<uuid>`), when the viewer should
-  /// draw it as a chip it can open.
+  /// The node this names, as a chip's URI (`datalib:node/<uuid>`), when
+  /// the viewer should draw it as a chip it can open.
   entity?: string | null;
+  /// The `[[groups]]` or `[[steps]]` entry `entity` is the node of, by
+  /// its id, when it is one: drawn as that entry's chip, not a document's.
+  group?: string | null;
+  step?: string | null;
 };
 
 export type Sample = { at: string; value: number };
@@ -1560,6 +1606,9 @@ export type ManageRow = {
   key: string;
   path: string[];
   kind: ManageRowKind;
+  /// A group's or a step's node, `datalib:node/<id as words>-<uuid>`: what
+  /// its chip names it by. Null for any other row.
+  node: string | null;
   group: string | null;
   written_group: string | null;
   inputs: string[];
@@ -1977,6 +2026,9 @@ export type RunLogLine = {
   // The commit the writing process was built from, when it knew: what
   // `filename` and `line_number` in `fields` are relative to.
   git_hash: string | null;
+  // The nodes of `step` and `group_id`, as their chips name them.
+  step_node: string | null;
+  group_node: string | null;
 };
 
 // Recent runs, newest first; with `step`, only the runs an invocation of

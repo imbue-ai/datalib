@@ -25,28 +25,28 @@ always means the server restarted and minted a new one.
 ## The model
 
 The sync pipeline is driven by `<root>/config.toml`, which holds three
-kinds of entry. `[[groups]]` is what a person sees as one thing: an
-`id` (one directory name), a `name`, and for a source a `type`.
-`[[steps]]` is the pipeline: each step has an `id` — the one tree it
-writes, whose first part is its group — the `command` it runs, and the
-`inputs` it reads. Datalib's own steps run `datalib-step run <function>
-[<type>]` (the functions `ingest`, `render_markdown`,
-`render_time_series`, `render_occurrences`, `embed`,
+kinds of entry. `[[groups]]` is what a person sees as one thing: an `id`
+(one directory name), a `name`, and for a source a `type`. `[[steps]]`
+is the pipeline: each step has an `id` — the one tree it writes, whose
+first part is its group — the `command` it runs, and the `inputs` it
+reads. Datalib's own steps run `datalib-step run <function> [<type>]`
+(the functions `ingest`, `render_markdown`, `render_time_series`,
+`render_occurrences`, `embed`, `embed_images`,
 `unified_grid_and_search_index`, `embedding_map` and
-`time_series_index`), with an id of `<group>/<function>` and the
-group's `type` as `<type>`; a custom step names its own program.
-`[[applets]]` is the app surface — long-lived servers that contribute
-card components and the endpoints behind them, filed under a group but
-declaring no inputs because they read what steps wrote. This guide is
-about groups and steps; for applets see `datalib-step help applets`.
-Edges are the declared `inputs`, which name steps by id — file order
-does not matter to the runner. It does to a person: the Sources screen
-lists groups and steps in file order, and writes them in the order data
-flows, each source above the `unified_grid_and_search_index` group and
-each step below the steps it reads. Write yours the same way. A step
-with no `inputs` is a **source step** (where a sync normally starts);
-every source feeds the fan-in step under the
-`unified_grid_and_search_index` group.
+`time_series_index`), with an id of `<group>/<function>` and the group's
+`type` as `<type>`; a custom step names its own program. `[[applets]]`
+is the app surface — long-lived servers that contribute card components
+and the endpoints behind them, filed under a group but declaring no
+inputs because they read what steps wrote. This guide is about groups
+and steps; for applets see `datalib-step help applets`. Edges are the
+declared `inputs`, which name steps by id — file order does not matter
+to the runner. It does to a person: the Sources screen lists groups and
+steps in file order, and writes them in the order data flows, each
+source above the `unified_grid_and_search_index` group and each step
+below the steps it reads. Write yours the same way. A step with no
+`inputs` is a **source step** (where a sync normally starts); every
+source feeds the fan-in step under the `unified_grid_and_search_index`
+group.
 
 Each `datalib-step` step also says how it reads its inputs and which
 locks it holds, because the runner works out nothing from the program's
@@ -119,6 +119,7 @@ id = "unified_grid_and_search_index"
 [[steps]]
 id = "unified_grid_and_search_index/unified_grid_and_search_index"
 command = "datalib-step run unified_grid_and_search_index"
+config_entries = true
 network = "any"
 inputs = ["*/render_markdown"]
 reads = "pinned"
@@ -191,22 +192,11 @@ The config is always TOML in the shape above — the server reads and
 writes no other. A config in the oldest retired shape (steps with a
 `datalib-step download …` or `datalib-step render …` command) is
 refused, and the diagnostic says so; tell the user to rewrite it once
-with
-`datalib-migrate-config <data_root> --force`. There is no API for it,
-and you should not try to translate the file yourself. Every other
+with `datalib-migrate-config <data_root> --force`. There is no API for
+it, and you should not try to translate the file yourself. Every other
 older shape the server rewrites itself as soon as it reads the file,
 keeping the old text as `config.toml.bak`, so re-read the config after
-writing one: steps written as `group` + `function`, a bare `command =
-"datalib-step"`, the top-level `checkpoint_cadence`, `render_pages` and
-`[modal]` (which become variables in `[env]`), a `qmd_index`,
-`keyword_index` or `qmd_aggregator` step (each source's `embed` and
-`unified_grid_and_search_index` do that work, and a source that was not
-keyword-indexed is listed in the index step's `params.not_searched`), a
-`grid_index` step (the index step's old function), the index group under
-an earlier name (`unified_index`, `unified_document_index`), a lock
-named `qmd_embed` (now `embedder`), and an id with capitals in it (every
-id is lower case, since each names a folder, and the server moves the
-folder too). `datalib-step help config-model` lists every rewrite.
+writing one. `datalib-step help config-model` lists every rewrite.
 
 ## Adding your own step commands
 

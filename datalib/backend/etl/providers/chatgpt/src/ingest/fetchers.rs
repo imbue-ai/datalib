@@ -246,5 +246,13 @@ impl Attachments<'_> {
 /// A file chatgpt.com no longer has: the edge is held, with a warning,
 /// and asked for again only when its conversation changes.
 fn gone(why: String) -> Outcome<Blob> {
-    Outcome::Unusable(Blob::Missing, Reason::NotFound, why)
+    Outcome::Unusable(
+        Blob::Missing,
+        datalib_problems::Outcome::Dropped,
+        vec![datalib_problems::Problem::explained(
+            Reason::NotFound,
+            None,
+            &why,
+        )],
+    )
 }

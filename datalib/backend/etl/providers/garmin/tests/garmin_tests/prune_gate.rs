@@ -23,10 +23,7 @@ use datalib_sql::{test_sql, Sql};
 use serde_json::{json, Value};
 
 /// The day every run but a `run_on` believes it is.
-pub(crate) const TODAY: chrono::NaiveDate = match chrono::NaiveDate::from_ymd_opt(2369, 4, 15) {
-    Some(d) => d,
-    None => panic!("a real date"),
-};
+pub(crate) const TODAY: jiff::civil::Date = jiff::civil::date(2369, 4, 15);
 
 fn spec_path() -> PathBuf {
     let rel = "datalib/backend/etl/providers/garmin/tests/fixtures/garmin_tng/tng.json";
@@ -104,14 +101,14 @@ impl Account {
     }
 
     /// A run whose clock reads `today`.
-    pub(crate) async fn run_on(&self, today: chrono::NaiveDate) -> FetchSummary {
+    pub(crate) async fn run_on(&self, today: jiff::civil::Date) -> FetchSummary {
         self.run_on_with(today, DownloadControl::default(), Progress::noop())
             .await
     }
 
     async fn run_on_with(
         &self,
-        today: chrono::NaiveDate,
+        today: jiff::civil::Date,
         control: DownloadControl,
         progress: Progress,
     ) -> FetchSummary {

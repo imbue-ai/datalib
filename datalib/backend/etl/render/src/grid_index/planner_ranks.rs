@@ -1,7 +1,7 @@
 //! What SQLite's planner is told of each of `datalib_nodes`' indexes: how many
 //! rows one value is taken to have. Written into `sqlite_stat1`, the same in
 //! every library, where `ANALYZE` would write what it measured. Why:
-//! docs/dev/search.md § "How SQLite chooses".
+//! docs/dev/search.md § "What the planner is told".
 
 use std::sync::OnceLock;
 
@@ -56,7 +56,6 @@ const RANKS: &[(&str, Rank)] = &[
     ("nodes_by_parent", Rank::Few),
     ("nodes_that_are_places", Rank::Few),
     ("nodes_outside_documents_by_name", Rank::Few),
-    ("nodes_outside_documents_by_parent", Rank::Few),
     ("nodes_by_h3", Rank::Few),
     // Read by no search, only by name: said to hold more than
     // `nodes_in_document`, whose order a search of a document's rows

@@ -3,14 +3,13 @@
 //! The description and each comment are markdown their authors wrote and
 //! go in as written, HTML included, each in a message wrapper and a
 //! section of its own, so the page renders each alone: a tag one leaves
-//! open cannot reach the next. Everything else here is plain text and is
-//! escaped.
+//! open cannot reach the next. Everything else here is plain text.
 
 use datalib_blob_store::ref_address;
 use datalib_etl::remote_media::{self, Text};
+use datalib_etl_render::blocks::{self, chip, markdown, name, text, Block, Inline};
 use datalib_etl_render::front_matter::Front;
-use datalib_etl_render::html::{escape_md_inline, escape_name_inline, md_code_span};
-use datalib_etl_render::message::{chip_link, MessageHeader};
+use datalib_etl_render::message::MessageHeader;
 use datalib_etl_render::section::{msg_class, Section};
 use datalib_etl_render::title::Title;
 use datalib_handle::Handle;
@@ -55,128 +54,120 @@ pub(crate) fn render(
             Some(ref_address(blob_step, edge, url))
         })
     };
-    let mut sections = Vec::new();
-    let mut out = String::new();
     let title_text = format!("{} ({}{})", cr.title, profile.number_sigil, cr.number);
-    out.push_str(
-        &Title {
-            suffix: None,
-            text: &title_text,
-            document_uuid: Some(&cr.uuid),
-            source_url: cr.url.as_deref(),
+    let title = Title {
+        suffix: None,
+        text: &title_text,
+        document_uuid: Some(&cr.uuid),
+        source_url: cr.url.as_deref(),
+    };
+    let code = |s: Option<&str>| Inline::Code(s.unwrap_or("?").to_string());
+    let part = |name: &str| Block::Heading(2, vec![text(name)]);
+    let none = |of: &str| Block::Para(vec![blocks::em(format!("(no {of})"))]);
+    let mut page = Page {
+        profile,
+        sections: Vec::new(),
+        frame: vec![
+            title.block(),
+            Block::Para(vec![
+                blocks::em(cr.state.as_deref().unwrap_or("unknown")),
+                text(" — "),
+                person(cr.author.as_deref(), cr.author_handle.as_ref()),
+                text(" — "),
+                code(cr.from_ref.as_deref()),
+                text(" → "),
+                code(cr.to_ref.as_deref()),
+            ]),
+            part("Description"),
+        ],
+    };
+    match markdown(&keyed(&cr.body)) {
+        body if body.is_empty() => page.frame.push(none("description")),
+        body => {
+            let header = header_of(
+                cr.author.as_deref(),
+                cr.author_handle.as_ref(),
+                cr.created_at.as_deref(),
+                cr.url.as_deref(),
+                &[],
+            );
+            page.message(&cr.uuid, header, body);
         }
-        .render(),
-    );
-    let state = escape_md_inline(cr.state.as_deref().unwrap_or("unknown"));
-    let author = person(cr.author.as_deref(), cr.author_handle.as_ref());
-    let from = md_code_span(cr.from_ref.as_deref().unwrap_or("?"));
-    let to = md_code_span(cr.to_ref.as_deref().unwrap_or("?"));
-    out.push_str(&format!("*{state}* — {author} — {from} → {to}\n\n"));
-
-    out.push_str("## Description\n\n");
-    if cr.body.trim().is_empty() {
-        out.push_str("*(no description)*\n\n");
-    } else {
-        sections.push(Section::unkeyed(std::mem::take(&mut out)));
-        let header = header_of(
-            cr.author.as_deref(),
-            cr.author_handle.as_ref(),
-            cr.created_at.as_deref(),
-            cr.url.as_deref(),
-            &[],
-        );
-        sections.push(message(profile, &cr.uuid, Some(&header), &keyed(&cr.body)));
     }
 
     let ordered = ordered(comments);
-    if profile.reviews {
-        out.push_str("## Reviews\n\n");
-        if ordered.reviews.is_empty() {
-            out.push_str("*(no reviews)*\n\n");
-        }
-        for r in &ordered.reviews {
-            push_comment(profile, &mut sections, &mut out, r, &keyed);
+    let reviews = profile.reviews.then_some(&ordered.reviews);
+    let lists = [
+        ("Reviews", "reviews", reviews),
+        (
+            "General discussion",
+            "general comments",
+            Some(&ordered.general),
+        ),
+    ];
+    for (heading, of, comments) in lists {
+        let Some(comments) = comments else { continue };
+        page.frame.push(part(heading));
+        page.frame.extend(comments.is_empty().then(|| none(of)));
+        for c in comments {
+            page.message(&c.uuid, header(c), markdown(&keyed(&c.body)));
         }
     }
 
-    out.push_str("## General discussion\n\n");
-    if ordered.general.is_empty() {
-        out.push_str("*(no general comments)*\n\n");
-    }
-    for c in &ordered.general {
-        push_comment(profile, &mut sections, &mut out, c, &keyed);
-    }
-
-    out.push_str("## Inline comments\n\n");
+    page.frame.push(part("Inline comments"));
     if ordered.inline.is_empty() {
-        out.push_str("*(no inline comments)*\n\n");
+        page.frame.push(none("inline comments"));
     }
     for ((path, line), thread) in &ordered.inline {
-        out.push_str(&format!(
-            "### {}\n\n",
-            md_code_span(&format!("{path}:{line}"))
-        ));
+        let at = Inline::Code(format!("{path}:{line}"));
+        page.frame.push(Block::Heading(3, vec![at]));
         for c in thread {
-            push_comment(profile, &mut sections, &mut out, c, &keyed);
+            page.message(&c.uuid, header(c), markdown(&keyed(&c.body)));
+        }
+    }
+    page.end_frame();
+    page.sections
+}
+
+struct Page<'a> {
+    profile: &'a ForgeProfile,
+    sections: Vec<Section>,
+    /// What stands between the messages: the next section, until one
+    /// follows it.
+    frame: Vec<Block>,
+}
+
+impl Page<'_> {
+    fn end_frame(&mut self) {
+        if !self.frame.is_empty() {
+            let frame = std::mem::take(&mut self.frame);
+            self.sections.push(Section::says(None, frame));
         }
     }
 
-    if !out.is_empty() {
-        sections.push(Section::unkeyed(out));
+    /// One message in its wrapper: the header line, then the body as its
+    /// author wrote it. A review with no body is a bare approval, so its
+    /// header says everything.
+    fn message(&mut self, uuid: &str, header: Block, body: Vec<Block>) {
+        self.end_frame();
+        let mut says = vec![header];
+        says.extend(body);
+        let class = msg_class(self.profile.provider, &[]);
+        self.sections.push(Section::in_box(uuid, class, says));
     }
-    if let Some(last) = sections.last_mut().filter(|s| s.class.is_none()) {
-        while last.md.ends_with("\n\n") {
-            last.md.pop();
-        }
-    }
-    sections
-}
-
-/// Ends the frame piece `out` holds and adds `c` as a message of its own.
-fn push_comment(
-    profile: &ForgeProfile,
-    sections: &mut Vec<Section>,
-    out: &mut String,
-    c: &Comment,
-    keyed: &dyn Fn(&str) -> String,
-) {
-    if !out.is_empty() {
-        sections.push(Section::unkeyed(std::mem::take(out)));
-    }
-    let header = header(c);
-    sections.push(message(profile, &c.uuid, Some(&header), &keyed(&c.body)));
-}
-
-/// One message in its wrapper: the header line, if any, then the body
-/// as its author wrote it. A review with no body is a bare approval, so
-/// its header says everything; a comment with none says it is empty.
-fn message(profile: &ForgeProfile, uuid: &str, header: Option<&str>, body: &str) -> Section {
-    let mut md = String::new();
-    if let Some(header) = header {
-        md.push_str(header);
-        md.push_str("\n\n");
-    }
-    let body = body.trim_end();
-    if !body.is_empty() {
-        md.push_str(body);
-        md.push_str("\n\n");
-    } else if header.is_none() {
-        md.push_str("*(empty)*\n\n");
-    }
-    Section::boxed(uuid, msg_class(profile.provider, &[]), &md)
 }
 
 /// Who wrote something: a chip where the forge gave an account, else
 /// `@login` as text.
-fn person(author: Option<&str>, handle: Option<&Handle>) -> String {
+fn person(author: Option<&str>, handle: Option<&Handle>) -> Inline {
     let shown = author.unwrap_or("unknown");
     match handle {
-        Some(h) => chip_link(shown, h),
-        None => format!("@{}", escape_name_inline(shown)),
+        Some(h) => chip(shown, h),
+        None => name(format!("@{shown}")),
     }
 }
 
-fn header(c: &Comment) -> String {
+fn header(c: &Comment) -> Block {
     let state = c.state.as_deref().filter(|s| !s.is_empty());
     let reply = c.in_reply_to_id.is_some().then_some("reply");
     let tags: Vec<&str> = state.into_iter().chain(reply).collect();
@@ -197,7 +188,7 @@ fn header_of(
     stamp: Option<&str>,
     source_url: Option<&str>,
     tags: &[&str],
-) -> String {
+) -> Block {
     let login = format!("@{}", author.unwrap_or("unknown"));
     MessageHeader {
         author: match handle {
@@ -210,7 +201,7 @@ fn header_of(
         tags,
         ..Default::default()
     }
-    .render()
+    .block()
 }
 
 #[cfg(test)]
@@ -290,6 +281,7 @@ pub(crate) mod tests {
     fn sample() -> (ChangeRequest, Comment) {
         let cr = ChangeRequest {
             uuid: "u".into(),
+            id: 1,
             row_id: "r".into(),
             container: "o/repo".into(),
             container_node: None,
@@ -402,9 +394,11 @@ pub(crate) mod tests {
             "{description}"
         );
         assert!(
-            sections[3].md.contains("<details><summary>Logs</summary>"),
+            sections[3]
+                .md()
+                .contains("<details><summary>Logs</summary>"),
             "{}",
-            sections[3].md
+            sections[3].md()
         );
     }
 }

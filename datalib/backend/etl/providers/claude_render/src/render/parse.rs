@@ -38,7 +38,7 @@ pub struct ProjectRow {
     pub project_uuid: String,
     /// Owning Anthropic organization, same provenance as
     /// [`ConversationRow::org_uuid`] — a project lives in exactly one
-    /// org and its grid rows carry that scope.
+    /// org and its nodes carry that scope.
     pub org_uuid: Option<String>,
     pub org_name: Option<String>,
     pub name: Option<String>,

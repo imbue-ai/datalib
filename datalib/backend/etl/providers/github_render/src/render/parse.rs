@@ -121,15 +121,19 @@ pub fn parse_loaded(source_id: &str, raw: LoadedRaw) -> Parsed {
     for pr in raw.pull_requests {
         let repo = pr.repo_full_name;
         let num = pr.pr_number;
+        let p = &pr.payload;
+        let Some(id) = p.get("id").and_then(Value::as_i64) else {
+            continue;
+        };
         if repo.is_empty() || num == 0 {
             continue;
         }
-        let p = &pr.payload;
         let created_at = opt_str(p, "created_at");
         let head = p.get("head");
         let base = p.get("base");
         out.change_requests.push(ChangeRequest {
-            uuid: super::ids::pull_request(source_id, &repo, num, created_at.as_deref()).uuid,
+            uuid: super::ids::pull_request(source_id, id, created_at.as_deref()).uuid,
+            id,
             row_id: pr.id,
             container_node: Some(repository(source_id, base, &repo)),
             container: repo,
@@ -218,14 +222,7 @@ fn push_children(
         let inline = child.section == Section::Inline;
         let review = child.section == Section::Review;
         out.push(Comment {
-            uuid: super::ids::comment(
-                source_id,
-                &c.repo_full_name,
-                child.entity,
-                id,
-                created_at.as_deref(),
-            )
-            .uuid,
+            uuid: super::ids::comment(source_id, child.entity, id, created_at.as_deref()).uuid,
             table: child.table,
             row_id: c.id,
             parent_row_id: pr_pk(&c.repo_full_name, c.pr_number),
@@ -289,7 +286,7 @@ mod tests {
 
     /// A review its author has not submitted yet is `PENDING`, and
     /// GitHub sends it with `submitted_at: null`. It renders with no time
-    /// rather than as an empty stamp, which the grid row refused as a
+    /// rather than as an empty stamp, which the node refused as a
     /// `created_at` that would not parse.
     #[test]
     fn a_pending_review_has_no_time_and_no_problem() {
@@ -302,6 +299,7 @@ mod tests {
                 repo_full_name: "enterprise-d/warp".into(),
                 pr_number: 7,
                 payload: json!({
+                    "id": 1_701_007,
                     "number": 7,
                     "title": "Realign the nacelles",
                     "created_at": "2364-02-11T11:33:35Z",
@@ -344,7 +342,7 @@ mod tests {
             .find(|r| r.upstream_entity_kind.as_deref() == Some("pr_review"))
             .expect("the review has a row");
         assert_eq!(review.created_at, None);
-        let markdown: String = doc.sections.iter().map(|s| s.md.as_str()).collect();
+        let markdown: String = doc.sections.iter().map(|s| s.md()).collect();
         assert!(
             markdown.contains("PENDING</span> <span class=\"msg-ts\">(no timestamp)</span>"),
             "{markdown}"

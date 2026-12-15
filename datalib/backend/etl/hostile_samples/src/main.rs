@@ -31,17 +31,18 @@ use datalib_etl_chat_common::render::ENTITY_KIND_CONVERSATION;
 use datalib_etl_chat_common::types::{AuthorKind, OrphanReactions, Recipient, RecipientRole};
 use datalib_etl_chat_common::{
     ItemKind, NormalizedAttachment, NormalizedChat, NormalizedChatItem, NormalizedDoc,
-    NormalizedReaction, RecordStampPrecision, RenderProfile, TextFormat,
+    NormalizedReaction, RecordStampPrecision, RenderProfile,
 };
 use datalib_etl_contact_common::{ContactDoc, ContactRenderProfile};
 use datalib_etl_forge_render_common::{ChangeRequest, Comment, ForgeProfile, Parsed};
 use datalib_etl_github_render::render::PROFILE as GITHUB;
+use datalib_etl_render::blocks::{draw, typed};
 use datalib_etl_render::grid_index::RenderedDocument;
 use datalib_etl_render::html;
 use datalib_etl_render::inputs::Inputs;
 use datalib_etl_render::message::MessageHeader;
 use datalib_etl_render::title::Title;
-use datalib_etl_slack_render::render::mrkdwn::{to_commonmark, Labels};
+use datalib_etl_slack_render::render::mrkdwn::{self, Labels};
 use datalib_schema::providers::Provider;
 use serde::Serialize;
 
@@ -216,11 +217,11 @@ fn chat_common() -> Result<Vec<Document>> {
         chat_entity_kind: ENTITY_KIND_CONVERSATION,
         stamp_precision: RecordStampPrecision::Seconds,
         render_version: 1,
-        text_format: TextFormat::Plain,
         layout: datalib_etl_chat_common::Layout::Conversation,
         remote_media: None,
     };
     let item = |uuid: &str, author: String, text: Option<String>| NormalizedChatItem {
+        place: None,
         reply_to: None,
         message_uuid: uuid.to_string(),
         author_handle: None,
@@ -228,7 +229,7 @@ fn chat_common() -> Result<Vec<Document>> {
         author_display: author,
         date_ms: Some(12_602_794_200_000),
         date_offset_secs: None,
-        text,
+        text: typed(&text.unwrap_or_default()),
         kind: ItemKind::Text,
         attachments: vec![],
         reactions: vec![],
@@ -303,6 +304,7 @@ fn chat_common() -> Result<Vec<Document>> {
         id: "hostile-chat".into(),
         containers: Vec::new(),
         filed_under: Vec::new(),
+        kind: None,
         chat_uuid: "00000000-0000-8000-8000-0000000000c1".into(),
         display: f.hostile("chat display"),
         title: Some(f.hostile("chat title")),
@@ -385,6 +387,7 @@ fn calendar() -> Result<Vec<Document>> {
         calendar_entity_kind: "calendar",
         calendar_upstream_id: "bridge".into(),
         calendar_time_zone: Some("America/Los_Angeles".into()),
+        also_on: Vec::new(),
         upstream_id: f.hostile("event upstream id"),
         upstream_entity_kind: "event",
         title: Some(f.hostile("event title")),
@@ -551,6 +554,7 @@ fn forge() -> Result<Vec<Document>> {
     };
     let cr = ChangeRequest {
         uuid: "00000000-0000-8000-8000-000000000101".into(),
+        id: 1,
         row_id: "r".into(),
         container: "o/repo".into(),
         container_node: None,
@@ -676,8 +680,8 @@ fn slack() -> Vec<Document> {
         },
     ];
     vec![Document {
-        name: "slack to_commonmark".into(),
-        md: to_commonmark(&text, labels),
+        name: "slack mrkdwn".into(),
+        md: draw(&mrkdwn::read(&text, labels)),
         expect,
     }]
 }
@@ -735,7 +739,7 @@ fn slack_code() -> Document {
     };
     Document {
         name: "slack code".into(),
-        md: to_commonmark(&text.join("\n\n"), labels),
+        md: draw(&mrkdwn::read(&text.join("\n\n"), labels)),
         expect,
     }
 }

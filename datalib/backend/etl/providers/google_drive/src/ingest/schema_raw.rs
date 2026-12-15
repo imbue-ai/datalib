@@ -93,13 +93,13 @@ pub const COMMENT_VOLATILE_PATHS: &[dr::VolatilePath] = &[
 /// - `version` is Drive's file `version` the listing named; the content
 ///   may be a little newer, if the file was edited while it was fetched.
 /// - `modified_time` is the listing's `modifiedTime`.
-/// - `native_revision_id` is the native JSON's own `revisionId` (Docs
-///   and Slides; Sheets have none).
 /// - `head_revision_id` is the newest Drive revision listed at capture,
 ///   the number old-revision exports are asked for by.
 ///
-/// The sidecar's `volatile_payload` holds the image links taken out of
-/// the native JSON, `{"image_links": {"<JSON pointer>": "<url>"}}`.
+/// The sidecar's `volatile_payload` holds what was taken out of the
+/// native JSON because it moves with nothing edited: the image links, and
+/// the JSON's own `revisionId` (Docs and Slides; Sheets have none), as
+/// `{"image_links": {"<JSON pointer>": "<url>"}, "revision_id": "<token>"}`.
 #[derive(Debug, Clone, RawTable)]
 #[raw_table(table = "captures", index = "captures_by_file:file_id")]
 pub struct CaptureRow {
@@ -107,7 +107,6 @@ pub struct CaptureRow {
     pub file_id: String,
     pub version: String,
     pub modified_time: Option<String>,
-    pub native_revision_id: Option<String>,
     pub head_revision_id: Option<String>,
 }
 
@@ -122,9 +121,11 @@ impl CaptureRow {
 /// is one of:
 ///
 /// - `native:<file id>` ([`native_part`]): the native API's JSON,
-///   gzipped, with its image links taken out. Google signs each link
-///   afresh on every read, so left in they would make every read of an
-///   unedited file differ;
+///   gzipped, with its image links and its `revisionId` taken out.
+///   Google signs each link afresh on every read and can name an
+///   unedited file's revision two ways, so left in they would make its
+///   reads differ. A part stored before rung 4 still has its
+///   `revisionId`;
 /// - `export:<file id>.<ext>` ([`export_part`]): Drive's export in that
 ///   format;
 /// - `image:<file id><JSON pointer>` ([`image_part`]): an image the
@@ -239,6 +240,11 @@ pub const LADDER: &[Migration] = &[
         version: 3,
         name: "a native or export part is named by its file, a revision's export by its revision",
         apply: |conn| Box::pin(native_and_export_parts_name_their_file(conn)),
+    },
+    Migration {
+        version: 4,
+        name: "a native file's revisionId moves to the capture's sidecar",
+        apply: |conn| Box::pin(revision_id_to_the_sidecar(conn)),
     },
 ];
 
@@ -416,6 +422,39 @@ const REVISION_EXPORTS_NAME_THEIR_REVISION: [dr::Statement; 3] = [
                      id = owner_id || '#export:' || replace(owner_id, '#', ':')
                           || substr(name, 7)
                WHERE name LIKE 'export.%'",
+    },
+];
+
+/// `captures.native_revision_id` becomes `revision_id` in the capture's
+/// `volatile_payload`.
+async fn revision_id_to_the_sidecar(conn: &mut sqlx::SqliteConnection) -> anyhow::Result<()> {
+    let has_column: bool = datalib_sql::sql!(
+        "google_drive.rung_find_native_revision_id",
+        "SELECT EXISTS(SELECT 1 FROM pragma_table_info('captures') \
+                        WHERE name = 'native_revision_id')"
+    )
+    .query_scalar()
+    .fetch_one(&mut *conn)
+    .await?;
+    if !has_column {
+        return Ok(());
+    }
+    dr::run_statements(conn, &REVISION_ID_TO_THE_SIDECAR).await
+}
+
+const REVISION_ID_TO_THE_SIDECAR: [dr::Statement; 2] = [
+    dr::Statement {
+        what: "copying each capture's revision id to its sidecar",
+        sql: "UPDATE captures_bookkeeping
+                 SET volatile_payload = jsonb_set(
+                         COALESCE(volatile_payload, jsonb('{}')), '$.revision_id',
+                         (SELECT c.native_revision_id FROM captures c
+                           WHERE c.id = captures_bookkeeping.id))
+               WHERE id IN (SELECT id FROM captures WHERE native_revision_id IS NOT NULL)",
+    },
+    dr::Statement {
+        what: "dropping captures.native_revision_id",
+        sql: "ALTER TABLE captures DROP COLUMN native_revision_id",
     },
 ];
 

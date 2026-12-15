@@ -32,10 +32,12 @@ use datalib_etl_google_chat_config::{
 use datalib_etl_web::coverage::{self, Span};
 use datalib_etl_web::history_walk::{self as walk, Walk};
 use datalib_etl_web::http::{HttpRequest, LatchkeySettings};
+use datalib_etl_web::latchkey::account_in_use;
 use datalib_etl_web::owed;
 use datalib_etl_web::owed_files::{HeldFiles, SizeLimit};
 use datalib_etl_web::run_ended::{self, RunEnded};
 use datalib_time::IsoOffsetTimestamp;
+use jiff::SignedDuration;
 use serde::Serialize;
 use serde_json::Value;
 
@@ -211,11 +213,29 @@ impl Ctx<'_> {
     }
 
     /// Whether the listing `key` is due again.
-    async fn due(&mut self, key: &str, every: chrono::Duration) -> Result<bool> {
+    async fn due(&mut self, key: &str, every: SignedDuration) -> Result<bool> {
         let age = db::SWEEPS
             .age(&mut **self.writes.tx().await?, key, &self.opts.now)
             .await?;
         Ok(age.is_none_or(|age| age >= every))
+    }
+
+    /// Who the account is: the Chat API never says, so it is the latchkey
+    /// account the requests go out as. A run that cannot learn it goes on
+    /// without it: a space's messages do not need it.
+    async fn account(&mut self) -> Result<()> {
+        let name = match account_in_use(api::LATCHKEY_SERVICE, &self.opts.latchkey).await {
+            Ok(Some(name)) => name,
+            Ok(None) => return Ok(()),
+            Err(e) => {
+                self.found.listing("account", format!("{e:#}"));
+                return Ok(());
+            }
+        };
+        let now = self.opts.now.clone();
+        db::write_account(self.writes.tx().await?, &name, &now).await?;
+        self.writes.wrote(1).await?;
+        Ok(())
     }
 
     /// Every space the account is in, and whether the listing was whole.
@@ -258,7 +278,7 @@ impl Ctx<'_> {
     async fn members(&mut self, space: &str, now: bool) -> Result<()> {
         let key = format!("members:{space}");
         let hours = self.opts.sync.list_every_hours;
-        let every = chrono::Duration::hours(hours.unwrap_or(DEFAULT_LIST_EVERY_HOURS));
+        let every = SignedDuration::from_hours(hours.unwrap_or(DEFAULT_LIST_EVERY_HOURS));
         if !now && !self.due(&key, every).await? {
             return Ok(());
         }
@@ -640,6 +660,7 @@ async fn download(opts: FetchOptions, found: RunProblems) -> Result<FetchSummary
 
 async fn run_phases(ctx: &mut Ctx<'_>, s: &mut FetchSummary) -> Result<()> {
     ctx.opts.progress.set_message("listing");
+    ctx.account().await?;
     let spaces = ctx.spaces().await?;
     s.spaces = spaces.len();
     *ctx.held_files.lock().unwrap() = db::held_files(ctx.writes.tx().await?).await?;

@@ -16,8 +16,8 @@ Beeper fetch the older ones (§"Fetching older messages"); without it,
 the run makes no network request and calls no Beeper API.
 
 The download keeps the files' rows as they are and reads no meaning into
-them; `../beeper_render/TRANSLATE.md` says how render turns them into
-chats.
+them; [`TRANSLATE.md`](../beeper_render/TRANSLATE.md) says how they read
+as chats.
 
 ## Setup
 
@@ -62,13 +62,13 @@ finds nothing new commits nothing.
 
 1. **`index.db`**, through the shared SQLite mirror
    (`datalib/backend/etl/sqlite_mirror/`), from a `VACUUM INTO` snapshot
-   so the app can keep writing. Five tables, the ones render reads:
-   `threads` (one row per chat), `participants`,
+   so the app can keep writing. Five tables, the ones that hold the
+   chats: `threads` (one row per chat), `participants`,
    `participant_identifiers` (the numbers and addresses the app knows
-   for a person), `mx_room_messages` and `mx_reactions`. `mx_room_messages` declares a local `id` as its key,
-   which a re-index renumbers, so the mirror leaves that column out and
-   keys the table on `(roomID, eventID)`: a message is its Matrix event
-   in its room.
+   for a person), `mx_room_messages` and `mx_reactions`.
+   `mx_room_messages` declares a local `id` as its key, which a re-index
+   renumbers, so the mirror leaves that column out and keys the table on
+   `(roomID, eventID)`: a message is its Matrix event in its room.
 2. **Every `local-*/megabridge.db`**, the on-device bridges' own
    databases. Only `message` is mirrored, keyed on `(bridge_id, mxid)`:
    it pairs each Matrix event with the network's own id for the message
@@ -77,20 +77,14 @@ finds nothing new commits nothing.
    the same schema, so their rows share the one table, told apart by
    `bridge_id`. Cloud bridges have no local file.
 3. **`media/`**: every cached file the store does not hold yet goes into
-   the blob CAS, people's avatars among them, with a `beeper_media_files` row naming it by its path
-   under `media/`. That row is an edge of the blob store's (rung 2 of
-   the ladder gave it the shape, keeping every row), so a document
-   links an attachment by its key, the path, whether or not the file is
-   held. The app names a file by its media id and never
-   rewrites it, so a file already held is not read again. With
-   `media = false` this pass is skipped and attachments render without
-   bytes.
+   the blob CAS, people's avatars among them, with a
+   `beeper_media_files` row naming it by its path under `media/`. Its
+   type is read from the bytes, since the cache's file names have no
+   extension. The app names a file by its media id and never rewrites
+   it, so a file already held is not read again. With `media = false`
+   this pass is skipped.
 
-Every network the app holds is mirrored; the render step's `networks`
-picks which ones become documents. The download reads every network
-alike: `index.db` has one schema for all of them, and the network a
-chat came through is only a value in its rows (`threads.accountID`).
-Render is where networks differ (`../beeper_render/TRANSLATE.md`).
+Every network the app holds is mirrored.
 
 ## Fetching older messages
 
@@ -162,8 +156,9 @@ Setup:
    `http://127.0.0.1:23373`, is a constant in the app and the default.
 
 A page is 20 messages: about 3 milliseconds for a page Beeper already
-holds, longer for one it downloads from its servers. A first run over a large account can take hours;
-later runs ask for little more than what is new.
+holds, longer for one it downloads from its servers. A first run over
+a large account can take hours; later runs ask for little more than
+what is new.
 
 ## Matching a message to a phone's backup
 
@@ -194,10 +189,9 @@ ids.
 
 ## When part of a run fails
 
-The step fails when `index.db` is missing (before the store is opened,
-so a source that never downloaded has no store to render) or a read of
-it fails. Everything else is a `problems` row, and the next run tries
-again.
+The step fails when `index.db` is missing (before the store is opened)
+or a read of it fails. Everything else is a `problems` row, and the next
+run tries again.
 
 | what failed | its row |
 |---|---|

@@ -24,7 +24,7 @@ pub(crate) fn file_of(data_root: &Path, step_id: &str) -> PathBuf {
 /// program and call, so a repeat updates it rather than adding one.
 pub(crate) fn row_of(step_id: &str, attempt: &Attempt) -> ProblemRow {
     let source_id = step_id.rsplit_once('/').map_or(step_id, |(group, _)| group);
-    let scope = format!("process:{}", attempt.program);
+    let scope = format!("{}{}", datalib_problems::PROCESS_PREFIX, attempt.program);
     ProblemRow::new(
         source_id,
         Stage::Run,
@@ -38,6 +38,7 @@ pub(crate) fn row_of(step_id: &str, attempt: &Attempt) -> ProblemRow {
             rule: None,
             sample: datalib_problems::sample_of(&format!("{} (pid {})", attempt.what, attempt.pid)),
             severity: Some(Severity::Error),
+            thing: None,
         },
         None,
     )

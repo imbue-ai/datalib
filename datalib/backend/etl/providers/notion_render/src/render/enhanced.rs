@@ -1,6 +1,5 @@
 //! Notion's enhanced markdown, as its API returns a page body, read into
-//! doc-common's blocks, which its writer turns into the CommonMark the
-//! viewer and the search index read.
+//! doc-common's blocks.
 //!
 //! Notion writes one block per line with no blank line between them, and
 //! nests a block's children one tab deeper than the block. So the lines
@@ -17,13 +16,13 @@ use std::sync::LazyLock;
 use datalib_blob_store::ref_address;
 use datalib_etl::bulk::BulkUpsertable;
 use datalib_etl::ids::normalize_id_token;
-use datalib_etl::remote_media::{self, Text};
 use datalib_etl_doc_common::{Block, Inline, Marks, Table};
 use datalib_etl_notion::ingest::db::TreeRow;
-use datalib_etl_notion::ingest::schema_raw::{remote_urls, REMOTE_MEDIA};
+use datalib_etl_notion::ingest::schema_raw::REMOTE_MEDIA;
 use datalib_etl_notion::ingest::schema_raw::{NotionAttachmentRow, TreeKind};
 use datalib_etl_notion::ingest::slots::is_slot;
-use datalib_etl_render::html::{code_span_parts, escape_attr};
+use datalib_etl_render::blocks;
+use datalib_etl_render::html::code_span_parts;
 use datalib_etl_render::inputs::Lookup;
 use pulldown_cmark::{Event, Options, Parser, Tag, TagEnd};
 use regex::{Captures, Regex};
@@ -36,6 +35,8 @@ pub(crate) struct Context<'a> {
     pub stanza: &'a str,
     /// The step whose blob store holds the page's uploads.
     pub blob_step: &'a str,
+    /// The images and videos elsewhere the download listed in the body.
+    pub remote: &'a [String],
     pub tree: Lookup<'a, HashMap<String, TreeRow>>,
     pub users: Lookup<'a, HashMap<String, String>>,
     pub emails: Lookup<'a, HashMap<String, String>>,
@@ -54,6 +55,15 @@ impl Context<'_> {
             self.upload(url)
         } else {
             url.to_string()
+        }
+    }
+
+    /// Where an image or a video is: one the download listed at its key,
+    /// held or not.
+    fn media(&self, url: &str) -> String {
+        match self.remote.iter().any(|listed| listed == url) {
+            true => ref_address(self.blob_step, REMOTE_MEDIA, url),
+            false => self.href(url),
         }
     }
 
@@ -99,19 +109,6 @@ pub(crate) fn to_blocks(src: &str, cx: &Context<'_>) -> Vec<Block> {
     let mut lines = lines(src).into_iter().peekable();
     let nodes = nest(&mut lines, None);
     convert(&nodes, cx)
-}
-
-/// `md`, written from a page whose body is `src`, with each remote image
-/// or video the download listed from `src` pointing at its key, held or
-/// not.
-pub(crate) fn with_media_keys(src: &str, md: &str, cx: &Context<'_>) -> String {
-    let listed = remote_urls(src);
-    remote_media::rewrite(Text::Markdown, md, |url| {
-        listed
-            .iter()
-            .any(|l| l == url)
-            .then(|| ref_address(cx.blob_step, REMOTE_MEDIA, url))
-    })
 }
 
 /// One of Notion's lines, its block attributes gone; a fence's body and
@@ -359,6 +356,7 @@ impl Builder {
             self.top().push(Block::Heading {
                 level: u8::try_from(marker.trim().len()).unwrap_or(6),
                 content: inlines(rest, cx),
+                id: None,
             });
             self.walk(children, cx);
         } else if marker.starts_with('>') {
@@ -519,13 +517,7 @@ fn leaf(text: &str, cx: &Context<'_>) -> Option<Block> {
             };
             Block::Para([vec![Inline::plain("📄 ")], linked(text, &href)].concat())
         }
-        (tag @ ("video" | "audio"), Some(src)) => Block::Raw {
-            md: match player(tag, &src) {
-                Inline::Raw { md, .. } => md,
-                _ => unreachable!("a player is raw HTML"),
-            },
-            text: String::new(),
-        },
+        (tag @ ("video" | "audio"), Some(src)) => Block::Para(vec![player(tag, &cx.media(&src))]),
         ("unknown", Some(_)) if attr(attrs, "alt").as_deref() == Some("button") => return None,
         ("unknown", Some(url)) => {
             let what = attr(attrs, "alt").unwrap_or_else(|| "block".into());
@@ -550,10 +542,11 @@ fn leaf(text: &str, cx: &Context<'_>) -> Option<Block> {
 }
 
 fn player(tag: &str, src: &str) -> Inline {
-    Inline::Raw {
-        md: format!("<{tag} controls src=\"{}\"></{tag}>", escape_attr(src)),
-        text: String::new(),
-    }
+    Inline::Page(blocks::Inline::Element {
+        tag: tag.to_string(),
+        attrs: blocks::attrs(&[("controls", ""), ("src", src)]),
+        text: Vec::new(),
+    })
 }
 
 /// The file name at the end of an upload's slot, for an upload the page
@@ -679,7 +672,7 @@ fn read_inline(line: &str, mentions: &[Vec<Inline>], cx: &Context<'_>) -> Vec<In
                             };
                             out.push(Inline::Image {
                                 alt,
-                                src: Some(cx.href(&dest)),
+                                src: Some(cx.media(&dest)),
                             });
                         }
                     }
@@ -702,11 +695,12 @@ fn read_inline(line: &str, mentions: &[Vec<Inline>], cx: &Context<'_>) -> Vec<In
                 Some((_, alt)) => alt.push_str(&t),
                 None => out.push(Inline::Text(t.to_string(), Marks { code: true, ..now })),
             },
-            Event::InlineHtml(h) | Event::Html(h) => out.push(Inline::Raw {
-                md: h.to_string(),
-                text: String::new(),
-            }),
-            Event::SoftBreak | Event::HardBreak => out.push(Inline::Text("\n".into(), now)),
+            Event::InlineHtml(h) | Event::Html(h) if !h.starts_with("<br") => {
+                out.push(Inline::Text(h.to_string(), now))
+            }
+            Event::InlineHtml(_) | Event::Html(_) | Event::SoftBreak | Event::HardBreak => {
+                out.push(Inline::Text("\n".into(), now))
+            }
             _ => {}
         }
     }
@@ -826,15 +820,18 @@ mod tests {
         let emails: HashMap<String, String> =
             [("u-riker".to_string(), "riker@enterprise.test".to_string())].into();
         let inputs = Inputs::default();
+        let remote = datalib_etl_notion::ingest::schema_raw::remote_urls(src);
         let cx = Context {
             stanza: "notion",
             blob_step: "notion/ingest",
+            remote: &remote,
             tree: inputs.lookup("tree", &tree),
             users: inputs.lookup("users", &users),
             emails: inputs.lookup("users", &emails),
         };
-        let md = datalib_etl_doc_common::markdown(&to_blocks(src, &cx));
-        with_media_keys(src, &format!("{md}\n"), &cx)
+        let drawn = datalib_etl_doc_common::drawn(&to_blocks(src, &cx));
+        let md = datalib_etl_render::blocks::draw(&drawn);
+        format!("{}\n", md.trim_end())
     }
 
     /// A toggle heading's children are tab-indented, which markdown reads
@@ -1186,10 +1183,7 @@ mod tests {
     #[test]
     fn a_task_has_its_box_and_a_line_is_never_a_definition() {
         let md = render("1. [ ] Beam down\n2. [x] Report\n[Log]: 41153.7");
-        assert_eq!(
-            md,
-            "1. [ ] Beam down\n1. [x] Report\n\n\\[Log\\]: 41153.7\n"
-        );
+        assert_eq!(md, "1. ☐ Beam down\n2. ☑ Report\n\n\\[Log\\]: 41153.7\n");
     }
 
     /// A body already in CommonMark — blank lines between blocks, no

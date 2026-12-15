@@ -374,6 +374,33 @@ impl BlobCas {
         Ok(items.into_iter().map(|it| it.id).zip(keys).collect())
     }
 
+    /// Types every object `keys` names as `content_type`, in one
+    /// transaction, and returns how many were typed otherwise. For a
+    /// writer whose caller knows what the bytes are better than the type
+    /// they were stored with.
+    pub async fn retype(&self, keys: &[String], content_type: &str) -> Result<u64> {
+        let mut tx = self.pool.begin().await.context("begin cas retype tx")?;
+        let mut retyped = 0;
+        for chunk in keys.chunks(RETYPE_CHUNK) {
+            retyped += sql!(
+                "etl.blob_cas.retype_objects",
+                "UPDATE cas_objects SET content_type = ?
+                  WHERE blake3 IN (SELECT value FROM json_each(?))
+                    AND content_type IS NOT ?"
+            )
+            .query()
+            .bind(content_type)
+            .bind(serde_json::to_string(chunk)?)
+            .bind(content_type)
+            .execute(&mut *tx)
+            .await
+            .context("retype cas_objects")?
+            .rows_affected();
+        }
+        tx.commit().await.context("commit cas retype tx")?;
+        Ok(retyped)
+    }
+
     pub async fn get(&self, blake3_hash: &str) -> Result<Option<CasObject>> {
         let row = sql!(
             "etl.blob_cas.read_object_by_hash",
@@ -389,6 +416,10 @@ impl BlobCas {
             .with_context(|| format!("decode cas object {blake3_hash}"))
     }
 }
+
+/// Keys per statement of [`BlobCas::retype`]: one bound JSON array of
+/// them is about 670 KB.
+const RETYPE_CHUNK: usize = 10_000;
 
 fn stored_type<'a>(key: &str, declared: Option<&'a str>, bytes: &[u8]) -> Option<&'a str> {
     let stored = crate::sniff::content_type_for(declared, bytes);

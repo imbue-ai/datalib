@@ -3,8 +3,11 @@
 The search index is what a search reads to rank documents: a keyword
 index of every searched document's messages, and each document's
 embedded chunks with their vectors. It holds no document text. A
-document comes in as a value (`IndexDoc`, drawn from the source's render
-store by `text.rs`), so nothing here reads a file. Everything here is
+document comes in as a value (`IndexDoc`, drawn by `text.rs` from what
+the source's render store says each piece says), so nothing here reads a
+file or any markup. The text keeps the marks that say what a line or a
+run is, such as a heading's `#` and a code's language, for the embedding
+model; the keyword index's tokenizer reads past them. Everything here is
 derived: lost or in an old shape, it is rebuilt from the render stores,
 never migrated, with one exception: the vectors cost hours of embedding,
 so each change of their shape, into the vectors file and then into a
@@ -18,14 +21,14 @@ file per model, is a migration (§"Meaning").
 | the inference cache, `unified_grid_and_search_index/search_index/inference_cache.sqlite` | `vectors`, `vector_file` (`cache.rs`, `vector_file.rs`); `search_chunked`, `search_cut_nodes`, `search_chunks` (`chunked.rs`); `search_images` (`images.rs`) | each source's `embed` and `embed_images`, one at a time under the `embedder` lock; the index step's sweep, which never runs beside one |
 | a vectors file per model beside it, `search_index/vectors.<model>.<generation>.f16` | the vectors themselves, no tables (`vector_file.rs`) | the inference cache's writers, in the same transactions |
 
-**The keyword tables sit beside `datalib_nodes`** so that one query can narrow
-by the grid's filters through `datalib_nodes`' own indexes and rank what is
+**The keyword tables sit beside `datalib_nodes`** so that one query can
+narrow by a filter through `datalib_nodes`' own indexes and rank what is
 left. They are a *part* of that file (`grid_index::Part::Keywords`): the
 file records each part's shape under its own key, and a change of shape
-empties only that part's tables, so a new grid column does not cost every
-source's keyword index, and a new keyword table costs no grid row
-(`datalib/backend/store_meta/README.md`). Every table this crate owns
-starts with `search_` (`TABLE_PREFIX`).
+empties only that part's tables, so a new node column does not cost every
+source's keyword index, and a new keyword table costs no node
+(`datalib/backend/store_meta/README.md`). Every table this crate owns starts
+with `search_` (`TABLE_PREFIX`).
 
 **Several writers share the grid index's file.** Every write transaction
 begins `IMMEDIATE`, so a writer waits for the other's lock rather than
@@ -36,15 +39,11 @@ a large source loaded whole, so a keyword write waits up to an hour
 text (`PUT_BYTES`) and removes 500 documents at a time, so it never holds
 the grid back for long either.
 
-**`search_state.generation`** rises with every write that changes what
-the index holds, so search knows to read its documents again without
-watching a file the grid writes far more often. The applet's held
-chunks (`HeldVectors` in `unified_grid_and_search_index`) are read again
-only when it or the inference cache's file has moved; a write of the
-grid alone moves the shared file and nothing else, and costs one read of
-the generation. A new index starts the generation at a random number,
-so tables emptied and made again never count up to the number a reader
-last saw.
+**`search_state.generation`** rises with every write that changes what the
+index holds, so search knows to read its documents again without watching a
+file the node tables' writes move far more often. A new index starts the
+generation at a random number, so tables emptied and made again never count
+up to the number a reader last saw.
 
 **A keyword pass reads what moved since the last one.** `search_sources`
 keeps, per source, the render store commit its last finished pass read,
@@ -61,7 +60,7 @@ again after a compaction folds the store's history, as the grid
 index's cursor does.
 
 **Rows are named by uuid**, the message's `datalib_nodes.uuid`, not by the
-grid's integer row id. A row removed and written again (a source reset,
+index's integer row id. A row removed and written again (a source reset,
 then rendered anew) gets a new row id, and the keyword tables are
 rewritten only when a document's text changes, so a row id stored here
 would then name the wrong row.
@@ -155,13 +154,10 @@ SQL before its cut, so one long chat cannot fill the cut by itself.
 
 **Words are indexed as written**, case and accents folded
 (`tokenize='unicode61 remove_diacritics 2'`), with no stemming. A quoted
-phrase is then exact, and meaning finds the other forms of a word.
-Porter stemming was tried and dropped: it only strips regular English
-endings ("ran" never finds "run", nor "mice" "mouse", nor any German or
-Italian form another), it merges words that differ ("universe" and
-"university", "news" and "new"), it needed a second keyword table of
-about 280 MB for quoted phrases, and a search of eight words or more took
-two to three times as long on its words. Meaning covers all of those cases.
+phrase is then exact, and meaning finds the other forms of a word. A
+stemmer would only strip regular English endings, would merge words that
+differ ("universe" and "university"), and would need a second keyword table
+for quoted phrases.
 
 ## Meaning
 
@@ -199,7 +195,8 @@ reaches its `In:` line on the next keyword pass
 **A picture is embedded as an image, by the node it is of.** A
 source's `embed_images` step reads the pictures the grid index lists
 for it: a Lightroom photo's preview or the JPEG an Apple Photos
-library drew of a photo (`source_photos`), or an image a
+library drew of a photo, else the photo's original drawn turned and
+cropped as its app shows it (`source_photos`), or an image a
 message, an email or a note carries (`row_images`, read from the
 source's blob store, an email's out of the stored message). It hands the model each one's bytes and how to turn them, and
 keeps the vector under the blake3 of those bytes and that turn, in the
@@ -216,11 +213,9 @@ decode is filed under its words and the formats this build decodes
 (`datalib_embedder::DECODES`). A picture whose filing has not changed
 is not read again, so one a build that decoded less could not take is
 read again by a build that decodes more; the same bytes under two nodes are embedded
-once. A picture is not cut into chunks: one picture, one vector. A
-search reads the pictures as one more `Held` (`Reader::held_images`):
-each document with a picture, each picture a chunk covering its node's
-row (the photo, the message, the note), so it is scored as a chunk
-is.
+once. A picture is not cut into chunks: one picture, one vector.
+`Reader::held_images` hands them out as chunks, each covering its node's
+row, so a picture is scored as a chunk is.
 
 **The sweep keeps a short list of models** (`kept_models`): the pinned
 one, its image key, and any listed in
@@ -319,8 +314,7 @@ are what make mapping a file safe:
    committed and delete inside one `BEGIN IMMEDIATE` transaction. A
    compaction holds that lock from before it writes the next generation
    until it commits it, so the file it is writing is never one found
-   unnamed; read without the lock, it was, and the compaction committed
-   a file that had been deleted.
+   unnamed.
 
 **Search ranks by brute force, over the mapped file.** The applet maps
 the committed part of the file (`vector_file::Mapped`) and holds, per
@@ -340,46 +334,4 @@ before.
 The model, and why its vectors can be trusted, are
 [`../embedder/README.md`](../embedder/README.md).
 
-## How a search uses it
-
-What a person can type, and what each part does, is
-[`docs/user/searching.md`](../../../docs/user/searching.md). Behind it, in
-the `unified_grid_and_search_index` applet:
-
-- **The filters are worked out once**, for the query and the grid
-  index's commit (`keyed` in
-  `applets/src/unified_grid_and_search_index/mod.rs`, cached), before
-  anything is ranked. Every ranker and the landing read that one answer.
-  A words statement takes it as two bound JSON arrays (`KeptRows`: the
-  messages kept, and the documents kept whole) and applies it before its
-  cut. Writing the filter's SQL into each words statement instead was
-  measured slower: a person filter can take a second to evaluate, and it
-  was evaluated in every statement.
-- **Words, meaning and pictures are fused by reciprocal rank**, one
-  entry a document, then cut once (`RANK_DEPTH`). A picture is held to
-  the text's cutoff: on the three made-up images the embedder is tested
-  on, a caption is about 0.73 from its own picture and 0.57 from the
-  others, either side of the default 0.65. No real library has been
-  measured.
-- **Bare words are all required** of the words ranker, as in Gmail, Slack
-  and FTS5's own default. They are not a filter: meaning still finds a
-  document holding none of them. There is no prefix matching: a search
-  runs on Enter, so no word is half typed.
-- **A document's own terms are on its row alone.** Its title, its
-  containers, its participants and its subject are terms of the
-  document's row, and a message answers to them through its document
-  (`datalib_schema::search_terms::search_terms_of`), so the thousand
-  messages of one long chat cannot crowd every other document out of a
-  match on their title.
-- **A uuid is stored in one spelling.** An id that is a uuid is written
-  lowercase with dashes (`search_terms::stored_value`), so a uuid
-  however typed is one comparison. `id:` is not a terms key: a uuid typed
-  after it reads the row's `UpstreamId` term, and anything else compares
-  the `upstream_id` column as the source wrote it.
-- **The column keys stay columns.** `source:`, `kind:` and the other
-  keys on `datalib_nodes` columns are filtered through their own indexes,
-  not as terms. Moving them into the terms table was measured on a real
-  library: it saved about 0.6 GB of a 5.4 GB file but made a listing with
-  no words, grouping and sorting by such a column slower. Leaving empty
-  values out of those indexes was measured too, and would make grouping
-  and sorting read the whole table.
+How a search uses the index is [`docs/dev/search.md`](../../../docs/dev/search.md).

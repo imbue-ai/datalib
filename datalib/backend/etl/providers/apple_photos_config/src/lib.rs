@@ -181,7 +181,7 @@ pub fn bundle_path(library: &Path) -> PathBuf {
     }
 }
 
-/// Params for the render step, which makes a grid row per photo and video
+/// Params for the render step, which makes a node per photo and video
 /// (`datalib_etl_apple_photos_render`).
 #[derive(Debug, Clone, Default, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]

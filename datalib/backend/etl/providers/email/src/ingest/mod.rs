@@ -1332,10 +1332,11 @@ struct EmlJob {
     advertised_size: Option<i64>,
 }
 
-/// A downloaded `.eml`: its bytes and the content type the server said.
+/// A downloaded `.eml`. It is stored as `message/rfc822` whatever type
+/// the server answered with: Fastmail sends `text/plain; charset=utf-8`,
+/// and a blob store reads a part only from a row typed as a message.
 struct Eml {
     bytes: Vec<u8>,
-    content_type: Option<String>,
 }
 
 #[async_trait]
@@ -1366,10 +1367,7 @@ impl Fetcher<Eml> for EmlDownload<'_> {
                     "message/rfc822",
                 );
                 match api::download_bytes(&url, BLOB_TIMEOUT, self.latchkey).await {
-                    Ok((bytes, content_type)) => Outcome::Got(Eml {
-                        bytes,
-                        content_type,
-                    }),
+                    Ok(bytes) => Outcome::Got(Eml { bytes }),
                     Err(e) if self.stop.requested() => return Err(BatchError::Batch(e)),
                     Err(e) if api::is_terminal(&e) => return Err(BatchError::Terminal(e)),
                     Err(e) => Outcome::Failed(format!("{e:#}")),
@@ -1392,7 +1390,7 @@ impl Fetcher<Eml> for EmlDownload<'_> {
                 Outcome::Got(eml) | Outcome::Unusable(eml, ..) => Some(CasInsert {
                     id: f.listed.key.as_str(),
                     bytes: &eml.bytes,
-                    content_type: Some(eml.content_type.as_deref().unwrap_or("message/rfc822")),
+                    content_type: Some("message/rfc822"),
                 }),
                 Outcome::Gone | Outcome::Failed(_) | Outcome::Skipped(..) => None,
             })

@@ -3,50 +3,72 @@ source: datalib/backend/applets/src/unified_grid_and_search_index/search_finds_i
 expression: coverage.render(&sources)
 ---
 created_at:
-  checked: tng_lightroom 4
+  checked: tng_lightroom 5
+  never: (none), unified_grid_and_search_index
 id:
-  checked: tng_lightroom 27
+  checked: tng_lightroom 26
+  never: (none), unified_grid_and_search_index
 item_count:
   checked: tng_lightroom 4
+  never: (none), unified_grid_and_search_index
 kind:
-  checked: tng_lightroom 33
+  checked: (none) 5, tng_lightroom 38, unified_grid_and_search_index 2
 modified_at:
-  checked: tng_lightroom 4
+  checked: tng_lightroom 5
+  never: (none), unified_grid_and_search_index
 near: its own cell
   checked: tng_lightroom 1
+  never: (none), unified_grid_and_search_index
 pasted: its document
-  checked: tng_lightroom 4
+  checked: tng_lightroom 5
+  never: (none), unified_grid_and_search_index
 pasted: its own uuid
-  checked: tng_lightroom 33
+  checked: (none) 5, tng_lightroom 38, unified_grid_and_search_index 2
 place: its own cell
   checked: tng_lightroom 1
+  never: (none), unified_grid_and_search_index
 source:
-  checked: tng_lightroom 33
+  checked: tng_lightroom 38, unified_grid_and_search_index 2
+  never: (none)
 terms: camera:
   checked: tng_lightroom 2
+  never: (none), unified_grid_and_search_index
 terms: collection:
   checked: tng_lightroom 10
+  never: (none), unified_grid_and_search_index
 terms: from:
   checked: tng_lightroom 1
+  never: (none), unified_grid_and_search_index
 terms: keyword:
   checked: tng_lightroom 7
+  never: (none), unified_grid_and_search_index
 terms: label:
   checked: tng_lightroom 18
+  never: (none), unified_grid_and_search_index
 terms: lens:
   checked: tng_lightroom 2
+  never: (none), unified_grid_and_search_index
 terms: near:
   checked: tng_lightroom 3
+  never: (none), unified_grid_and_search_index
 terms: pictured:
   checked: tng_lightroom 5
+  never: (none), unified_grid_and_search_index
 terms: place:
   checked: tng_lightroom 3
+  never: (none), unified_grid_and_search_index
 terms: rating:
   checked: tng_lightroom 3
+  never: (none), unified_grid_and_search_index
 terms: time_zone:
-  checked: tng_lightroom 2
+  checked: tng_lightroom 1
+  never: (none), unified_grid_and_search_index
 terms: with:
   checked: tng_lightroom 6
+  never: (none), unified_grid_and_search_index
 touched_at:
-  checked: tng_lightroom 4
+  checked: tng_lightroom 5
+  never: (none), unified_grid_and_search_index
 words: its caption
   checked: tng_lightroom 2
+  never: (none), unified_grid_and_search_index

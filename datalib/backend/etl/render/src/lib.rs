@@ -8,6 +8,7 @@
 //! `datalib_etl` and stops there, so moving a `datalib_nodes` column does
 //! not rebuild the code that fetches from Slack.
 
+pub mod blocks;
 pub mod diff;
 pub mod emitted_page;
 pub mod folders;
@@ -24,11 +25,13 @@ mod names;
 pub mod not_read;
 pub mod pages;
 pub mod photo;
+pub mod problem;
 pub mod processor;
 pub mod search_terms;
 pub mod section;
 pub mod sources;
 pub mod title;
+pub mod words;
 
 /// Bump when what this crate writes into every source's documents
 /// changes — a shared writer (`title`, `message`, `html`,

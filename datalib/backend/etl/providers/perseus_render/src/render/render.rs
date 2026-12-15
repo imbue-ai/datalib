@@ -2,12 +2,12 @@
 //! emitting into the render store all rows for that doc.
 
 use anyhow::{Context, Result};
-use chrono::{DateTime, Duration, TimeZone, Utc};
+use jiff::{SignedDuration, Timestamp};
 
 use datalib_etl::progress::Progress;
+use datalib_etl_render::blocks::{attrs, para, text as plain, Block, Inline};
 use datalib_etl_render::front_matter::Front;
 use datalib_etl_render::grid_index::{RenderedDocument, RenderedNode};
-use datalib_etl_render::html::{escape_md_block, escape_md_inline};
 use datalib_etl_render::section::Section as DocSection;
 use datalib_schema::datalib_nodes::DatalibNode;
 use datalib_schema::edges::EdgeRow;
@@ -27,14 +27,12 @@ const DEFAULT_EDITION_URN: &str = "urn:cts:greekLit:tlg0003.tlg001.perseus-grc2"
 
 /// Synthetic `created_at` base. Drives the grid's global sort so default
 /// ordering yields reading order (Book 1 Chapter 1 first).
-fn ts_base() -> DateTime<Utc> {
-    Utc.with_ymd_and_hms(2026, 1, 1, 0, 0, 0).unwrap()
+fn ts_base() -> Timestamp {
+    "2026-01-01T00:00:00Z".parse().expect("a literal instant")
 }
 
-fn render_synth_ts(ts: DateTime<Utc>) -> String {
-    datalib_time::IsoOffsetTimestamp::try_from(ts)
-        .expect("a reading-order stamp is in 2026")
-        .to_rfc3339()
+fn render_synth_ts(ts: Timestamp) -> String {
+    datalib_time::IsoOffsetTimestamp::utc(ts).to_rfc3339()
 }
 
 #[derive(Debug, Default, Clone)]
@@ -139,7 +137,7 @@ fn render_book(
     on_doc_complete: &mut dyn FnMut(RenderedDocument) -> Result<()>,
 ) -> Result<()> {
     let m_uuid = ids::book(source_id, &book.n).uuid;
-    let (front, md) = render_book_md(book);
+    let (front, says) = render_book_says(book);
 
     let mut problems: Vec<ProblemRow> = Vec::new();
     let mut rows: Vec<DatalibNode> = book_datalib_node(source_id, book, &m_uuid, &mut problems)
@@ -159,7 +157,7 @@ fn render_book(
         render_version: RENDER_VERSION,
         rows,
         front,
-        sections: vec![DocSection::unkeyed(md)],
+        sections: vec![DocSection::says(None, says)],
         edges,
         contact: None,
         filings: Vec::new(),
@@ -269,7 +267,7 @@ fn book_title(book_n: &str) -> String {
     format!("{WORK_SHORT} Book {bn}")
 }
 
-fn render_book_md(book: &Book) -> (Front, String) {
+fn render_book_says(book: &Book) -> (Front, Vec<Block>) {
     let title = book_title(&book.n);
     let front = Front::new()
         .plain("provider", "perseus")
@@ -277,8 +275,7 @@ fn render_book_md(book: &Book) -> (Front, String) {
         .plain("work_urn", WORK_URN)
         .text("book", &book.n)
         .text("name", &title);
-    let md = format!("# {title}\n\n");
-    (front, md)
+    (front, vec![Block::Heading(1, vec![plain(title)])])
 }
 
 /// A chapter's front matter, and its sections: the head, then one per
@@ -299,8 +296,8 @@ fn render_chapter_sections(
         .text("chapter", &chapter.n)
         .text("name", &title)
         .text("language", &edition.lang);
-    let head = format!("# {}\n\n", escape_md_inline(&title));
-    let mut sections = vec![DocSection::unkeyed(head)];
+    let head = Block::Heading(1, vec![plain(title)]);
+    let mut sections = vec![DocSection::says(None, vec![head])];
     let aligned = alignments.is_aligned(&edition.id);
     for sec in &chapter.sections {
         let text = sec.text(&edition.id);
@@ -322,49 +319,42 @@ fn render_chapter_sections(
                 .uuid
             })
         } else {
-            escape_md_block(text)
+            para(text)
         };
-        let inside = format!(
-            "### {}.{}.{}\n\n{}\n\n",
-            chapter.book_n, chapter.n, sec.n, body
-        );
-        sections.push(DocSection::boxed(
+        let at = format!("{}.{}.{}", chapter.book_n, chapter.n, sec.n);
+        sections.push(DocSection::in_box(
             &s_uuid,
             "msg msg--perseus".to_string(),
-            &inside,
+            vec![Block::Heading(3, vec![plain(at)]), body],
         ));
     }
     (front, sections)
 }
 
+/// `text` with each sentence in a span of its own, which an edge to it
+/// names.
 fn wrap_sentences(
     text: &str,
     sentences: &[Sentence],
     anchor_for: impl Fn(usize) -> String,
-) -> String {
-    // Escaped slice by slice: the sentence offsets are into the text as
-    // the edition has it.
-    if sentences.is_empty() {
-        return escape_md_block(text);
-    }
-    let mut out = String::with_capacity(text.len() + sentences.len() * 64);
+) -> Block {
+    let mut runs = Vec::new();
     let mut cursor = 0usize;
     for (i, sent) in sentences.iter().enumerate() {
         if sent.start > cursor {
-            out.push_str(&escape_md_block(&text[cursor..sent.start]));
+            runs.push(plain(&text[cursor..sent.start]));
         }
-        let uuid = anchor_for(i);
-        out.push_str("<span data-section-uuid=\"");
-        out.push_str(&uuid);
-        out.push_str("\">");
-        out.push_str(&escape_md_block(&text[sent.start..sent.end]));
-        out.push_str("</span>");
+        runs.push(Inline::Element {
+            tag: "span".to_string(),
+            attrs: attrs(&[("data-section-uuid", &anchor_for(i))]),
+            text: vec![plain(&text[sent.start..sent.end])],
+        });
         cursor = sent.end;
     }
     if cursor < text.len() {
-        out.push_str(&escape_md_block(&text[cursor..]));
+        runs.push(plain(&text[cursor..]));
     }
-    out
+    Block::Para(runs)
 }
 
 fn chapter_text_for_grid(chapter: &Chapter, edition: &Edition) -> String {
@@ -390,7 +380,7 @@ fn book_text_for_grid(book: &Book) -> String {
 fn synth_stamp(book_n: &str, ch_n: i64) -> String {
     let bi: i64 = book_n.parse().unwrap_or(0);
     let offset = bi * 10_000 + ch_n;
-    render_synth_ts(ts_base() + Duration::seconds(offset))
+    render_synth_ts(ts_base() + SignedDuration::from_secs(offset))
 }
 
 /// `None`, with the reason recorded on `problems`, when the row will
@@ -411,7 +401,7 @@ fn book_datalib_node(
         .created_at(Some(synth_stamp(&book.n, 0)))
         .author(Some("Thucydides".to_string()))
         .name(Some(book_title(&book.n)))
-        .body(book_text_for_grid(book))
+        .words(book_text_for_grid(book))
         .source_url(Some(format!(
             "https://scaife.perseus.org/reader/{DEFAULT_EDITION_URN}:{}/",
             book.n
@@ -446,7 +436,7 @@ fn chapter_datalib_node(
         .created_at(Some(synth_stamp(&book.n, ci)))
         .author(Some("Thucydides".to_string()))
         .name(Some(conversation_name(&book.n, &chapter.n, edition)))
-        .body(chapter_text_for_grid(chapter, edition))
+        .words(chapter_text_for_grid(chapter, edition))
         .source_url(Some(format!(
             "https://scaife.perseus.org/reader/{WORK_URN}.{}:{bi}.{ci_u}/",
             edition.id
@@ -480,7 +470,9 @@ fn section_datalib_node(
     let created_at = {
         let ci_i64: i64 = ci as i64;
         let chapter_secs = bi as i64 * 10_000 + ci_i64;
-        let ts = ts_base() + Duration::seconds(chapter_secs) + Duration::milliseconds(idx + 1);
+        let ts = ts_base()
+            + SignedDuration::from_secs(chapter_secs)
+            + SignedDuration::from_millis(idx + 1);
         render_synth_ts(ts)
     };
     DatalibNode::builder()
@@ -491,7 +483,7 @@ fn section_datalib_node(
         .created_at(Some(created_at))
         .author(Some("Thucydides".to_string()))
         .message_index(Some(idx))
-        .body(text.to_string())
+        .words(text.to_string())
         .source_url(Some(format!(
             "https://scaife.perseus.org/reader/{WORK_URN}.{}:{bi}.{ci}.{si}/",
             edition.id
@@ -746,7 +738,10 @@ mod tests {
         };
         let sentences = [sentence(0, 14), sentence(15, 20)];
         assert_eq!(
-            wrap_sentences(text, &sentences, |i| format!("s{i}")),
+            datalib_etl_render::blocks::draw(&[wrap_sentences(text, &sentences, |i| format!(
+                "s{i}"
+            ))])
+            .trim_end(),
             "<span data-section-uuid=\"s0\">&lt;b&gt;x&lt;/b&gt; &amp; co.</span> \
              <span data-section-uuid=\"s1\">Next.</span>"
         );

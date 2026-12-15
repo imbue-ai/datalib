@@ -32,21 +32,23 @@ the sandboxed way to try it, with a demo library already loaded.
 Two ideas you already know organize all of it: everything has a
 `datalib:` link, as a web page has an address, and everything has a
 place in one tree, the Library, whose folders hold links the way a
-file system's directories hold symlinks ([`AGENTS.md`](../AGENTS.md)
-§"Names and places").
+file system's directories hold symlinks. A thing in that tree is a
+**node**: a channel, a thread in it, a message in that. A node that
+opens as one thing to read (the thread, a page, an email conversation)
+is a document.
 
 Everything lives under one **data root** directory. A sync is a DAG of
 steps run by `datalib-pipeline`: per source (a `[[groups]]` entry) a
 `<group>/ingest` step (bring the raw data in) and a
-`<group>/render_markdown` step (raw → each document's markdown and
-rows, in a per-source store), `unified_grid_and_search_index` under the `unified_grid_and_search_index` group (the SQL
-index, which also puts every source it reads in the keyword search but
-those its `params.not_searched` lists), and, for a source searched by
-meaning, `<group>/embed`, which embeds that source's part of the search
-index; `unified_grid_and_search_index` keeps only the embeddings the index still names. A
-step's function
-is the directory it writes (each `embed` is the exception: it writes
-its vectors to the one cache in
+`<group>/render_markdown` step (raw → nodes and each document's markdown,
+in a per-source store), `unified_grid_and_search_index` under the
+`unified_grid_and_search_index` group (the SQL index, which also puts
+every source it reads in the keyword search but those its
+`params.not_searched` lists), and, for a source searched by meaning,
+`<group>/embed`, which embeds that source's part of the search index;
+`unified_grid_and_search_index` keeps only the embeddings the index still
+names. A step's function is the directory it writes (each `embed` is the
+exception: it writes its vectors to the one cache in
 `unified_grid_and_search_index/search_index/`):
 
 ```
@@ -56,9 +58,9 @@ its vectors to the one cache in
 │   ├── entities.doltlite_db        #   (doltlite = SQLite + git-shaped history)
 │   └── blobs.sqlite                #   attachment bytes by blake3 (plain SQLite)
 ├── <group>/render_markdown/        # per-source render store
-│   └── indexed_markdown.doltlite_db  #   its documents, rows, edges + render problems
+│   └── indexed_markdown.doltlite_db  #   its documents, nodes, edges + render problems
 ├── unified_grid_and_search_index/                  # derived; a sync rebuilds it
-│   ├── unified_grid_and_search_index/db.sqlite  # the datalib_nodes SQL index, each row's search terms and the search index (plain SQLite) — query this
+│   ├── unified_grid_and_search_index/db.sqlite  # the datalib_nodes SQL index, each node's search terms and the search index (plain SQLite) — query this
 │   └── search_index/               # search by meaning:
 │       ├── inference_cache.sqlite  #   each chunk, by its prompt's hash
 │       └── vectors.<model>.<generation>.f16  #   the chunks' vectors, a file per model
@@ -72,9 +74,6 @@ its vectors to the one cache in
     ├── remote_media.doltlite_db    # the remote images a person let a source download
     └── disk_stats.sqlite           # bytes on disk and free space, over time (plain SQLite)
 ```
-
-The split is by writer: `unified_grid_and_search_index/` is produced by the pipeline
-and fully derived, `system/` is the server's own state.
 
 The binaries a release ships:
 
@@ -132,8 +131,9 @@ header, and a step's `params` sub-tables come after its plain keys — a
   does.
 - **Credentials**: web-API sources authenticate through `latchkey`,
   which ships beside the binaries. Per-source
-  walkthroughs for getting cookies/tokens/exports:
-  [`docs/user/getting_your_data.md`](user/getting_your_data.md).
+  walkthroughs for getting cookies/tokens/exports are each source's
+  page ([`docs/user/getting_your_data.md`](user/getting_your_data.md)
+  lists them).
   On auth failure, sync events include a `hint` with the exact
   `latchkey` command for that provider (`latchkey auth browser …` or
   `latchkey auth set …`). With `LATCHKEY_GATEWAY`
@@ -296,26 +296,25 @@ and answers once the loop has taken them on, with the list of them, each
 with its `id`. A sync of the same steps that is already open comes back
 instead of a second one.
 
-**Watching.** `GET /api/requests` lists the open requests, then the
-newest closed ones: each with its `roots`, `by`, and `state` (`open`, or
-how it ended: `done`, `failed`, `stopped`). `GET /api/requests/<id>`
-adds each step the request covers, roots first, with its `phase` for
-that request (`pending`, `running`, `done`), its last run and its live
-progress: wait on a root's `done` to wait for a download without the
-render and indexes after it, reading it again on each `GET
-/api/sync/stream` frame naming `requests` rather than on a timer
-(`building_on_datalib.md` §"Waiting, not waiting, and stopping"). `datalib-pipeline status
-<config>` prints the open ones from the shell, with the steps turned off and the steps
-running now: one line each, starting `request `, `off ` or `running `.
-A line `owed <step>  <n>  as of run <id>` follows for each step at rest
-whose last run ended short of done (stopped, failed, given up) with work
-it saw waiting and did not get to — a Slack sync that was stopped, say,
-with the conversations, threads and files it had not reached; the next
-sync starts on them. With none of these there is one line starting
-`idle:`. To wait for your own
-sync, don't poll: `datalib-pipeline sync <config> <step>` returns when its
-request closes. What each step is doing is in the loop's record, which the
-Manage screen's Status column reads directly:
+**Watching.** `GET /api/requests` lists the open requests, then the newest
+closed ones: each with its `roots`, `by`, and `state` (`open`, or how it
+ended: `done`, `failed`, `stopped`). `GET /api/requests/<id>` adds each
+step the request covers, roots first, with its `phase` for that request
+(`pending`, `running`, `done`), its last run and its live progress: wait
+on a root's `done` to wait for a download without the render and indexes
+after it. How to wait without polling, and without an app up, is [building
+on Datalib](user/building_on_datalib.md#waiting-not-waiting-and-stopping).
+`datalib-pipeline status <config>` prints the open ones from the shell,
+with the steps turned off and the steps running now: one line each,
+starting `request `, `off ` or `running `. A line
+`owed <step>  <n>  as of run <id>` follows for each step at rest whose
+last run ended short of done (stopped, failed, given up) with work it saw
+waiting and did not get to — a Slack sync that was stopped, say, with the
+conversations, threads and files it had not reached; the next sync starts
+on them. With none of these there is one line starting `idle:`. To wait
+for your own sync, don't poll: `datalib-pipeline sync <config> <step>`
+returns when its request closes. What each step is doing is in the loop's
+record, which the Manage screen's Status column reads directly:
 
 ```sh
 sqlite3 <data_root>/system/supervisor.sqlite \
@@ -474,11 +473,6 @@ answers from it without checking can be confidently wrong. Each time:
 
 ## Reading the mirrored data
 
-If you are building an app that reads this data instead of calling the
-services (when to sync, how fresh the mirror is, deriving your own data
-as a step, when to ask the service after all), read [building on
-Datalib](user/building_on_datalib.md).
-
 Pick the surface that fits the question:
 
 - **The search box, from the command line** — `datalib-applet search
@@ -503,42 +497,29 @@ Pick the surface that fits the question:
   takes tens of seconds; `semantic:off` in the query loads neither. A running
   app holds them loaded, so `GET …/search` has no such wait.
 - **SQL over everything** — the `datalib_nodes` union table in
-  `unified_grid_and_search_index/unified_grid_and_search_index/db.sqlite`: one row per
-  message/document/entity across all sources. Every row is a node of one
-  tree: a message and a reaction are nodes just as a thread, a channel
-  and a folder are. Each has `provider`, `kind`,
+  `unified_grid_and_search_index/unified_grid_and_search_index/db.sqlite`:
+  every node of every source, one row each, a message and a reaction as
+  much as a thread, a channel and a folder. Each has `provider`, `kind`,
   `created_at`, `modified_at`, `touched_at`, `author`, `name` (a
-  document's title on its own row, NULL on a row inside it),
-  `preview` (the first 240 characters of the row's text; the whole text
-  is in the document's markdown), `document_uuid` (the document the row is
-  in), `parent_uuid` (the row it sits under: a reaction's is its message, a
-  message's its thread, a thread's its channel; its project or folder is
-  further up that chain), etc. `is_document = 1`
-  picks the one row per rendered document — the thread, the
+  document's title; NULL on a message inside one), `preview` (the first
+  240 characters of its text; the whole text is in the document's
+  markdown), `document_uuid` (the document it is in), `parent_uuid` (the
+  node it sits under: a reaction's is its message, a message's its thread,
+  a thread's its channel; its project or folder is further up that chain),
+  etc. `is_document = 1` picks the documents — the thread, the
   conversation, the PR, the page — and leaves out the messages inside
-  them, which is usually the row count you meant. Every column:
-  [grid rows](dev/datalib_nodes.md); the links between documents:
+  them, which is usually the count you meant. Every column:
+  [`datalib_nodes`](dev/datalib_nodes.md); the links between documents:
   [edges](dev/edges.md).
 
   Two ways to run SQL, against the grid index or any other store:
 
-  - **Over HTTP, with nothing installed:** with the app up, `POST
-    /applet/unified_grid_and_search_index/sql` runs one `SELECT` you
-    write against any store under the data root (the grid index, every
-    raw and render store, the log, the loop's record) and answers a page
-    of rows as JSON. It reads only. This is the way in from a container,
-    another machine, or anywhere you can make an HTTP request but not run
-    `datalib-doltlite`. `GET …/sql/stores` lists the stores.
-
-    ```sh
-    curl -s -H "Authorization: Bearer $(cat <data_root>/system/api-token)" \
-      -H "Content-Type: application/json" \
-      -d '{"store": "unified_grid_and_search_index/unified_grid_and_search_index/db.sqlite",
-           "sql": "SELECT provider, count(*) FROM datalib_nodes GROUP BY 1"}' \
-      <origin>/applet/unified_grid_and_search_index/sql
-    ```
-
-    Parameters, paging, a doltlite store's commits and what it refuses:
+  - **Over HTTP, with nothing installed:** with the app up,
+    `POST /applet/unified_grid_and_search_index/sql` runs one `SELECT` you
+    write against any store under the data root (the grid index, every raw
+    and render store, the log, the loop's record) and answers a page of
+    rows as JSON. This is the way in from a container, another machine, or
+    anywhere you can make an HTTP request but not run `datalib-doltlite`:
     [the applets](user/applets.md#reading-any-store-with-sql).
 
   - **From a shell:** **`datalib-doltlite`** ships beside `datalib-pipeline`
@@ -578,8 +559,9 @@ Pick the surface that fits the question:
   isn't enough: Slack's and Google Calendar's JSON, Gmail's original
   message. [Reading the raw stores](user/raw_stores.md) is the map: how
   to open one (`payload` is JSONB, so
-  `json(payload)`), how to read one commit and follow changes, and
-  each table and column, with the ids that trip people up. An
+  `json(payload)`), how to read one commit and follow changes; each
+  table and column, with the ids that trip people up, is under "The
+  raw store" on the source's page (`datalib-step help <type> tables`). An
   attachment or a person's photo a page links as
   `/data/<group>/<function>/blob/<hash>`, as a source not yet on keys
   links one, is a row of that step's
@@ -591,8 +573,8 @@ Pick the surface that fits the question:
   ([rendered documents](user/rendered_documents.md#attachments-and-images)).
 - **A calendar's occurrences** — what Google's
   `events.list?singleEvents=true` returns: a `calendar` source's
-  `render_occurrences` step writes every occurrence of every event in a
-  window of days around its last run (30 back, 400 ahead by default) to
+  `render_occurrences` step writes every occurrence of every event, from the
+  first to 400 days after its last run unless its params say otherwise, to
   `<group>/render_occurrences/occurrences.doltlite_db`, one row each,
   with Google's instance ids and moved and cancelled dates applied:
 
@@ -610,16 +592,14 @@ Pick the surface that fits the question:
   [Reading the raw stores](user/raw_stores.md) § "A calendar's
   occurrences".
 - **HTTP API** — `datalib-http <data_root>` serves the app and, under
-  `/applet/unified_grid_and_search_index/`, the search (`/search?q=…`,
-  in [the query language](user/searching.md)), each document
-  (`/doc/{uuid}`), the accounts, channels, labels and folders to look in
-  (`/library/children?node=datalib:node/<uuid>`), who a handle is (`POST /people`) and `/sql`
-  above: [the applets](user/applets.md) lists every route and what each
-  answers. Beside them, `GET /data/<group>/<function>/blob/<hash>` and
+  `/applet/unified_grid_and_search_index/`, the search, each document, the
+  Library tree, who a handle is and `/sql` above: [the
+  applets](user/applets.md) lists every route and what each answers.
+  Beside them, `GET /data/<group>/<function>/blob/<hash>` and
   `…/ref/<edge table>/<ref>` are an attachment or photo a page links,
-  `POST /api/data/held` which of those keys hold bytes, `GET /api/log?q=…` the log in the
-  search's grammar ([logging](dev/logging.md) §"Reading it"), `GET
-  /api/dag` the step graph, and the sync routes above.
+  `POST /api/data/held` which of those keys hold bytes, `GET /api/log?q=…`
+  the log in the search's grammar ([logging](dev/logging.md) §"Reading
+  it"), `GET /api/dag` the step graph, and the sync routes above.
 
   Every route needs the server's per-process API token — loopback does
   not keep a *web page* out, and `PUT /api/config` runs arbitrary
@@ -638,9 +618,11 @@ Pick the surface that fits the question:
 
 ## Building a tool or app on Datalib
 
-[Building on Datalib](user/building_on_datalib.md) has the details.
-Two decisions come first: whether to read the mirror at all, and where
-to keep what your app adds to it.
+[Building on Datalib](user/building_on_datalib.md) is the guide: when to
+ask for a sync and how to wait for it, how fresh the mirror is, following
+what changed, and your derived data as a step. Two decisions come first:
+whether to read the mirror at all, and where to keep what your app adds
+to it.
 
 **Decide what belongs on the mirror and what belongs on the API.**
 Datalib is, for now, about getting your data out of its silos en masse.
@@ -661,8 +643,9 @@ write. Datalib is designed for this: a raw store re-uses the service's
 identifiers, so an id from an API response finds its row in the mirror,
 and a row in the mirror names what to send the API. A few ids are
 normalized on the way in, such as Gmail's, which are padded to 16 hex
-digits; the "Which id is which" tables in [Reading the raw
-stores](user/raw_stores.md) give the mapping. [Building on
+digits; the "Which id is which" table on each source's page, under "The raw
+store" ([the pages](user/getting_your_data.md#sources)), gives the
+mapping. [Building on
 Datalib](user/building_on_datalib.md) § "When to ask the service
 instead" lists, source by source, what the mirror does not hold, and §
 "Your app's own writes" says how a write reaches it.
@@ -706,14 +689,10 @@ directory per app, which no reset or deletion of a source touches, or
 in a clearly marked folder of its own under the data root, with a name
 no group uses. Neither is for a step, which writes only its own tree.
 
-The contacts app is this pattern in Datalib itself. Its store,
-`datalib_curated/datalib_contacts/contacts.doltlite_db`, is a doltlite
-file of its own that makes every write a commit, and no reset or removal
-of a source touches it. It adds who a handle is without changing any
-raw store. Its rows refer to a person's handles
-(`email:riker@enterprise.org`) rather than a raw store's keys, since one
-person spans many sources. See [the contacts
-doc](dev/contacts.md) § "The contacts app".
+The contacts app is this pattern in Datalib itself: a doltlite store of
+its own under `datalib_curated/`, every write a commit, whose rows refer
+to a person's handles rather than a raw store's keys, since one person
+spans many sources.
 
 ## Extending Datalib
 
@@ -721,11 +700,7 @@ doc](dev/contacts.md) § "The contacts app".
   executable can be a pipeline step: declare it in `config.toml` with
   `command`/`inputs`/`params`, and the runner feeds it
   flags + env vars and (optionally) parses NDJSON progress/outcome
-  events from its stdout. A step whose entry says
-  `network = "none"` cannot open an internet socket, and nor can any
-  program it starts; one that says `"any"`, or says nothing, reaches
-  whatever the machine does.
-  A plain shell script works; adopting more of
+  events from its stdout. A plain shell script works; adopting more of
   the protocol buys incrementality, live progress, and retry
   classification. **Read
   [`docs/dev/step_protocol.md`](dev/step_protocol.md)** — it is
@@ -741,35 +716,30 @@ doc](dev/contacts.md) § "The contacts app".
 ## Applets
 
 An applet is a long-lived server the app runs, one per `[[applets]]`
-entry in the config: `datalib-http` starts each when it starts and
-serves it at `/applet/<id>/`, behind the API token. An applet is held
-to its entry's `network` as a step is. Search, the
+entry in the config, at `/applet/<id>/` behind the API token. Search, the
 contacts app, the Annotations app, the time-series index, photos and the
-Slack browser are all applets. A sync needs none of them; what they serve needs the app
-up. [The applets](user/applets.md) lists what each one serves.
+Slack browser are all applets. A sync needs none of them; what they serve
+needs the app up. [The applets](user/applets.md) lists what each one
+serves, and [writing an applet](dev/applets.md) is how to add one.
 
 ## Who a handle is: the contacts app
 
 Sources know a person only by *handles* (`email:riker@enterprise.org`,
 `tel:+12025550101`, `slack:T01/U02`), so one person arrives as several.
 The contacts app links handles to one contact, which every chip draws
-and `with:contact:<id>` searches follow at once, with no re-render.
-Labels on people and senders (`real`: in when not spam, out for spam)
-are the Annotations app's, below.
+and `with:contact:<id>` searches follow at once.
 
 An agent **proposes**: send one batch to `POST
 /applet/datalib_contacts/proposals`, and nothing is final until the
-user confirms it on the contacts card's *Review*. **Don't reach for
+user says Yes to it on the contacts card. **Don't reach for
 `POST /link`:** it is recorded as the user's own decision and never
-reviewed. [The contacts app](user/contacts_app.md) has the steps, from
-finding the handles to what the user sees;
-`GET /applet/datalib_contacts/` lists every route and which are whose.
+reviewed. [The contacts app](user/contacts_app.md) has the steps.
 
 ## What a person says about things: the Annotations app
 
 The Annotations app keeps what the user says about anything with a
-name: labels they make and nest, a thing filed under any of them, one to
-five stars, a thumbs up or down, comments. `label:`, `rating:`, `pick:`
+name: labels they make and nest (`real`, for who is not spam, among
+them), stars, a thumbs up or down, comments. `label:`, `rating:`, `pick:`
 and `comment:` find them beside what the sources said. Propose the same
 way as to the contacts app: one batch to `POST
 /applet/datalib_annotations/proposals`, which waits for the user's Yes.

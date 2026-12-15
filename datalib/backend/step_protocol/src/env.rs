@@ -36,6 +36,9 @@ names! {
     DATALIB_DAG_FAILED_INPUTS,
     /// A JSON object: input → the version the step was started against.
     DATALIB_READS,
+    /// The config's groups and steps as JSON ([`crate::ConfigEntries`]),
+    /// set only for a step whose entry says `config_entries = true`.
+    DATALIB_DAG_CONFIG_ENTRIES,
     /// When the oldest open request this invocation serves was opened,
     /// or the job that started it (RFC 3339), so every output stamped for
     /// one sync agrees. Prefer it over the step's own clock.

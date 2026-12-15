@@ -1,49 +1,67 @@
 //! Garmin writes most stamps twice, as a GMT and a local wall-clock
 //! reading with no offset on either; the offset is their difference.
 
-use chrono::{FixedOffset, NaiveDate, NaiveDateTime, TimeZone};
+use datalib_time::IsoOffsetTimestamp;
+use jiff::civil::{Date, DateTime, Time};
+use jiff::tz::Offset;
+use jiff::Timestamp;
 
-fn naive(s: &str) -> Option<NaiveDateTime> {
+fn naive(s: &str) -> Option<DateTime> {
     [
         "%Y-%m-%d %H:%M:%S",
         "%Y-%m-%dT%H:%M:%S%.f",
         "%Y-%m-%dT%H:%M:%S",
     ]
     .iter()
-    .find_map(|f| NaiveDateTime::parse_from_str(s, f).ok())
+    .find_map(|f| DateTime::strptime(f, s).ok())
+}
+
+/// A clock `secs` east of UTC; `None` for a day or more, which RFC 3339
+/// cannot write.
+fn clock(secs: i32) -> Option<Offset> {
+    if secs.unsigned_abs() >= 86_400 {
+        return None;
+    }
+    Offset::from_seconds(secs).ok()
+}
+
+/// The instant `at` on a clock `offset` seconds east of UTC, as RFC 3339.
+pub fn iso_at(at: Timestamp, offset: i32) -> Option<String> {
+    IsoOffsetTimestamp::new(at, clock(offset)?).map(|t| t.to_rfc3339())
+}
+
+/// The wall-clock `wall` on a clock `offset` seconds east of UTC, as
+/// RFC 3339.
+fn wall_iso(wall: DateTime, offset: i32) -> Option<String> {
+    iso_at(clock(offset)?.to_timestamp(wall).ok()?, offset)
 }
 
 /// Seconds east of UTC, from one moment read in GMT and in local time.
 pub fn offset_secs(gmt: &str, local: &str) -> Option<i32> {
-    let secs = (naive(local)? - naive(gmt)?).num_seconds();
+    let secs = naive(local)?.duration_since(naive(gmt)?).as_secs();
     let secs = i32::try_from(secs).ok()?;
-    FixedOffset::east_opt(secs).map(|_| secs)
+    clock(secs).map(|_| secs)
 }
 
 /// The local wall-clock `local`, `offset` seconds east of UTC, as
 /// RFC 3339.
 pub fn local_iso(local: &str, offset: i32) -> Option<String> {
-    let tz = FixedOffset::east_opt(offset)?;
-    tz.from_local_datetime(&naive(local)?)
-        .single()
-        .map(|t| t.to_rfc3339())
+    wall_iso(naive(local)?, offset)
 }
 
 /// Midnight starting `date` (`YYYY-MM-DD`) in a zone `offset` seconds
 /// east of UTC, as RFC 3339.
 pub fn day_start_iso(date: &str, offset: i32) -> Option<String> {
-    let midnight = NaiveDate::parse_from_str(date, "%Y-%m-%d")
+    let midnight = Date::strptime("%Y-%m-%d", date)
         .ok()?
-        .and_hms_opt(0, 0, 0)?;
-    let tz = FixedOffset::east_opt(offset)?;
-    tz.from_local_datetime(&midnight)
-        .single()
-        .map(|t| t.to_rfc3339())
+        .to_datetime(Time::midnight());
+    wall_iso(midnight, offset)
 }
 
 /// Epoch milliseconds of a GMT reading.
 pub fn gmt_ms(gmt: &str) -> Option<i64> {
-    Some(naive(gmt)?.and_utc().timestamp_millis())
+    let at = Offset::UTC.to_timestamp(naive(gmt)?).ok()?;
+    Some(IsoOffsetTimestamp::utc(at).to_unix_millis())
 }
 
 #[cfg(test)]

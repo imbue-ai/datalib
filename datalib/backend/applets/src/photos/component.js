@@ -88,7 +88,7 @@ export default function photos(appletId, uuid) {
           img.alt = p.title;
           img.src = `${base}/photo/${encodeURIComponent(p.uuid)}/image?size=thumb`;
           tile.append(img, el("span", "", p.title));
-          tile.addEventListener("click", () => ctx.host.openCards(documentOf(p.uuid)));
+          tile.addEventListener("click", () => ctx.host.open(documentOf(p.uuid)));
           grid.appendChild(tile);
         }
         if (data.next_offset !== null && data.next_offset !== undefined) {
@@ -112,8 +112,8 @@ export default function photos(appletId, uuid) {
       img.alt = title;
       img.src = `${base}/photo/${encodeURIComponent(uuid)}/image?size=full`;
       frame.appendChild(img);
-      // Face rectangles are in 0–1 coordinates of the picture. Whether
-      // Lightroom measures them before or after a crop is not yet known.
+      // Face rectangles are in 0–1 coordinates of the picture as its app
+      // shows it, cropped; the render placed them there.
       const faces = p.people.filter((x) => x.face);
       const boxes = faces.map((person) => {
         const f = person.face;
@@ -141,7 +141,7 @@ export default function photos(appletId, uuid) {
       };
       const chip = (text, q) => {
         const c = el("span", "ph-chip", text);
-        c.addEventListener("click", () => ctx.host.openCards(search(q)));
+        c.addEventListener("click", () => ctx.host.open(search(q)));
         return c;
       };
       // A <time> the app draws as its date chip.
@@ -194,13 +194,15 @@ export default function photos(appletId, uuid) {
 
       const notes = [];
       const by = data.previews_by;
-      if (!data.previews) {
+      if (data.full_from === "original_as_shown") {
         notes.push(
-          data.original && data.original.drawable
-            ? `No ${by} preview of this photo; showing the original, without your edits.`
-            : `No ${by} preview of this photo, and its original cannot be shown here.`,
+          `No large ${by} preview of this photo; showing the original, cropped and turned as ${by} shows it, without its colour and tone edits.`,
         );
-      } else if (data.previews.long_edges) {
+      } else if (data.full_from === "original") {
+        notes.push(`No ${by} preview of this photo; showing the original, without your edits.`);
+      } else if (!data.full_from) {
+        notes.push(`No ${by} preview of this photo, and its original cannot be shown here.`);
+      } else if (data.previews && data.previews.long_edges) {
         const largest = Math.max(...data.previews.long_edges);
         const long = Math.max(p.width || 0, p.height || 0);
         if (long > largest) notes.push(`${by}'s preview is ${largest} px across, of a ${long} px original.`);

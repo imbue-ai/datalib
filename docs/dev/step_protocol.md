@@ -38,11 +38,9 @@ units = "metric"
 
 That step writes `<data_root>/weather/ingest/`, and another step reads
 it with `inputs = ["weather/ingest"]`. The id's first part is the
-step's group: a `[[groups]]` entry with that id is what the Manage
-screen shows it under, and the runner uses it for nothing but labels. A
-step whose first part names no group is a step outside any group. A
-group's `type` is for whoever shows the pipeline; the runner never
-reads it.
+step's group: a `[[groups]]` entry with that id labels it, and the
+runner uses it for nothing else. A step whose first part names no group
+is a step outside any group. The runner never reads a group's `type`.
 
 | key | what the runner does with it |
 | --- | --- |
@@ -56,11 +54,12 @@ reads it.
 | `start` | `"on_each_seal"` (the default) or `"after_inputs_settle"`: § "When you are started" |
 | `locks` | named locks it holds while it runs ([the runner's README](../../datalib/backend/dag/README.md) § "What keeps steps apart") |
 | `code_version` | any string; changing it runs the step again |
+| `config_entries` | `true` to be handed the config's groups and steps in `DATALIB_DAG_CONFIG_ENTRIES`, and run again when they change (§ "What your command receives"); `false` by default |
 
 A step's fingerprint, which decides whether its definition changed
 since its last success, covers `id`, `command`, `inputs`, `params`,
-`env` and `code_version`, and not `network`, `reads`, `start` or
-`locks`.
+`env`, `code_version` and, with `config_entries`, the config's groups
+and steps, and not `network`, `reads`, `start` or `locks`.
 
 Two top-level tables concern every step:
 
@@ -129,8 +128,8 @@ arrives in the environment.
 | variable | meaning |
 | --- | --- |
 | `DATALIB_DAG_STEP` | this step's id, and the one tree it writes (`weather/ingest`) |
-| `DATALIB_DAG_INVOCATION_ID` | this invocation — one process the loop started for this step, a retry included — as a UUID the loop mints as it starts it. Its rows in `system/runs/runs.sqlite` carry it, and the run store files it under every request it serves; stamp it into anything you write that should be joinable back to its log. The built-in steps end every doltlite commit message with ` invocation=<id>` (`doltlite_raw::stamp_invocation`), which is how the Manage screen's commit history gets from a commit to its log |
-| `DATALIB_DAG_RUN_ID` | the same id as `DATALIB_DAG_INVOCATION_ID`, under the name it had when the loop gave one id to everything it ran between being idle and being idle again. Deprecated: read `DATALIB_DAG_INVOCATION_ID`. It is set for a step that still reads it, and will go in a later release |
+| `DATALIB_DAG_INVOCATION_ID` | this invocation — one process the loop started for this step, a retry included — as a UUID the loop mints as it starts it. Its rows in `system/runs/runs.sqlite` carry it, and the run store files it under every request it serves; stamp it into anything you write that should be joinable back to its log. The built-in steps end every doltlite commit message with ` invocation=<id>` (`doltlite_raw::stamp_invocation`) |
+| `DATALIB_DAG_RUN_ID` | the same id as `DATALIB_DAG_INVOCATION_ID`, under its old name. Deprecated, and will go in a later release: read `DATALIB_DAG_INVOCATION_ID` |
 | `DATALIB_DAG_ATTEMPT` | which attempt this is, starting at `1`; a retry counts up |
 | `DATALIB_DAG_DATA_ROOT` | absolute path of the data root (== cwd) |
 | `DATALIB_DAG_PARAMS` | the entry's `params`, as JSON; unset when it has none |
@@ -138,6 +137,7 @@ arrives in the environment.
 | `DATALIB_DAG_CHANGED_INPUTS` | the subset of the above whose version moved since this step's last success, `\n`-separated; every input when there is no last success to compare against (a first run, or the step's own config changed). Empty only when nothing moved |
 | `DATALIB_DAG_FAILED_INPUTS` | the subset of `DATALIB_DAG_INPUTS` whose producer's most recent run did not succeed — it failed (`incomplete` included), was stopped, or was blocked — `\n`-separated; empty when every one succeeded or is running now. You are started anyway, on what each committed before it ended; whether to go on is yours to decide |
 | `DATALIB_READS` | a JSON object, input path → the version the runner started this invocation against, as `<fingerprint>:<version>` (§ "When you are started"); an input with no version yet is absent. A version for what you *read*, where the output's own would say less (an `embed` step reports a hash of this as its version) |
+| `DATALIB_DAG_CONFIG_ENTRIES` | set only when the entry says `config_entries = true`: the config's groups and steps, as JSON, `{"groups": [{"id", "name", "type"}, …], "steps": ["<step id>", …]}`, each in the config's order (`datalib_step_protocol::ConfigEntries`). It is part of the step's fingerprint, so adding, removing or renaming a group or a step makes the step stale |
 | `DATALIB_DAG_NOW` | when the sync this invocation serves was asked for (RFC 3339, to the second): the time the oldest open request it serves was opened, or for an invocation a job started (`--prepare`, `--reset`, `--compact`, `--collect`) the time the job was opened; `datalib-pipeline --now` replaces it. Stamp times with this instead of sampling your own clock, so every output of one sync agrees |
 | `RUST_LOG` | the log filter, in `tracing-subscriber`'s grammar, built from the config's `log_level` ([`logging.md`](logging.md) § "Where a line comes from"). A `RUST_LOG` already set where the runner was started is passed through instead. A step in another language may honor it or ignore it; what it prints is kept regardless |
 
@@ -197,10 +197,7 @@ What that means from your side:
   version `DATALIB_READS` names (below), and writers carry on beside
   you. A producer that declares `streams_output` (below, under
   "checkpoint") lets the steps that read it this way start on each of
-  its seals while it carries on. The downloads Datalib ships for Slack, mail,
-  Claude, ChatGPT, Notion, Google Drive, Linear, Todoist, Garmin, YoLink,
-  GitHub, GitLab and Baby Connect all declare it, and so does every
-  `render_markdown`. You are run again after each later seal, and
+  its seals while it carries on. You are run again after each later seal, and
   once more when the producer ends if it moved since your last run;
   never twice at once.
 * **Or start only once nothing upstream is running.** A step whose config entry
@@ -237,7 +234,7 @@ What that means from your side:
 
 stdout is parsed line by line as NDJSON. A line that does not parse is
 kept as a plain `info` log, so `echo` output is captured, not lost.
-Parseable lines drive live progress in the runner and the Manage screen:
+Parseable lines drive live progress in the runner and the app:
 
 ```json
 {"event":"metric","step":"me","name":"rows_upserted_total","labels":{"table":"messages"},"value":1234}
@@ -272,43 +269,36 @@ serves it under that name and reads its type off it
 - Lower case, `_` between words, and a label for what varies
   (`{table=…}`) rather than a name per value.
 
-**`queued`** is the gauge the UI reads for progress: how much work is
-ahead of you now, which you usually know even when you cannot know the
-total. The Manage screen's Status column shows it while you run, with an
-ETA from the pace work comes off it (from `done_total` if you use the
-`progress_*` form below, otherwise from the falls in `queued`). You need
-not send a last `queued` of zero: when you end, however you end, the
-runner sets it to zero. When you end short of done (stopped, or failed,
-`incomplete` included) it keeps what `queued` held as your **`owed`**,
-which the Manage row and `datalib-pipeline status` show; when you succeed you
+**`queued`** is the gauge progress is read from: how much work is ahead
+of you now, which you usually know even when you cannot know the total.
+Its ETA comes from the pace work comes off it (from `done_total` if you
+use the `progress_*` form below, otherwise from the falls in `queued`).
+You need not send a last `queued` of zero: when you end, however you
+end, the runner sets it to zero. When you end short of done (stopped, or
+failed, `incomplete` included) it keeps what `queued` held as your
+**`owed`**, which `datalib-pipeline status` shows; when you succeed you
 owe nothing. So a download that gives up with work left must end
-`incomplete`, not succeed. Every series you report is charted on the
-group's sync dashboard except five, which the run store keeps only the
-newest value of, since a step reports them once, as it ends:
-`sql_runs_total`, `sql_rows_total`, `sql_rows_scanned_total`,
-`sql_microseconds_total` and `sql_loop_rows_scanned_total`
-(`datalib_metrics::REPORTED_AT_END`).
+`incomplete`, not succeed. The run store keeps every series you report
+over time except five, of which it keeps only the newest value, since a
+step reports them once, as it ends: `sql_runs_total`, `sql_rows_total`,
+`sql_rows_scanned_total`, `sql_microseconds_total` and
+`sql_loop_rows_scanned_total` (`datalib_metrics::REPORTED_AT_END`).
 
 When what you count varies a great deal in how long each takes (one
 document a message, the next a coding session of thousands), say it in
 bytes instead: **`queued_bytes`**, a gauge of the bytes still ahead of
-you, and **`done_bytes_total`**, the running total of bytes done. While
-you run, the Status column shows those (as a size, "1.4 GB to go") and
-takes the ETA from their pace, in place of every `queued` series. The
-grid index does this, with the bytes of text its pass reads.
+you, and **`done_bytes_total`**, the running total of bytes done. The
+ETA then comes from their pace, in place of every `queued` series.
 
 Three more are read by name. **`items`** is how many things your output
-store holds (messages, readings, events; the whole store, not this run),
-and fills the Manage screen's Items column and its sparkline;
-**`documents`** is how many documents those items sit in, for that
-cell's hover; **`problems`**, with a `severity=error` or
-`severity=warning` label, is a grey count after a row's name. Count the
-problems your step found, not ones it copied from an input, since the
-group's count is the sum of its steps'. (The red and yellow counts are
-problem rows: § "Problems: what you could not do".) Report each one
-every run, zero included: the screen shows the newest value a step
-reported, so a count left out keeps last run's. A step that reports
-none of them draws a blank Items cell and no counts.
+store holds (messages, readings, events; the whole store, not this
+run); **`documents`** is how many documents those items sit in;
+**`problems`**, with a `severity=error` or `severity=warning` label, is
+how many problems your step found, not ones it copied from an input,
+since a group's count is the sum of its steps' (§ "Problems: what you
+could not do"). Report each one every run, zero included: the newest
+value a step reported is the one shown, so a count left out keeps last
+run's.
 
 Two series you never send: the runner samples the resident memory of
 your process and every process below it every two seconds, as
@@ -401,30 +391,23 @@ the queue holds.
 
 Everything above lands in `<data_root>/system/runs/runs.sqlite`, plain
 SQLite: one row per log line, the newest value per metric, and a row per
-invocation saying how it went, for this invocation and the ones before
-it. That is what the Manage
-screen reads; how to read it yourself is [`logging.md`](logging.md).
+invocation saying how it went. How to read it is in
+[`logging.md`](logging.md).
 
 ### Problems: what you could not do
 
 A problem is one thing your step could not fully do: a record it could
 not fetch, a file it could not read. It is a row of the `problems`
 table, the same table in every store. A reader finds a step's problems
-in the stores directly in its folder (`<data root>/<group>/<function>/`):
-each `.doltlite_db` as its `main` commit has it, and each plain
-`.sqlite` file. While your step runs, the Manage screen does not open
-its `.doltlite_db` files, which change at every seal and would be
-reopened on every refresh: it counts the `problems` metric you last
-reported in this run instead
-(§"stdout: the event protocol"), so a step that keeps its problems in
-one reports that whole-store count each time it seals. The problems
-grid and a document's banner read neither: they read a copy of every
-step's rows that the `unified_grid_and_search_index` step makes at the
-end of each of its runs, so a problem of a step the index does not read
-(an `embed`, a package's step) shows there only after the index next
-runs. A step with no store of its own keeps them in
-`problems.sqlite` there, and either writes that file itself or sends two
-kinds of line and lets the runner write it:
+in the stores directly in its folder (`<data
+root>/<group>/<function>/`): each `.doltlite_db` as its `main` commit
+has it, and each plain `.sqlite` file. While your step runs, its
+`.doltlite_db` files are not opened to count them: the `problems` metric
+you last reported in this run is the count, so a step that keeps its
+problems in one reports that whole-store count each time it seals. A
+step with no store of its own keeps them in `problems.sqlite` there, and
+either writes that file itself or sends two kinds of line and lets the
+runner write it:
 
 ```json
 {"event":"problem","stage":"fetch","scope_kind":"entity","scope_key":"messages:C01/1712345678.000100","outcome":"dropped","reason":"fetch_failed","severity":"warning","sample":"HTTP 404","upstream_entity_kind":"message","upstream_id":"C01/1712345678.000100"}
@@ -441,8 +424,10 @@ kinds of line and lets the runner write it:
   `listing:<name>` or `phase:<name>` for a part of your run. It is what
   `covered` matches.
 - **What it is about upstream** goes in `upstream_entity_kind`,
-  `upstream_id` and `upstream_account`, the names a grid row carries;
-  never an id some other step mints.
+  `upstream_id` and `upstream_account`, the names a node carries;
+  never an id some other step mints. The index files the problem under
+  the node of your step's source that carries all three, else under the
+  source's data; one about a part of your run goes under your step.
 - **`covered`** says what this run checked again, so that a problem it
   covered and did not find again goes: `all`, `listings` (every
   `listing:` and `phase:` scope), `records` of one `table`, or `files`
@@ -532,13 +517,12 @@ know your tree is whole.
 
 ### Rendering a source with no data
 
-**An input that has never been written is not a failure.** If your
-render step finds no raw store, emit nothing and exit 0: an empty output,
+**An input that has never been written is not a failure.** If what your
+step reads is not there yet, write nothing and exit 0: an empty output,
 not `failure: data`. That is the normal state of every source in a
 freshly scaffolded config, where a person adds ten sources and syncs
-one; a `data` failure would turn the Manage row red for a source that
-has simply not been synced. An empty render is safe for the index,
-which removes only the documents a render store dropped.
+one; a `data` failure would show an error on a source that has simply
+not been synced.
 
 Keep failing, loudly, when the data is *there but wrong*: a store that
 exists and cannot be opened, a schema missing tables it should have, a
@@ -586,17 +570,15 @@ stderr is yours for humans: every line is kept as an `info` log, and so
 is every stdout line that is not an event. If you exit non-zero, your
 last few stderr lines (plain lines, and the message of any structured
 `warn` or `error` line) become the step's error message, which the
-runner also writes as the step's last log line at `error` level; that
-line is where the Manage row's double-click opens the log. A step that
+runner also writes as the step's last log line at `error` level. A step that
 exits after a cancel (`failure: cancelled`) is recorded as stopped, and
 its line is a `warn`.
 
-A step that reads a streaming producer is started once per seal, and
-a process of it that fails runs again on the producer's next seal. The
-run reports the last process, but a failed one that was run again
-still shows: as an
-`error` line of its own (`pass 1 failed: …`), as a warning on the Manage
-row, and in `datalib-pipeline`'s report.
+A step that reads a streaming producer is started once per seal, and a
+process of it that fails runs again on the producer's next seal. The run
+reports the last process, but a failed one that was run again still
+shows: as an `error` line of its own (`pass 1 failed: …`) and in
+`datalib-pipeline`'s report.
 
 Each line records which pipe it came from and is timestamped as the
 runner reads it; the two pipes are read concurrently, so the log is in
@@ -615,8 +597,7 @@ offset included, so write it in the local offset
 (`…T10:00:00+01:00`): a `Z` stamp is filed as `+00:00` beside the
 runner's lines in the real one — and everything else it carried
 (`filename`, `line_number`, the remaining `fields`) is kept as
-`fields`. The Manage screen shows the sentence, not the envelope, and can still sort
-by thread.
+`fields`.
 
 Every level is kept, `debug` and `trace` included: the runner stores a
 `DEBUG` envelope as a `debug` row rather than rounding it up to `info`.
@@ -679,14 +660,11 @@ the steps that read it run.
 and refuses the rest. For a download or a render it deletes every row of
 the step's store in one commit and keeps the tables, plus a render
 tree's documents, so the history still has the rows, the run log
-included, and a reader takes the emptiness
-in as ordinary deletions: the request the reset opens syncs what reads
-the step, and its documents leave the grid. A reset also reports the
-`problems` (and for a render, `documents`) counts of the emptied store,
-since the Manage row shows a step's newest sample and a reset download
-does not run again until its next sync. The app does not wait
-for a sync to end: the loop stops the step if it runs and resets it
-there and then ([the runner's
+included, and a reader takes the emptiness in as ordinary deletions. A
+reset also reports the `problems` (and for a render, `documents`) counts
+of the emptied store, since a reset download does not run again until
+its next sync. The loop does not wait for a sync to end: it stops the
+step if it runs and resets it there and then ([the runner's
 README](../../datalib/backend/dag/README.md#resets-and-purges)).
 
 Nothing resets an ingest step's blob store, `blobs.sqlite`: a reset
@@ -776,50 +754,52 @@ runs only read the files.
 
 `datalib-step` decides for each store it keeps by comparing the store's
 `_datalib_meta` with this build's, so a store already in shape costs one
-read. An ingest whose raw store is older first says it is updating the
-store and downloading nothing, as a line and as its status, because its
-name reads as a download; it then opens its raw store with the
-provider's migration ladder and closes it: every rung, the additive DDL
-and an old blob store's conversion run, and each is sealed to `main`. A
-render step and the grid index report `needs_rerun` when their store's
-tables or ladders differ from this build's (`_datalib_meta`); a derived
-store is rebuilt, never migrated, but for one case. When only its
-indexes differ (`index_hash`), or a render store records the shape this
-build writes at a lower rung of its ladder (`indexed_markdown::shape_at`),
-the step opens the store as its owner, which makes the indexes or climbs
-the rest of the ladder, and reports nothing. The grid index also reports
-`needs_rerun` when the search index's keyword tables are in another
-shape, a source's documents were drawn by another version, which its
-keyword pass reads again, or a render store it read is, at the commit it
-read, in a shape this build does not read.
-`embedding_map` deletes a map this build does not read and reports
-`needs_rerun`, which lays it out afresh; `embed` keeps no store to
-bring up to date, and reports nothing.
-Any of them refuses a store a newer build wrote.
+read:
+
+* **An ingest** opens its raw store with the provider's migration ladder
+  and closes it: every rung, the additive DDL and an old blob store's
+  conversion run, and each is sealed to `main`. It first says, as a line
+  and as its status, that it is updating the store and downloading
+  nothing, because its name reads as a download.
+* **A render step and the grid index** report `needs_rerun` when their
+  store's tables or ladders differ from this build's: a derived store is
+  rebuilt, never migrated. Two cases are brought up to date in place: a
+  store only whose indexes differ (`index_hash`), which the step makes
+  by opening the store as its owner, and a render store at a lower rung
+  of its ladder (`indexed_markdown::shape_at`), which climbs the rest.
+  A render store that climbs past a rung only a run can fill
+  (`indexed_markdown::RERUN_BELOW`) reports `needs_rerun` too: the run
+  renders nothing again.
+* **The grid index** whose parts moved (`grid_index::Part`) empties
+  those parts' tables, copies what is left to a compacted file that takes
+  the old one's place, and reports `needs_rerun`; the parts that did not
+  move stay readable. It also reports `needs_rerun` when a source's
+  documents were put in the search index by another version of the index
+  text (`INDEX_TEXT_VERSION`), and when a render store it read is, at
+  the commit it read, in a shape this build does not read
+  (`grid_index::sources_read_in_another_shape`). It rewrites an
+  inference cache in smaller pages than this build's, or from before the
+  vectors file, keeping every vector: minutes on a large library, once.
+* **`embedding_map`** deletes a map this build does not read and reports
+  `needs_rerun`.
+* **Any of them** refuses a store a newer build wrote.
 
 `datalib-step`'s `--prepare` also deletes what earlier builds wrote in
-the step's tree and nothing reads any more, so a library upgraded from
-an old build gets the disk back. It deletes exactly these, and nothing
-else:
+the step's tree and nothing reads (`datalib_step/src/prepare.rs`), and
+nothing else:
 
-* in a render step's tree (`<group>/render_markdown/`): the `.md` files
-  in the folders named by two lowercase hex digits (`00` … `ff`), in
-  `unindexed/` and in its two-digit folders; a `blobs/` folder in any of
-  those; `blobs/` and `plots/` at the top; then those folders, where
-  nothing else is left in them. The render store and its lock stay, and
-  so does any other file, a non-`.md` file in a two-digit folder
-  included.
-* in `unified_grid_and_search_index`'s: the retired
-  `unified_grid_and_search_index/qmd_aggregator/` tree; in the index
-  step's tree, `db.doltlite_db` with its two lock files and
+* in a render step's tree: the `.md` files an earlier build kept in
+  two-hex-digit folders (`00` … `ff`) and `unindexed/`, the `blobs/` and
+  `plots/` folders beside them, and then those folders where nothing
+  else is left in them. Any other file stays.
+* under `unified_grid_and_search_index/`: `qmd_aggregator/`; in the
+  index step's tree, `db.doltlite_db` with its two lock files and
   `search_terms.sqlite` with its `-wal` and `-shm`; and
   `search_index/index.sqlite` with its `-wal` and `-shm`.
 
-It follows no symlink: a link on the list is deleted as a link, and
-what it points at stays. It logs one `info` line with how many entries
-it deleted and how many bytes of file they held, and a `warn` naming
-each path it could not delete, then carries on. On a library with none
-of these it costs a listing of the tree.
+It deletes a symlink as a link, never what it points at, logs one `info`
+line with how much it deleted, and a `warn` naming each path it could
+not delete.
 
 ## Check
 
@@ -950,8 +930,6 @@ messages), it seals at once whatever the cadence says, it ends a
 backoff sleep and sends no new request, and it reports `cancelled`. A
 stopped run does not record its scope as satisfied, so a widened filter
 interrupted part-way is backfilled by the next run.
-`unified_grid_and_search_index` checks between documents: it rolls back
-the source it is loading and keeps the ones already committed.
 
 ## Minimal examples
 
@@ -1035,24 +1013,25 @@ datalib-step run <function> [<type>] [--source-type <type>]
 ```
 
 `<function>` is `ingest`, `render_markdown`, `render_time_series`,
-`render_occurrences`, `embed`, `unified_grid_and_search_index`,
-`embedding_map` or `time_series_index`; anything else is refused with
-the list. `<type>` is the source type, which `ingest`
-and the renders require; under a diff group it is `diff`, and
-`--source-type` names the type of the source it compares. Its step's id
-must be `<group>/<function>`, and it writes that tree; a render reads
+`render_occurrences`, `embed`, `embed_images`,
+`unified_grid_and_search_index`, `embedding_map` or `time_series_index`;
+anything else is refused with the list. `<type>` is the source type,
+which `ingest` and the renders require; under a diff group it is `diff`,
+and `--source-type` names the type of the source it compares. Its step's
+id must be `<group>/<function>`, and it writes that tree; a render reads
 its raw store from the first entry of `DATALIB_DAG_INPUTS`. It reads
 `DATALIB_DAG_PARAMS` as the provider's **function-specific** config —
 the ingest step carries the provider's download config (`common`
 envelope, the method table block, …), the render step only the render
 knobs (nothing for most providers; perseus `alignment_pairs`, email
-`outlink_format`/`only_render_labels`). It
-honors `DATALIB_DAG_NOW` and the five verbs, which Datalib's configs
-declare for it in `[[programs]]`; it stops at its next consistent point
-on SIGINT and commits there, and emits versions where it has them (the
-index reports its generation; the versions are in the [runner's
-README](../../datalib/backend/dag/README.md#versions-reported-by-the-step)). It reads three knobs a
-config sets in `[env]`:
+`outlink_format`/`only_render_labels`). It honors `DATALIB_DAG_NOW` and
+the five verbs, which Datalib's configs declare for it in
+`[[programs]]`; it stops at its next consistent point on SIGINT and
+commits there. It reports its output's version however it ends: a
+download the last commit that moved what its readers read (the branch
+`datalib_content`), `render_markdown` its store's tree, the time-series steps their store's
+head commit, and the index a count it raises only when a reader would
+see a change. It reads three knobs a config sets in `[env]`:
 
 | variable | meaning |
 | --- | --- |

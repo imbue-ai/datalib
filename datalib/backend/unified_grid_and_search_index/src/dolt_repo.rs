@@ -17,7 +17,8 @@ use crate::group::{
     MAX_VALUES,
 };
 use crate::hits::DatalibNodeRef;
-use crate::places::{self, Key, Parent, Place, PlacesPage};
+use crate::kind_columns::{KindColumn, RowValue};
+use crate::places::{self, Key, Place, PlacesPage};
 use crate::problems::{Ids, ProblemsQuery};
 use crate::query::ParsedQuery;
 use crate::repo::{
@@ -32,6 +33,7 @@ use datalib_pin::open_reader;
 use datalib_query::table::{Column, SearchTable};
 use datalib_schema::datalib_nodes::DatalibNodeColumn;
 use datalib_schema::edges::EdgeRow;
+use datalib_schema::problem_nodes::ProblemNodeRow;
 use datalib_schema::problems::{ProblemRow, ProblemRowColumn, ScopeKind};
 use datalib_sql::{sql, sql_id, Sql};
 
@@ -114,6 +116,7 @@ async fn rows_in(at: &mut At, uuids: &[String]) -> Result<Vec<SearchRow>, RepoEr
         .collect::<Result<_, _>>()?;
     add_contact_handles(at, by_uuid.values_mut()).await?;
     add_subject_people(at, by_uuid.values_mut()).await?;
+    add_what_problems_have(at, &mut by_uuid).await?;
     let docs: Vec<String> = by_uuid.values().filter_map(document_above).collect();
     let documents = at.documents_as_nodes(&docs).await?;
     let starts: Vec<String> = by_uuid.values().map(above_start).collect();
@@ -125,6 +128,40 @@ async fn rows_in(at: &mut At, uuids: &[String]) -> Result<Vec<SearchRow>, RepoEr
         row.above_uuid = row.above.last().map(|n| n.uuid.clone());
     }
     Ok(uuids.iter().filter_map(|u| by_uuid.remove(u)).collect())
+}
+
+/// A problem's own row gets its severity, its code and the step that found
+/// it, which are in `problem_nodes` (`crate::kind_columns`).
+async fn add_what_problems_have(
+    at: &mut At,
+    rows: &mut std::collections::HashMap<String, SearchRow>,
+) -> Result<(), RepoError> {
+    let problems: Vec<String> = rows
+        .values()
+        .filter(|r| r.kind == datalib_etl_render::kinds::PROBLEM.label())
+        .map(|r| r.uuid.clone())
+        .collect();
+    if problems.is_empty() {
+        return Ok(());
+    }
+    let read: Vec<ProblemNodeRow> = sql!(
+        "unified_grid_and_search_index.read_problem_nodes",
+        "SELECT * FROM problem_nodes INDEXED BY sqlite_autoindex_problem_nodes_1 \
+         WHERE uuid IN (SELECT value FROM json_each(?))"
+    )
+    .query_as()
+    .bind(json_array(&problems)?)
+    .fetch_all(&mut *at.tx)
+    .await
+    .map_err(|e| RepoError::Internal(format!("read what problems have: {e}")))?;
+    for p in read {
+        if let Some(row) = rows.get_mut(&p.uuid) {
+            row.severity = Some(p.severity);
+            row.code = Some(p.code);
+            row.step_id = Some(p.step_id);
+        }
+    }
+    Ok(())
 }
 
 /// Where the walk up to a row's [`SearchRow::above`] starts: its
@@ -278,8 +315,7 @@ fn json_array(values: &[String]) -> Result<String, RepoError> {
 }
 
 /// A conversation's own row, where the conversation is named by its
-/// people, gets them, read from its `subject` terms, with the name it
-/// knows each handle by and how much they wrote, the most active first.
+/// people, gets them ([`named_after`]).
 async fn add_subject_people<'r>(
     at: &mut At,
     rows: impl Iterator<Item = &'r mut SearchRow>,
@@ -289,11 +325,29 @@ async fn add_subject_people<'r>(
     for row in rows.filter(|r| r.contact.is_none() && r.is_document) {
         by_doc.entry(row.uuid.clone()).or_default().push(row);
     }
-    if by_doc.is_empty() {
-        return Ok(());
+    let docs: Vec<&str> = by_doc.keys().map(String::as_str).collect();
+    for (doc, named) in named_after(at, &docs).await? {
+        for row in by_doc.get_mut(&doc).into_iter().flatten() {
+            row.subject_people = named.clone();
+        }
     }
-    let docs: Vec<&String> = by_doc.keys().collect();
-    let wanted = serde_json::to_string(&docs)
+    Ok(())
+}
+
+/// Who each of `docs` is named after, where it is a conversation named by
+/// its people: read from its own row's `subject` terms, with the name it
+/// knows each handle by and how much they wrote, the most active first.
+/// A document named by nothing has no entry.
+async fn named_after(
+    at: &mut At,
+    docs: &[&str],
+) -> Result<std::collections::HashMap<String, Vec<crate::search::SubjectPerson>>, RepoError> {
+    let mut people: std::collections::HashMap<String, Vec<crate::search::SubjectPerson>> =
+        std::collections::HashMap::new();
+    if docs.is_empty() {
+        return Ok(people);
+    }
+    let wanted = serde_json::to_string(docs)
         .map_err(|e| RepoError::Internal(format!("encode documents: {e}")))?;
     let found: Vec<(String, String, Option<String>, Option<i64>)> = match sql!(
         "unified_grid_and_search_index.list_subject_people",
@@ -319,8 +373,6 @@ async fn add_subject_people<'r>(
         Ok(found) => found,
         Err(e) => return Err(RepoError::Internal(format!("read subject people: {e}"))),
     };
-    let mut people: std::collections::HashMap<String, Vec<crate::search::SubjectPerson>> =
-        std::collections::HashMap::new();
     for (doc, value, name, items) in found {
         people
             .entry(doc)
@@ -331,13 +383,10 @@ async fn add_subject_people<'r>(
                 items: items.unwrap_or(0),
             });
     }
-    for (doc, mut named) in people {
+    for named in people.values_mut() {
         named.sort_by(|a, b| b.items.cmp(&a.items).then_with(|| a.value.cmp(&b.value)));
-        for row in by_doc.get_mut(&doc).into_iter().flatten() {
-            row.subject_people = named.clone();
-        }
     }
-    Ok(())
+    Ok(people)
 }
 
 /// A card's own row, the row of a document `contact_records` holds a
@@ -509,6 +558,9 @@ fn search_row_from(r: &sqlx::sqlite::SqliteRow) -> Result<SearchRow, sqlx::Error
         diff_status: r.try_get::<Option<String>, _>("diff_status")?,
         diff_changed_columns: r.try_get::<Option<String>, _>("diff_changed_columns")?,
         image: r.try_get::<Option<String>, _>(G::Image.as_str())?,
+        severity: None,
+        code: None,
+        step_id: None,
         score: None,
         link: None,
     })
@@ -868,7 +920,7 @@ impl At {
         table: &str,
         where_sql: &str,
         params: &[String],
-        by: &[C],
+        by: &[RowValue<C>],
     ) -> Result<(Vec<GroupKey>, bool), RepoError> {
         let sql = Sql::dynamic(
             sql_id!("unified_grid_and_search_index.list_group_keys"),
@@ -1110,44 +1162,56 @@ impl IndexRepo for DoltRepo {
 
     async fn places(
         &self,
-        parent: &Parent,
+        parent: &str,
         after: &Key,
         limit: usize,
     ) -> Result<PlacesPage, RepoError> {
         let Some(mut at) = self.pinned().await? else {
             return Ok(PlacesPage::default());
         };
-        // Audited: `level_sql` is built from literals alone; every value
-        // is bound.
-        let read: Result<Vec<Place>, _> = Sql::dynamic(
-            sql_id!("unified_grid_and_search_index.list_places_under"),
-            places::level_sql(parent),
-        )
-        .query_as()
-        .bind(parent.bound())
-        .bind(&after.sort_key)
-        .bind(&after.uuid)
-        .bind((limit + 1) as i64)
-        .fetch_all(&mut *at.tx)
-        .await;
-        match read {
-            Ok(read) => Ok(places::page(read, limit, at.commit)),
-            Err(e) => Err(RepoError::Internal(format!(
-                "list the places in {parent:?}: {e}"
-            ))),
+        let read: Result<Vec<Place>, _> = places::LEVEL_SQL
+            .query_as()
+            .bind(parent)
+            .bind(&after.sort_key)
+            .bind(&after.uuid)
+            .bind((limit + 1) as i64)
+            .fetch_all(&mut *at.tx)
+            .await;
+        let mut read =
+            read.map_err(|e| RepoError::Internal(format!("list the places in {parent}: {e}")))?;
+        let docs: Vec<&str> = read
+            .iter()
+            .filter_map(|p| p.document_uuid.as_deref())
+            .collect();
+        let mut named = named_after(&mut at, &docs).await?;
+        for place in &mut read {
+            if let Some(doc) = &place.document_uuid {
+                place.named_after = named.remove(doc).unwrap_or_default();
+            }
         }
+        Ok(places::page(read, limit, at.commit))
     }
 
     async fn node(&self, uuid: &str) -> Result<Option<places::Node>, RepoError> {
         let Some(mut at) = self.pinned().await? else {
             return Ok(None);
         };
-        places::NODE_SQL
+        let node: Option<places::Node> = places::NODE_SQL
             .query_as()
             .bind(uuid)
             .fetch_optional(&mut *at.tx)
             .await
-            .map_err(|e| RepoError::Internal(format!("read the node {uuid}: {e}")))
+            .map_err(|e| RepoError::Internal(format!("read the node {uuid}: {e}")))?;
+        let Some(mut node) = node else {
+            return Ok(None);
+        };
+        if let Some(doc) = node.document_uuid.clone() {
+            node.named_after = named_after(&mut at, &[&doc])
+                .await?
+                .remove(&doc)
+                .unwrap_or_default();
+        }
+        Ok(Some(node))
     }
 
     async fn ancestors(&self, uuid: &str) -> Result<Vec<places::Ancestor>, RepoError> {
@@ -1157,6 +1221,7 @@ impl IndexRepo for DoltRepo {
         places::ANCESTORS_SQL
             .query_as()
             .bind(uuid)
+            .bind(datalib_schema::providers::Provider::Datalib.as_str())
             .fetch_all(&mut *at.tx)
             .await
             .map_err(|e| RepoError::Internal(format!("read the nodes above {uuid}: {e}")))
@@ -1183,20 +1248,40 @@ impl IndexRepo for DoltRepo {
             .collect())
     }
 
-    async fn sources_with_places(&self) -> Result<Vec<String>, RepoError> {
+    async fn holding_places(&self, nodes: &[String]) -> Result<Vec<String>, RepoError> {
         let Some(mut at) = self.pinned().await? else {
             return Ok(Vec::new());
         };
-        match places::SOURCES_WITH_PLACES_SQL
+        let nodes = serde_json::to_string(nodes)
+            .map_err(|e| RepoError::Internal(format!("write the nodes as JSON: {e}")))?;
+        match places::HOLDING_PLACES_SQL
             .query_scalar()
+            .bind(nodes)
             .fetch_all(&mut *at.tx)
             .await
         {
             Ok(sources) => Ok(sources),
             Err(e) => Err(RepoError::Internal(format!(
-                "list the sources that hold places: {e}"
+                "list the nodes that hold places: {e}"
             ))),
         }
+    }
+
+    async fn items_below(
+        &self,
+        nodes: &[String],
+    ) -> Result<std::collections::HashMap<String, i64>, RepoError> {
+        let Some(mut at) = self.pinned().await? else {
+            return Ok(std::collections::HashMap::new());
+        };
+        let nodes = serde_json::to_string(nodes).map_err(|e| RepoError::Internal(e.to_string()))?;
+        let rows: Vec<(String, i64)> = places::ITEMS_BELOW_SQL
+            .query_as()
+            .bind(nodes)
+            .fetch_all(&mut *at.tx)
+            .await
+            .map_err(|e| RepoError::Internal(format!("count the rows below the nodes: {e}")))?;
+        Ok(rows.into_iter().collect())
     }
 
     async fn source_ids(&self) -> Result<Vec<String>, RepoError> {
@@ -1334,7 +1419,7 @@ impl IndexRepo for DoltRepo {
     async fn group_counts(
         &self,
         q: &ParsedQuery,
-        by: &[DatalibNodeColumn],
+        by: &[RowValue<DatalibNodeColumn>],
         among: Option<&[String]>,
     ) -> Result<Grouping, RepoError> {
         let Some(mut at) = self.pinned().await? else {
@@ -1377,6 +1462,37 @@ impl IndexRepo for DoltRepo {
         let (where_sql, params) = where_within(&q, &[]);
         at.value_counts(at.datalib_nodes, &where_sql, &params, column, typed)
             .await
+    }
+
+    async fn kind_value_counts(
+        &self,
+        q: &ParsedQuery,
+        column: &'static KindColumn,
+        typed: &str,
+    ) -> Result<Vec<(String, u64)>, RepoError> {
+        let Some(mut at) = self.pinned().await? else {
+            return Ok(Vec::new());
+        };
+        let q = at.read_at(q).await?;
+        let (where_sql, params) = where_within(&q, &[]);
+        let sql = Sql::dynamic(
+            sql_id!("unified_grid_and_search_index.count_values_of_kind"),
+            crate::kind_columns::values_sql(at.datalib_nodes, &where_sql, column),
+        );
+        // Audited: the tables and columns are `&'static str`, and every
+        // value is bound.
+        let mut query = sql.query().bind(like_pattern(typed));
+        for p in &params {
+            query = query.bind(p);
+        }
+        let rows = query
+            .fetch_all(&mut *at.tx)
+            .await
+            .map_err(|e| RepoError::Internal(e.to_string()))?;
+        Ok(rows
+            .iter()
+            .map(|r| (r.get::<String, _>(0), r.get::<i64, _>(1) as u64))
+            .collect())
     }
 
     async fn node_name_counts(
@@ -1481,9 +1597,9 @@ impl IndexRepo for DoltRepo {
             ranges,
             among.as_deref(),
         );
-        // Audited: a literal table and index name, integers computed from
-        // H3 cells, `build_where`'s static column names; every value is
-        // bound.
+        // Audited: a literal table and index name, the parent bits computed
+        // from the resolution, `build_where`'s static column names; every
+        // value, the ranges among them, is bound.
         let mut query = Sql::dynamic(
             sql_id!("unified_grid_and_search_index.count_rows_by_cell"),
             sql,
@@ -1587,7 +1703,7 @@ impl IndexRepo for DoltRepo {
         &self,
         q: &ProblemsQuery,
         ids: &Ids,
-        by: &[ProblemRowColumn],
+        by: &[RowValue<ProblemRowColumn>],
     ) -> Result<Grouping<LocatedProblem>, RepoError> {
         let Some(mut at) = self.pinned().await? else {
             return Ok(Grouping::default());

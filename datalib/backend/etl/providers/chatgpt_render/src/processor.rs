@@ -6,7 +6,7 @@ use async_trait::async_trait;
 use datalib_etl::processor::PlanContext;
 use datalib_etl_chatgpt_config::ChatgptRenderConfig;
 use datalib_etl_render::processor::{
-    plan_source_render, Containers, ReadScope, RenderCtx, RenderProcessor, SourceRender,
+    plan_source_render, Containers, NodeName, ReadScope, RenderCtx, RenderProcessor, SourceRender,
 };
 use datalib_schema::providers::Provider;
 use std::path::Path;
@@ -38,19 +38,20 @@ impl SourceRender for ChatgptRender {
         datalib_etl_chat_common::render::layout_params()
     }
 
-    /// A conversation is its own row; an attachment is its conversation's.
-    fn item_of_entity(&self, source_id: &str, table: &str, id: &str) -> Option<String> {
+    fn nodes_of_record(&self, source_id: &str, table: &str, id: &str) -> Vec<NodeName> {
         use datalib_etl::blob_cas::CasEdgeRow;
-        use datalib_etl::bulk::BulkUpsertable;
-        use datalib_etl_chatgpt::ingest::schema_raw::{ConversationAttachmentRow, ConversationRow};
-        let conversation = if table == ConversationRow::TABLE {
-            id
-        } else if table == ConversationAttachmentRow::TABLE {
-            ConversationAttachmentRow::owner_id_of(id)?
-        } else {
-            return None;
+        use datalib_etl_chatgpt::ingest::schema_raw::{
+            ConversationAttachmentRow, ATTACHMENTS, CONVERSATIONS, REMOTE_MEDIA,
         };
-        Some(datalib_etl_chatgpt::ids::conversation(source_id, conversation).uuid)
+        let conversation = match table {
+            CONVERSATIONS => Some(id),
+            ATTACHMENTS | REMOTE_MEDIA => ConversationAttachmentRow::owner_id_of(id),
+            _ => None,
+        };
+        conversation
+            .map(|c| datalib_etl_chatgpt::ids::conversation(source_id, c).into())
+            .into_iter()
+            .collect()
     }
 
     async fn run(&self, raw_path: &Path, ctx: &RenderCtx<'_>) -> Result<String> {
@@ -98,13 +99,13 @@ mod tests {
     use datalib_etl_chatgpt::ingest::schema_raw::ConversationAttachmentRow;
 
     /// A download's problem about a conversation or one of its
-    /// attachments reaches the conversation's grid row: the key the
+    /// attachments reaches the conversation's node: the key the
     /// download wrote mints the id the render gives that conversation.
     #[test]
     fn an_attachment_is_its_conversations_row() {
         let attachment = ConversationAttachmentRow::pk_recipe("c1", "file-1");
-        let conversation = datalib_etl_chatgpt::ids::conversation("src", "c1").uuid;
-        let item = |table, id| ChatgptRender.item_of_entity("src", table, id);
+        let conversation = NodeName::from(datalib_etl_chatgpt::ids::conversation("src", "c1"));
+        let item = |table, id| ChatgptRender.nodes_of_record("src", table, id).pop();
         assert_eq!(
             item("chatgpt_attachments", &attachment),
             Some(conversation.clone())

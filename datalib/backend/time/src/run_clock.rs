@@ -32,7 +32,7 @@ impl RunClock {
 pub fn closed_now(began_at: &str) -> IsoOffsetTimestamp {
     let now = IsoOffsetTimestamp::now_local();
     match crate::parse_strict(began_at) {
-        Ok(began) if began.inner() > now.inner() => began,
+        Ok(began) if began.timestamp() > now.timestamp() => began,
         _ => now,
     }
 }
@@ -48,8 +48,8 @@ mod tests {
         let pin = crate::parse_strict("2369-04-15T00:00:00+00:00").unwrap();
         let clock = RunClock::starting_at(pin.clone());
         let later = clock.now();
-        assert!(later.inner() >= pin.inner());
-        assert!(later.inner() < pin.bump_micros(60_000_000).inner());
+        assert!(later.timestamp() >= pin.timestamp());
+        assert!(later.timestamp() < pin.bump_micros(60_000_000).timestamp());
         assert_eq!(later.offset_secs(), 0);
     }
 
@@ -58,6 +58,6 @@ mod tests {
         let ahead = "2369-04-15T00:00:00+00:00";
         assert_eq!(closed_now(ahead).to_rfc3339(), ahead);
         let behind = "2001-01-01T00:00:00+00:00";
-        assert!(closed_now(behind).inner() > crate::parse_strict(behind).unwrap().inner());
+        assert!(closed_now(behind).timestamp() > crate::parse_strict(behind).unwrap().timestamp());
     }
 }

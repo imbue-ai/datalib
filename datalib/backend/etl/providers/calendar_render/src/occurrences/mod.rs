@@ -11,13 +11,15 @@ use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
 
 use anyhow::Result;
-use chrono::{DateTime, SecondsFormat, Utc};
 use datalib_etl_calendar::ical::{self, Component};
 use datalib_etl_calendar::ingest::db::{LoadedCalendlyEvent, LoadedGoogleEvent, LoadedIcsObject};
 use datalib_etl_calendar_common::occurrences::{self, Occurrence, Series, Window};
 use datalib_etl_calendar_common::when::Zone;
 use datalib_etl_calendar_common::EventTime;
 use datalib_etl_render::inputs::RawRange;
+use datalib_time::IsoOffsetTimestamp;
+use jiff::tz::Offset;
+use jiff::Timestamp;
 use serde_json::{json, Value};
 
 use crate::render::parse::{self, Parsed};
@@ -61,6 +63,17 @@ pub struct Unlisted {
     pub reason: String,
 }
 
+impl Unlisted {
+    /// The node the render makes of the event.
+    fn node_uuid(&self, source_id: &str) -> Option<String> {
+        let event = self
+            .event_row
+            .strip_prefix(&self.calendar_id)?
+            .strip_prefix('#')?;
+        Some(crate::render::ids::event(source_id, event).uuid)
+    }
+}
+
 #[derive(Debug, Default)]
 pub struct Listed {
     pub rows: Vec<OccurrenceRow>,
@@ -78,8 +91,10 @@ impl Listed {
         };
         self.unlisted
             .iter()
-            .map(|u| {
-                ProblemRow::new(
+            .map(|u| ProblemRow {
+                // Set after the id is minted: a person's mute is on the id.
+                item_uuid: u.node_uuid(source_id),
+                ..ProblemRow::new(
                     source_id,
                     Stage::Occurrences,
                     Scope::Entity(&u.event_row),
@@ -321,7 +336,7 @@ fn google_instance(
 
 fn google_time(t: &EventTime, zone: Option<Value>) -> Value {
     let mut v = match t {
-        EventTime::Date(d) => json!({ "date": d.format("%Y-%m-%d").to_string() }),
+        EventTime::Date(d) => json!({ "date": d.to_string() }),
         EventTime::At { .. } => json!({ "dateTime": time_text(t, None) }),
     };
     if let (Some(zone), EventTime::At { .. }) = (zone, t) {
@@ -344,13 +359,13 @@ fn on_calendar_clock(payload: &mut Value, calendar_zone: Option<&str>) {
         };
         let Some(at) = slot
             .as_str()
-            .and_then(|s| DateTime::parse_from_rfc3339(s).ok())
+            .and_then(|s| datalib_time::parse_strict(s).ok())
         else {
             continue;
         };
-        let there = tz.at(&at);
+        let there = tz.at(at.timestamp());
         if there.offset() != at.offset() {
-            *slot = json!(there.to_rfc3339_opts(SecondsFormat::Secs, false));
+            *slot = json!(there.to_rfc3339_secs());
         }
     }
 }
@@ -470,9 +485,9 @@ fn calendly_event(e: &LoadedCalendlyEvent, window: &Window, out: &mut Listed) {
         return;
     }
     let at = |key: &str| {
-        let t = DateTime::parse_from_rfc3339(google::str_of(v, key)?).ok()?;
+        let t = datalib_time::parse_strict(google::str_of(v, key)?).ok()?;
         Some(EventTime::At {
-            local: t.naive_utc(),
+            local: Offset::UTC.to_datetime(t.timestamp()),
             zone: Zone::Utc,
         })
     };
@@ -614,16 +629,16 @@ fn occurrence_row(
 /// instant with the offset its own zone has then.
 fn time_text(t: &EventTime, zone: Option<&str>) -> String {
     match t {
-        EventTime::Date(d) => d.format("%Y-%m-%d").to_string(),
+        EventTime::Date(d) => d.to_string(),
         EventTime::At { local, .. } => match t.instant(zone) {
-            Ok(i) => i.at.to_rfc3339_opts(SecondsFormat::Secs, false),
-            Err(_) => local.format("%Y-%m-%dT%H:%M:%S").to_string(),
+            Ok(i) => i.at.to_rfc3339_secs(),
+            Err(_) => local.strftime("%Y-%m-%dT%H:%M:%S").to_string(),
         },
     }
 }
 
-fn utc_text(t: DateTime<Utc>) -> String {
-    t.to_rfc3339_opts(SecondsFormat::Secs, true)
+fn utc_text(t: Timestamp) -> String {
+    IsoOffsetTimestamp::from_timestamp(t).to_rfc9557_secs()
 }
 
 #[cfg(test)]

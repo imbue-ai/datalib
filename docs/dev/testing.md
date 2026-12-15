@@ -335,10 +335,9 @@ it work in the CI image:
 
 Each part is `no-sandbox` + `requires-network` + `cpu:4` and takes two
 to five minutes on CI, so unlike the rest of a warm `main` run it is
-real work on the critical path rather than a cache replay. It catches what a build
-cannot: in #252 a Vite 8 `outDir` change let the `dist` action succeed
-with an empty output, and this suite was what said so (60 tests
-reporting "UI bundle not embedded in this binary").
+real work on the critical path rather than a cache replay. It catches
+what a build cannot: an action that succeeds with an empty UI bundle,
+say.
 
 ### It needs a `long` timeout, and that is not slack
 
@@ -346,19 +345,15 @@ Each part sets `timeout = "long"` (900 s). Bazel's default for a test
 with no `size` or `timeout` is `medium`, **300 s**, and a part has
 needed more than a third of that on a slow runner. Bazel enforces the
 ceiling but does not wait for it, so the larger budget costs nothing.
-Whole, the suite took 600 to 850 s on CI and once timed out at 900 s,
-which is why it is three tests.
 
 ### Writing a spec that does not flake
 
 The page under test keeps changing on its own. The Manage grid is drawn
-again after every remount, whenever `system/supervisor.sqlite`
-changes, and on a
-clock, and a real `datalib-pipeline` runs the syncs. A month of CI
-(September 2026) had about a hundred flaky e2e failures, and nearly all
-of them were one of two mistakes: the test looked at the page between
-two drawings, or it expected to catch a state the backend was free to
-leave. The rules below are how to avoid both.
+again after every remount, whenever `system/supervisor.sqlite` changes,
+and on a clock, and a real `datalib-pipeline` runs the syncs. Nearly
+every flake has been one of two mistakes: the test looked at the page
+between two drawings, or it expected to catch a state the backend was
+free to leave.
 
 **Assert with a retrying expectation.** `await expect(locator).toHaveText(…)`,
 `toBeVisible()` and `toHaveAttribute()` keep retrying until they match or
@@ -397,17 +392,16 @@ stopped. `sampleRow` reads every cell in one pass. Likewise, once a poll
 has matched, use the value the poll saw rather than reading again:
 `readRow` and `untilRowFinishesNewRun` both do this.
 
-**Hold a state before asserting it.** `Running`, `Queued` and a toast are
-states the page passes through, and a fast step on a fast runner can
-finish between two samples. CI failed about two dozen times on "expected
-Running, got Succeeded". Either hold the step in that state until the
+**Hold a state before asserting it.** `Running`, `Queued` and a toast
+are states the page passes through, and a fast step on a fast runner can
+finish between two samples. Either hold the step in that state until the
 test lets go — the taped sources replay recorded HTTP, and `hold()` /
 `release()` in the `data-sources-*` specs make every replayed request
-wait while a file exists — or assert the end state instead. A banner is a passing
-state too: "Queued a sync for …" comes down when its request closes, and
-a sync nothing holds (the local PDF folder) can close before the check
-for the banner first looks. When a banner only stands for something
-else, wait for that thing instead: `start()` in
+wait while a file exists — or assert the end state instead. A banner is
+a passing state too: "Queued a sync for …" comes down when its request
+closes, and a sync nothing holds (the local PDF folder) can close before
+the check for the banner first looks. When a banner only stands for
+something else, wait for that thing instead: `start()` in
 `data-sources-control.spec.ts` waits for the `POST /api/requests`
 response rather than the banner.
 
@@ -422,24 +416,20 @@ it after, which turns "usually first" into "always this order" and is
 how `grid-search-bar.spec.ts` checks the menu survives the page.
 
 **Drive the app, not a gesture, when the gesture is not what is under
-test.** A hand-driven header drag failed 23 times in one day; the
-run-log spec groups through the panel's API instead. When
+test.** The run-log spec groups through the panel's API instead. When
 a click is the subject, retry the click and its visible effect as a pair
 (`pickRowMenu`, `run-log.spec.ts`'s `rightClick`), because the row the
 click landed on can be replaced by a redraw. Retry only as far as what
 the click itself shows. An entry that writes, such as Remove or Reset,
-shows its result only once the server answers, which on a loaded runner
-took longer than one attempt's two seconds. The retry then went back for
-a row the write had removed, and failed five times on `main` in two days.
+shows its result only once the server answers, which can outlast an
+attempt, and the retry then goes back for a row the write has removed.
 Such an entry asks a confirm first, so pick it with
 `pickRowMenuAndConfirm`: it stops retrying once the confirm is asked,
 and the spec then waits for the server's answer.
 
 **Compare like with like.** The run log's line counter counts the lines
-*loaded*, not the lines in the log: after a load it holds the newest
-page plus whatever has arrived since. Two counts taken either side of a
-reload therefore compared how long each had been open, and failed as
-538 < 569 once the log outgrew a page (#835). Before comparing a reading
+*loaded*, not the lines in the log, so two counts taken either side of a
+reload compare how long each had been open. Before comparing a reading
 from before an action with one from after it, check that both measure
 the same thing. A store's size on disk is not what it holds: a doltlite
 store can carry up to 1 MiB of zeros that a later sync gives back, so
@@ -469,9 +459,7 @@ from a scratch file with `base.extend`, give it an `auto` fixture that does
 `route.fallback()`, and point the specs' imports at that file. Leave
 `search-warmup.setup.ts` as it is, or its timeout stops the run. A routed
 request loses its `sec-fetch-*` headers, so `links-from-elsewhere` and
-`document-sandbox` fail for that reason alone. This found a real bug as well
-as loose specs: Add source writing a config that held nothing but the new
-source.
+`document-sandbox` fail for that reason alone.
 
 The suite runs with no retries (`playwright.config.ts` sets none), on
 purpose: a flake turns the run red and gets fixed rather than hidden. To
@@ -492,29 +480,25 @@ third-party sites faked. It is `manual`, not part of the merge gate; run it with
 ## The downloaders against fake services
 
 `//datalib/backend/etl/fake_services:fake_services_tests_*` (one crate,
-run as several targets with test-name filters, since its tests run one at a
-time within a process) run the real
-`slack`, `linear`, `email` (Gmail) and `calendar` (Google) downloads
-against the fake Slack, Linear and Google of
+run as several targets with test-name filters, since its tests run one
+at a time within a process) run the real `slack`, `linear`, `email`
+(Gmail) and `calendar` (Google) downloads against the fake Slack, Linear
+and Google of
 [imbue-ai/fake-services](https://github.com/imbue-ai/fake-services),
 through the real latchkey. Where a playback test answers each request
 from a tape the test wrote, these tests seed a service with a small
-Starfleet workspace and let the fake answer as the real one would: Linear
-validates every query against Linear's own public schema, each service
-keeps the real one's rate limits, and an update between two syncs is
-what a later sync has to notice. A test may also mark a phase with a
-fault schedule per service (`Fakes::mark_phase_with_faults`): from that mark
-the service answers every Nth request with its own rate limit refusal
-and `Retry-After`, its own transient server error, or an HTML error page
-with a 503. That is how the retries of the shared HTTP loop
-(`datalib/backend/etl/web/src/http.rs`) are tested against each
+Starfleet workspace and let the fake answer as the real one would:
+Linear validates every query against Linear's own public schema, each
+service keeps the real one's rate limits, and an update between two
+syncs is what a later sync has to notice. A test may also mark a phase
+with a fault schedule per service (`Fakes::mark_phase_with_faults`):
+from that mark the service answers every Nth request with its own rate
+limit refusal and `Retry-After`, its own transient server error, or an
+HTML error page with a 503. That is how the retries of the shared HTTP
+loop (`datalib/backend/etl/web/src/http.rs`) are tested against each
 service's real error shapes: `Fakes::assert_each_fault_retried` and
 `Fakes::assert_each_refusal_waited_out` read the access log for the
-sends that followed each fault. They are where a downloader's reading of a service's contract
-is checked, and they are what found the reply-edit gap in the Slack
-download (`an_edited_reply_in_a_quiet_thread_is_not_re_read` holds the
-download to what INGEST.md documents, and should turn around when the
-gap is closed).
+sends that followed each fault.
 
 The harness is `datalib_fake_services` (`datalib/backend/etl/fake_services/src/lib.rs`):
 `Fakes::start` stages the pinned launcher and its packages out of the
@@ -644,6 +628,11 @@ runner defaults to `~/data_liberation_manual_e2e_test_data`).
 `sources/` into the root it syncs, so a bake reads the inputs of the
 checkout `DATALIB_MANUAL_E2E_DIR` names and no other. A `path` that is
 absolute or starts with `~` fails the bake before it fetches anything.
+
+Each pass runs at the real time, since some upstreams answer only for a
+while back from now (Google Chat's change feed: 28 days). So two bakes
+differ where a source reads a window that moves with today: a calendar's
+occurrences gain the days that entered it and lose the days that left.
 
 ```bash
 datalib/backend/dag/manual_e2e_run.sh --config   # validate config only: offline, no creds
@@ -867,22 +856,6 @@ compiles Rust unoptimized; time what ships with binaries built `-c opt`.
 A root last synced by an older build may have no index this build can
 read; `run` refuses a root with no rows rather than score an empty one.
 
-**Across languages.** Measured 2026-11-04 on a real library of 450,000 rows,
-with the embedding model then pinned in `runtime/src/models.rs`
-(EmbeddingGemma 300M, which is multilingual; search has run EmbeddingGemma
-2 since). German and Italian wordings of English
-descriptions the Meaning tab already found: 28 of 28 in its top 10 and 27
-in its top 3, against 14 of 14 at top 3 for the English. Two-to-four-word
-fragments: 16 of 16 in the top 10, 15 in the top 3. A German or Italian
-question about a document in the other language, or an English one about
-either: 8 of 8 in the top 10. The Words tab found none of these 52: it matches
-what was typed. Because of that the fused answer is the Meaning tab's
-here, and it ranked translations first more often than the English
-descriptions it was translated from (20 of 28 against 2 of 14), since the
-English ones' stray word matches push the target down. The set is small and
-was picked where English already worked, so read it as "crossing languages
-costs little", not as a hit rate.
-
 ## A statement that walks a whole table needs a reason
 
 `//tests/fixtures:sql_scans_test` checks every statement the TNG fixture
@@ -927,9 +900,9 @@ the same file:
 
 1. **Every index a plan searches by is named in the statement**
    (`INDEXED BY`), other than a table's own key
-   (`datalib/backend/etl/README.md` §"Name the index"). An
-   `[[index_unnamed]]` entry exempts statements by name, with a reason;
-   there are none.
+   (`datalib/backend/etl/README.md` §"Indexes: the planner has no
+   statistics, so test the plan"). An `[[index_unnamed]]` entry exempts
+   statements by name, with a reason; there are none.
 2. **Every index is read.** `sql_scans.py` also lists every index each
    store the sync opened declares, but the unique ones, in
    `ingested/store_indexes.jsonl`, and whether a statement on a store

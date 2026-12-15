@@ -5,7 +5,13 @@
 //! library. A WebP's pixels come out as stored, and EXIF's turn is the
 //! caller's to apply; a HEIF file's come out turned as the file says
 //! ([`Turned`]).
+//!
+//! Also a photo's original drawn as its app shows it ([`develop_jpeg`]),
+//! on macOS only, by the same ImageIO, which reads every camera's raw
+//! files too.
 
+#[cfg(any(target_os = "macos", test))]
+mod develop;
 #[cfg(target_os = "macos")]
 mod image_io;
 
@@ -66,6 +72,31 @@ pub fn format_of(head: &[u8]) -> Option<Format> {
         return Some(Format::Heif);
     }
     None
+}
+
+/// Whether [`develop_jpeg`] draws anything on this platform.
+pub const DRAWS_ORIGINALS: bool = cfg!(target_os = "macos");
+
+/// A JPEG of a photo's original `bytes` cropped and turned as `shown`
+/// says (as the file's own EXIF says when `None`), no longer than
+/// `long_edge` and never larger than the original allows. Its tones and
+/// colours are the file's, not its app's edits.
+#[cfg(target_os = "macos")]
+pub fn develop_jpeg(
+    bytes: &[u8],
+    shown: Option<&datalib_photo_schema::Shown>,
+    long_edge: u32,
+) -> Result<Vec<u8>, String> {
+    image_io::develop_jpeg(bytes, shown, long_edge)
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn develop_jpeg(
+    _bytes: &[u8],
+    _shown: Option<&datalib_photo_schema::Shown>,
+    _long_edge: u32,
+) -> Result<Vec<u8>, String> {
+    Err("an original is drawn on macOS only".into())
 }
 
 pub fn decode(bytes: &[u8]) -> Decoded {
@@ -194,5 +225,101 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// A 40x30 BMP in four colours, red top left, green top right, blue
+    /// bottom left, white bottom right.
+    fn quadrants() -> Vec<u8> {
+        let (w, h) = (40u32, 30u32);
+        let row = (w * 3).div_ceil(4) * 4;
+        let mut bmp = Vec::new();
+        bmp.extend_from_slice(b"BM");
+        bmp.extend_from_slice(&(54 + row * h).to_le_bytes());
+        bmp.extend_from_slice(&[0; 4]);
+        bmp.extend_from_slice(&54u32.to_le_bytes());
+        bmp.extend_from_slice(&40u32.to_le_bytes());
+        bmp.extend_from_slice(&w.to_le_bytes());
+        bmp.extend_from_slice(&h.to_le_bytes());
+        bmp.extend_from_slice(&1u16.to_le_bytes());
+        bmp.extend_from_slice(&24u16.to_le_bytes());
+        bmp.extend_from_slice(&[0; 24]);
+        // Rows run bottom up, each pixel blue, green, red.
+        for y in (0..h).rev() {
+            let mut line = Vec::new();
+            for x in 0..w {
+                let rgb: [u8; 3] = match (x < w / 2, y < h / 2) {
+                    (true, true) => [255, 0, 0],
+                    (false, true) => [0, 255, 0],
+                    (true, false) => [0, 0, 255],
+                    (false, false) => [255, 255, 255],
+                };
+                line.extend_from_slice(&[rgb[2], rgb[1], rgb[0]]);
+            }
+            line.resize(row as usize, 0);
+            bmp.extend_from_slice(&line);
+        }
+        bmp
+    }
+
+    /// The colour nearest the pixel at (`x`, `y`) of four.
+    #[cfg(target_os = "macos")]
+    fn colour_at(rgb: &Rgb, x: u32, y: u32) -> &'static str {
+        let at = ((y * rgb.width + x) * 3) as usize;
+        let p = &rgb.pixels[at..at + 3];
+        match (p[0] > 128, p[1] > 128, p[2] > 128) {
+            (true, false, false) => "red",
+            (false, true, false) => "green",
+            (false, false, true) => "blue",
+            (true, true, true) => "white",
+            _ => "mixed",
+        }
+    }
+
+    /// EXIF 6 shows the stored top left at the top right; a crop of the
+    /// stored right half keeps green and white, before the turn.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn an_original_is_drawn_cropped_and_turned() {
+        use datalib_photo_schema::{Crop, Shown};
+        let turned = Shown {
+            turn: 6,
+            crop: None,
+        };
+        let jpeg = develop_jpeg(&quadrants(), Some(&turned), 1000).unwrap();
+        let rgb = image_io::decode(&jpeg).unwrap();
+        assert_eq!((rgb.width, rgb.height), (30, 40));
+        assert_eq!(colour_at(&rgb, 25, 5), "red");
+        assert_eq!(colour_at(&rgb, 25, 35), "green");
+        assert_eq!(colour_at(&rgb, 5, 5), "blue");
+        assert_eq!(colour_at(&rgb, 5, 35), "white");
+
+        let right_half = Shown {
+            turn: 1,
+            crop: Some(Crop {
+                left: 0.5,
+                top: 0.0,
+                right: 1.0,
+                bottom: 1.0,
+                angle_degrees: 0.0,
+            }),
+        };
+        let jpeg = develop_jpeg(&quadrants(), Some(&right_half), 10).unwrap();
+        let rgb = image_io::decode(&jpeg).unwrap();
+        assert_eq!(
+            (rgb.width, rgb.height),
+            (7, 10),
+            "20x30 kept, scaled to the long edge asked"
+        );
+        assert_eq!(colour_at(&rgb, 3, 2), "green");
+        assert_eq!(colour_at(&rgb, 3, 8), "white");
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    #[test]
+    fn an_original_is_drawn_on_a_mac_alone() {
+        assert_eq!(
+            develop_jpeg(&quadrants(), None, 100),
+            Err("an original is drawn on macOS only".into())
+        );
     }
 }

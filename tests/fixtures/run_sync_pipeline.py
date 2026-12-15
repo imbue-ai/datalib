@@ -253,13 +253,6 @@ NOTION_ROOTS = (
 # library down writes the real place (`materialize_tng_root.sh`).
 INPUTS = "@INPUTS@"
 
-# The TNG calendars' events are dated 2026, while the pipeline's clock is
-# 2369 and the window is counted from it, so with the default window they
-# list nothing (and the rule follower stops at 2200 besides,
-# `calendar-common/src/recur.rs`). Reaching back 126,000 days, to 2024,
-# lists them.
-OCCURRENCE_PARAMS = {"days_back": 126_000}
-
 
 @dataclass
 class Prepared:
@@ -652,7 +645,7 @@ def prepare(argv: list[str]) -> Prepared:
                     f'{group_block}\ninputs = ["{source_id}/ingest"]\n{params_line}',
                 )
             )
-        return config_texts(PROGRAM_AND_LOCKS, built[:count], extras, OCCURRENCE_PARAMS)
+        return config_texts(PROGRAM_AND_LOCKS, built[:count], extras)
 
     # Step commands resolve `datalib-step` via PATH, which the runner is
     # handed as --binary-dir (`library_builder.step_bindir`).
@@ -1060,10 +1053,19 @@ def _source_config(
         # export is asked for.
         source["api"] = {"exports": []}
     elif type_str == "discord":
-        # Two of the account's three servers. The limit is under the size
-        # of one file, which is left out and said to be.
-        source["api"] = {"servers": ["USS Enterprise", "Starfleet Academy"]}
+        # Two of the account's three servers, and one it is not in, which the
+        # download says. The limit is under the size of one file, which is
+        # left out and said to be.
+        source["api"] = {
+            "servers": ["USS Enterprise", "Starfleet Academy", "Deep Space Nine"]
+        }
         source["common"] = {"blob_size_limit_bytes": 1_000_000}
+    elif type_str == "google_chat":
+        # Picard signed in by browser, so latchkey names the account by his
+        # address; a replayed download runs no latchkey to ask, so it is
+        # named here, and his card is the account's.
+        source["api"] = {}
+        source["latchkey_settings"] = {"account": "picard@enterprise.starfleet"}
     elif type_str == "granola":
         # Every meeting: the fixture's tapes answer the listing from the
         # start of time.

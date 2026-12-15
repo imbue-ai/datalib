@@ -45,6 +45,7 @@ name = "Grid and Search Index"
 [[steps]]
 id = "unified_grid_and_search_index/unified_grid_and_search_index"
 command = "datalib-step run unified_grid_and_search_index"
+config_entries = true
 network = "any"
 inputs = ["*/render_markdown"]
 reads = "pinned"
@@ -91,5 +92,12 @@ network = "any"
 /// never reads this one half-written.
 pub fn write_starter_config(root: &Path) -> std::io::Result<bool> {
     datalib_runtime::layout::create_data_root(root)?;
-    datalib_runtime::atomic::create_owner_only(&root_config_path(root), STARTER_CONFIG.as_bytes())
+    let created = datalib_runtime::atomic::create_owner_only(
+        &root_config_path(root),
+        STARTER_CONFIG.as_bytes(),
+    )?;
+    if created {
+        crate::watch::announce_config(root);
+    }
+    Ok(created)
 }

@@ -167,8 +167,7 @@ item_count: 1
 
 Sweep requested by [@Jean-Luc Picard](slack://user?team=T_NCC1701D&id=U_PICARD "@Jean-Luc Picard (slack:T_NCC1701D/U_PICARD)"). Contact at **bearing 271 mark 4**.
 
-- **Range**
-  4.2 light-years
+- **Range**<br>4.2 light-years
 - Class: D'deridex \[cloaked\]
 
 Image: [Sweep 47988](https://sensors.enterprise.example/sweeps/47988.png)
@@ -200,10 +199,8 @@ item_count: 1
 
 Warp core efficiency at 99.7%.
 
-- **Antimatter flow**
-  0.97 cochranes
-- **Checked by**
-  [@Lt. Cmdr. Data](slack://user?team=T_NCC1701D&id=U_DATA "@Lt. Cmdr. Data (slack:T_NCC1701D/U_DATA)")
+- **Antimatter flow**<br>0.97 cochranes
+- **Checked by**<br>[@Lt. Cmdr. Data](slack://user?team=T_NCC1701D&id=U_DATA "@Lt. Cmdr. Data (slack:T_NCC1701D/U_DATA)")
 
 Main Engineering · Stardate 47988.1
 
@@ -230,13 +227,13 @@ New combadge prototypes — thoughts?
 
 > [Elizabeth Shelby](slack://user?team=T_STARBASE74&id=U_SHELBY "Elizabeth Shelby (slack:T_STARBASE74/U_SHELBY)") · [original message](https://starbase-74.slack.com/archives/C_TACTICAL/p12603990000000100)
 >
-> The Borg prototype combadges use _subspace_ relays. Spec attached.
+> The Borg prototype combadges use *subspace* relays. Spec attached.
 >
 > File: Borg combadge spec
 
 > Memory Alpha · **[Combadge](https://memory-alpha.example/wiki/Combadge)**
 
-> <https://starfleet.example/specs/combadge-2369>
+> [https://starfleet.example/specs/combadge-2369](https://starfleet.example/specs/combadge-2369)
 
 ![Delta shield prototype](/data/slack_api/ingest/ref/slack_attachments/F_DELTA_SHIELD)
 
@@ -282,8 +279,7 @@ item_count: 1
 
 Thank you, Number One. Make it so.
 
-> **Away team 47988**
-> [@William T. Riker](slack://user?team=T_NCC1701D&id=U_RIKER "@William T. Riker (slack:T_NCC1701D/U_RIKER)"), [@Worf](slack://user?team=T_NCC1701D&id=U_WORF "@Worf (slack:T_NCC1701D/U_WORF)"), [@Lt. Cmdr. Data](slack://user?team=T_NCC1701D&id=U_DATA "@Lt. Cmdr. Data (slack:T_NCC1701D/U_DATA)")
+> **Away team 47988**<br>[@William T. Riker](slack://user?team=T_NCC1701D&id=U_RIKER "@William T. Riker (slack:T_NCC1701D/U_RIKER)"), [@Worf](slack://user?team=T_NCC1701D&id=U_WORF "@Worf (slack:T_NCC1701D/U_WORF)"), [@Lt. Cmdr. Data](slack://user?team=T_NCC1701D&id=U_DATA "@Lt. Cmdr. Data (slack:T_NCC1701D/U_DATA)")
 >
 > Beam-down at 0900
 

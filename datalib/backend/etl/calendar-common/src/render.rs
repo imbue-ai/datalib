@@ -1,16 +1,13 @@
-//! `render_all` — one document, one grid row and its edges per event,
+//! `render_all` — one document, one node and its edges per event,
 //! handed to the render driver's callback. Everything provider-specific
 //! arrives in the [`CalendarRenderProfile`] and the events.
 
 use anyhow::{Context, Result};
 use datalib_etl::progress::Progress;
+use datalib_etl_render::blocks::{self, bullets, chip, lines, link, name, text, Block, Inline};
 use datalib_etl_render::front_matter::Front;
 use datalib_etl_render::grid_index::RenderedDocument;
-use datalib_etl_render::html::{
-    escape_md_block, escape_md_inline, escape_name_inline, md_code_span, md_link_dest,
-};
 use datalib_etl_render::inputs::{RenderUnit, RenderUnits};
-use datalib_etl_render::message::{chip_link, stamp_text_html};
 use datalib_etl_render::section::Section;
 use datalib_etl_render::title::Title;
 use datalib_handle::Handle;
@@ -18,6 +15,7 @@ use datalib_schema::data_nodes::{DataNodeRow, Lineage};
 use datalib_schema::datalib_nodes::DatalibNode;
 use datalib_schema::edges::EdgeRow;
 use datalib_schema::kinds::Kind;
+use datalib_schema::node_filings::FilingRow;
 use datalib_schema::problems::{Outcome, Problem, ProblemRow, Reason, Scope, Stage};
 use datalib_schema::providers::Provider;
 
@@ -106,7 +104,11 @@ fn render_one(
         sections,
         edges: edges(event),
         contact: None,
-        filings: Vec::new(),
+        filings: event
+            .also_on
+            .iter()
+            .map(|calendar| FilingRow::new(uuid, uuid, calendar))
+            .collect(),
         photos: Vec::new(),
         images: Vec::new(),
         problems,
@@ -164,6 +166,7 @@ fn resolve_start(
             let sample = match why {
                 Unresolved::UnknownZone(z) => format!("unknown time zone {z:?}"),
                 Unresolved::BadOffset(o) => format!("offset of {o}s is out of range"),
+                Unresolved::OutOfRange => "past the year 9999".to_string(),
             };
             problems.push(problem_row(
                 source_id,
@@ -189,24 +192,22 @@ fn kind_of(event: &NormalizedEvent) -> Kind {
     }
 }
 
-fn when_line(event: &NormalizedEvent) -> Option<String> {
+fn when_line(event: &NormalizedEvent) -> Option<Vec<Inline>> {
     let zone = event.calendar_time_zone.as_deref();
-    event
-        .start
-        .as_ref()
-        .map(|s| range_html(s, event.end.as_ref(), zone))
+    let start = event.start.as_ref()?;
+    Some(range(start, event.end.as_ref(), zone))
 }
 
 /// A time as the page writes it: a `<time>` the viewer draws as a date
 /// chip in its reader's zone, a day for an all-day date and the instant
 /// for a time that resolves to one; else the wall clock as written.
 /// `zone` is the calendar's, for a floating time.
-fn time_html(t: &EventTime, zone: Option<&str>) -> String {
+fn time(t: &EventTime, zone: Option<&str>) -> Inline {
     match t {
-        EventTime::Date(d) => stamp_text_html(&d.format("%Y-%m-%d").to_string()),
+        EventTime::Date(d) => Inline::Time(d.to_string()),
         EventTime::At { .. } => match t.instant(zone) {
-            Ok(i) => stamp_text_html(&i.at.to_rfc3339()),
-            Err(_) => escape_md_inline(&t.display()),
+            Ok(i) => Inline::Time(i.at.to_rfc3339()),
+            Err(_) => text(t.display()),
         },
     }
 }
@@ -215,22 +216,23 @@ fn time_html(t: &EventTime, zone: Option<&str>) -> String {
 /// the viewer reads as one (the end shows its clock alone on the start's
 /// day), and an all-day event's days, its exclusive end (RFC 5545
 /// §3.6.1) taken back to the last day it covers.
-fn range_html(start: &EventTime, end: Option<&EventTime>, zone: Option<&str>) -> String {
-    let span = |a: &str, b: &str| format!("<span class=\"time-range\">{a} – {b}</span>");
+fn range(start: &EventTime, end: Option<&EventTime>, zone: Option<&str>) -> Vec<Inline> {
+    let span = |a, b| blocks::span("time-range", vec![a, text(" – "), b]);
+    let from = time(start, zone);
     match (start, end) {
-        (EventTime::Date(s), Some(EventTime::Date(e))) => {
-            let last = *e - chrono::Duration::days(1);
-            let from = time_html(start, zone);
-            if last <= *s {
-                format!("{from} (all day)")
-            } else {
-                let to = time_html(&EventTime::Date(last), zone);
-                format!("{} (all day)", span(&from, &to))
-            }
+        (EventTime::Date(s), end) => {
+            let last = match end {
+                Some(EventTime::Date(e)) => e.yesterday().unwrap_or(*s),
+                _ => *s,
+            };
+            let days = match last > *s {
+                true => span(from, time(&EventTime::Date(last), zone)),
+                false => from,
+            };
+            vec![days, text(" (all day)")]
         }
-        (EventTime::Date(_), _) => format!("{} (all day)", time_html(start, zone)),
-        (s, Some(e)) => span(&time_html(s, zone), &time_html(e, zone)),
-        (s, None) => time_html(s, zone),
+        (_, Some(e)) => vec![span(from, time(e, zone))],
+        (_, None) => vec![from],
     }
 }
 
@@ -268,109 +270,47 @@ fn front(
 }
 
 fn render_markdown(event: &NormalizedEvent) -> Vec<Section> {
-    let uuid = &event.event_uuid;
-    let mut out = String::with_capacity(2048);
-    out.push_str(
-        &Title {
-            suffix: None,
-            text: title_of(event),
-            document_uuid: Some(uuid),
-            source_url: event.source_url.as_deref(),
-        }
-        .render(),
-    );
-
-    // Each value is markdown already: a stamp is a `<time>`, the rest
-    // is text escaped where it is pushed.
-    let mut facts: Vec<(&str, String)> = Vec::new();
-    if let Some(w) = when_line(event) {
-        facts.push(("When", w));
-    }
-    for r in repeats_lines(event) {
-        facts.push(("Repeats", escape_md_inline(&r)));
-    }
-    if let EventShape::Occurrence {
-        series,
-        original_start,
-    } = &event.shape
-    {
-        let of = match series {
-            Some(s) => s.title.clone().unwrap_or_else(|| "a series".into()),
-            None => "a series that is not on this calendar".into(),
-        };
-        facts.push((
-            "Occurrence of",
-            format!(
-                "{}, originally {}",
-                escape_name_inline(&of),
-                time_html(original_start, event.calendar_time_zone.as_deref())
-            ),
-        ));
-    }
-    if let Some(l) = &event.location {
-        facts.push(("Where", escape_name_inline(l)));
-    }
-    facts.push(("Calendar", escape_name_inline(&event.calendar_label)));
-    if let Some(s) = event.status.as_deref().filter(|s| *s != "confirmed") {
-        facts.push(("Status", escape_md_inline(&capitalize(s))));
-    }
-    if event.busy == Some(false) {
-        facts.push(("Shows as", "Free".into()));
-    }
-    if let Some(o) = &event.organizer {
-        if let Some(who) = person_md(o.name.as_deref(), o.email.as_deref()) {
-            facts.push(("Organizer", who));
-        }
-    }
-    if let Some(c) = &event.created {
-        facts.push(("Added", stamp_text_html(c)));
-    }
-    if let Some(m) = &event.modified_at {
-        facts.push(("Last changed", stamp_text_html(m)));
-    }
-    out.push_str("| | |\n| --- | --- |\n");
-    for (k, v) in &facts {
-        out.push_str(&format!("| {k} | {v} |\n"));
-    }
-    out.push('\n');
+    let title = Title {
+        suffix: None,
+        text: title_of(event),
+        document_uuid: Some(&event.event_uuid),
+        source_url: event.source_url.as_deref(),
+    };
+    let zone = event.calendar_time_zone.as_deref();
+    let heading = |level, s: &str| Block::Heading(level, vec![text(s)]);
+    let mut says = vec![title.block(), facts(event)];
 
     if !event.attendees.is_empty() {
-        out.push_str("## Attendees\n\n| Who | Response |\n| --- | --- |\n");
-        for a in &event.attendees {
-            let mut who = person_md(a.person.name.as_deref(), a.person.email.as_deref())
-                .unwrap_or_else(|| "(unnamed)".into());
+        let mut rows = vec![vec![vec![text("Who")], vec![text("Response")]]];
+        rows.extend(event.attendees.iter().map(|a| {
+            let mut who = person(a.person.name.as_deref(), a.person.email.as_deref());
             if a.resource {
-                who.push_str(" (room)");
+                who.push(text(" (room)"));
             } else if a.optional {
-                who.push_str(" (optional)");
+                who.push(text(" (optional)"));
             }
             let response = a.response.as_deref().map(response_word).unwrap_or("—");
-            out.push_str(&format!("| {who} | {response} |\n"));
-        }
-        out.push('\n');
+            vec![who, vec![text(response)]]
+        }));
+        says.extend([heading(2, "Attendees"), Block::Table(rows)]);
     }
 
     if let Some(d) = &event.description {
-        out.push_str("## Description\n\n");
-        out.push_str(&text_block(d));
-        out.push_str("\n\n");
+        says.extend([heading(2, "Description"), Block::Para(lines(d.trim()))]);
     }
 
     if !event.answers.is_empty() {
-        out.push_str("## Booking answers\n\n");
+        says.push(heading(2, "Booking answers"));
         for g in &event.answers {
-            let who = person_md(g.person.name.as_deref(), g.person.email.as_deref())
-                .unwrap_or_else(|| "(unnamed)".into());
-            out.push_str(&format!("### {who}\n\n"));
+            let who = person(g.person.name.as_deref(), g.person.email.as_deref());
+            says.push(Block::Heading(3, who));
             for qa in &g.answers {
-                out.push_str(&format!(
-                    "**{}**\n\n{}\n\n",
-                    escape_md_inline(&one_line(&qa.question)),
-                    match qa.answer.trim() {
-                        "" => "—".to_string(),
-                        a => text_block(a),
-                    }
-                ));
+                let question = Inline::Strong(vec![text(one_line(&qa.question))]);
+                let answer = match qa.answer.trim() {
+                    "" => "—",
+                    a => a,
+                };
+                says.extend([Block::Para(vec![question]), Block::Para(lines(answer))]);
             }
         }
     }
@@ -382,64 +322,91 @@ fn render_markdown(event: &NormalizedEvent) -> Vec<Section> {
         changed,
     } = &event.shape
     {
-        out.push_str("## Occurrences\n\n");
+        says.push(heading(2, "Occurrences"));
         for r in rules {
-            out.push_str(&format!(
-                "Rule: {}\n\n",
-                md_code_span(&format!("RRULE:{r}"))
-            ));
+            let rule = Inline::Code(format!("RRULE:{r}"));
+            says.push(Block::Para(vec![text("Rule: "), rule]));
         }
-        let zone = event.calendar_time_zone.as_deref();
-        if !changed.is_empty() {
-            out.push_str("Changed:\n\n");
-            for c in changed {
-                let now = c
-                    .start
-                    .as_ref()
-                    .map(|t| time_html(t, zone))
-                    .unwrap_or_else(|| "no start".into());
-                let title = c
-                    .title
-                    .as_deref()
-                    .filter(|t| Some(*t) != event.title.as_deref())
-                    .map(|t| format!(" — {}", escape_name_inline(t)))
-                    .unwrap_or_default();
-                out.push_str(&format!(
-                    "- {} → {now}{title}\n",
-                    time_html(&c.original_start, zone),
-                ));
+        let moved = changed.iter().map(|c| {
+            let now = c.start.as_ref().map(|t| time(t, zone));
+            let mut line = vec![
+                time(&c.original_start, zone),
+                text(" → "),
+                now.unwrap_or_else(|| text("no start")),
+            ];
+            if let Some(t) = c
+                .title
+                .as_deref()
+                .filter(|t| Some(*t) != event.title.as_deref())
+            {
+                line.extend([text(" — "), name(t)]);
             }
-            out.push('\n');
-        }
-        if !cancelled.is_empty() {
-            out.push_str("Cancelled:\n\n");
-            for c in cancelled {
-                out.push_str(&format!("- {}\n", time_html(c, zone)));
+            line
+        });
+        let days = |ts: &[EventTime]| ts.iter().map(|t| vec![time(t, zone)]).collect();
+        for (what, list) in [
+            ("Changed:", moved.collect::<Vec<_>>()),
+            ("Cancelled:", days(cancelled)),
+            ("Added dates:", days(rdates)),
+        ] {
+            if !list.is_empty() {
+                says.extend([Block::Para(vec![text(what)]), bullets(list)]);
             }
-            out.push('\n');
-        }
-        if !rdates.is_empty() {
-            out.push_str("Added dates:\n\n");
-            for d in rdates {
-                out.push_str(&format!("- {}\n", time_html(d, zone)));
-            }
-            out.push('\n');
         }
     }
 
     if !event.links.is_empty() {
-        out.push_str("## Links\n\n");
-        for l in &event.links {
-            out.push_str(&format!(
-                "- [{}]({})\n",
-                escape_name_inline(&l.label),
-                md_link_dest(&l.url)
-            ));
-        }
-        out.push('\n');
+        let links = event.links.iter();
+        let links = links.map(|l| vec![link(&l.url, vec![name(&l.label)])]);
+        says.extend([heading(2, "Links"), bullets(links.collect())]);
     }
 
-    vec![Section::keyed(uuid, out)]
+    vec![Section::says(Some(&event.event_uuid), says)]
+}
+
+/// The table of what, when and where at the top of the page.
+fn facts(event: &NormalizedEvent) -> Block {
+    let mut facts: Vec<(&str, Vec<Inline>)> = Vec::new();
+    facts.extend(when_line(event).map(|w| ("When", w)));
+    facts.extend(
+        repeats_lines(event)
+            .into_iter()
+            .map(|r| ("Repeats", vec![text(r)])),
+    );
+    if let EventShape::Occurrence {
+        series,
+        original_start,
+    } = &event.shape
+    {
+        let of = match series {
+            Some(s) => s.title.as_deref().unwrap_or("a series"),
+            None => "a series that is not on this calendar",
+        };
+        let was = time(original_start, event.calendar_time_zone.as_deref());
+        facts.push(("Occurrence of", vec![name(of), text(", originally "), was]));
+    }
+    facts.extend(event.location.as_ref().map(|l| ("Where", vec![name(l)])));
+    facts.push(("Calendar", vec![name(&event.calendar_label)]));
+    if let Some(s) = event.status.as_deref().filter(|s| *s != "confirmed") {
+        facts.push(("Status", vec![text(capitalize(s))]));
+    }
+    if event.busy == Some(false) {
+        facts.push(("Shows as", vec![text("Free")]));
+    }
+    if let Some(o) = event.organizer.as_ref().filter(|o| o.label().is_some()) {
+        facts.push(("Organizer", person(o.name.as_deref(), o.email.as_deref())));
+    }
+    let stamp = |s: &String| vec![Inline::Time(s.clone())];
+    facts.extend(event.created.as_ref().map(|c| ("Added", stamp(c))));
+    facts.extend(
+        event
+            .modified_at
+            .as_ref()
+            .map(|m| ("Last changed", stamp(m))),
+    );
+    let mut rows = vec![vec![Vec::new(), Vec::new()]];
+    rows.extend(facts.into_iter().map(|(k, v)| vec![vec![text(k)], v]));
+    Block::Table(rows)
 }
 
 fn build_datalib_node(
@@ -452,21 +419,21 @@ fn build_datalib_node(
 ) -> Option<DatalibNode> {
     // What the event is, when and where, and what it says, before the
     // calendar and the guest list, which fill a cell with addresses.
-    let mut text: Vec<String> = vec![title_of(event).to_string()];
-    text.extend(when_line(event));
-    text.extend(repeats_lines(event));
-    text.extend(event.location.clone());
-    text.extend(event.description.clone());
+    let mut said: Vec<String> = vec![title_of(event).to_string()];
+    said.extend(when_line(event).map(|w| blocks::words(&[Block::Para(w)]).text));
+    said.extend(repeats_lines(event));
+    said.extend(event.location.clone());
+    said.extend(event.description.clone());
     for g in &event.answers {
         for qa in &g.answers {
-            text.push(format!("{}: {}", one_line(&qa.question), qa.answer.trim()));
+            said.push(format!("{}: {}", one_line(&qa.question), qa.answer.trim()));
         }
     }
-    text.push(event.calendar_label.clone());
+    said.push(event.calendar_label.clone());
     if let Some(o) = &event.organizer {
-        text.extend(person_line(o.name.as_deref(), o.email.as_deref()));
+        said.extend(person_line(o.name.as_deref(), o.email.as_deref()));
     }
-    text.extend(
+    said.extend(
         event
             .attendees
             .iter()
@@ -501,7 +468,7 @@ fn build_datalib_node(
                 .and_then(Handle::email)
                 .map(|h| h.as_str().to_string()),
         )
-        .body(text.join("\n"))
+        .words(said.join("\n"))
         .source_url(event.source_url.clone())
         .document_uuid(Some(event.event_uuid.clone()))
         .build_or_record(
@@ -581,11 +548,11 @@ fn edges(event: &NormalizedEvent) -> Vec<EdgeRow> {
 
 /// A person on the page: a chip where the invite gives an address
 /// (docs/dev/chips.md), the name as text where it does not.
-fn person_md(name: Option<&str>, email: Option<&str>) -> Option<String> {
-    match email.and_then(Handle::email) {
-        Some(h) => Some(chip_link(name.unwrap_or(""), &h)),
-        None => person_line(name, email).map(|s| escape_name_inline(&s)),
-    }
+fn person(shown: Option<&str>, email: Option<&str>) -> Vec<Inline> {
+    vec![match email.and_then(Handle::email) {
+        Some(h) => chip(shown.unwrap_or(""), &h),
+        None => person_line(shown, email).map_or_else(|| text("(unnamed)"), name),
+    }]
 }
 
 fn person_line(name: Option<&str>, email: Option<&str>) -> Option<String> {
@@ -621,18 +588,12 @@ fn one_line(s: &str) -> String {
     s.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-/// Plain text as a markdown block that reads as it was typed, every
-/// line break kept.
-fn text_block(s: &str) -> String {
-    s.trim()
-        .lines()
-        .map(|line| escape_md_block(line.trim_end()))
-        .collect::<Vec<_>>()
-        .join("<br>\n")
-}
-
 #[cfg(test)]
 mod tests {
+    fn drawn(start: &EventTime, end: Option<&EventTime>, zone: Option<&str>) -> String {
+        blocks::inline(&range(start, end, zone))
+    }
+
     /// "When" was its own text in the event's zone, beside every other
     /// date on the page drawn as a chip in the reader's. Each end is a
     /// `<time>` now, the two a span the viewer reads as one, and an
@@ -642,20 +603,20 @@ mod tests {
         let d = |v| EventTime::from_ical(v, None).unwrap();
         let la = Some("America/Los_Angeles");
         let at = |v| EventTime::from_ical(v, la).unwrap();
-        let week = range_html(&d("20260713"), Some(&d("20260718")), None);
+        let week = drawn(&d("20260713"), Some(&d("20260718")), None);
         assert!(
             week.starts_with("<span class=\"time-range\"><time datetime=\"2026-07-13\">"),
             "{week}"
         );
         assert!(week.contains("<time datetime=\"2026-07-17\">"), "{week}");
         assert!(week.ends_with("</span> (all day)"), "{week}");
-        let day = range_html(&d("20260202"), Some(&d("20260203")), None);
+        let day = drawn(&d("20260202"), Some(&d("20260203")), None);
         assert!(
             !day.contains("time-range") && day.ends_with(" (all day)"),
             "{day}"
         );
         assert!(day.contains("datetime=\"2026-02-02\""), "{day}");
-        let evening = range_html(&at("20260918T190000"), Some(&at("20260918T220000")), None);
+        let evening = drawn(&at("20260918T190000"), Some(&at("20260918T220000")), None);
         assert!(
             evening.contains("datetime=\"2026-09-18T19:00:00-07:00\""),
             "{evening}"
@@ -664,7 +625,7 @@ mod tests {
             evening.contains("datetime=\"2026-09-18T22:00:00-07:00\""),
             "{evening}"
         );
-        let floating = range_html(
+        let floating = drawn(
             &EventTime::from_ical("20260922T143000", None).unwrap(),
             None,
             la,
@@ -697,6 +658,7 @@ mod tests {
             calendar_entity_kind: "calendar",
             calendar_upstream_id: "bridge".into(),
             calendar_time_zone: Some("America/Los_Angeles".into()),
+            also_on: Vec::new(),
             upstream_id: "bridge#staff".into(),
             upstream_entity_kind: "event",
             title: Some("Senior staff briefing".into()),
@@ -996,7 +958,7 @@ mod tests {
             .1;
         assert!(section.starts_with("### [Reginald Barclay]("), "{section}");
         assert!(
-            section.contains("**What would you like to discuss?**\n\nThe holodeck.<br>\nAgain.\n"),
+            section.contains("**What would you like to discuss?**\n\nThe holodeck.<br>Again.\n"),
             "{section}"
         );
         assert!(section.contains("**Anything else?**\n\n—\n"), "{section}");

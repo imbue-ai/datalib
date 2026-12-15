@@ -6,8 +6,8 @@
 // and by dragging), a level at a time, each level
 // one answer of the tree route (`…/library/children`) and each node drawn
 // as its chip. It is the sidebar's: a node picked here opens its card in
-// the tab (`paneSource`: a place's contents, a source's card, the Sources
-// table). A chip's double-click and right-click are a chip's everywhere
+// the tab (`paneSource`: a search of a place and everything under it, a
+// source's card, the Sources table). A chip's double-click and right-click are a chip's everywhere
 // (docs/dev/chips.md § Clicks). What is open in the tree is the card's
 // state. The rules are cards/library.ts.
 import { onBeforeUnmount, onMounted, ref, useTemplateRef } from "vue";
@@ -17,6 +17,7 @@ import { useApi } from "@/cards/cardApi";
 import { confirmAction } from "@/desktop";
 import { changed, oneAtATime, subscribeLive } from "@/live";
 import { pushToast } from "@/toasts";
+import { boxDraft } from "@/search/searchCards";
 import { parseContact, parseHandle, parseNode } from "@/uri";
 import { TOPIC_LIBRARY_REVEAL, type CardCtx, type LibraryRevealPayload } from "./types";
 import ChipMenu from "./ChipMenu.ce.vue";
@@ -32,9 +33,9 @@ import {
   type ChipEntryId,
   type MenuItem,
 } from "./chipActions";
-import { entityFromUri } from "./chipLinks";
-import { entities, entityCell } from "./entities";
-import { nodeCell } from "./nodeChip";
+import { people } from "./contacts";
+import { entities, entryOf } from "./entities";
+import { treeChipCell } from "./nodeChip";
 import {
   FIRST_OPEN,
   HOME,
@@ -55,7 +56,6 @@ import {
   type Drop,
   type TreeAction,
   type Shown,
-  type TreeChip,
   type TreeNode,
   ANNOTATIONS_NODE,
 } from "./library";
@@ -124,11 +124,12 @@ function save() {
 // A pick in the tree waiting for the selection to settle.
 let selecting: ReturnType<typeof setTimeout> | undefined;
 
-/// Opens what `opts` shows in the tab. A node that only holds others (a
-/// folder of Home, an area) opens nothing: what it holds is under it here.
+/// Opens what `opts` shows in the tab, a place searched for the words in the
+/// toolbar's box, run or not (`placeQuery`). A node that only holds others (a folder of
+/// Home, an area) opens nothing: what it holds is under it here.
 function openNode(opts: Shown) {
   clearTimeout(selecting);
-  const source = paneSource(opts);
+  const source = paneSource(opts, boxDraft.value);
   if (source) props.ctx.host.open(source);
 }
 
@@ -136,16 +137,6 @@ function openNode(opts: Shown) {
 
 /// A node's chip, drawn from what is known now: a group's or a step's from
 /// what `entities` says of it, a place's from its own row.
-function chipEl(c: TreeChip | null): HTMLElement | null {
-  if (!c) return null;
-  if (c.kind === "node") return nodeCell(c.id, c.name, c.nodeKind, c.doc);
-  const view = entities.lookup(c.uri);
-  if (c.kind === "group") return entityCell(c.uri, c.shown, view, c.mark);
-  // Under its group, a step is called what the Sources table calls it,
-  // not "<group> · <step>" as a chip on its own is.
-  return entityCell(c.uri, view?.row?.name.label ?? c.shown, view, null, { keepShown: true });
-}
-
 const chipHost = { openCard: (source: string) => void props.ctx.host.open(source) };
 
 type MenuAt = {
@@ -324,9 +315,9 @@ async function applyDrops(folder: TreeNode, drops: Drop[]) {
 /// step's name in the config, a node's in the index; the name itself
 /// when nothing says.
 async function calledNow(target: string): Promise<string> {
-  if (entityFromUri(target)) {
-    await entities.ask(new Set([target]));
-    return entities.lookup(target)?.label || target;
+  if (parseNode(target) !== null) {
+    await entities.ask([target]);
+    if (entryOf(target)) return entities.lookup(target)?.label || target;
   }
   const handle = parseHandle(target);
   if (handle !== null) return handle.slice(handle.indexOf(":") + 1);
@@ -423,6 +414,9 @@ function pick(how: keyof typeof TREE_PICKS, node: TreeNode, chip: HTMLElement | 
 }
 
 const stopEntities = entities.subscribe(() => tree?.redraw());
+// A conversation's chip is titled by its people, as the contacts app
+// calls them now.
+const stopPeople = people.subscribe(() => tree?.redraw());
 
 /// A chip is a link only to be copied: a click on one selects its row.
 function holdLink(ev: Event) {
@@ -526,6 +520,7 @@ onBeforeUnmount(() => {
   clearTimeout(selecting);
   stopReveal();
   stopEntities();
+  stopPeople();
   stopLive?.();
   asking.value?.resolve(null);
 });
@@ -533,7 +528,7 @@ onBeforeUnmount(() => {
 /// What a row draws: its chip, a link's with a mark saying it is one; a
 /// link to what is gone as its last name, greyed; the rest as text.
 function rowLabel(node: TreeNode): (Node | string)[] {
-  const c = chipEl(treeChip(node));
+  const c = treeChipCell(treeChip(node));
   const mark = (text: string, cls: string, title: string) => {
     const span = document.createElement("span");
     span.className = cls;

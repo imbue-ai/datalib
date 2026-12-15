@@ -5,7 +5,9 @@
 //! literal. Where the rows are, and what reads them: `etl/README.md`
 //! §"Problems stay in the step that found them".
 
+mod one_per_id;
 mod recorded;
+pub use one_per_id::one_per_id;
 pub use recorded::{log_recorded, note_recorded};
 
 use anyhow::{Context, Result};
@@ -18,16 +20,9 @@ use sqlx::Row;
 /// (`datalib_step_protocol::problems`).
 pub use datalib_step_protocol::problems::{Outcome, Reason, ScopeKind, Severity, Stage};
 
-/// The stages a step other than the download and the render records in a
-/// store of its own, each that step's alone. `unified_grid_and_search_index`
-/// copies each one's rows apart from the render store's, so neither copy
-/// erases the other's.
-pub const OWN_STORE_STAGES: [Stage; 2] = [Stage::TimeSeries, Stage::Occurrences];
-
 /// The index every per-record lookup (`scope_kind = ? AND scope_key = ?`)
 /// names with `INDEXED BY`. A store creates it as it opens and keeps it
 /// out of its recorded shape, so adding it re-renders nothing.
-pub const BY_SCOPE_INDEX: &str = "problems_by_scope";
 pub const BY_SCOPE_INDEX_DDL: &str =
     "CREATE INDEX IF NOT EXISTS problems_by_scope ON problems (scope_kind, scope_key)";
 
@@ -42,6 +37,10 @@ pub const INDEX_OWN_SCOPE_KEY: &str = "render_store";
 /// reads them only from a store at this rung or above. A later rung that
 /// changes `problems` moves this to its own number.
 pub const SHAPE_VERSION: u32 = 1;
+
+/// What the `scope_key` of a problem about a program a step ran starts
+/// with, before the program's name.
+pub const PROCESS_PREFIX: &str = "process:";
 
 /// Which step's Manage count a row in the grid index is in: each step
 /// counts only the rows it found itself (`problem_mutes/README.md`).
@@ -177,6 +176,11 @@ pub struct Problem {
     pub sample: String,
     /// `None` takes [`Severity::default_for`] the outcome.
     pub severity: Option<Severity>,
+    /// The one thing in the record this is about, by upstream's id for
+    /// it, where a record can hold several like it: an image in a deck.
+    /// It goes in the problem's id, so each is a problem of its own, and
+    /// in no column: `path` and `sample` are what show it.
+    pub thing: Option<String>,
 }
 
 impl Problem {
@@ -190,6 +194,7 @@ impl Problem {
             rule: None,
             sample: sample_of(sample),
             severity: None,
+            thing: None,
         }
     }
 
@@ -201,6 +206,7 @@ impl Problem {
             rule: None,
             sample: sample_of(sample),
             severity: None,
+            thing: None,
         }
     }
 
@@ -216,6 +222,7 @@ impl Problem {
             rule: None,
             sample: explanation.to_string(),
             severity: None,
+            thing: None,
         }
     }
 
@@ -229,6 +236,7 @@ impl Problem {
             rule: Some(rule.into()),
             sample: sample_of(sample),
             severity: None,
+            thing: None,
         }
     }
 
@@ -251,6 +259,11 @@ impl Problem {
         self
     }
 
+    pub fn about(mut self, thing: impl Into<String>) -> Self {
+        self.thing = Some(thing.into());
+        self
+    }
+
     pub fn severity(mut self, severity: Severity) -> Self {
         self.severity = Some(severity);
         self
@@ -270,7 +283,7 @@ impl Problem {
 )]
 pub struct ProblemRow {
     /// Minted by `datalib_id::problem_id` from the columns that name
-    /// the problem — never from the sample or the stamps — so a re-run
+    /// the problem and [`Problem::thing`] — never from the sample or the stamps — so a re-run
     /// of the same code over the same record mints the same id.
     #[col(sql = "TEXT", search = "problem", alias = "problem_uuid")]
     pub problem_uuid: String,
@@ -333,7 +346,7 @@ pub struct ProblemRow {
     #[col(sql = "INTEGER")]
     pub render_version: Option<i64>,
     /// The upstream record the problem is about, as the step that found
-    /// it named it: the values a grid row carries under the same names,
+    /// it named it: the values a node carries under the same names,
     /// which is how a reader finds the row a problem is about.
     #[col(sql = "TEXT")]
     pub upstream_entity_kind: Option<String>,
@@ -380,19 +393,21 @@ impl ProblemRow {
             upstream_id: None,
             upstream_account: None,
         }
-        .minted()
+        .minted(problem.thing.as_deref())
     }
 
-    /// This row about `scope_key` instead, its id minted again.
+    /// This row about `scope_key` instead, its id minted again. For a
+    /// download's row, which is never about one thing of several in its
+    /// record ([`Problem::thing`]).
     pub fn rekeyed(self, scope_key: &str) -> Self {
         Self {
             scope_key: scope_key.to_string(),
             ..self
         }
-        .minted()
+        .minted(None)
     }
 
-    fn minted(self) -> Self {
+    fn minted(self, thing: Option<&str>) -> Self {
         let problem_uuid = datalib_id::problem_id(
             &self.source_id,
             self.stage.as_str(),
@@ -402,6 +417,7 @@ impl ProblemRow {
             self.field.as_deref(),
             self.reason.as_str(),
             self.rule.as_deref(),
+            thing,
         );
         Self {
             problem_uuid,

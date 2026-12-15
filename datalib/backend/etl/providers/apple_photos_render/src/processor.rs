@@ -1,30 +1,31 @@
 //! The render step for the apple_photos source: one document per photo
 //! or video, with no file on disk. The `photos` applet draws it from the
 //! `source_photos` row the document carries
-//! (`apple_photos/INGEST.md` § "Rendering").
+//! (`TRANSLATE.md`).
 
 use std::path::Path;
 
 use anyhow::{Context, Result};
 use async_trait::async_trait;
+use datalib_etl::pin::Pin;
 use datalib_etl::processor::PlanContext;
 use datalib_etl_apple_photos_config::{bundle_path, ApplePhotosRenderConfig};
-use datalib_etl_render::grid_index::RenderedNode;
-use datalib_etl_render::inputs::{Input, RenderUnit};
+use datalib_etl_photo_common::pass::{self, PagePhoto, Rendered};
+use datalib_etl_render::pages::block_on;
 use datalib_etl_render::processor::{
-    plan_source_render, ReadScope, RenderCtx, RenderProcessor, SourceRender,
+    plan_source_render, Containers, ReadScope, RenderCtx, RenderProcessor, SourceRender,
 };
-use datalib_photo_schema::OffsetFrom;
 use datalib_schema::providers::Provider;
+use sqlx::SqlitePool;
 
 use crate::photo::{self, Context as PhotoContext, RENDER_VERSION, SOURCE};
-use crate::read::{self, Library};
+use crate::read;
 use crate::tree;
 
-/// Every photo and every container is filed under one render unit, read
-/// from whole tables: a sync where the library did not change costs one
-/// lookup, and one where it did renders every photo and container again.
-const RENDER_UNIT: &str = "library";
+/// The render unit the albums, keywords and people are emitted under,
+/// read from their tables whole. Each photo is a render unit of its own,
+/// keyed by its `ZUUID` (`apple_photos/INGEST.md` § "Rendering").
+const CONTAINERS: &str = "containers";
 
 pub fn plan_render(
     ctx: PlanContext,
@@ -59,97 +60,92 @@ impl SourceRender for ApplePhotosRender {
     }
 
     async fn run(&self, raw_path: &Path, ctx: &RenderCtx<'_>) -> Result<String> {
-        let range = ctx.raw_range();
-        if let (Some(pin), false) = (range.pin, range.is_stale(RENDER_UNIT)) {
-            ctx.consumed(pin);
-            return Ok(format!("up to date at {pin}"));
+        let db = datalib_etl::raw_layout::entities_db(raw_path);
+        if !db.exists() {
+            anyhow::bail!(
+                "apple_photos mirror not found at {} — run the download step first",
+                db.display()
+            );
         }
-        let Some((head, lib)) = load(raw_path, range.pin)? else {
+        let Some(reader) = block_on(datalib_etl::doltlite_raw::open_reader(&db, ctx.raw_pin))
+            .with_context(|| format!("open the apple_photos mirror {}", db.display()))?
+        else {
             return Ok("nothing mirrored yet".to_string());
         };
-        let name = tree::library_name(self.library.as_deref());
-        for node in tree::containers(ctx.name, &lib, name) {
-            ctx.emit_node(RenderedNode::new(
-                node,
-                Provider::ApplePhotos,
-                SOURCE.label,
-                RENDER_UNIT,
-                RENDER_VERSION,
-            ))?;
-        }
-        let photo_ctx = PhotoContext {
-            source_id: ctx.name,
-            library: self.library.as_deref(),
-        };
-        let mut read_as_utc = 0usize;
-        for asset in lib.assets.values() {
-            let built = photo::build(asset, &lib, &photo_ctx);
-            if built.photo.offset_from == Some(OffsetFrom::AssumedUtc) {
-                read_as_utc += 1;
-            }
-            let tree = tree::of(ctx.name, asset, &lib);
-            ctx.emit_doc(datalib_etl_photo_common::document(
-                built,
-                tree.own,
-                tree.filings,
-                RENDER_UNIT,
-                RENDER_VERSION,
-            ))?;
-            ctx.progress.inc(1);
-        }
-        ctx.report_entity_problems(
-            &ReadScope::Whole(vec!["ZADDITIONALASSETATTRIBUTES"]),
-            &datalib_etl_photo_common::problems::assumed_utc(
-                ctx.name,
-                "ZADDITIONALASSETATTRIBUTES:ZTIMEZONEOFFSET",
-                " in the library",
-                read_as_utc,
-                RENDER_VERSION,
-            ),
-        )?;
-        let inputs: Vec<Input> = read::TABLES
-            .iter()
-            .copied()
-            .chain(lib.joins.names())
-            .map(Input::whole_table)
-            .collect();
-        ctx.finish(
-            &[RenderUnit {
-                key: RENDER_UNIT.to_string(),
-                inputs,
-            }],
-            Some(&head),
-        )?;
+        let head = reader.pin().commit().to_string();
+        let done = self.pass(reader.pool(), reader.pin(), ctx);
+        // Closed, not dropped, on the error path too: the next open of this
+        // store is a second connection until this one is actually gone.
+        block_on(reader.close());
+        let done = done?;
+        ctx.consumed(&head);
         Ok(format!(
-            "photos={} in_trash_not_shown={}",
-            lib.assets.len(),
-            lib.in_trash
+            "photos={} in_trash_not_shown={} gone={}{}",
+            done.photos,
+            done.excluded,
+            done.gone,
+            if done.every {
+                ""
+            } else {
+                " (the ones that changed)"
+            }
         ))
     }
 }
 
-/// The mirror at the commit the render driver pinned, else HEAD; `None`
-/// before anything is committed.
-fn load(raw_path: &Path, pin: Option<&str>) -> Result<Option<(String, Library)>> {
-    let db = datalib_etl::raw_layout::entities_db(raw_path);
-    if !db.exists() {
-        anyhow::bail!(
-            "apple_photos mirror not found at {} — run the download step first",
-            db.display()
-        );
+impl ApplePhotosRender {
+    fn pass(&self, pool: &SqlitePool, pin: &Pin, ctx: &RenderCtx<'_>) -> Result<Rendered> {
+        let mut lib = block_on(read::load_library(pool))?;
+        let name = tree::library_name(self.library.as_deref());
+        ctx.emit_containers(
+            &Containers {
+                render_unit_key: CONTAINERS,
+                reads: &lib.container_tables(),
+                provider: Provider::ApplePhotos,
+                source_label: SOURCE.label,
+                render_version: RENDER_VERSION,
+            },
+            || Ok(tree::containers(ctx.name, &lib, name)),
+        )?;
+        let changed = block_on(read::changed_assets(
+            pool,
+            &lib,
+            ctx.raw_cursor,
+            pin.commit(),
+        ))?;
+        let photo_ctx = PhotoContext {
+            source_id: ctx.name,
+            library: self.library.as_deref(),
+        };
+        let done = pass::run(ctx, pool, read::ASSET_KEY, changed.as_ref(), |uuids| {
+            block_on(read::load_page(pool, &mut lib, uuids))?;
+            let trashed = lib
+                .in_trash
+                .iter()
+                .map(|uuid| PagePhoto::Excluded { key: uuid.clone() });
+            let shown = lib.assets.values().map(|asset| {
+                let built = photo::build(asset, &lib, &photo_ctx);
+                let tree = tree::of(ctx.name, asset, &lib);
+                PagePhoto::Built {
+                    key: asset.uuid.clone(),
+                    doc: Box::new(datalib_etl_photo_common::document(
+                        built,
+                        tree.own,
+                        tree.filings,
+                        &asset.uuid,
+                        RENDER_VERSION,
+                    )),
+                    inputs: asset.inputs.clone(),
+                }
+            });
+            Ok(trashed.chain(shown).collect())
+        })?;
+        // A store an older build rendered holds one row on this table
+        // counting the photos read as UTC, which each photo now says on
+        // its own; a full walk clears it.
+        if done.every {
+            ctx.report_entity_problems(&ReadScope::Whole(vec!["ZADDITIONALASSETATTRIBUTES"]), &[])?;
+        }
+        Ok(done)
     }
-    tokio::task::block_in_place(|| {
-        tokio::runtime::Handle::current().block_on(async move {
-            let Some(reader) = datalib_etl::doltlite_raw::open_reader(&db, pin)
-                .await
-                .with_context(|| format!("open the apple_photos mirror {}", db.display()))?
-            else {
-                return Ok(None);
-            };
-            let lib = read::load(reader.pool()).await;
-            let head = reader.pin().commit().to_string();
-            reader.close().await;
-            Ok(Some((head, lib?)))
-        })
-    })
 }

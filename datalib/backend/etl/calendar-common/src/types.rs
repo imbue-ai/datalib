@@ -7,7 +7,7 @@ use crate::when::EventTime;
 /// render stage; the renderer never reaches back into provider rows.
 #[derive(Debug, Clone)]
 pub struct NormalizedEvent {
-    /// The document's `document_uuid` and its grid row's `uuid`.
+    /// The document's `document_uuid` and its node's `uuid`.
     pub event_uuid: String,
     pub shape: EventShape,
     /// The calendar's datalib id, and its name as the service shows it.
@@ -19,6 +19,9 @@ pub struct NormalizedEvent {
     pub calendar_upstream_id: String,
     /// The zone a floating time on this calendar is in, where known.
     pub calendar_time_zone: Option<String>,
+    /// The other calendars that hold this event, by their datalib ids: it
+    /// is filed under each.
+    pub also_on: Vec<String>,
     /// `datalib_nodes.upstream_id` / `upstream_entity_kind`: exactly what
     /// the provider minted `event_uuid` from.
     pub upstream_id: String,

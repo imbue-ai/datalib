@@ -65,7 +65,7 @@ fn master(
     occurrences: &[&LoadedGoogleEvent],
     cal: &CalendarInfo,
 ) -> NormalizedEvent {
-    let identity = ids::event(source_id, &e.calendar_id, id);
+    let identity = ids::event(source_id, id);
     let (rules, rdates, exdates) = recurrence(&e.event);
     let mut inputs = vec![
         Input::new("google_events", &e.id),
@@ -86,7 +86,7 @@ fn master(
                 cancelled.push(original);
             } else if let Some(oid) = str_of(&o.event, "id") {
                 changed.push(OccurrenceRef {
-                    uuid: ids::google_occurrence(source_id, &o.calendar_id, oid).uuid,
+                    uuid: ids::google_occurrence(source_id, oid).uuid,
                     original_start: original,
                     start: time_at(&o.event, "start"),
                     title: text(&o.event, "summary"),
@@ -113,7 +113,7 @@ fn occurrence(
     series: Option<&LoadedGoogleEvent>,
     cal: &CalendarInfo,
 ) -> NormalizedEvent {
-    let identity = ids::google_occurrence(source_id, &e.calendar_id, id);
+    let identity = ids::google_occurrence(source_id, id);
     let mut inputs = vec![
         Input::new("google_events", &e.id),
         Input::new("calendars", &e.calendar_id),
@@ -121,7 +121,7 @@ fn occurrence(
     let series = series.and_then(|s| {
         inputs.push(Input::new("google_events", &s.id));
         Some(SeriesRef {
-            uuid: ids::event(source_id, &s.calendar_id, str_of(&s.event, "id")?).uuid,
+            uuid: ids::event(source_id, str_of(&s.event, "id")?).uuid,
             title: text(&s.event, "summary"),
         })
     });
@@ -180,6 +180,7 @@ fn event(
         calendar_entity_kind: ids::KIND_CALENDAR,
         calendar_upstream_id: cal.upstream_id.clone(),
         calendar_time_zone: cal.time_zone.clone(),
+        also_on: Vec::new(),
         upstream_id: id.natural_key.clone(),
         upstream_entity_kind: id.entity_kind,
         title: text(v, "summary"),
@@ -428,5 +429,33 @@ mod tests {
                 .to_rfc3339(),
             "2026-03-12T11:00:00-07:00"
         );
+    }
+
+    /// Google can cancel a series and leave an occurrence of it
+    /// confirmed, so the store holds the occurrence alone.
+    #[test]
+    fn an_occurrence_whose_series_is_not_stored_is_a_page_of_its_own() {
+        let rows = staff_series();
+        let events = normalize("tng_google", &[&rows[1]], &cal());
+        assert_eq!(events.len(), 1);
+        let alone = &events[0];
+        let EventShape::Occurrence {
+            series,
+            original_start,
+        } = &alone.shape
+        else {
+            panic!("occurrence");
+        };
+        assert!(series.is_none());
+        assert_eq!(
+            original_start.instant(None).unwrap().at.to_rfc3339(),
+            "2026-03-12T10:00:00-07:00"
+        );
+        assert_eq!(
+            alone.title.as_deref(),
+            Some("Senior staff briefing — Borg incursion")
+        );
+        assert_eq!(alone.inputs.len(), 2, "its row and its calendar");
+        assert!(alone.problems.is_empty());
     }
 }

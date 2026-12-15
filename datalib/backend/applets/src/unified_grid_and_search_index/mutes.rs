@@ -19,11 +19,13 @@ use sqlx::sqlite::SqlitePool;
 
 use super::Index;
 
-/// The store, opened on the first mute — or at the first read, when an
-/// earlier one made it — and held, with its writer lock, from then on.
-/// A root nobody muted anything in never gets the file. Whether it is
-/// there is asked once, at startup: this applet is its one writer, so
-/// nothing else makes it later, and no request reaches the filesystem.
+/// The store, opened when the applet starts if an earlier mute made it,
+/// else on the first mute, and held, with its writer lock, from then on.
+/// The open at start climbs `LADDER`, so `datalib-http`'s read of it
+/// (`read_published`) is refused only until this applet is up. A root
+/// nobody muted anything in never gets the file. Whether it is there is
+/// asked once, at startup: this applet is its one writer, so nothing else
+/// makes it later, and no request reaches the filesystem.
 #[derive(Clone)]
 pub struct Mutes {
     path: Arc<PathBuf>,
@@ -61,6 +63,12 @@ impl Mutes {
         .with_context(|| format!("open {}", self.path.display()))?;
         *held = Some(pool.clone());
         Ok(Some(pool))
+    }
+
+    /// Opens, and so climbs to this build's shape, a store an earlier run
+    /// made. `serve` calls it before the applet says it is ready.
+    pub async fn open_at_start(&self) -> Result<()> {
+        self.pool(false).await.map(|_| ())
     }
 
     pub async fn all(&self) -> Result<HashMap<String, MuteRow>> {
@@ -226,7 +234,7 @@ pub async fn handler(
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
 
     #[test]
@@ -268,13 +276,9 @@ mod tests {
         );
     }
 
-    /// A store from before rung 1 keeps its mutes under `decided_how`
-    /// once this applet opens it; until then the published read refuses
-    /// it rather than read a column it no longer names.
-    #[tokio::test]
-    async fn a_store_from_before_rung_1_is_refused_then_climbed() {
-        let root = tempfile::tempdir().unwrap();
-        let path = datalib_problem_mutes::store_path(root.path());
+    /// A mutes store as a build before rung 1 left it, muting `ids`.
+    pub(in super::super) async fn store_before_rung_1(data_root: &Path, ids: &[&str]) {
+        let path = datalib_problem_mutes::store_path(data_root);
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         let before = datalib_problem_mutes::DDL[0].replace("decided_how", "muted_how");
         let pool = datalib_etl::doltlite_raw::open_curated(
@@ -285,18 +289,30 @@ mod tests {
         )
         .await
         .unwrap();
-        datalib_sql::test_sql!(
-            "INSERT INTO mutes (problem_uuid, muted_how, muted_at_utc) \
-             VALUES ('warp-core', 'manual', '2370-01-01T00:00:00Z')"
-        )
-        .query()
-        .execute(&pool)
-        .await
-        .unwrap();
+        for id in ids {
+            datalib_sql::test_sql!(
+                "INSERT INTO mutes (problem_uuid, muted_how, muted_at_utc) \
+                 VALUES (?, 'manual', '2370-01-01T00:00:00Z')"
+            )
+            .query()
+            .bind(*id)
+            .execute(&pool)
+            .await
+            .unwrap();
+        }
         datalib_etl::doltlite_raw::commit_run(&pool, "a store before rung 1")
             .await
             .unwrap();
         pool.close().await;
+    }
+
+    /// A store from before rung 1 keeps its mutes under `decided_how`
+    /// once this applet opens it; until then the published read refuses
+    /// it rather than read a column it no longer names.
+    #[tokio::test]
+    async fn a_store_from_before_rung_1_is_refused_then_climbed() {
+        let root = tempfile::tempdir().unwrap();
+        store_before_rung_1(root.path(), &["warp-core"]).await;
 
         assert!(datalib_problem_mutes::read_published(root.path())
             .await

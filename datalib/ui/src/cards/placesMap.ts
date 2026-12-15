@@ -3,6 +3,7 @@
 // outlines the app carries as GeoJSON, how a count is labelled, and the
 // searches the card opens. The card (PlacesCard.ce.vue) draws and listens.
 
+import type { MapGeoJSONFeature } from "maplibre-gl";
 import { UNIFIED_GRID_AND_SEARCH_INDEX } from "@/api";
 
 export const MAX_LAT = 85.05112878;
@@ -31,15 +32,33 @@ export function cellsTileUrl(origin: string, q: string, detail: number): string 
 }
 
 /// The smallest box holding every point, `[lng, lat]`, taken the short
-/// way round when the points sit on both sides of the antimeridian.
+/// way round when the points sit on both sides of the antimeridian. A
+/// tile draws a cell near ±180° on the copy of the world nearest it, so a
+/// longitude may arrive past ±180.
 export function boundsOf(points: [number, number][]): Box | null {
   if (points.length === 0) return null;
-  const lats = points.map(([, lat]) => lat);
-  const span = (lngs: number[]) => [Math.min(...lngs), Math.max(...lngs)];
-  const plain = span(points.map(([lng]) => lng));
-  const turned = span(points.map(([lng]) => (lng < 0 ? lng + 360 : lng)));
+  const span = (lngs: number[]) => [
+    lngs.reduce((a, b) => Math.min(a, b)),
+    lngs.reduce((a, b) => Math.max(a, b)),
+  ];
+  const lngs = points.map(([lng]) => (lng > 180 ? lng - 360 : lng < -180 ? lng + 360 : lng));
+  const lats = span(points.map(([, lat]) => lat));
+  const plain = span(lngs);
+  const turned = span(lngs.map((lng) => (lng < 0 ? lng + 360 : lng)));
   const [west, east] = turned[1] - turned[0] < plain[1] - plain[0] ? turned : plain;
-  return { west, south: Math.min(...lats), east, north: Math.max(...lats) };
+  return { west, south: lats[0], east, north: lats[1] };
+}
+
+/// Every corner of a cell outline as the `cells` layer gives it, so a fit
+/// holds whole hexagons: a lone coarse cell's centre may be out at sea.
+export function outlineCorners(geometry: MapGeoJSONFeature["geometry"]): [number, number][] {
+  const rings =
+    geometry.type === "Polygon"
+      ? geometry.coordinates
+      : geometry.type === "MultiPolygon"
+        ? geometry.coordinates.flat()
+        : [];
+  return rings.flat().map(([lng, lat]: number[]) => [lng, lat] as [number, number]);
 }
 
 /// The offline basemap as `basemap/natural_earth.json` holds it: each
@@ -135,6 +154,39 @@ export function bboxTerm(b: Box): string {
   const south = Math.max(-90, b.south);
   const north = Math.min(90, b.north);
   return `bbox:${r(west)},${r(south)},${r(east)},${r(north)}`;
+}
+
+/// A place the map is opened on, marked with a pin: a place chip's.
+export type Pin = { lat: number; lng: number; name: string };
+
+/// The zoom a pinned place opens at: streets, not the county.
+export const PIN_ZOOM = 14;
+
+/// The pin a card's arguments name, or null for arguments that name no
+/// point on the globe: they came from whoever wrote the card source.
+export function readPin(at: unknown, name: unknown): Pin | null {
+  const p = at as { lat?: unknown; lng?: unknown } | null | undefined;
+  const lat = Number(p?.lat);
+  const lng = Number(p?.lng);
+  if (typeof p?.lat !== "number" || typeof p?.lng !== "number") return null;
+  if (!(Math.abs(lat) <= 90 && Math.abs(lng) <= 180)) return null;
+  return { lat, lng, name: typeof name === "string" ? name : "" };
+}
+
+/// A pin as the one point of a GeoJSON source.
+export function pinGeoJson(pin: Pin | null) {
+  return {
+    type: "FeatureCollection" as const,
+    features: pin
+      ? [
+          {
+            type: "Feature" as const,
+            properties: { name: pin.name },
+            geometry: { type: "Point" as const, coordinates: [pin.lng, pin.lat] },
+          },
+        ]
+      : [],
+  };
 }
 
 /// What the card keeps across a re-run: the search, the view, how much

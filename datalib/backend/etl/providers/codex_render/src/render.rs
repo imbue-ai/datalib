@@ -12,11 +12,12 @@ use std::path::Path;
 use anyhow::{Context, Result};
 use datalib_etl::progress::Progress;
 use datalib_etl_chat_common::normalize::iso_to_ms;
-use datalib_etl_chat_common::render::{RenderProfile, TextFormat};
+use datalib_etl_chat_common::render::RenderProfile;
 use datalib_etl_chat_common::types::{
     AuthorKind, ItemKind, NormalizedChat, NormalizedChatItem, NormalizedDoc,
 };
 use datalib_etl_chat_common::RenderTarget;
+use datalib_etl_render::blocks::{self, Block};
 use datalib_etl_render::grid_index::RenderedDocument;
 use datalib_etl_render::inputs::{Inputs, RawRange, RenderUnit};
 use datalib_etl_render::pages::PageSize;
@@ -30,27 +31,15 @@ use datalib_schema::data_nodes::DataNodeRow;
 use datalib_schema::providers::Provider;
 
 use datalib_etl_agent_sessions_render::{
-    clamp, details, fenced, harness_details, item, json_block, parent_session_node, project_node,
-    render_paged, str_of, with_images, PagedOutcome, ReadClock, SessionRender,
+    clamp, details, harness_details, item, json_block, parent_session_node, project_node,
+    render_paged, str_of, thinking, with_images, PagedOutcome, ReadClock, SessionRender,
 };
 
 use datalib_etl_codex::ids;
 use datalib_sql::sql;
 
-/// v3: the account's own messages are "Me", as every chat source writes
-///     them.
-/// v4: an answer's author is its model's chip (`ai_model:` handle).
-/// v5: a tool's result is the harness's, not authored by the tool's name.
-/// v6: an HTML tag in a prompt, a reply or a harness message shows as typed.
-/// v7: a prompt, a reply or a harness message is markdown as written
-///     again, HTML included.
-/// v8: a thread sits in its project, and a sub-agent's in its parent thread.
-/// v9: the project is emitted once, not copied into every thread.
-/// v10: an image in a prompt or a tool's output is drawn from the blob
-///     store.
-/// v11: an image is linked by its key, held or not.
-/// v12: so is an image on another host a message loads.
-/// v15: each chat's render unit is its raw key, not its document uuid.
+/// Bump when what this crate writes for a document changes, so that the
+/// documents already stored are rendered again.
 pub const RENDER_VERSION: u32 = 15;
 
 /// Who the harness's own rows are by: its notes, a tool's result. A tool's
@@ -68,7 +57,6 @@ pub fn profile() -> RenderProfile {
         reaction_kind: crate::kinds::CODEX_REACTION,
         chat_entity_kind: ids::KIND_THREAD,
         render_version: RENDER_VERSION,
-        text_format: TextFormat::Markdown,
         layout: datalib_etl_chat_common::Layout::Transcript,
         remote_media: Some(datalib_etl_codex::ingest::REMOTE_MEDIA),
     }
@@ -336,6 +324,7 @@ fn build_chat(
         id: tid.to_string(),
         containers: containers_of(source_id, meta, parent_title),
         filed_under: Vec::new(),
+        kind: None,
         chat_uuid: id.uuid.clone(),
         display,
         title: Some(own_title),
@@ -372,14 +361,13 @@ fn response_item(
     let model = model.unwrap_or("Codex");
     match str_of(p, "type")? {
         "message" => {
-            let (mut text, not_shown) = message_text(p.get("content"));
-            if not_shown > 0 {
-                text = format!("{text}\n\n*[{not_shown} image(s) not shown]*")
-                    .trim()
-                    .to_string();
-            }
+            let (text, not_shown) = message_text(p.get("content"));
+            let not_shown = (not_shown > 0).then(|| {
+                let note = format!("[{not_shown} image(s) not shown]");
+                Block::Para(vec![blocks::em(note)])
+            });
             let images = images_of(p.get("content"));
-            if text.trim().is_empty() && images.is_empty() {
+            if text.trim().is_empty() && not_shown.is_none() && images.is_empty() {
                 return None;
             }
             // What the person typed, as against what Codex injected
@@ -413,9 +401,11 @@ fn response_item(
             // An injected blob — a permissions primer, a whole AGENTS.md —
             // is cut like a tool output: the store keeps it, the page
             // keeps this much.
-            if aside {
-                text = harness_details(&clamp(&text, max_bytes));
-            }
+            let mut said = match aside {
+                true => harness_details(&clamp(&text, max_bytes)),
+                false => blocks::markdown(&text),
+            };
+            said.extend(not_shown);
             Some(with_images(
                 NormalizedChatItem {
                     author_kind,
@@ -426,7 +416,7 @@ fn response_item(
                         ids::record(source_id, tid, line_no, ms),
                         author.to_string(),
                         ms,
-                        text,
+                        said,
                         label,
                         aside,
                     )
@@ -439,14 +429,13 @@ fn response_item(
             if thought.trim().is_empty() {
                 return None;
             }
-            let quoted = format!("> {}", thought.trim_end().replace('\n', "\n> "));
             Some(NormalizedChatItem {
                 author_handle: model_handle,
                 ..item(
                     ids::record(source_id, tid, line_no, ms),
                     model.to_string(),
                     ms,
-                    details("Thinking", &quoted),
+                    thinking(&thought),
                     datalib_etl_chat_common::kinds::LLM_THINKING,
                     true,
                 )
@@ -455,7 +444,7 @@ fn response_item(
         "function_call" => {
             let name = str_of(p, "name").unwrap_or("tool");
             let body = str_of(p, "arguments")
-                .map(|a| fenced_json_or_text(a, max_bytes))
+                .map(|a| json_or_text(a, max_bytes))
                 .unwrap_or_default();
             Some(tool_call(source_id, tid, line_no, p, ms, model, name, body))
         }
@@ -479,13 +468,13 @@ fn response_item(
                 ms,
                 model,
                 "shell",
-                fenced(&clamp(&command, max_bytes)),
+                blocks::code("", &clamp(&command, max_bytes)),
             ))
         }
         "custom_tool_call" => {
             let name = str_of(p, "name").unwrap_or("tool");
             let body = str_of(p, "input")
-                .map(|i| fenced(&clamp(i, max_bytes)))
+                .map(|i| blocks::code("", &clamp(i, max_bytes)))
                 .unwrap_or_default();
             Some(tool_call(source_id, tid, line_no, p, ms, model, name, body))
         }
@@ -493,7 +482,7 @@ fn response_item(
             let body = p
                 .get("action")
                 .filter(|a| !a.is_null())
-                .map(|a| fenced_json_or_text(&a.to_string(), max_bytes))
+                .map(|a| json_or_text(&a.to_string(), max_bytes))
                 .unwrap_or_default();
             Some(tool_call(
                 source_id,
@@ -529,7 +518,7 @@ fn response_item(
                     id,
                     HARNESS.to_string(),
                     ms,
-                    details(&summary, &fenced(&clamp(&text, max_bytes))),
+                    details(&summary, blocks::code("", &clamp(&text, max_bytes))),
                     datalib_etl_chat_common::kinds::TOOL_RESULT,
                     true,
                 ),
@@ -549,7 +538,7 @@ fn tool_call(
     ms: Option<i64>,
     model: &str,
     name: &str,
-    body: String,
+    body: Vec<Block>,
 ) -> NormalizedChatItem {
     let id = match str_of(p, "call_id") {
         Some(c) => ids::tool_use(source_id, tid, c, ms),
@@ -559,7 +548,7 @@ fn tool_call(
         id,
         model.to_string(),
         ms,
-        details(&format!("Tool call: {name}"), &body),
+        details(&format!("Tool call: {name}"), body),
         datalib_etl_chat_common::kinds::TOOL_CALL,
         true,
     )
@@ -580,12 +569,11 @@ fn compacted_item(
         ids::record(source_id, tid, line_no, ms),
         HARNESS.to_string(),
         ms,
-        String::new(),
+        Vec::new(),
         datalib_etl_chat_common::kinds::SYSTEM,
         true,
     );
     it.kind = ItemKind::System;
-    it.text = None;
     it.system_note = Some(format!(
         "context compacted\n\n{}",
         clamp(message.trim_end(), max_bytes)
@@ -692,10 +680,10 @@ fn output_text(output: Option<&Value>) -> (String, bool) {
 
 /// A tool's arguments arrive as a string holding JSON; show it
 /// pretty-printed with sorted keys when it is, verbatim when it is not.
-fn fenced_json_or_text(s: &str, max_bytes: usize) -> String {
+fn json_or_text(s: &str, max_bytes: usize) -> Vec<Block> {
     match serde_json::from_str::<Value>(s) {
         Ok(v) => json_block(&v, max_bytes),
-        Err(_) => fenced(&clamp(s, max_bytes)),
+        Err(_) => blocks::code("", &clamp(s, max_bytes)),
     }
 }
 
@@ -785,28 +773,22 @@ mod tests {
             asides,
             [true, true, false, true, true, true, true, true, false]
         );
-        assert!(items[4]
-            .text
-            .as_deref()
-            .unwrap()
-            .contains("Tool call: shell"));
-        assert!(items[4].text.as_deref().unwrap().contains("diag emitter"));
+        assert!(datalib_etl_render::blocks::draw(&items[4].text).contains("Tool call: shell"));
+        assert!(datalib_etl_render::blocks::draw(&items[4].text).contains("diag emitter"));
         assert_eq!(
             items[5].author_display, "Codex",
             "a tool's result is the harness's, never the tool's name"
         );
-        let result = items[5].text.as_deref().unwrap();
+        let result = datalib_etl_render::blocks::draw(&items[5].text);
         assert!(result.contains("Tool result: shell"), "{result}");
         assert!(result.contains("emitter nominal"));
         assert!(
             !result.contains("exit_code"),
             "the wrapped output is unwrapped: {result}"
         );
-        assert!(items[7]
-            .text
-            .as_deref()
-            .unwrap()
-            .contains("Tool result: apply_patch"));
+        assert!(
+            datalib_etl_render::blocks::draw(&items[7].text).contains("Tool result: apply_patch")
+        );
         assert_eq!(items[8].author_display, "gpt-5.3-codex");
         // Stamps never run backwards, though most lines share a second.
         let stamps: Vec<i64> = items.iter().map(|i| i.date_ms.unwrap()).collect();
@@ -897,10 +879,10 @@ mod tests {
             .render_units
             .remove(0)
             .items;
-        let text = items[0].text.as_deref().unwrap();
+        let text = datalib_etl_render::blocks::draw(&items[0].text);
         assert!(
             text.starts_with(
-                "<details><summary>Tool call: &lt;script&gt;x&lt;/script&gt; &amp; co</summary>"
+                "<details>\n\n<summary>Tool call: &lt;script&gt;x&lt;/script&gt; &amp; co</summary>"
             ),
             "{text}"
         );
@@ -946,17 +928,11 @@ mod tests {
             .remove(0)
             .items;
         assert_eq!(items.len(), 3, "redacted reasoning adds no item");
-        assert!(items[0]
-            .text
-            .as_deref()
-            .unwrap()
-            .contains("Tool call: shell"));
-        assert!(items[0].text.as_deref().unwrap().contains("bash -lc false"));
-        assert!(items[1]
-            .text
-            .as_deref()
-            .unwrap()
-            .contains("Tool result: shell (error)"));
+        assert!(datalib_etl_render::blocks::draw(&items[0].text).contains("Tool call: shell"));
+        assert!(datalib_etl_render::blocks::draw(&items[0].text).contains("bash -lc false"));
+        assert!(
+            datalib_etl_render::blocks::draw(&items[1].text).contains("Tool result: shell (error)")
+        );
         assert_eq!(items[2].kind, ItemKind::System);
         assert!(items[2]
             .system_note
@@ -967,9 +943,17 @@ mod tests {
 
     #[test]
     fn arguments_that_are_not_json_are_shown_verbatim() {
-        assert!(fenced_json_or_text("{\"a\":1}", 1024).starts_with("```json"));
-        assert!(fenced_json_or_text("not json", 1024).starts_with("```\nnot json"));
-        assert_eq!(fenced_json_or_text("{}", 1024), "");
+        assert_eq!(
+            json_or_text("{\"a\":1}", 1024),
+            blocks::code(
+                "json",
+                "{
+  \"a\": 1
+}"
+            )
+        );
+        assert_eq!(json_or_text("not json", 1024), blocks::code("", "not json"));
+        assert_eq!(json_or_text("{}", 1024), Vec::new());
     }
 }
 

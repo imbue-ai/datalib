@@ -192,7 +192,7 @@ Number One, set a course for Risa.
 title: Jean-Luc Picard, William Riker | text: William Riker <riker@enterprise.starfleet> — Wed 5 Mar 2025 21:34
 
 > **Jean-Luc Picard**:
->
+
 > Number One, set a course for Risa.
 
 Aye, sir.
@@ -298,8 +298,8 @@ title: Gemini | text: Gemini — Sun 5 Apr 2026 17:15
 
 A warp coil generates an asymmetric subspace field around the ship, allowing faster-than-light travel without local time dilation.
 
-*   **Verterium cortenide** windings shape the field.
-*   The coils fire in sequence, front to back.
+- **Verterium cortenide** windings shape the field.
+- The coils fire in sequence, front to back.
 
 
 === google-takeout 00000000-0000-8911-b4f4-e7022a921136 Away missions
@@ -316,7 +316,7 @@ Labels: Shore leave
 
 **Risa**
 
-Horga'hn optional.  
+Horga'hn optional.
 Bring sunscreen.
 
 📍 37.7749295, -122.4194155

@@ -2,41 +2,40 @@
 //! group chat or direct message, its messages in time order. A reply in
 //! a thread points at the thread's first message.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use anyhow::{Context, Result};
 use datalib_contact_schema::{ContactHandle, ContactKind, NormalizedContact};
 use datalib_etl::blob_cas::BlobBundle;
 use datalib_etl::progress::Progress;
-use datalib_etl_chat_common::mrkdwn::{to_commonmark, Dialect, Named};
+use datalib_etl_chat_common::mrkdwn::Dialect;
 use datalib_etl_chat_common::render::{ChatRenderer, RenderProfile};
 use datalib_etl_chat_common::types::{
     AuthorKind, ItemKind, NamedPerson, NormalizedAttachment, NormalizedChat, NormalizedChatItem,
     NormalizedDoc, NormalizedReaction, UpstreamRef,
 };
-use datalib_etl_chat_common::{render_paged, FileKey, Page, PageEnd, PagedChats, TextFormat};
+use datalib_etl_chat_common::{render_paged, FileKey, Page, PageEnd, PagedChats};
 use datalib_etl_contact_common::{people_node, ContactDoc, ContactRenderProfile};
 use datalib_etl_google_chat::ingest::schema_raw::{
-    GoogleChatAttachmentRow, MEMBERS, SPACES, USERS,
+    GoogleChatAttachmentRow, ACCOUNT, MEMBERS, SPACES, USERS,
 };
+use datalib_etl_render::blocks::{self, Block, Inline};
 use datalib_etl_render::grid_index::RenderedDocument;
-use datalib_etl_render::html::{escape_md_block, escape_md_inline, escape_name_inline};
 use datalib_etl_render::indexed_markdown::WHOLE_TABLE;
 use datalib_etl_render::inputs::Inputs;
-use datalib_etl_render::message::chip_link;
 use datalib_etl_render::pages::{PageSize, RenderUnitPages};
 use datalib_handle::Handle;
 use datalib_schema::data_nodes::DataNodeRow;
 use datalib_schema::providers::Provider;
 use serde_json::Value;
 
-use crate::formatted::{as_mrkdwn, mentioned_user};
+use crate::formatted::{self, mentioned_user};
 use crate::ids;
 use crate::store::{text, Conversation, Member, Message, Shared, Space, Store};
 
-/// Bump when the rendered output changes in a way that must invalidate
-/// stale documents.
-pub const RENDER_VERSION: u32 = 2;
+/// Bump when what this crate writes for a document changes, so that the
+/// documents already stored are rendered again.
+pub const RENDER_VERSION: u32 = 7;
 
 /// Spaces read at once: a busy space is a great many messages, so far
 /// fewer than the shared page of render units.
@@ -54,7 +53,6 @@ pub fn profile() -> RenderProfile {
         reaction_kind: datalib_etl_chat_common::kinds::GOOGLE_CHAT_REACTION,
         chat_entity_kind: ids::KIND_SPACE,
         render_version: RENDER_VERSION,
-        text_format: TextFormat::Markdown,
         layout: datalib_etl_chat_common::Layout::Chat,
         remote_media: None,
     }
@@ -187,7 +185,12 @@ fn build_chat(shared: &Shared, c: &Conversation, source_id: &str) -> NormalizedC
     }
     let named_after = match &space.display {
         Some(_) => Vec::new(),
-        None => b.named_after(&c.messages),
+        None => {
+            c.inputs
+                .read(ACCOUNT, shared.account.as_deref().unwrap_or(WHOLE_TABLE));
+            let me = shared.account.as_deref().and_then(Handle::email);
+            others(b.named_after(&c.messages), me.as_ref())
+        }
     };
     let display = match (&space.display, named_after.is_empty()) {
         (Some(name), _) => name.clone(),
@@ -203,6 +206,10 @@ fn build_chat(shared: &Shared, c: &Conversation, source_id: &str) -> NormalizedC
         id: c.space.clone(),
         containers: Vec::new(),
         filed_under: Vec::new(),
+        kind: space
+            .display
+            .as_ref()
+            .map(|_| datalib_etl_chat_common::kinds::GOOGLE_CHAT_SPACE),
         chat_uuid: id.uuid.clone(),
         display,
         title: space.display.clone(),
@@ -222,12 +229,23 @@ fn build_chat(shared: &Shared, c: &Conversation, source_id: &str) -> NormalizedC
     }
 }
 
+/// A chat with no name is called by its other people: everyone but the
+/// account, unless the account is all there is.
+fn others(mut people: Vec<NamedPerson>, me: Option<&Handle>) -> Vec<NamedPerson> {
+    let is_me = |p: &NamedPerson| me.is_some() && p.handle.as_ref() == me;
+    if people.iter().any(|p| !is_me(p)) {
+        people.retain(|p| !is_me(p));
+    }
+    people
+}
+
 impl Building<'_> {
     /// Who a person is: their membership's name and address where the
     /// space lists them, or another space does; else the name Google gave
     /// the sender, which for a deleted account is "Deleted User" with no
     /// address. A space that refuses its members (a direct message with a
-    /// deleted account) lists nobody.
+    /// deleted account) lists nobody. The handle is the address, else the
+    /// account's id.
     fn person(&self, user: &str) -> (String, Option<Handle>) {
         let member = self.members.get(user).copied().or_else(|| {
             let found = self.anywhere.get(user);
@@ -239,7 +257,8 @@ impl Building<'_> {
         });
         let handle = member
             .and_then(|m| m.email.as_deref())
-            .and_then(Handle::email);
+            .and_then(Handle::email)
+            .or_else(|| account(user));
         let shown = member
             .and_then(|m| m.display.clone())
             .or_else(|| self.users.get(user).cloned())
@@ -254,7 +273,7 @@ impl Building<'_> {
         let senders = messages
             .iter()
             .filter_map(|m| m.raw.pointer("/sender/name")?.as_str());
-        let users: std::collections::BTreeSet<&str> = match self.members.is_empty() {
+        let users: BTreeSet<&str> = match self.members.is_empty() {
             true => senders.collect(),
             false => self.members.keys().copied().collect(),
         };
@@ -289,16 +308,13 @@ impl Building<'_> {
             .filter(|_| is_reply(m))
             .and_then(|t| self.starters.get(t))
             .copied();
-        let mut parts: Vec<String> = Vec::new();
+        let mut said: Vec<Block> = Vec::new();
         if let Some(first) = starter {
             let (who, _, _) = self.author(&first.raw);
-            parts.push(format!(
-                "↪ *In the thread {} started*",
-                escape_md_inline(&who)
-            ));
+            let thread = blocks::em(format!("In the thread {who} started"));
+            said.push(Block::Para(vec![blocks::text("↪ "), thread]));
         }
-        parts.extend(self.body(raw));
-        let body = parts.join("\n\n");
+        said.extend(self.body(raw));
         let attachments: Vec<NormalizedAttachment> = raw
             .get("attachment")
             .and_then(Value::as_array)
@@ -311,6 +327,7 @@ impl Building<'_> {
             false => ItemKind::Attachment,
         };
         NormalizedChatItem {
+            place: None,
             message_uuid: id.uuid.clone(),
             reply_to: starter.map(|s| ids::message(self.source_id, s.name(), ms(s.created)).uuid),
             recipients: Vec::new(),
@@ -321,7 +338,7 @@ impl Building<'_> {
             date_ms,
             // Google writes every time in UTC, naming no clock.
             date_offset_secs: None,
-            text: (!body.is_empty()).then_some(body),
+            text: said,
             kind,
             attachments,
             reactions: self.reactions(name, date_ms, raw),
@@ -338,15 +355,14 @@ impl Building<'_> {
         }
     }
 
-    /// The message's text as markdown, from its `formattedText`, which
-    /// says how Google draws it; a message without one, from its plain
-    /// `text`.
-    fn body(&self, raw: &Value) -> Option<String> {
+    /// What the message says, from its `formattedText`, which says how
+    /// Google draws it; a message without one, from its plain `text`.
+    fn body(&self, raw: &Value) -> Vec<Block> {
         let Some(formatted) = text(raw, "/formattedText") else {
-            return text(raw, "/text").map(|t| escape_md_block(&t));
+            return blocks::typed(raw.get("text").and_then(Value::as_str).unwrap_or(""));
         };
-        let plain = raw.get("text").and_then(Value::as_str).unwrap_or("");
-        Some(to_commonmark(&as_mrkdwn(&formatted, plain), self)).filter(|b| !b.is_empty())
+        let syntax = raw.get("markupSyntax").and_then(Value::as_str);
+        formatted::read(&formatted, syntax, self)
     }
 
     /// The people the text mentions, where the space says who they are.
@@ -394,29 +410,25 @@ impl Building<'_> {
     }
 }
 
-/// A `<users/{id}>` is the person, a chip where Google gives their
-/// address; Google draws a custom emoji's `:name:` as an image this
+/// A `<users/{id}>` is the person, a chip by their address or their
+/// account's id; Google draws a custom emoji's `:name:` as an image this
 /// source does not hold, so it stays text.
 impl Dialect for Building<'_> {
-    fn named(&self, inner: &str) -> Option<Named> {
+    fn named(&self, inner: &str) -> Option<Inline> {
         let user = mentioned_user(inner)?;
         let (name, handle) = match user {
             "users/all" => ("all".to_string(), None),
             _ => self.person(user),
         };
         let shown = format!("@{name}");
-        let markdown = match &handle {
-            Some(handle) => chip_link(&shown, handle),
-            None => escape_name_inline(&shown),
-        };
-        Some(Named {
-            markdown,
-            text: shown,
+        Some(match &handle {
+            Some(handle) => blocks::chip(&shown, handle),
+            None => blocks::name(shown),
         })
     }
 
-    fn emojize(&self, text: &str) -> String {
-        text.to_string()
+    fn text(&self, text: &str) -> Vec<Inline> {
+        vec![blocks::text(text)]
     }
 }
 
@@ -437,32 +449,84 @@ fn attachment(file: &Value) -> NormalizedAttachment {
     }
 }
 
-/// What the directory reads, whole.
-pub const PEOPLE_READ: &[&str] = &[MEMBERS];
+/// The Google account `users/<id>` names.
+fn account(user: &str) -> Option<Handle> {
+    Handle::google_id(user.strip_prefix("users/")?)
+}
 
-/// The source's `People`, and a card there for every member with an
-/// address: the name and the address their memberships give.
+/// What the directory reads, whole.
+pub const PEOPLE_READ: &[&str] = &[MEMBERS, USERS, ACCOUNT];
+
+/// The source's `People`, and a card there for every person: each member,
+/// by the names and the address their memberships give and their
+/// account's id, and each sender no membership names (a deleted account,
+/// an app), by the name Google gave them and their account's id. A card
+/// is keyed by the person's handle on their messages, the address where
+/// there is one. The card of the address the account signs in as is marked as the
+/// account; one is made for it when no membership gives that address.
 pub fn directory(source_id: &str, shared: &Shared) -> (Vec<DataNodeRow>, Vec<ContactDoc>) {
     let people = people_node(source_id, ids::people(source_id).uuid);
-    let mut by_handle: BTreeMap<String, NormalizedContact> = BTreeMap::new();
+    let mut addresses: BTreeMap<&str, Handle> = BTreeMap::new();
     for member in shared.members.values().flatten() {
-        let Some(handle) = member.email.as_deref().and_then(Handle::email) else {
+        if let Some(email) = member.email.as_deref().and_then(Handle::email) {
+            addresses.entry(member.user.as_str()).or_insert(email);
+        }
+    }
+    let memberships = shared
+        .members
+        .values()
+        .flatten()
+        .map(|m| (m.user.as_str(), m.display.as_ref()));
+    let named: BTreeSet<&str> = memberships
+        .clone()
+        .filter_map(|(user, name)| name.map(|_| user))
+        .collect();
+    let senders = shared
+        .users
+        .iter()
+        .filter(|(user, _)| !named.contains(user.as_str()))
+        .map(|(user, name)| (user.as_str(), Some(name)));
+    let mut by_key: BTreeMap<String, NormalizedContact> = BTreeMap::new();
+    for (user, name) in memberships.chain(senders) {
+        let handles: Vec<Handle> = addresses
+            .get(user)
+            .cloned()
+            .into_iter()
+            .chain(account(user))
+            .collect();
+        let Some(key) = handles.first() else {
             continue;
         };
-        let contact = by_handle
-            .entry(handle.as_str().to_string())
-            .or_insert_with(|| {
-                let mut c = NormalizedContact::new(source_id, handle.as_str(), ContactKind::Person);
-                c.handles.push(ContactHandle::of(handle.clone()));
-                c
-            });
-        if let Some(name) = &member.display {
+        let contact = by_key.entry(key.as_str().to_string()).or_insert_with(|| {
+            NormalizedContact::new(source_id, key.as_str(), ContactKind::Person)
+        });
+        for handle in handles {
+            if !contact
+                .handles
+                .iter()
+                .any(|h| h.handle.as_ref() == Some(&handle))
+            {
+                contact.handles.push(ContactHandle::of(handle));
+            }
+        }
+        if let Some(name) = name {
             if !contact.names.contains(name) {
                 contact.names.push(name.clone());
             }
         }
     }
-    let cards = by_handle
+    if let Some(address) = shared.account.as_deref().and_then(Handle::email) {
+        let contact = by_key
+            .entry(address.as_str().to_string())
+            .or_insert_with(|| {
+                let mut c =
+                    NormalizedContact::new(source_id, address.as_str(), ContactKind::Person);
+                c.handles.push(ContactHandle::of(address.clone()));
+                c
+            });
+        contact.account = true;
+    }
+    let cards = by_key
         .into_values()
         .map(|contact| ContactDoc {
             doc_uuid: ids::user(source_id, &contact.key).uuid,
@@ -540,6 +604,47 @@ mod tests {
         s
     }
 
+    /// Whether each card is the account, by its key.
+    fn marked(shared: &Shared) -> Vec<(String, bool)> {
+        let (_, cards) = directory("src", shared);
+        cards
+            .iter()
+            .map(|c| (c.contact.key.clone(), c.contact.account))
+            .collect()
+    }
+
+    /// The card of the address the account signs in as is the account, so
+    /// `me` finds its messages; nobody else's is. With no account stored,
+    /// or one latchkey names by something other than an address, no card
+    /// is.
+    #[test]
+    fn the_accounts_card_is_marked_by_its_address() {
+        let mut s = shared();
+        for account in [None, Some("work")] {
+            s.account = account.map(String::from);
+            assert!(marked(&s).iter().all(|(_, mine)| !mine), "{account:?}");
+        }
+        s.account = Some("picard@enterprise.starfleet".into());
+        let mine: Vec<String> = marked(&s)
+            .into_iter()
+            .filter(|(_, mine)| *mine)
+            .map(|(key, _)| key)
+            .collect();
+        assert_eq!(mine, ["email:picard@enterprise.starfleet"]);
+    }
+
+    /// An address no stored membership gives, as when the account's only
+    /// space refuses its members, still has its card.
+    #[test]
+    fn an_address_no_membership_gives_has_a_card_of_its_own() {
+        let mut s = shared();
+        let before = marked(&s).len();
+        s.account = Some("picard@starbase.starfleet".into());
+        let marks = marked(&s);
+        assert_eq!(marks.len(), before + 1);
+        assert!(marks.contains(&("email:picard@starbase.starfleet".to_string(), true)));
+    }
+
     fn message(space: &str, n: u64, user: &str, text: &str, thread: &str) -> Message {
         let name = format!("{space}/messages/m{n}.m{n}");
         Message {
@@ -560,6 +665,77 @@ mod tests {
         build_chat(&shared(), &c, "src")
     }
 
+    /// The name a space with no name of its own is given, with these
+    /// members and this account.
+    fn named(members: &[(&str, &str, &str)], account: Option<&str>) -> String {
+        const GROUP: &str = "spaces/AwayTeam01";
+        let mut s = shared();
+        s.spaces.insert(
+            GROUP.into(),
+            Space {
+                name: GROUP.into(),
+                display: None,
+                direct: members.len() == 2,
+            },
+        );
+        s.members.insert(
+            GROUP.into(),
+            members
+                .iter()
+                .map(|(user, name, email)| member(user, name, email))
+                .collect(),
+        );
+        s.account = account.map(String::from);
+        let c = Conversation {
+            space: GROUP.to_string(),
+            messages: Vec::new(),
+            blobs: BlobBundle::default(),
+            inputs: Inputs::default(),
+        };
+        let chat = build_chat(&s, &c, "src");
+        let read_account = chat.inputs.iter().any(|i| i.table == ACCOUNT);
+        assert!(read_account, "the name depends on the account row");
+        chat.display
+    }
+
+    const PICARD: (&str, &str, &str) = (
+        "users/1701",
+        "Jean-Luc Picard",
+        "picard@enterprise.starfleet",
+    );
+    const RIKER: (&str, &str, &str) = ("users/1702", "William Riker", "riker@enterprise.starfleet");
+    const TROI: (&str, &str, &str) = ("users/1703", "Deanna Troi", "troi@enterprise.starfleet");
+
+    /// A direct message or group chat was named after everyone in it,
+    /// the account included, so each of the account's direct messages
+    /// carried its own name beside the other person's.
+    #[test]
+    fn a_space_with_no_name_leaves_the_account_out_of_its_name() {
+        let me = Some("picard@enterprise.starfleet");
+        assert_eq!(named(&[PICARD, RIKER], me), "William Riker");
+        assert_eq!(
+            named(&[PICARD, RIKER, TROI], me),
+            "Deanna Troi, William Riker"
+        );
+    }
+
+    /// With nobody else in it, or no address to know the account by, a
+    /// space is named after everyone rather than after nobody.
+    #[test]
+    fn a_space_names_the_account_when_it_cannot_leave_it_out() {
+        assert_eq!(
+            named(&[PICARD], Some("picard@enterprise.starfleet")),
+            "Jean-Luc Picard"
+        );
+        for account in [None, Some("work")] {
+            assert_eq!(
+                named(&[PICARD, RIKER], account),
+                "Jean-Luc Picard, William Riker",
+                "{account:?}"
+            );
+        }
+    }
+
     #[test]
     fn a_reply_in_a_thread_points_at_its_first_message() {
         let mut reply = message(BRIDGE, 2, "users/1702", "Aye.", "t1");
@@ -571,21 +747,18 @@ mod tests {
         assert_eq!(c.display, "Bridge Officers");
         let items = &c.render_units[0].items;
         assert_eq!(items[1].reply_to.as_ref(), Some(&items[0].message_uuid));
-        assert!(items[1]
-            .text
-            .as_deref()
-            .unwrap()
+        assert!(datalib_etl_render::blocks::draw(&items[1].text)
             .starts_with("↪ *In the thread Jean-Luc Picard started*"));
         let riker = Handle::email("riker@enterprise.starfleet");
         assert_eq!(items[1].author_handle, riker);
     }
 
-    /// A deleted account keeps the name Google gives it and no address,
-    /// so it never becomes anyone's contact. The account's own messages
-    /// there keep their address, from its membership of another space,
-    /// though the space lists nobody.
+    /// A deleted account keeps the name Google gives it, and was no
+    /// handle and no card, so `from:` could not find its messages. The
+    /// account's own messages there keep their address, from its
+    /// membership of another space, though the space lists nobody.
     #[test]
-    fn a_deleted_account_is_named_as_google_names_it_and_linked_to_nobody() {
+    fn a_deleted_account_is_named_as_google_names_it_and_known_by_its_id() {
         let c = chat(
             DM,
             vec![
@@ -595,7 +768,8 @@ mod tests {
         );
         let items = &c.render_units[0].items;
         assert_eq!(items[0].author_display, "Deleted User");
-        assert_eq!(items[0].author_handle, None);
+        let deleted = Handle::google_id("1705");
+        assert_eq!(items[0].author_handle, deleted);
         assert_eq!(items[1].author_display, "Jean-Luc Picard");
         let picard = Handle::email("picard@enterprise.starfleet");
         assert_eq!(items[1].author_handle, picard);
@@ -621,30 +795,131 @@ mod tests {
             "the membership it read, and every one for the person found in none"
         );
         let (_, cards) = directory("src", &shared());
-        assert_eq!(cards.len(), 2);
+        let card = |key: &str| {
+            let c = &cards.iter().find(|c| c.contact.key == key).unwrap().contact;
+            let handles: Vec<String> = c
+                .handles
+                .iter()
+                .filter_map(|h| Some(h.handle.as_ref()?.to_string()))
+                .collect();
+            (c.names.clone(), handles)
+        };
+        assert_eq!(cards.len(), 3);
+        assert_eq!(
+            card("email:picard@enterprise.starfleet"),
+            (
+                vec!["Jean-Luc Picard".to_string()],
+                vec![
+                    "email:picard@enterprise.starfleet".to_string(),
+                    "google:id/1701".to_string()
+                ]
+            ),
+            "a member's address and their account's id are one person"
+        );
+        assert_eq!(
+            card("google:id/1705"),
+            (
+                vec!["Deleted User".to_string()],
+                vec!["google:id/1705".to_string()]
+            )
+        );
     }
 
-    /// Google's `*bold*` showed as italic, a mention as the plain text
-    /// `@Name` and an app's link as its brackets and address.
+    /// A member Google gives no address for (a guest, an app) had no
+    /// handle: their messages and mentions were plain names.
+    #[test]
+    fn a_member_without_an_address_is_known_by_their_account() {
+        let mut s = shared();
+        s.members.get_mut(BRIDGE).unwrap().push(Member {
+            email: None,
+            ..member("users/1708", "Guinan", "")
+        });
+        s.anywhere.clear();
+        s.index_people();
+        let mut m = message(BRIDGE, 1, "users/1708", "A new vintage.", "t1");
+        m.raw["formattedText"] = json!("<users/1708> has a new vintage.\n");
+        let c = Conversation {
+            space: BRIDGE.to_string(),
+            messages: vec![m],
+            blobs: BlobBundle::default(),
+            inputs: Inputs::default(),
+        };
+        let chat = build_chat(&s, &c, "src");
+        let item = &chat.render_units[0].items[0];
+        let guinan = Handle::google_id("1708").unwrap();
+        assert_eq!(item.author_handle.as_ref(), Some(&guinan));
+        assert_eq!(
+            datalib_etl_render::blocks::draw(&item.text).trim_end(),
+            "[@Guinan](datalib:handle/google/id/1708 \"@Guinan (google:id/1708)\") \
+                 has a new vintage."
+        );
+        let (_, cards) = directory("src", &s);
+        let card = cards.iter().find(|c| c.contact.key == guinan.as_str());
+        assert_eq!(card.unwrap().contact.names, ["Guinan"]);
+    }
+
+    /// An app's membership has no name; only its messages name it. Its
+    /// card was titled by its account's number.
+    #[test]
+    fn an_app_is_named_as_its_messages_name_it() {
+        let mut s = shared();
+        s.members.entry(DM.into()).or_default().push(Member {
+            display: None,
+            email: None,
+            ..member("users/1709", "", "")
+        });
+        s.users
+            .insert("users/1709".into(), "Ship's Computer".into());
+        // A member is named as their membership names them.
+        s.users.insert("users/1701".into(), "Locutus".into());
+        s.index_people();
+        let (_, cards) = directory("src", &s);
+        let names = |key: &str| {
+            let card = cards.iter().find(|c| c.contact.key == key);
+            card.unwrap().contact.names.clone()
+        };
+        assert_eq!(names("google:id/1709"), ["Ship's Computer"]);
+        assert_eq!(
+            names("email:picard@enterprise.starfleet"),
+            ["Jean-Luc Picard"]
+        );
+    }
+
+    /// The same message in each of the syntaxes Google writes: a mention
+    /// is a chip, bold is bold and a link is a link.
     #[test]
     fn formatted_text_is_drawn_as_google_draws_it() {
-        let mut m = message(
-            BRIDGE,
-            1,
-            "users/1701",
-            "Number One, engage the plan.",
-            "t1",
-        );
-        m.raw["formattedText"] =
-            json!("<users/1702>, *engage* ~the~ [plan](https://e.test/p) and <users/9>.\n");
-        let c = chat(BRIDGE, vec![m]);
-        assert_eq!(
-            c.render_units[0].items[0].text.as_deref(),
-            Some(
+        let drawn = |syntax: &str, formatted: &str| {
+            let mut m = message(BRIDGE, 1, "users/1701", "", "t1");
+            m.raw["markupSyntax"] = json!(syntax);
+            m.raw["formattedText"] = json!(formatted);
+            let c = chat(BRIDGE, vec![m]);
+            blocks::draw(&c.render_units[0].items[0].text)
+                .trim_end()
+                .to_string()
+        };
+        let shown = |strike: &str| {
+            format!(
                 "[@William Riker](mailto:riker@enterprise.starfleet \
-                 \"@William Riker <riker@enterprise.starfleet>\"), **engage** ~~the~~ \
-                 [plan](https://e.test/p) and @users/9."
+                 \"@William Riker <riker@enterprise.starfleet>\"), **engage** {strike} \
+                 [plan](https://e.test/p) and \
+                 [@users/9](datalib:handle/google/id/9 \"@users/9 (google:id/9)\")."
             )
+        };
+        assert_eq!(
+            drawn(
+                "MARKUP_SYNTAX_CHAT",
+                "<users/1702>, *engage* ~the~ <https://e.test/p|plan> and <users/9>."
+            ),
+            shown("<s>the</s>")
+        );
+        assert_eq!(
+            drawn(
+                "MARKUP_SYNTAX_MARKDOWN",
+                "<chat-user data-user=\"users/1702\"></chat-user>, **engage** ~~the~~ \
+                 [plan](https://e.test/p) and <chat-user data-user=\"users/9\"></chat-user>.\n"
+            ),
+            shown("~~the~~")
         );
     }
 

@@ -13,7 +13,11 @@ use anyhow::{Context, Result};
 use datalib_etl::bulk::BulkUpsertable;
 use datalib_schema::problems::{ProblemRow, DDL as PROBLEMS_DDL};
 use datalib_sql::{sql, sql_id, Sql};
-use datalib_step_problems::{Fingerprint, OfStep};
+use datalib_step_problems::{Fingerprint, Kept, OfStep};
+use datalib_store_meta::StoreKind;
+use sqlx::sqlite::SqliteRow;
+use sqlx::Row;
+
 /// The index's one write connection, as a held `WriteLock` hands it out.
 type Conn = sqlx::pool::PoolConnection<sqlx::Sqlite>;
 
@@ -22,11 +26,11 @@ use super::WriteLock;
 /// The table the problems grid reads.
 pub const TABLE: &str = "step_problems";
 
-/// The group a row was copied from, beside the problems table's own
-/// columns.
-const GROUP: &str = "group_id";
+/// Where a row was copied from, beside the problems table's own columns:
+/// the group, its step, and the kind of store ([`StoreKind`]).
+const FROM: [&str; 3] = ["group_id", "step_id", "kept_in"];
 
-/// `problems`' own DDL under [`TABLE`], with [`GROUP`] first.
+/// `problems`' own DDL under [`TABLE`], with [`FROM`] first.
 static TABLE_DDL: LazyLock<String> = LazyLock::new(|| {
     let (_, ddl) = PROBLEMS_DDL[0];
     let head = "CREATE TABLE IF NOT EXISTS problems (\n";
@@ -34,9 +38,13 @@ static TABLE_DDL: LazyLock<String> = LazyLock::new(|| {
         ddl.starts_with(head),
         "the problems table's DDL is not the shape this build renames: {ddl}"
     );
+    let from: String = FROM
+        .iter()
+        .map(|c| format!("    {c} TEXT NOT NULL,\n"))
+        .collect();
     ddl.replacen(
         head,
-        &format!("CREATE TABLE IF NOT EXISTS {TABLE} (\n    {GROUP} TEXT NOT NULL,\n"),
+        &format!("CREATE TABLE IF NOT EXISTS {TABLE} (\n{from}"),
         1,
     )
 });
@@ -51,8 +59,9 @@ pub(super) fn ddl() -> impl Iterator<Item = &'static str> {
 }
 
 pub(super) const INDEXES: &[&str] = &[
-    // A group's rows, replaced together.
-    "CREATE INDEX IF NOT EXISTS step_problems_by_group ON step_problems (group_id)",
+    // A group's rows, replaced together, and those of one kind of store
+    // in it, which `problem_filing` reads.
+    "CREATE INDEX IF NOT EXISTS step_problems_by_group ON step_problems (group_id, kept_in)",
     // The grid's default order, and the same within one source.
     "CREATE INDEX IF NOT EXISTS step_problems_by_changed \
      ON step_problems (changed_at_utc DESC, problem_uuid)",
@@ -78,25 +87,51 @@ pub struct Copied {
     pub rows_put: usize,
 }
 
-/// The rows to delete, by id, and the rows to insert, that make a group's
-/// `held` rows be `now`. A row held unchanged is neither.
-#[derive(Debug, Default, PartialEq, Eq)]
-struct Change {
-    removed: Vec<String>,
-    put: Vec<ProblemRow>,
+/// A problem as the copy keeps it.
+#[derive(Debug, Clone, PartialEq)]
+pub(super) struct Found {
+    pub step_id: String,
+    pub kept: Kept,
 }
 
-fn change(held: Vec<ProblemRow>, now: Vec<ProblemRow>) -> Change {
-    let mut held: HashMap<String, ProblemRow> = held
+impl Found {
+    pub fn from_row(r: &SqliteRow) -> Result<Self> {
+        let store: String = r.try_get("kept_in")?;
+        Ok(Self {
+            step_id: r.try_get("step_id")?,
+            kept: Kept {
+                store: StoreKind::parse(&store).with_context(|| {
+                    format!("step_problems.kept_in: unknown spelling {store:?}")
+                })?,
+                row: ProblemRow::from_row(r)?,
+            },
+        })
+    }
+
+    fn uuid(&self) -> &str {
+        &self.kept.row.problem_uuid
+    }
+}
+
+/// The rows to delete, by id, and the rows to insert, that make a group's
+/// `held` rows be `now`. A row held unchanged is neither.
+#[derive(Debug, Default, PartialEq)]
+struct Change {
+    removed: Vec<String>,
+    put: Vec<Found>,
+}
+
+fn change(held: Vec<Found>, now: Vec<Found>) -> Change {
+    let mut held: HashMap<String, Found> = held
         .into_iter()
-        .map(|r| (r.problem_uuid.clone(), r))
+        .map(|r| (r.uuid().to_string(), r))
         .collect();
     let mut out = Change::default();
     for row in now {
-        match held.remove(&row.problem_uuid) {
+        match held.remove(row.uuid()) {
             Some(was) if was == row => {}
             Some(_) => {
-                out.removed.push(row.problem_uuid.clone());
+                out.removed.push(row.uuid().to_string());
                 out.put.push(row);
             }
             None => out.put.push(row),
@@ -110,15 +145,15 @@ fn change(held: Vec<ProblemRow>, now: Vec<ProblemRow>) -> Change {
 /// One row per id, the first in step order: two steps of one group are
 /// not meant to mint one id, since the stage is part of it, and the
 /// table keys on it.
-fn first_per_id(group: &str, rows: Vec<ProblemRow>) -> Vec<ProblemRow> {
+fn first_per_id(group: &str, rows: Vec<Found>) -> Vec<Found> {
     let mut seen = HashSet::new();
     rows.into_iter()
         .filter(|r| {
-            let first = seen.insert(r.problem_uuid.clone());
+            let first = seen.insert(r.uuid().to_string());
             if !first {
                 tracing::warn!(
                     group,
-                    problem = %r.problem_uuid,
+                    problem = %r.uuid(),
                     "two of this group's steps hold a problem under one id; copying the first"
                 );
             }
@@ -129,7 +164,7 @@ fn first_per_id(group: &str, rows: Vec<ProblemRow>) -> Vec<ProblemRow> {
 
 /// Bring the copy in line with every step's stores under `data_root`: a
 /// group whose stores look as they did at its last copy is not read; any
-/// other is read, each download problem linked to the grid row its record
+/// other is read, each download problem linked to the node its record
 /// belongs to (`datalib_step_problems::link`), and its rows made to be
 /// what it holds, in one transaction that raises the generation when a
 /// row changed. A group with a store that could not be read keeps the
@@ -161,7 +196,7 @@ pub async fn copy(write_lock: &WriteLock, data_root: &Path) -> Result<Copied> {
     let mut unread: Vec<OfStep> = Vec::new();
     // `(group, its fingerprint, its rows)`, each read before the write
     // begins.
-    let mut moved: Vec<(String, String, Vec<ProblemRow>)> = Vec::new();
+    let mut moved: Vec<(String, String, Vec<Found>)> = Vec::new();
     for (group, steps) in &groups {
         let print = fingerprint(data_root, steps);
         if read_before.get(group) == Some(&print) {
@@ -174,7 +209,14 @@ pub async fn copy(write_lock: &WriteLock, data_root: &Path) -> Result<Copied> {
         }
         datalib_step_problems::link(&mut read);
         let failed = read.iter().any(|s| !s.unread.is_empty());
-        let rows: Vec<ProblemRow> = read.iter_mut().flat_map(|s| s.rows.drain(..)).collect();
+        let mut rows: Vec<Found> = Vec::new();
+        for of in &mut read {
+            let step_id = &of.step_id;
+            rows.extend(of.rows.drain(..).map(|kept| Found {
+                step_id: step_id.clone(),
+                kept,
+            }));
+        }
         unread.extend(read);
         if failed {
             continue;
@@ -239,7 +281,7 @@ fn fingerprint(data_root: &Path, steps: &[String]) -> String {
         .collect()
 }
 
-async fn held_rows(conn: &mut Conn, group: &str) -> Result<Vec<ProblemRow>> {
+async fn held_rows(conn: &mut Conn, group: &str) -> Result<Vec<Found>> {
     sql!(
         "etl.render.grid.list_group_step_problems",
         "SELECT * FROM step_problems INDEXED BY step_problems_by_group WHERE group_id = ?"
@@ -250,7 +292,7 @@ async fn held_rows(conn: &mut Conn, group: &str) -> Result<Vec<ProblemRow>> {
     .await
     .with_context(|| format!("read {group}'s problems in the index"))?
     .iter()
-    .map(ProblemRow::from_row)
+    .map(Found::from_row)
     .collect()
 }
 
@@ -284,9 +326,9 @@ async fn delete(conn: &mut Conn, ids: &[String]) -> Result<()> {
 }
 
 /// `rows` into [`TABLE`] under `group`, many rows a statement.
-async fn insert(conn: &mut Conn, group: &str, rows: &[ProblemRow]) -> Result<()> {
+async fn insert(conn: &mut Conn, group: &str, rows: &[Found]) -> Result<()> {
     // The problems table's own one-row INSERT, its table renamed and our
-    // column put first, its values repeated once a row.
+    // columns put first, its values repeated once a row.
     let one_row = datalib_etl::bulk::insert_sql::<ProblemRow>();
     let (into, values) = one_row
         .strip_prefix("INSERT INTO problems (")
@@ -294,23 +336,30 @@ async fn insert(conn: &mut Conn, group: &str, rows: &[ProblemRow]) -> Result<()>
         .with_context(|| {
             format!("the problems table's INSERT is not the shape this build extends: {one_row}")
         })?;
-    let one = format!("(?, {values}");
+    // One `?` for each of `FROM`.
+    let one = format!("(?, ?, ?, {values}");
+    let ours = FROM.join(", ");
     // SQLite binds at most 32,766 values in one statement.
-    let per_statement = 32_000 / (2 + ProblemRow::TYPED_COLUMNS.len());
+    let per_statement = 32_000 / (1 + FROM.len() + ProblemRow::TYPED_COLUMNS.len());
     for chunk in rows.chunks(per_statement) {
         let sql = Sql::dynamic(
             sql_id!("etl.render.grid.insert_step_problems"),
             format!(
-                "INSERT INTO {TABLE} ({GROUP}, {into}) VALUES {}",
+                "INSERT INTO {TABLE} ({ours}, {into}) VALUES {}",
                 vec![one.as_str(); chunk.len()].join(", ")
             ),
         );
         // Audited: the columns are `ProblemRow`'s associated consts and
-        // two literals, the placeholder run sized from the chunk, and
+        // our literals, the placeholder run sized from the chunk, and
         // every value bound.
         let mut query = sql.query();
         for row in chunk {
-            query = row.bind_into(query.bind(group));
+            query = row.kept.row.bind_into(
+                query
+                    .bind(group)
+                    .bind(&row.step_id)
+                    .bind(row.kept.store.as_str()),
+            );
         }
         query
             .execute(&mut **conn)
@@ -356,8 +405,8 @@ mod tests {
     use super::*;
     use datalib_schema::problems::{Outcome, Problem, Reason, Scope, Stage};
 
-    fn row(key: &str, sample: &str) -> ProblemRow {
-        ProblemRow::new(
+    fn row(key: &str, sample: &str) -> Found {
+        let row = ProblemRow::new(
             "enterprise",
             Stage::Render,
             Scope::Markdown(key),
@@ -365,7 +414,14 @@ mod tests {
             Outcome::Dropped,
             Problem::record(Reason::RenderFailed, sample),
             None,
-        )
+        );
+        Found {
+            step_id: "enterprise/render_markdown".to_string(),
+            kept: Kept {
+                store: StoreKind::Render,
+                row,
+            },
+        }
     }
 
     /// A pass writes what moved, not the group: a re-render of a source
@@ -382,7 +438,7 @@ mod tests {
             vec![kept.clone(), changed.clone(), gone.clone()],
             vec![kept, changed_now.clone(), new.clone()],
         );
-        let mut removed = vec![changed.problem_uuid, gone.problem_uuid];
+        let mut removed = vec![changed.uuid().to_string(), gone.uuid().to_string()];
         removed.sort();
         assert_eq!(
             got,
@@ -397,7 +453,7 @@ mod tests {
     fn the_table_is_the_problems_table_with_its_group() {
         assert!(TABLE_DDL.starts_with(
             "CREATE TABLE IF NOT EXISTS step_problems (\n    group_id TEXT NOT NULL,\n    \
-             problem_uuid "
+             step_id TEXT NOT NULL,\n    kept_in TEXT NOT NULL,\n    problem_uuid "
         ));
         assert!(ddl().all(|d| holds(
             d.trim_start_matches("CREATE TABLE IF NOT EXISTS ")

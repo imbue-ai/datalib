@@ -108,14 +108,18 @@ pub fn parse_loaded(source_id: &str, raw: LoadedRaw) -> Parsed {
     for mr in raw.merge_requests {
         let proj = mr.project_full_path;
         let iid = mr.mr_iid;
+        let p = &mr.payload;
+        let Some(id) = p.get("id").and_then(Value::as_i64) else {
+            continue;
+        };
         if proj.is_empty() || iid == 0 {
             continue;
         }
-        let p = &mr.payload;
         let diff_refs = p.get("diff_refs");
         let created_at = opt_str(p, "created_at");
         out.change_requests.push(ChangeRequest {
-            uuid: super::ids::merge_request(source_id, &proj, iid, created_at.as_deref()).uuid,
+            uuid: super::ids::merge_request(source_id, id, created_at.as_deref()).uuid,
+            id,
             row_id: mr.id,
             container_node: Some(project(source_id, p, &proj)),
             container: proj,
@@ -184,7 +188,7 @@ pub fn parse_loaded(source_id: &str, raw: LoadedRaw) -> Parsed {
             };
             let created_at = opt_str(n, "created_at");
             out.comments.push(Comment {
-                uuid: super::ids::note(source_id, &proj, id, created_at.as_deref()).uuid,
+                uuid: super::ids::note(source_id, id, created_at.as_deref()).uuid,
                 table: "discussions",
                 row_id: d.id.clone(),
                 parent_row_id: mr_pk_recipe(&proj, iid),

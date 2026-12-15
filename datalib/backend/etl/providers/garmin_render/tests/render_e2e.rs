@@ -42,7 +42,7 @@ async fn ingest(raw: &Path, playback: &Path) {
             since: Some("2369-04-01".into()),
             ..Default::default()
         },
-        today: chrono::NaiveDate::from_ymd_opt(2369, 4, 15).unwrap(),
+        today: jiff::civil::date(2369, 4, 15),
         progress: Progress::noop(),
         control: DownloadControl::default(),
         sealer: None,
@@ -134,8 +134,10 @@ async fn renders_every_document_then_renders_an_unchanged_store_the_same() {
     let md = doc.markdown();
     assert!(md.contains(">Garmin — Jean-Luc Picard</h1>"), "{md}");
     assert!(md.contains("**77.6 kg**"), "{md}");
-    let chart =
-        |ids: Vec<String>| datalib_etl_timeseries_render::time_series::time_series_chart(&ids);
+    let chart = |ids: Vec<String>| {
+        let chart = datalib_etl_timeseries_render::time_series::time_series_chart(&ids);
+        datalib_etl_render::blocks::draw(&[chart])
+    };
     assert!(
         md.contains(&chart(time_series::weight_chart(SOURCE))),
         "{md}"
@@ -293,7 +295,7 @@ async fn time_series_are_stored_then_left_alone_when_nothing_moved() {
 
     let read = time_series::read(&raw, SOURCE, None).unwrap();
     assert!(read.head.is_some());
-    let unreadable: Vec<&str> = read.unreadable.iter().map(|(id, _)| id.as_str()).collect();
+    let unreadable: Vec<&str> = read.unreadable.iter().map(|u| u.record.as_str()).collect();
     assert_eq!(unreadable, ["17010414002"]);
     let all = read.time_series;
     let run: Vec<&datalib_time_series_schema::TimeSeries> =

@@ -227,13 +227,13 @@ title: ten-forward | text: William T. Riker — Thu 2 May 2024 18:07
 --- chunk 7
 title: ten-forward | text: Lwaxana Troi 💐 — Thu 2 May 2024 18:10
 
-<https://example.com/gifs/dancing-valet>
+https://example.com/gifs/dancing-valet
 
 
 --- chunk 8
 title: ten-forward | text: Lwaxana Troi 💐 — Thu 2 May 2024 18:12
 
-<https://example.com/mr-homn.png>
+https://example.com/mr-homn.png
 
 
 --- chunk 9
@@ -257,8 +257,8 @@ title: ten-forward | text: Worf — Thu 2 May 2024 18:30
 --- chunk 12
 title: ten-forward | text: Data — Fri 3 May 2024 08:00
 
-**Ode to Spot**  
-Felis catus is your taxonomic nomenclature,  
+**Ode to Spot**
+Felis catus is your taxonomic nomenclature,
 an endothermic quadruped, carnivorous by nature.
 
 Sticker: Cat
@@ -284,11 +284,11 @@ Translated: *meow.*
 title: ten-forward | text: Wesley Crusher — Fri 3 May 2024 08:10
 
 > Forwarded:
->
+
 > The local date is Wed May 1st, 2024 at 09:05, a Wednesday. The rift opened Wed May 1st, 2024 at 08:00.
->
+
 > > Captain's query: can we return?
->
+
 > The probability is `0.0127`.
 
 
@@ -317,13 +317,9 @@ In: People
 
 # Jean-Luc Picard <picard@enterprise.starfleet>
 
-discord:
+discord: 170100000000000001
 
-170100000000000001
-
-Email:
-
-picard@enterprise.starfleet
+Email: picard@enterprise.starfleet
 
 Photo: https://cdn.discordapp.com/avatars/170100000000000001/45c65ee79e6fdc819a4a1760bb2cd0e6.png
 
@@ -343,7 +339,7 @@ title: Ship's Computer | text: Ship's Computer — Tue 30 Apr 2024 12:00
 Please state the nature of your inquiry.
 
 > **Help**
->
+
 > Say `locate`, then a name.
 
 
@@ -387,7 +383,7 @@ Worf joined the server
 --- chunk 3
 title: bridge | text: Jean-Luc Picard — Wed 1 May 2024 09:00
 
-**Standing orders**  
+**Standing orders**
 We are in orbit of Earth, in **2024**. Until the rift is understood:
 
 1. No subspace traffic. *None.*
@@ -425,15 +421,15 @@ The probability is `0.0127`.
 title: bridge | text: Ship's Computer — Wed 1 May 2024 09:06
 
 > Ship's Computer · **Condition Yellow**
->
+
 > All decks, stand by. Set by @Worf.
->
+
 > - **Shields** **100%**
-> - **Decks sealed** 4  
->   10  
+> - **Decks sealed** 4
+>   10
 >   36 to 38
 > - **Cause** `temporal rift`, unexplained
->
+
 > Voice authorization required
 
 
@@ -446,7 +442,7 @@ title: bridge | text: Worf — Wed 1 May 2024 09:07
 --- chunk 9
 title: bridge | text: Deanna Troi — Wed 1 May 2024 09:08
 
-I sense ~~fear~~ curiosity. ||And something very old.||
+I sense fear curiosity. ||And something very old.||
 
 
 --- chunk 10
@@ -467,6 +463,7 @@ William T. Riker started a thread: Shift rota
 title: bridge | text: William T. Riker — Wed 1 May 2024 09:30
 
 Poll: Where do we land the shuttle?
+
 - Golden Gate Park (5)
 - Montana (2)
 - La Barre (1)
@@ -476,6 +473,7 @@ Poll: Where do we land the shuttle?
 title: bridge | text: William T. Riker — Thu 2 May 2024 09:30
 
 Poll closed: Where do we land the shuttle?
+
 - Golden Gate Park (5 of 8)
 
 
@@ -490,7 +488,7 @@ title: bridge | text: Ship's Computer — Thu 2 May 2024 10:05
 
 **Duty roster**
 
-Alpha: @William T. Riker  
+Alpha: @William T. Riker
 Beta: @Data
 
 
@@ -503,21 +501,21 @@ That message is gone. I do not approve.
 --- chunk 17
 title: bridge | text: Data — Thu 2 May 2024 10:10
 
-Escapes, for the archive: *not bold*, <script>alert('no')</script>, | a | table |, #### four, x, 5 * 4 * 3, snake_case_name and C:\holodeck\3.
+Escapes, for the archive: *not bold*, <script>alert('no')</script>, | a | table |, #### four, !x, 5 * 4 * 3, snake_case_name and C:\holodeck\3.
 
 
 --- chunk 18
 title: bridge | text: Guinan — Thu 2 May 2024 10:15
 
-You should read <https://example.com/rift>, @Jean-Luc Picard, or the short version, or this one>). See guide and <https://example.com/a,b>.
+You should read https://example.com/rift, @Jean-Luc Picard, or the short version, or this one. See guide and https://example.com/a,b.
 
 
 --- chunk 19
 title: bridge | text: Data — Thu 2 May 2024 10:20
 
-> Tea,  
+> Tea,
 > Earl Grey,
->
+
 > - hot
 > - in this century
 >   - or any
@@ -582,7 +580,7 @@ Ship's Computer was reminded to invite people
 title: bridge | text: Q *the* <b>Omnipotent</b> — Wed 10 Apr 2024 09:07
 
 > AutoMod stopped this message (No commerce: latinum)
->
+
 > buy gold-pressed latinum at ferengi.example
 
 
@@ -671,17 +669,17 @@ diagnostic_scan.png
 --- chunk 4
 title: main-engineering | text: Geordi La Forge — Wed 1 May 2024 11:20
 
-<https://example.com/starfleet/enterprise/pull/47>
+https://example.com/starfleet/enterprise/pull/47
 
 > Starfleet Forge · geordi · **Re-route the plasma conduits #47**
->
+
 > Closes the loop that has been closing itself since stardate 45652.1. Reviewed by Data.
 
 
 --- chunk 5
 title: main-engineering | text: Wesley Crusher — Wed 1 May 2024 11:25
 
-<https://example.com/watch?v=warp>
+https://example.com/watch?v=warp
 
 > Period Video · Z. Cochrane · **Warp theory in ten minutes**
 
@@ -806,14 +804,14 @@ title: senior-staff | text: William T. Riker — Wed 1 May 2024 22:10
 So nobody can claim they missed it.
 
 > Forwarded:
->
-> **Standing orders**  
+
+> **Standing orders**
 > We are in orbit of Earth, in **2024**. Until the rift is understood:
->
+
 > 1. No subspace traffic. *None.*
 > 2. No technology leaves the ship.
 > 3. @Data has the calendar; @Deanna Troi has the crew.
->
+
 > Temporal Prime Directive, section 7
 
 
@@ -821,7 +819,7 @@ So nobody can claim they missed it.
 title: senior-staff | text: Deanna Troi — Wed 1 May 2024 22:12
 
 > Forwarded:
->
+
 > Earth, from 400 kilometres. I have annotated nothing, as requested.
 
 earth_from_orbit.jpg
@@ -966,6 +964,7 @@ Deuces are for children. And *no* Q.
 title: Poker Night | text: William T. Riker — Mon 29 Apr 2024 20:30
 
 Poll: Stakes?
+
 - Chips
 - Shifts (3)
 

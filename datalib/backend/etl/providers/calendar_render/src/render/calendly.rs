@@ -27,7 +27,7 @@ pub fn normalize(
     let v = &e.event;
     let uuid =
         str_of(v, "uri").and_then(datalib_etl_calendar::ingest::schema_raw::calendly_uuid)?;
-    let identity = ids::event(source_id, &e.calendar_id, uuid);
+    let identity = ids::event(source_id, uuid);
     let tz = cal.time_zone.as_deref();
     let at = |key: &str| str_of(v, key).and_then(|t| EventTime::from_google(None, Some(t), tz));
     let mut problems = Vec::new();
@@ -53,6 +53,7 @@ pub fn normalize(
         calendar_entity_kind: ids::KIND_CALENDAR,
         calendar_upstream_id: cal.upstream_id.clone(),
         calendar_time_zone: cal.time_zone.clone(),
+        also_on: Vec::new(),
         upstream_id: identity.natural_key.clone(),
         upstream_entity_kind: identity.entity_kind,
         title: text(v, "name"),

@@ -2,7 +2,6 @@
 // How big the library is: its items, its size on disk, and a bar of
 // what takes the space.
 import { formatBytes } from "@/config/bytes";
-import { uriFromEntity } from "./chipLinks";
 import EntityChip from "./EntityChip.ce.vue";
 import type { Dashboard } from "./useDashboard";
 
@@ -43,8 +42,8 @@ defineProps<{ d: Dashboard }>();
       <div class="legend">
         <span v-for="s in d.segments" :key="s.id"
           ><span class="swatch" :class="s.tone" /><EntityChip
-            v-if="s.id !== 'rest'"
-            :uri="uriFromEntity('group', s.id)"
+            v-if="s.node"
+            :uri="s.node"
             :shown="s.label"
             quiet
             :open-card="(source) => d.open(source)"

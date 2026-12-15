@@ -15,7 +15,7 @@ use datalib_etl_chat_common::types::{
     AuthorKind, ItemKind, NamedPerson, NormalizedChat, NormalizedChatItem, NormalizedDoc,
     NormalizedReaction, Recipient, RecipientRole, UpstreamRef,
 };
-use datalib_etl_chat_common::{RecordStampPrecision, RenderProfile, TextFormat};
+use datalib_etl_chat_common::{RecordStampPrecision, RenderProfile};
 use datalib_etl_contact_common::{ContactDoc, ContactRenderProfile};
 use datalib_etl_render::grid_index::{
     apply_nodes, apply_one, open_index, RenderedDocument, RenderedNode, WriteLock,
@@ -46,6 +46,7 @@ fn slack_user(user_id: &str) -> Handle {
 
 fn message(uuid: &str, author: &str, handle: Handle, at: i64, text: &str) -> NormalizedChatItem {
     NormalizedChatItem {
+        place: None,
         reply_to: None,
         message_uuid: uuid.into(),
         recipients: Vec::new(),
@@ -55,7 +56,7 @@ fn message(uuid: &str, author: &str, handle: Handle, at: i64, text: &str) -> Nor
         author_display: author.into(),
         date_ms: Some(at),
         date_offset_secs: None,
-        text: Some(text.into()),
+        text: datalib_etl_render::blocks::typed(text),
         kind: ItemKind::Text,
         attachments: Vec::new(),
         reactions: Vec::new(),
@@ -79,6 +80,7 @@ fn chat(uuid: &str, display: &str, item: NormalizedChatItem) -> NormalizedChat {
         id: uuid.into(),
         containers: Vec::new(),
         filed_under: Vec::new(),
+        kind: None,
         chat_uuid: uuid.into(),
         display: display.into(),
         title: None,
@@ -113,7 +115,6 @@ fn chat_profile(
         chat_entity_kind: ENTITY_KIND_CONVERSATION,
         stamp_precision: RecordStampPrecision::Seconds,
         render_version: 1,
-        text_format: TextFormat::Plain,
         layout: datalib_etl_chat_common::Layout::Conversation,
         remote_media: None,
     }
@@ -654,7 +655,7 @@ async fn how_rows_are_filed_and_which_searches_find_them() {
             vec!["picard-mailbox", "riker-email", "riker-thread"],
         ),
         // A node, and every row under it.
-        ("node:riker-thread", vec!["riker-email", "riker-thread"]),
+        ("under:riker-thread", vec!["riker-email", "riker-thread"]),
         // A row by the id its source gave it: here an email's.
         ("id:M-ncc1701-0042", vec!["riker-email"]),
         // A uuid however it is written: Notion's links drop the dashes.
@@ -693,7 +694,7 @@ async fn how_rows_are_filed_and_which_searches_find_them() {
         r#"label:"Miss""#,
         // Column keys: the whole value, case and all.
         "kind:email",
-        "node:riker",
+        "under:riker",
         // `id:` is the source's id, whole: not part of it, not datalib's.
         "id:ncc1701",
         "id:riker-email",
@@ -714,13 +715,14 @@ async fn how_rows_are_filed_and_which_searches_find_them() {
         assert_eq!(found(&s, q, None).await, Vec::<String>::new(), "{q}");
     }
 
-    // `convo:`, `datalib_node_id:`, `datalib_document_id:` and
-    // `notion_page:` were `node:`'s old names, and `org_name:` was
+    // `convo:`, `datalib_node_id:`, `datalib_document_id:`,
+    // `notion_page:` and `node:` were `under:`'s old names, and `org_name:` was
     // `org:`'s; all are gone, and so are `contact:`, `email:` and
     // `phone:`, which read a card's own columns (`with:` finds a card):
     // each refused by name.
     for (q, key) in [
         ("convo:riker-thread", "`convo:`"),
+        ("node:riker-thread", "`node:`"),
         ("datalib_node_id:riker-thread", "`datalib_node_id:`"),
         ("datalib_document_id:riker-thread", "`datalib_document_id:`"),
         (

@@ -118,6 +118,7 @@ title: Warp Field Recalibration | text: Me — Fri 18 Apr 2369 09:02
 Write me a script that checks these coil readings.
 
 **[attachment: Pasted text]**
+
 > Coil 1: 98.2%
 > Coil 2: 97.1%
 
@@ -129,7 +130,7 @@ Tool use: artifacts — Creating the coil check
 
 Create artifact: **Coil check** (`application/vnd.ant.code`)
 
-````python
+```python
 """Coil check for the Enterprise-D."""
 REPORT = """
 ```
@@ -139,7 +140,7 @@ warp 9.6 for 12h
 
 def ok(efficiency):
     return efficiency >= 97.5
-````
+```
 
 
 --- chunk 8
@@ -177,7 +178,9 @@ title: Warp Field Recalibration | text: claude-opus-4-7 — Fri 18 Apr 2369 09:0
 
 Tool use: create_file — Writing the report
 
-Create `/mnt/user-data/outputs/coil_report.md` — Coil report for the chief engineer
+Create `/mnt/user-data/outputs/coil_report.md`
+
+Coil report for the chief engineer
 
 ```markdown
 # Coil report
@@ -396,7 +399,6 @@ Replace:
 
 ```markdown
 - Lieutenant Commander Geordi La Forge: chief engineer
-
 ```
 
 with:
@@ -404,7 +406,6 @@ with:
 ```markdown
 - Lieutenant Commander Geordi La Forge: chief engineer
 - Lieutenant Worf: chief of security
-
 ```
 
 

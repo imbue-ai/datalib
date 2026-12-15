@@ -87,7 +87,7 @@ pub const RUNS_DIR_REL: &str = "system/runs";
 /// The supervisor's store, relative to `system/`: open requests, the
 /// steps turned off, and what the loop decided about them. Plain SQLite,
 /// and the UI and the CLI steer one root at once by writing rows into
-/// its `requests`, `turned_off` and `wipes` tables (`dag/README.md`
+/// its `requests`, `turned_off` and `jobs` tables (`dag/README.md`
 /// §"The record").
 pub const SUPERVISOR_DB: &str = "supervisor.sqlite";
 /// The server's exclusive claim on this root, relative to `system/`.

@@ -5,16 +5,20 @@
 //! - `GET /library/node?node=`: the node itself, as its parent's level
 //!   lists it;
 //! - `GET /library/path?node=`: where it lives, its canonical path, the
-//!   names to open from the top down to it.
+//!   names to open from the top down to it;
+//! - `POST /library/nodes` `{"names": […]}`: each node itself, as
+//!   `/library/node` answers it, keyed by the name it was asked by; what a
+//!   chip naming a node is drawn from (`docs/dev/chips.md` § "A node").
 //!
 //! A node is one of:
 //! - an area Datalib makes (`datalib_uri::library::Area`): *Data*,
 //!   *Applets*, *Home*, *Manage* and what *Manage* holds;
 //! - a source's data under *Data*, its uuid minted from the source's
 //!   id (`datalib_uri::library::source_data_uuid`), holding its places;
-//! - a config entry: a group (`datalib:group/<id>`), its steps
-//!   (`datalib:step/<id>`), an applet (`datalib:applet/<id>`); a source's
-//!   group, its config and state, lives under *Manage › Sources*;
+//! - a config entry: a group and its steps, each a node whose uuid is
+//!   minted from its id (`datalib_uri::library::group_name`, `step_name`),
+//!   and an applet (`datalib:applet/<id>`); a source's group, its config
+//!   and state, lives under *Manage › Sources*;
 //! - a node of a source's tree, in the index's `nodes`;
 //! - a folder or a link a person keeps under *Home* (`home.rs`);
 //! - a label a person made, which the Annotations applet places under
@@ -23,8 +27,9 @@
 //!   contacts applet; the tree lists places, so it shows none, as it
 //!   shows no thread.
 //!
-//! An area, a source's data, a node of a source's tree, a folder or link
-//! of *Home* and a person's label are each `datalib:node/<uuid>`. A link of *Home*
+//! An area, a source's data, a group, a step, a node of a source's tree,
+//! a folder or link of *Home* and a person's label are each
+//! `datalib:node/<uuid>`. A link of *Home*
 //! opens onto what lies under what it names, and its path is that
 //! thing's, as `realpath` follows a symlink. A handle (`mailto:…`) can be
 //! on several contacts and in every source, so it lives nowhere: a link
@@ -38,9 +43,11 @@ use axum::http::StatusCode;
 use axum::Json;
 use datalib_annotations::Label;
 use datalib_contacts::ContactSummary;
+use datalib_handle::Handle;
 use datalib_home::Entry;
-use datalib_unified_grid_and_search_index::places::{Ancestor, Key, Parent, Place};
-use datalib_uri::library::{source_data_uuid, Area};
+use datalib_unified_grid_and_search_index::places::{Ancestor, Key, Place};
+use datalib_unified_grid_and_search_index::search::SubjectPerson;
+use datalib_uri::library::{group_name, source_data_uuid, step_name, Area};
 use datalib_uri::Name;
 use serde::{Deserialize, Serialize};
 
@@ -88,14 +95,13 @@ pub enum Node {
 
 impl Node {
     /// `None` for anything that is no name of a node: a photo, a handle
-    /// and a file live in no tree.
+    /// and a file live in no tree. A group or a step is a uuid the config
+    /// mints, so it is told apart with the config ([`Node::of`]).
     pub fn parse(spelled: Option<&str>) -> Option<Node> {
         let Some(s) = spelled.filter(|s| !s.is_empty()) else {
             return Some(Node::Top);
         };
         Some(match Name::parse(s)? {
-            Name::Group { id } => Node::Group(id),
-            Name::Step { id } => Node::Step(id),
             Name::Applet { id } => Node::Applet(id),
             Name::Node { id } => Area::by_uuid(&id).map_or(Node::Uuid(id), Node::Area),
             Name::Contact { id } => Node::Contact(id),
@@ -103,6 +109,23 @@ impl Node {
                 return None
             }
         })
+    }
+
+    /// `self`, a uuid the config mints for a group or a step read as that
+    /// group or step.
+    pub fn of(self, config: &Sources) -> Node {
+        match self {
+            Node::Uuid(uuid) => config
+                .group_of_node(&uuid)
+                .map(|id| Node::Group(id.to_string()))
+                .or_else(|| {
+                    config
+                        .step_of_node(&uuid)
+                        .map(|id| Node::Step(id.to_string()))
+                })
+                .unwrap_or(Node::Uuid(uuid)),
+            node => node,
+        }
     }
 }
 
@@ -130,6 +153,15 @@ pub struct Child {
     /// source's group, which lives under *Manage › Sources*.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub source: Option<String>,
+    /// That source's group's node, as its chip names it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub source_node: Option<String>,
+    /// The `[[groups]]` entry this node is, or a link names, by its id.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub group: Option<String>,
+    /// The `[[steps]]` entry this node is, or a link names, by its id.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub step: Option<String>,
     /// A folder or a link a person keeps under *Home*.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub home: bool,
@@ -143,18 +175,53 @@ pub struct Child {
     /// source's own labels.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub annotation_label: bool,
+    /// Who a conversation with no name of its own is named after, the
+    /// most active first: its chip is titled by what each is called now.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub people: Vec<NamedPerson>,
+    /// Who wrote it, by handle: a message's sender, whose face leads its
+    /// chip.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub author: Option<String>,
+    /// A node of a source's tree, which the index holds: its card is the
+    /// search held to it, or its document.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub indexed: bool,
+    /// How many rows of the index are below it, at any depth: what
+    /// `under:` it finds besides itself. Absent for a node the index
+    /// holds nothing below.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub items: Option<i64>,
+}
+
+/// Someone a node is named after: their handle, which the page asks the
+/// contacts app about, and the name this conversation showed for them.
+/// One with no handle is known by that name alone.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct NamedPerson {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub handle: Option<String>,
+    pub shown: String,
+}
+
+fn named_people(people: &[SubjectPerson]) -> Vec<NamedPerson> {
+    people
+        .iter()
+        .map(|p| match Handle::parse(&p.value) {
+            Some(h) => NamedPerson {
+                handle: Some(h.as_str().to_string()),
+                shown: p.name.clone().unwrap_or_default(),
+            },
+            None => NamedPerson {
+                handle: None,
+                shown: p.value.clone(),
+            },
+        })
+        .collect()
 }
 
 fn node_name(uuid: &str) -> String {
     Name::node(uuid).write()
-}
-
-fn group_name(id: &str) -> String {
-    Name::Group { id: id.into() }.write()
-}
-
-fn step_name(id: &str) -> String {
-    Name::Step { id: id.into() }.write()
 }
 
 fn applet_name(id: &str) -> String {
@@ -235,15 +302,13 @@ pub fn home_level(
 }
 
 /// The node a link's target is, for listing what is under it; `None` for
-/// a target that holds nothing here (a step, a document, a photo, a
-/// contact, a handle, a file).
+/// a target that holds nothing here (a document, a photo, a contact, a
+/// handle, a file).
 pub fn target_node(target: &Name) -> Option<Node> {
     match target {
-        Name::Group { id } => Some(Node::Group(id.clone())),
         Name::Applet { id } => Some(Node::Applet(id.clone())),
         Name::Node { .. } => Node::parse(Some(&target.write())),
-        Name::Step { .. }
-        | Name::Photo { .. }
+        Name::Photo { .. }
         | Name::Contact { .. }
         | Name::Annotation { .. }
         | Name::File { .. }
@@ -275,6 +340,7 @@ pub fn groups(entries: &[GroupEntry]) -> Vec<Child> {
             label: g.label.clone(),
             has_children: g.has_steps || (g.holds_places && !g.is_source),
             mark: g.mark.clone(),
+            group: Some(g.id.clone()),
             ..Default::default()
         })
         .collect()
@@ -291,6 +357,7 @@ pub fn data_nodes(entries: &[GroupEntry]) -> Vec<Child> {
             has_children: g.holds_places,
             mark: g.mark.clone(),
             source: Some(g.id.clone()),
+            source_node: Some(group_name(&g.id)),
             ..Default::default()
         })
         .collect()
@@ -302,6 +369,7 @@ pub fn steps<'a>(ids: impl Iterator<Item = &'a str>) -> Vec<Child> {
     ids.map(|id| Child {
         name: step_name(id),
         label: id.rsplit('/').next().unwrap_or(id).to_string(),
+        step: Some(id.to_string()),
         ..Default::default()
     })
     .collect()
@@ -386,6 +454,7 @@ pub fn places(level: Vec<Place>) -> Vec<Child> {
                 kind: Some(p.kind),
                 has_children: p.places_below,
                 doc: p.document_uuid,
+                people: named_people(&p.named_after),
                 ..Default::default()
             };
             (p.sort_key, child)
@@ -520,8 +589,8 @@ fn node_of(spelled: Option<&str>) -> Result<Node, Refusal> {
             StatusCode::BAD_REQUEST,
             format!(
                 "{:?} names no node of the Library tree: ask for none (the top), or by \
-                 its `datalib:` name: datalib:group/<id>, datalib:step/<id>, \
-                 datalib:applet/<id>, datalib:node/<uuid> or datalib:contact/<uuid>",
+                 its `datalib:` name: datalib:node/<uuid>, datalib:applet/<id> or \
+                 datalib:contact/<uuid>",
                 spelled.unwrap_or_default(),
             ),
         )
@@ -551,10 +620,36 @@ pub async fn handler(
     State(s): State<Index>,
     Query(p): Query<Params>,
 ) -> Result<Json<Response>, Refusal> {
-    let node = node_of(p.node.as_deref())?;
     let config = Sources::read(&s.root);
-    let children = level_of(&s, &config, node, true).await.map_err(failed)?;
+    let node = node_of(p.node.as_deref())?.of(&config);
+    let mut children = level_of(&s, &config, node, true).await.map_err(failed)?;
+    count_below(&s, &mut children).await.map_err(failed)?;
     Ok(Json(Response { children }))
+}
+
+/// Give each child that is a node the index counts how many rows are below
+/// it.
+async fn count_below(s: &Index, children: &mut [Child]) -> anyhow::Result<()> {
+    let uuids: Vec<Option<String>> = children
+        .iter()
+        .map(|c| match Name::parse(&c.name) {
+            Some(Name::Node { id }) => Some(id),
+            _ => None,
+        })
+        .collect();
+    let asked: Vec<String> = uuids.iter().flatten().cloned().collect();
+    if asked.is_empty() {
+        return Ok(());
+    }
+    let below = s
+        .repo
+        .items_below(&asked)
+        .await
+        .map_err(|e| e.into_anyhow().context("count the rows below each child"))?;
+    for (child, uuid) in children.iter_mut().zip(uuids) {
+        child.items = uuid.and_then(|u| below.get(&u).copied());
+    }
+    Ok(())
 }
 
 #[derive(Debug, Serialize)]
@@ -569,12 +664,62 @@ pub async fn node_handler(
     State(s): State<Index>,
     Query(p): Query<Params>,
 ) -> Result<Json<NodeResponse>, Refusal> {
-    let node = node_of(p.node.as_deref())?;
     let config = Sources::read(&s.root);
-    match self_of(&s, &config, node).await.map_err(failed)? {
+    let node = node_of(p.node.as_deref())?.of(&config);
+    match self_of(&s, &config, node, Below::Counted)
+        .await
+        .map_err(failed)?
+    {
         Some(node) => Ok(Json(NodeResponse { node })),
         None => Err(not_here(p.node)),
     }
+}
+
+#[derive(Debug, Deserialize)]
+pub struct NodesRequest {
+    names: Vec<String>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct NodesResponse {
+    nodes: HashMap<String, Child>,
+}
+
+/// The most names one `POST /library/nodes` asks about: more than a page
+/// of chips draws at once.
+const MOST_NAMES: usize = 500;
+
+/// `POST /library/nodes`: each of `names` as `/library/node` answers it,
+/// keyed by the name as it was asked; a name of no node this library has
+/// is absent. What lies below each is not read: a chip does not open, so
+/// `has_children` is only what the node's own row says.
+pub async fn nodes_handler(
+    State(s): State<Index>,
+    Json(req): Json<NodesRequest>,
+) -> Result<Json<NodesResponse>, Refusal> {
+    if req.names.len() > MOST_NAMES {
+        return Err(refuse(
+            StatusCode::BAD_REQUEST,
+            format!(
+                "asked about {} names; ask about at most {MOST_NAMES} at once",
+                req.names.len()
+            ),
+        ));
+    }
+    let config = Sources::read(&s.root);
+    let mut nodes = HashMap::new();
+    for spelled in req.names {
+        let Some(node) = Node::parse(Some(&spelled)) else {
+            continue;
+        };
+        let read = self_of(&s, &config, node.of(&config), Below::Unread)
+            .await
+            .map_err(failed)?;
+        if let Some(child) = read {
+            nodes.insert(spelled, child);
+        }
+    }
+    Ok(Json(NodesResponse { nodes }))
 }
 
 /// Where a node lives: the names to open from the top down to it, and,
@@ -594,8 +739,8 @@ pub async fn path_handler(
     State(s): State<Index>,
     Query(p): Query<Params>,
 ) -> Result<Json<PathResponse>, Refusal> {
-    let node = node_of(p.node.as_deref())?;
     let config = Sources::read(&s.root);
+    let node = node_of(p.node.as_deref())?.of(&config);
     match canonical(&s, &config, node, true).await.map_err(failed)? {
         Some((path, open)) => Ok(Json(PathResponse { path, open })),
         None => Err(not_here(p.node)),
@@ -637,14 +782,30 @@ async fn kept(s: &Index, uuid: &str) -> anyhow::Result<Option<Kept>> {
         .map(|l| Kept::Label(l, all)))
 }
 
+/// Whether [`self_of`] reads what lies below a node to say whether it
+/// opens.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Below {
+    Counted,
+    Unread,
+}
+
 /// `node` as the level holding it lists it, or `None` when the library
 /// does not have it.
-async fn self_of(s: &Index, config: &Sources, node: Node) -> anyhow::Result<Option<Child>> {
-    let opens = !level_of(s, config, node.clone(), true).await?.is_empty();
+async fn self_of(
+    s: &Index,
+    config: &Sources,
+    node: Node,
+    below: Below,
+) -> anyhow::Result<Option<Child>> {
+    let opens = match below {
+        Below::Counted => Some(!level_of(s, config, node.clone(), true).await?.is_empty()),
+        Below::Unread => None,
+    };
     let running: HashSet<&str> = config.applet_ids().collect();
     let only = |level: Vec<Child>| {
         level.into_iter().next().map(|c| Child {
-            has_children: opens,
+            has_children: opens.unwrap_or(c.has_children),
             ..c
         })
     };
@@ -654,17 +815,17 @@ async fn self_of(s: &Index, config: &Sources, node: Node) -> anyhow::Result<Opti
     }
     Ok(match node {
         Node::Top => None,
-        Node::Area(area) => Some(area_child(area, opens)),
-        Node::Group(id) if config.has_group(&id) => only(groups(&group_entries(
+        Node::Area(area) => Some(area_child(area, opens.unwrap_or(true))),
+        Node::Group(id) => only(groups(&group_entries(
             config,
             [id.as_str()].into_iter(),
             &HashSet::new(),
         ))),
-        Node::Step(id) if config.has_step(&id) => only(steps([id.as_str()].into_iter())),
+        Node::Step(id) => only(steps([id.as_str()].into_iter())),
         Node::Applet(id) if running.contains(id.as_str()) || is_screen(&id) => {
             only(vec![applet_child(&id, 0)])
         }
-        Node::Group(_) | Node::Step(_) | Node::Applet(_) => None,
+        Node::Applet(_) => None,
         Node::Contact(id) => contact(&s.root, &id).await?.map(|c| Child {
             name: Name::Contact { id: c.contact_id }.write(),
             label: c.name,
@@ -690,9 +851,13 @@ async fn self_of(s: &Index, config: &Sources, node: Node) -> anyhow::Result<Opti
             Some(Kept::Indexed(n)) => Some(Child {
                 name: node_name(&n.uuid),
                 label: n.label(),
+                mark: config.identity(&n.source_id).icon,
+                has_children: opens.unwrap_or(n.places_below),
+                people: named_people(&n.named_after),
+                author: n.author_handle.clone(),
+                indexed: true,
                 kind: Some(n.kind),
                 doc: n.document_uuid,
-                has_children: opens,
                 ..Default::default()
             }),
         },
@@ -719,13 +884,12 @@ async fn canonical(
             .then(|| applet_path(&id))
             .and_then(alone),
         Node::Group(id) => group_path(config, &id).and_then(alone),
-        Node::Step(id) if config.has_step(&id) => {
+        Node::Step(id) => {
             let group = id.split('/').next().unwrap_or_default();
             group_path(config, group)
                 .map(|path| [path, vec![step_name(&id)]].concat())
                 .and_then(alone)
         }
-        Node::Step(_) => None,
         Node::Contact(id) => contact(&s.root, &id).await?.map(|c| {
             let name = Name::Contact { id: c.contact_id }.write();
             (applet_path(CONTACTS_APPLET), Some(name))
@@ -748,7 +912,9 @@ async fn canonical(
             Some(Kept::Home(link)) => {
                 let named = link.target.as_deref().and_then(Name::parse);
                 match named.as_ref().and_then(spelled) {
-                    Some(node) if follow => Box::pin(canonical(s, config, node, false)).await?,
+                    Some(node) if follow => {
+                        Box::pin(canonical(s, config, node.of(config), false)).await?
+                    }
                     _ => None,
                 }
             }
@@ -799,8 +965,9 @@ pub(super) async fn level_of(
     node: Node,
     follow: bool,
 ) -> anyhow::Result<Vec<Child>> {
+    let node = node.of(config);
     if let Some(id) = source_of_data(config, &node) {
-        return Ok(places(level(s, &Parent::SourceTop(id.to_string())).await?));
+        return Ok(places(level(s, &source_data_uuid(id)).await?));
     }
     let running: HashSet<&str> = config.applet_ids().collect();
     let label_count = || async {
@@ -839,7 +1006,7 @@ pub(super) async fn level_of(
         Node::Group(id) => {
             let mut out = steps(config.steps_of(&id));
             if !config.is_source(&id) {
-                out.extend(places(level(s, &Parent::SourceTop(id.clone())).await?));
+                out.extend(places(level(s, &source_data_uuid(&id)).await?));
             }
             out
         }
@@ -848,14 +1015,16 @@ pub(super) async fn level_of(
             Some(link) => {
                 let named = link.target.as_deref().and_then(Name::parse);
                 match named.as_ref().and_then(target_node) {
-                    Some(node) if follow => Box::pin(level_of(s, config, node, false)).await?,
+                    Some(node) if follow => {
+                        Box::pin(level_of(s, config, node.of(config), false)).await?
+                    }
                     _ => Vec::new(),
                 }
             }
             // The index has nothing under a uuid it does not hold, so a
             // node it does not list is asked of the labels.
             None => {
-                let held = places(level(s, &Parent::Node(uuid.clone())).await?);
+                let held = places(level(s, &uuid).await?);
                 if held.is_empty() {
                     let all = all_labels(&s.root).await?.unwrap_or_default();
                     labels(&all, Some(&uuid))
@@ -885,13 +1054,21 @@ async fn home_children(
         .collect())
 }
 
-/// A link of *Home* with the source whose data it names, if it does.
+/// A link of *Home* with the source whose data, or the group or step, it
+/// names, if it does.
 fn naming_its_source(config: &Sources, link: Child) -> Child {
-    let source = match link.target.as_deref().and_then(Name::parse) {
-        Some(Name::Node { id }) => config.source_of_data(&id).map(str::to_string),
-        _ => None,
+    let Some(Name::Node { id }) = link.target.as_deref().and_then(Name::parse) else {
+        return link;
     };
-    Child { source, ..link }
+    let own = |id: Option<&str>| id.map(str::to_string);
+    let source = config.source_of_data(&id);
+    Child {
+        source: own(source),
+        source_node: source.map(group_name),
+        group: own(config.group_of_node(&id)),
+        step: own(config.step_of_node(&id)),
+        ..link
+    }
 }
 
 /// What the library has of `target`: a group, a step or an applet while
@@ -912,8 +1089,6 @@ async fn find(
     };
     let uuid = match Name::parse(target) {
         None => return Ok((Found::Gone, None)),
-        Some(Name::Group { id }) => return Ok((there(config.has_group(&id), true), None)),
-        Some(Name::Step { id }) => return Ok((there(config.has_step(&id), false), None)),
         Some(Name::Applet { id }) => {
             let runs = config.applet_ids().any(|a| a == id);
             return Ok((there(runs, id == ANNOTATIONS_APPLET), None));
@@ -930,10 +1105,14 @@ async fn find(
         let holds = !matches!(area, Area::Packages | Area::Config);
         return Ok((there(true, holds), None));
     }
+    if config.group_of_node(&uuid).is_some() {
+        return Ok((Found::Opens, None));
+    }
+    if config.step_of_node(&uuid).is_some() {
+        return Ok((Found::Leaf, None));
+    }
     if let Some(id) = config.source_of_data(&uuid) {
-        let holds = !level(s, &Parent::SourceTop(id.to_string()))
-            .await?
-            .is_empty();
+        let holds = !level(s, &source_data_uuid(id)).await?.is_empty();
         return Ok((there(true, holds), None));
     }
     Ok(match kept(s, &uuid).await? {
@@ -951,14 +1130,22 @@ async fn entries<'a>(
     config: &Sources,
     ids: impl Iterator<Item = &'a str>,
 ) -> anyhow::Result<Vec<GroupEntry>> {
+    let ids: Vec<&str> = ids.collect();
+    let data: Vec<String> = ids.iter().map(|id| source_data_uuid(id)).collect();
     let holding: HashSet<String> = s
         .repo
-        .sources_with_places()
+        .holding_places(&data)
         .await
         .map_err(|e| e.into_anyhow().context("list the sources that hold places"))?
         .into_iter()
         .collect();
-    Ok(group_entries(config, ids, &holding))
+    let holding: HashSet<String> = ids
+        .iter()
+        .zip(&data)
+        .filter(|(_, uuid)| holding.contains(*uuid))
+        .map(|(id, _)| id.to_string())
+        .collect();
+    Ok(group_entries(config, ids.into_iter(), &holding))
 }
 
 /// Every label a person made, read from the Annotations store without
@@ -1002,13 +1189,13 @@ async fn contact(root: &Path, id: &str) -> anyhow::Result<Option<ContactSummary>
 }
 
 /// Every place directly in `parent`, a page at a time.
-async fn level(s: &Index, parent: &Parent) -> anyhow::Result<Vec<Place>> {
+async fn level(s: &Index, parent: &str) -> anyhow::Result<Vec<Place>> {
     let mut out = Vec::new();
     let mut after = Key::default();
     loop {
         let page = s.repo.places(parent, &after, PAGE).await.map_err(|e| {
             e.into_anyhow()
-                .context(format!("list the places in {}", parent.bound()))
+                .context(format!("list the places in {parent}"))
         })?;
         out.extend(page.places);
         match page.after {
@@ -1035,7 +1222,8 @@ mod tests {
 
     /// A node is asked for by its `datalib:` name, and by nothing else: an
     /// area's uuid reads as the area, a document as its page's node, and
-    /// the old route-only spellings as nothing.
+    /// the old route-only spellings and a group's or a step's retired
+    /// names as nothing.
     #[test]
     fn a_node_is_asked_for_by_its_name() {
         assert_eq!(Node::parse(None), Some(Node::Top));
@@ -1043,14 +1231,6 @@ mod tests {
         for &a in Area::VARIANTS {
             assert_eq!(Node::parse(Some(&area(a))), Some(Node::Area(a)));
         }
-        assert_eq!(
-            Node::parse(Some("datalib:group/slack")),
-            Some(Node::Group("slack".into()))
-        );
-        assert_eq!(
-            Node::parse(Some("datalib:step/slack/ingest")),
-            Some(Node::Step("slack/ingest".into()))
-        );
         assert_eq!(
             Node::parse(Some("datalib:applet/datalib_contacts")),
             Some(Node::Applet("datalib_contacts".into()))
@@ -1071,10 +1251,36 @@ mod tests {
             "manage:sources",
             PLACE,
             "datalib:photo/0b9f5a52-3e0f-4c5e-9d3a-1f6c1f6a7b10",
-            "datalib:group/../config.toml",
+            "datalib:group/slack",
+            "datalib:step/slack/ingest",
         ] {
             assert_eq!(Node::parse(Some(nothing)), None, "{nothing}");
         }
+    }
+
+    /// A group's and a step's node read as that group and step while the
+    /// config has them, and as a uuid like any other once it does not.
+    #[test]
+    fn a_group_or_a_step_is_its_node_read_with_the_config() {
+        let root = tempfile::tempdir().unwrap();
+        std::fs::write(
+            root.path().join("config.toml"),
+            "[[groups]]\nid = \"slack\"\ntype = \"slack\"\n\n\
+             [[steps]]\nid = \"slack/ingest\"\ncommand = \"true\"\n",
+        )
+        .unwrap();
+        let config = Sources::read(root.path());
+        let read = |name: String| Node::parse(Some(&name)).map(|n| n.of(&config));
+        assert_eq!(read(group_name("slack")), Some(Node::Group("slack".into())));
+        assert_eq!(
+            read(step_name("slack/ingest")),
+            Some(Node::Step("slack/ingest".into()))
+        );
+        assert_eq!(
+            read(group_name("garmin")),
+            Some(Node::Uuid(datalib_uri::library::group_uuid("garmin")))
+        );
+        assert_eq!(read(area(Area::Manage)), Some(Node::Area(Area::Manage)));
     }
 
     /// The top is the areas and *Home* whatever the config holds, each
@@ -1119,11 +1325,12 @@ mod tests {
         assert_eq!(
             names(&got),
             [
-                "datalib:step/slack/ingest",
-                "datalib:step/slack/render_markdown"
+                step_name("slack/ingest"),
+                step_name("slack/render_markdown")
             ]
         );
         assert_eq!(got[1].label, "render_markdown");
+        assert_eq!(got[1].step.as_deref(), Some("slack/render_markdown"));
         assert!(got.iter().all(|c| !c.has_children));
     }
 
@@ -1194,12 +1401,13 @@ mod tests {
         assert_eq!(
             names(&got),
             [
-                "datalib:group/slack",
-                "datalib:group/garmin",
-                "datalib:group/slack-diff"
+                group_name("slack"),
+                group_name("garmin"),
+                group_name("slack-diff")
             ]
         );
         assert_eq!(got[0].label, "SLACK");
+        assert_eq!(got[2].group.as_deref(), Some("slack-diff"));
         assert_eq!(got[0].mark.as_deref(), Some("slack"));
         let opens: Vec<bool> = got.iter().map(|c| c.has_children).collect();
         assert_eq!(opens, [true, false, true]);
@@ -1264,7 +1472,50 @@ mod tests {
             preview: preview.map(str::to_string),
             document_uuid: None,
             places_below: false,
+            named_after: Vec::new(),
         }
+    }
+
+    /// A conversation's place carries who it is named after, in the
+    /// order the index gave, each by handle where it has one and by the
+    /// name shown where it does not.
+    #[test]
+    fn a_conversations_place_carries_its_people() {
+        let mut dm = place("dm", "", Some("+447700900102"), None);
+        dm.named_after = vec![
+            SubjectPerson {
+                value: "tel:+447700900102".into(),
+                name: Some("+447700900102".into()),
+                items: 4,
+            },
+            SubjectPerson {
+                value: "Mr. Collins".into(),
+                name: None,
+                items: 0,
+            },
+        ];
+        let got = places(vec![dm]);
+        assert_eq!(
+            got[0].people,
+            [
+                NamedPerson {
+                    handle: Some("tel:+447700900102".into()),
+                    shown: "+447700900102".into(),
+                },
+                NamedPerson {
+                    handle: None,
+                    shown: "Mr. Collins".into(),
+                },
+            ]
+        );
+        let json = serde_json::to_value(&got[0]).expect("serialize");
+        assert_eq!(
+            json["people"][1],
+            serde_json::json!({"shown": "Mr. Collins"})
+        );
+        assert!(places(vec![place("c", "", Some("bridge"), None)])[0]
+            .people
+            .is_empty());
     }
 
     /// A level keeps the source's order where it gives one, and is by name
@@ -1306,17 +1557,22 @@ mod tests {
             holds,
         };
         let node = format!("datalib:node/{PLACE}");
+        let (slack, mail, download) = (
+            group_name("slack"),
+            group_name("tng_email"),
+            step_name("slack/ingest"),
+        );
         let entries = [
             entry("f", "Work", None, true),
             entry("e", "Empty", None, false),
-            entry("s", "Slack", Some("datalib:group/slack"), false),
+            entry("s", "Slack", Some(&slack), false),
             entry("b", "#bridge", Some(&node), false),
-            entry("d", "Mail", Some("datalib:group/tng_email"), false),
-            entry("x", "Download", Some("datalib:step/slack/ingest"), false),
+            entry("d", "Mail", Some(&mail), false),
+            entry("x", "Download", Some(&download), false),
         ];
         let got = home_level(&entries, |t| match t {
-            "datalib:group/tng_email" => (Found::Gone, None),
-            "datalib:step/slack/ingest" => (Found::Leaf, None),
+            t if t == mail => (Found::Gone, None),
+            t if t == download => (Found::Leaf, None),
             t if t == node => (Found::Opens, Some(PLACE.to_string())),
             _ => (Found::Opens, None),
         });
@@ -1366,7 +1622,7 @@ mod tests {
             [
                 area(Area::Manage),
                 area(Area::SourcesTable),
-                "datalib:group/slack".to_string()
+                group_name("slack")
             ]
         );
         assert_eq!(

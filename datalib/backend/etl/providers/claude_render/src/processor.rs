@@ -6,7 +6,7 @@ use async_trait::async_trait;
 use datalib_etl::processor::PlanContext;
 use datalib_etl_claude_config::ClaudeRenderConfig;
 use datalib_etl_render::processor::{
-    plan_source_render, Containers, RenderCtx, RenderProcessor, SourceRender,
+    plan_source_render, Containers, NodeName, RenderCtx, RenderProcessor, SourceRender,
 };
 use datalib_schema::providers::Provider;
 use std::path::Path;
@@ -44,22 +44,21 @@ impl SourceRender for ClaudeRender {
         }))
     }
 
-    /// A conversation and a Cowork task are their own rows; an
-    /// attachment is its conversation's.
-    fn item_of_entity(&self, source_id: &str, table: &str, id: &str) -> Option<String> {
+    fn nodes_of_record(&self, source_id: &str, table: &str, id: &str) -> Vec<NodeName> {
         use datalib_etl::blob_cas::CasEdgeRow;
-        use datalib_etl::bulk::BulkUpsertable;
+        use datalib_etl_claude::ids;
         use datalib_etl_claude::ingest::schema_raw::{
-            ConversationAttachmentRow, ConversationRow, CoworkSessionRow,
+            ConversationAttachmentRow, ATTACHMENTS, CONVERSATIONS, COWORK_SESSIONS, PROJECTS,
+            PROJECT_DOCS_LISTINGS, REMOTE_MEDIA,
         };
-        let conversation = if table == ConversationRow::TABLE || table == CoworkSessionRow::TABLE {
-            id
-        } else if table == ConversationAttachmentRow::TABLE {
-            ConversationAttachmentRow::owner_id_of(id)?
-        } else {
-            return None;
+        let node = match table {
+            CONVERSATIONS | COWORK_SESSIONS => Some(ids::conversation(source_id, id)),
+            ATTACHMENTS | REMOTE_MEDIA => ConversationAttachmentRow::owner_id_of(id)
+                .map(|owner| ids::conversation(source_id, owner)),
+            PROJECTS | PROJECT_DOCS_LISTINGS => Some(ids::project(source_id, id)),
+            _ => None,
         };
-        Some(datalib_etl_claude::ids::conversation(source_id, conversation).uuid)
+        node.map(NodeName::from).into_iter().collect()
     }
 
     async fn run(&self, raw_path: &Path, ctx: &RenderCtx<'_>) -> Result<String> {
@@ -112,16 +111,16 @@ mod tests {
     use datalib_etl_claude::ingest::schema_raw::ConversationAttachmentRow;
 
     /// A download's problem about a conversation or one of its
-    /// attachments reaches the conversation's grid row: the key the
+    /// attachments reaches the conversation's node: the key the
     /// download wrote mints the id the render gives that conversation.
     #[test]
     fn an_attachment_is_its_conversations_row() {
         let attachment = ConversationAttachmentRow::pk_recipe("c1", "f1");
-        let conversation = datalib_etl_claude::ids::conversation("src", "c1").uuid;
+        let conversation = NodeName::from(datalib_etl_claude::ids::conversation("src", "c1"));
         let render = ClaudeRender {
             max_project_doc_bytes: None,
         };
-        let item = |table, id| render.item_of_entity("src", table, id);
+        let item = |table, id| render.nodes_of_record("src", table, id).pop();
         assert_eq!(
             item("claude_attachments", &attachment),
             Some(conversation.clone())
@@ -129,7 +128,7 @@ mod tests {
         assert_eq!(item("conversations", "c1"), Some(conversation));
         assert_eq!(
             item("cowork_sessions", "cse_1"),
-            Some(datalib_etl_claude::ids::conversation("src", "cse_1").uuid)
+            Some(datalib_etl_claude::ids::conversation("src", "cse_1").into())
         );
         assert_eq!(item("project_docs", "d1"), None);
         assert_eq!(item("claude_attachments", "no-separator"), None);

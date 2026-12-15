@@ -3,9 +3,12 @@
 //! place under the keywords or collection sets above it, under the
 //! catalog's Keywords or Collections. Those three are places of their own,
 //! as Lightroom's Library panel lists them. Keywords and collections are
-//! keyed by the catalog's `id_local`, and a folder by its `id_global`,
-//! which a rename or a move inside Lightroom keeps; a folder level the
-//! catalog has no row for, by its path.
+//! keyed by the catalog's `id_local`, and a folder by its `AgLibraryFolder`
+//! `id_global`, which a rename or a move inside Lightroom keeps. A root
+//! folder is keyed by its own `AgLibraryFolder` row, the one whose path is
+//! empty, and not by its `AgLibraryRootFolder` row, which Lightroom
+//! replaces when a catalog is pointed at a folder. A folder level or a
+//! root the catalog has no `AgLibraryFolder` row for is keyed by its path.
 //!
 //! Every container is emitted once, from the catalog's own tables, as the
 //! Library panel lists it: an empty folder, a keyword no photo has and an
@@ -53,22 +56,16 @@ pub fn folder_uuid(source_id: &str, root: &str, from_root: &str) -> String {
     mint(source_id, KIND_FOLDER, format!("{root}\u{0}{from_root}"))
 }
 
-pub const ROOT_FOLDER_TABLE: &str = "AgLibraryRootFolder";
 pub const FOLDER_TABLE: &str = "AgLibraryFolder";
 
-/// A root folder or a folder, by its table and its `id_global`.
-pub fn folder_id_uuid(source_id: &str, table: &'static str, id_global: &str) -> String {
-    mint(source_id, table, id_global.to_string())
+/// A root folder or a folder, by its `AgLibraryFolder` `id_global`.
+pub fn folder_id_uuid(source_id: &str, id_global: &str) -> String {
+    mint(source_id, FOLDER_TABLE, id_global.to_string())
 }
 
 /// A folder's node: by its catalog id where the catalog has one, which it
 /// names as its upstream record; else by its path, naming none.
-fn folder_node(
-    source_id: &str,
-    name: &str,
-    id: Option<(&'static str, &str)>,
-    path: (&str, &str),
-) -> DataNodeRow {
+fn folder_node(source_id: &str, name: &str, id: Option<&str>, path: (&str, &str)) -> DataNodeRow {
     let node = |uuid: String| {
         place(
             uuid,
@@ -78,7 +75,7 @@ fn folder_node(
         )
     };
     match id {
-        Some((table, id)) => node(folder_id_uuid(source_id, table, id)).upstream(table, id, None),
+        Some(id) => node(folder_id_uuid(source_id, id)).upstream(FOLDER_TABLE, id, None),
         None => node(folder_uuid(source_id, path.0, path.1)),
     }
 }
@@ -185,11 +182,9 @@ fn folder_chain<'a>(
     levels: impl Iterator<Item = (&'a str, String, Option<&'a str>)>,
 ) -> Lineage {
     let (absolute, root_id) = root;
-    let root_id = root_id.map(|id| (ROOT_FOLDER_TABLE, id));
     let root_node = folder_node(source_id, root_name(absolute), root_id, (absolute, ""));
     let mut at = nodes.put(root_node, in_folders);
     for (part, from_root, id) in levels {
-        let id = id.map(|id| (FOLDER_TABLE, id));
         let node = folder_node(source_id, part, id, (absolute, &from_root));
         at = nodes.put(node, &at);
     }
@@ -255,7 +250,7 @@ pub fn containers(
         .map(|f| ((f.root, f.path.as_str()), f.id_global.as_str()))
         .collect();
     for root in &containers.roots {
-        let root_at = (root.absolute.as_str(), Some(root.id_global.as_str()));
+        let root_at = (root.absolute.as_str(), root.folder_id.as_deref());
         folder_chain(
             &mut nodes,
             source_id,
@@ -324,7 +319,7 @@ pub fn of(source_id: &str, image: &ImageRow, catalog_name: Option<&str>) -> Tree
             &mut nodes,
             source_id,
             &in_folders,
-            (root, image.root_id.as_deref()),
+            (root, image.root_folder_id.as_deref()),
             levels,
         );
     }
@@ -371,7 +366,8 @@ mod tests {
         Containers {
             roots: vec![RootFolder {
                 id_local: 1,
-                id_global: "ROOT-1".into(),
+                relative: None,
+                folder_id: None,
                 absolute: ROOT.into(),
             }],
             folders: vec![
@@ -488,7 +484,6 @@ mod tests {
         let image = ImageRow {
             id_global: "IMG-1".into(),
             root_absolute: Some(ROOT.into()),
-            root_id: Some("ROOT-1".into()),
             folder: Some("Enterprise/Bridge/".into()),
             folder_ids: vec![None, Some("F-BRIDGE".into())],
             filed: vec![
@@ -506,7 +501,7 @@ mod tests {
         };
         let t = of("lr", &image, Some("Enterprise-D"));
         let photo = crate::photo::uuid("lr", "IMG-1");
-        let bridge = folder_id_uuid("lr", FOLDER_TABLE, "F-BRIDGE");
+        let bridge = folder_id_uuid("lr", "F-BRIDGE");
         assert_eq!(t.own.uuid, photo);
         assert_eq!(t.own.parent_uuid.as_deref(), Some(bridge.as_str()));
         assert_eq!(t.own.place_uuid.as_deref(), Some(bridge.as_str()));
@@ -541,7 +536,8 @@ mod tests {
         let listing = |root: &str, path: &str| Containers {
             roots: vec![RootFolder {
                 id_local: 1,
-                id_global: "ROOT-1".into(),
+                relative: None,
+                folder_id: Some("F-TOP".into()),
                 absolute: root.into(),
             }],
             folders: vec![FolderRow {
@@ -560,8 +556,58 @@ mod tests {
         let before = folder(&listing(ROOT, "Risa/"));
         let after = folder(&listing("/Volumes/Archive/Pictures/", "Risa shore leave/"));
         assert_eq!(before.uuid, after.uuid, "a rename and a move keep the node");
-        assert_eq!(before.uuid, folder_id_uuid("lr", FOLDER_TABLE, "F-RISA"));
+        assert_eq!(before.uuid, folder_id_uuid("lr", "F-RISA"));
         assert_eq!(after.name.as_deref(), Some("Risa shore leave"));
+    }
+
+    /// Pointing a catalog at a folder replaces its `AgLibraryRootFolder`
+    /// row and keeps the root's own `AgLibraryFolder` row, as test catalogs
+    /// 02 and 03 show; the root's node and its photos' place stay put.
+    #[test]
+    fn a_root_folder_keeps_its_node_when_lightroom_replaces_its_row() {
+        let listing = |root_local: i64, absolute: &str| Containers {
+            roots: vec![RootFolder {
+                id_local: root_local,
+                relative: None,
+                folder_id: Some("F-TOP".into()),
+                absolute: absolute.into(),
+            }],
+            folders: vec![FolderRow {
+                root: root_local,
+                path: String::new(),
+                id_global: "F-TOP".into(),
+            }],
+            ..Containers::default()
+        };
+        let root = |c: &Containers| {
+            containers("lr", c, None)
+                .into_iter()
+                .find(|n| n.upstream_id.as_deref() == Some("F-TOP"))
+                .unwrap()
+        };
+        let before = root(&listing(1167, ROOT));
+        let after = root(&listing(1231, "/Volumes/Archive/Pictures/"));
+        assert_eq!(before.uuid, after.uuid, "a new root row keeps the node");
+        assert_eq!(before.uuid, folder_id_uuid("lr", "F-TOP"));
+        assert_eq!(after.name.as_deref(), Some("Pictures"));
+        let photo = ImageRow {
+            id_global: "IMG-1".into(),
+            root_folder_id: Some("F-TOP".into()),
+            root_absolute: Some(ROOT.into()),
+            ..ImageRow::default()
+        };
+        assert_eq!(of("lr", &photo, None).own.parent_uuid, Some(before.uuid));
+    }
+
+    /// A root with no `AgLibraryFolder` row of its own is keyed by its path.
+    #[test]
+    fn a_root_folder_with_no_folder_row_is_keyed_by_its_path() {
+        let root = containers("lr", &catalog(), None)
+            .into_iter()
+            .find(|n| n.name.as_deref() == Some("Pictures"))
+            .unwrap();
+        assert_eq!(root.uuid, folder_uuid("lr", ROOT, ""));
+        assert_eq!(root.upstream_id, None);
     }
 
     #[test]

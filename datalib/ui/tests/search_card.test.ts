@@ -57,4 +57,33 @@ describe("a search's tab name", () => {
     const day = (v: string) => (v === "2369-04-15" ? "Tue, Apr 15, 2369" : null);
     expect(searchTitle("after:2369-04-15 risa", day)).toBe("Search: after:Tue, Apr 15, 2369 risa");
   });
+
+  /** `under:` and `at:` titled the tab by the uuid a place is searched
+   *  by: `Search: under:00000000-0000-8eda-…`. A value is named under its
+   *  key, so an `id:` that happens to be a uuid stays as written. */
+  it("calls a place by its name, under its key", () => {
+    const FOLDER = "00000000-0000-8eda-9d79-3ae51e3223b0";
+    const place = (value: string, key: string) =>
+      (key === "under" || key === "at") && value.endsWith(FOLDER) ? "Off duty" : null;
+    expect(searchTitle(`-under:${FOLDER} at:Off-Duty-${FOLDER} id:${FOLDER}`, place)).toBe(
+      `Search: -under:Off duty at:Off duty id:${FOLDER}`,
+    );
+  });
+
+  /** A pick in the Library writes the place into the query, and the tab
+   *  is still called the place, as a folder is in a file browser. */
+  it("calls a search held to one place the place, after what else it asks", () => {
+    const FOLDER = "00000000-0000-8eda-9d79-3ae51e3223b0";
+    const place = (value: string, key: string) =>
+      (key === "under" && value === FOLDER) || (key === "source" && value === "tng_photos")
+        ? "Off duty"
+        : null;
+    expect(searchTitle(`under:${FOLDER} is:document`, place)).toBe("Off duty");
+    expect(searchTitle(`under:${FOLDER} tactical`, place)).toBe("Search: tactical in Off duty");
+    expect(searchTitle("source:tng_photos is:document", place)).toBe("Off duty");
+    expect(searchTitle(`under:${FOLDER} source:tng_photos`, place)).toBe(
+      "Search: under:Off duty source:Off duty",
+    );
+    expect(searchTitle("source:slack warp", place)).toBe("Search: source:slack warp");
+  });
 });

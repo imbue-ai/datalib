@@ -8,7 +8,7 @@ use anyhow::Result;
 use datalib_etl_render::inputs::{Inputs, Lookup};
 use datalib_etl_render::title::first_line_name;
 use datalib_handle::Handle;
-use datalib_schema::data_nodes::DataNodeRow;
+use datalib_schema::data_nodes::{DataNodeRow, Lineage};
 use datalib_schema::datalib_nodes::DatalibNode;
 use datalib_schema::problems::ProblemRow;
 use datalib_schema::providers::Provider;
@@ -169,10 +169,29 @@ fn page_row(
         .modified_at(modified_at)
         .author(resolved_author(author_id, users))
         .author_handle(handle_str(user_handle(author_id, emails)))
-        .body(title.to_string())
+        .words(title.to_string())
         .source_url(Some(notion_url(&pid)))
         .document_uuid(Some(id.uuid))
         .build_or_record(stanza, &pid, RENDER_VERSION, problems)
+}
+
+/// A heading's row in the page `document_uuid`: its node, and the text
+/// of its part.
+pub(super) fn heading_row(
+    stanza: &str,
+    page_id: &str,
+    document_uuid: &str,
+    node: &DataNodeRow,
+    text: String,
+    problems: &mut Vec<ProblemRow>,
+) -> Option<DatalibNode> {
+    DatalibNode::builder()
+        .node(node)
+        .provider(Provider::Notion)
+        .source_label("Notion")
+        .words(text)
+        .document_uuid(Some(document_uuid.to_string()))
+        .build_or_record(stanza, page_id, RENDER_VERSION, problems)
 }
 
 /// The row of a page this source does not mirror: what `tree` says of
@@ -191,7 +210,7 @@ pub(super) fn unmirrored_page_row(
         .is_document(true)
         .item_count(Some(0))
         .created_at(row.created_time.clone())
-        .body(node.name.clone().unwrap_or_default())
+        .words(node.name.clone().unwrap_or_default())
         .source_url(Some(notion_url(page_id)))
         .document_uuid(Some(node.uuid.clone()))
         .build_or_record(stanza, page_id, RENDER_VERSION, problems)
@@ -259,7 +278,7 @@ fn thread_rows(
             )
             .author(comment_author(first))
             .author_handle(handle_str(comment_author_handle(first, emails)))
-            .body(aggregated_text)
+            .words(aggregated_text)
             .source_url(Some(thread_url.clone()))
             .document_uuid(Some(thread.uuid.clone()))
             .build_or_record(stanza, disc_id, RENDER_VERSION, problems),
@@ -288,7 +307,7 @@ fn thread_rows(
                 .author(comment_author(c))
                 .author_handle(handle_str(comment_author_handle(c, emails)))
                 .message_index(Some(idx as i64))
-                .body(comment_text_plain(c))
+                .words(comment_text_plain(c))
                 .source_url(Some(thread_url.clone()))
                 .upstream_id(Some(id.natural_key))
                 .upstream_entity_kind(Some(id.entity_kind.to_string()))
@@ -324,6 +343,8 @@ pub struct PageDocument {
     pub inputs: Inputs,
     /// Its row is the page's node.
     pub rows: Vec<DatalibNode>,
+    /// Where the rows inside the page sit: its headings'.
+    pub inside: Lineage,
     /// What this document lost on the way here; travels with the rows
     /// so both commit together.
     pub problems: Vec<ProblemRow>,
@@ -408,6 +429,7 @@ pub fn gather_documents(parsed: &ParsedNotion, stanza: &str) -> Result<DocumentR
             rows.push(r);
         }
         pages.push(PageDocument {
+            inside: at.inside,
             document_uuid,
             page_uuid: pid,
             page_title: title,

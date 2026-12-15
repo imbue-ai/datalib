@@ -1,17 +1,20 @@
-//! `render_occurrences`: a calendar source's occurrences in a window of
-//! days around the run's now, one row each
+//! `render_occurrences`: a calendar source's occurrences up to some days
+//! past the run's now, one row each
 //! (`datalib_etl_calendar_render::occurrences`). This is the step
 //! around them: the params, the window, the store and its seal.
 
 use std::path::Path;
 
 use anyhow::{Context, Result};
-use chrono::{DateTime, Duration, Utc};
 use datalib_etl::doltlite_raw;
 use datalib_etl_calendar_common::occurrences::Window;
 use datalib_etl_calendar_config::CalendarOccurrencesConfig;
 use datalib_etl_calendar_render::occurrences::{self, store};
 use datalib_schema::problems::{metric_label, Severity, METRIC};
+use datalib_time::IsoOffsetTimestamp;
+use jiff::civil::Time;
+use jiff::tz::Offset;
+use jiff::{SignedDuration, Timestamp};
 
 use crate::events::{Emitter, OutputClaim};
 use crate::source::StepEnv;
@@ -32,18 +35,28 @@ pub fn params(
     serde_json::from_value(params).context("render_occurrences params")
 }
 
-/// From midnight UTC `days_back` days before `now`'s date to the end of
-/// the day `days_ahead` after it. Whole days, so every run on one day
-/// lists the same occurrences.
-pub fn window(now: DateTime<Utc>, cfg: &CalendarOccurrencesConfig) -> Window {
-    let today = now
-        .date_naive()
-        .and_hms_opt(0, 0, 0)
-        .expect("midnight exists")
-        .and_utc();
+/// From midnight UTC `days_back` days before `now`'s date, or with no
+/// `days_back` from the first occurrence there is, to the end of the day
+/// `days_ahead` after it. Whole days, so every run on one day lists the
+/// same occurrences.
+pub fn window(now: Timestamp, cfg: &CalendarOccurrencesConfig) -> Window {
+    let midnight = Offset::UTC
+        .to_datetime(now)
+        .date()
+        .to_datetime(Time::midnight());
+    let today = Offset::UTC
+        .to_timestamp(midnight)
+        .expect("the midnight before a run's now is in range");
+    let days = |n: i64| SignedDuration::from_hours(24 * n);
     Window {
-        from: today - Duration::days(i64::from(cfg.days_back)),
-        until: today + Duration::days(i64::from(cfg.days_ahead) + 1),
+        from: cfg.days_back.map(|n| {
+            today
+                .checked_sub(days(i64::from(n)))
+                .unwrap_or(Timestamp::MIN)
+        }),
+        until: today
+            .checked_add(days(i64::from(cfg.days_ahead) + 1))
+            .unwrap_or(Timestamp::MAX),
     }
 }
 
@@ -56,9 +69,9 @@ pub async fn run(
 ) -> Result<Vec<OutputClaim>> {
     let cfg = params(env.group_type.as_deref(), params_json)?;
     let stamp = datalib_time::split_stamp(now);
-    let now = DateTime::parse_from_rfc3339(now)
+    let now = datalib_time::parse_strict(now)
         .with_context(|| format!("the run's now, {now:?}"))?
-        .with_timezone(&Utc);
+        .timestamp();
     let window = window(now, &cfg);
     let raw = data_root.join(env.raw_store_rel()?);
     let Some(listed) = occurrences::read(&raw, &window)? else {
@@ -84,8 +97,10 @@ pub async fn run(
             &format!(
                 "render_occurrences: {} occurrences from {} to {}, {} events unlisted",
                 listed.rows.len(),
-                window.from.to_rfc3339(),
-                window.until.to_rfc3339(),
+                window.from.map_or("the first".into(), |from| {
+                    IsoOffsetTimestamp::utc(from).to_rfc3339()
+                }),
+                IsoOffsetTimestamp::utc(window.until).to_rfc3339(),
                 listed.unlisted.len()
             ),
         )
@@ -114,24 +129,32 @@ mod tests {
 
     #[test]
     fn the_window_is_whole_utc_days_around_now() {
-        let now = DateTime::parse_from_rfc3339("2026-10-26T15:09:00-07:00")
+        let now = datalib_time::parse_strict("2026-10-26T15:09:00-07:00")
             .unwrap()
-            .with_timezone(&Utc);
-        let w = window(
-            now,
-            &CalendarOccurrencesConfig {
-                days_back: 30,
-                days_ahead: 400,
-            },
-        );
-        assert_eq!(w.from.to_rfc3339(), "2026-09-26T00:00:00+00:00");
-        assert_eq!(w.until.to_rfc3339(), "2027-12-01T00:00:00+00:00");
+            .timestamp();
+        let given = |days_back| {
+            let w = window(
+                now,
+                &CalendarOccurrencesConfig {
+                    days_back,
+                    days_ahead: 400,
+                },
+            );
+            assert_eq!(
+                IsoOffsetTimestamp::utc(w.until).to_rfc3339(),
+                "2027-12-01T00:00:00+00:00"
+            );
+            w.from
+                .map(|from| IsoOffsetTimestamp::utc(from).to_rfc3339())
+        };
+        assert_eq!(given(Some(30)).unwrap(), "2026-09-26T00:00:00+00:00");
+        assert_eq!(given(None), None, "the entire past");
     }
 
     #[test]
     fn params_default_and_refuse_what_they_do_not_know() {
         let cfg = params(Some("calendar"), serde_json::json!({})).unwrap();
-        assert_eq!((cfg.days_back, cfg.days_ahead), (30, 400));
+        assert_eq!((cfg.days_back, cfg.days_ahead), (None, 400));
         assert!(params(Some("calendar"), serde_json::json!({"horizon": 9})).is_err());
         let err = params(Some("slack"), serde_json::json!({})).unwrap_err();
         assert!(format!("{err:#}").contains("`slack`"), "{err:#}");

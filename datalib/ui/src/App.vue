@@ -119,11 +119,12 @@ function dismissCompaction() {
 // errors are held there rather than toasted (`toasts.ts`): it turns red,
 // counts them, and lists them on a click.
 const updating = computed(() => !gate.value && !!config.value && missingData(config.value.upgrade));
-watch(updating, (on) => holdErrors(on), { immediate: true });
+const unsure = computed(() => !checked.value || !!config.value?.upgrade.migrating);
+watch(() => updating.value || (unsure.value ? null : false), holdErrors, { immediate: true });
 const heldShown = ref(false);
 const heldLabel = computed(() => {
   const n = heldErrors.length;
-  return `${n} ${n === 1 ? "error" : "errors"} while it runs`;
+  return `${n} ${n === 1 ? "error" : "errors"}`;
 });
 
 let stop: (() => void) | null = null;
@@ -180,8 +181,8 @@ onUnmounted(() => stop?.());
       data-testid="upgrade-strip"
     >
       <p>
-        Datalib is updating your library for this version. Until it is done, results in the app may
-        be incomplete or broken.
+        Updating your library for this version of Datalib. Search and some documents may be missing
+        until it finishes. Nothing is being downloaded again.
         <button
           v-if="heldErrors.length > 0"
           type="button"

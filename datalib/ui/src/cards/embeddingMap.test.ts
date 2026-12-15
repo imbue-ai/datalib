@@ -8,7 +8,6 @@ import {
   encodeState,
   fitView,
   legendFor,
-  previewText,
   slotOf,
   toData,
   toScreen,
@@ -114,51 +113,6 @@ describe("PointGrid", () => {
     ]);
     expect(grid.nearest(0.05, 0, 1)).toBe(0);
     expect(grid.nearest(0.05, 0, 1, (i) => i !== 0)).toBe(1);
-  });
-});
-
-describe("previewText", () => {
-  it("drops markup and folds whitespace", () => {
-    const body =
-      '<div id="m-1" data-section-uuid="1" class="msg">\n## Hello\n\n**Bold** and [a link](http://x) &amp; more</div>';
-    expect(previewText(body)).toBe("Hello Bold and a link & more");
-  });
-
-  it("runs a table's cells together and drops its rule row", () => {
-    const body = "| When | Thu 3 Oct |\n| --- | --- |\n| Calendar | Team |";
-    expect(previewText(body)).toBe("When · Thu 3 Oct · Calendar · Team");
-  });
-
-  /** `&amp;` was decoded first, so an escaped `&lt;` came out as `<`. */
-  it("decodes each entity once", () => {
-    expect(previewText("a &amp;lt; b &amp;amp; c")).toBe("a &lt; b &amp; c");
-  });
-
-  /** Each of these hung the hover card for seconds to minutes. */
-  it("stays fast on bodies that make a careless pattern backtrack", () => {
-    const n = 20_000;
-    const bodies = [
-      "| a |" + " ** |".repeat(n) + "\n\nnext",
-      "-".repeat(n) + "x",
-      "a<".repeat(n),
-      "![".repeat(n),
-      "[a](".repeat(n),
-    ];
-    for (const body of bodies) {
-      const started = performance.now();
-      previewText(body);
-      expect(performance.now() - started).toBeLessThan(1000);
-    }
-  });
-
-  it("drops leading and trailing separators but keeps a dot inside", () => {
-    expect(previewText("| ** | a · b | ** |")).toBe("a · b");
-  });
-
-  it("cuts a long body at a word", () => {
-    const out = previewText("word ".repeat(200), 50);
-    expect(out.endsWith("word…")).toBe(true);
-    expect(out.length).toBeLessThanOrEqual(51);
   });
 });
 

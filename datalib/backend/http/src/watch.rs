@@ -677,7 +677,6 @@ enum Ears {
 /// Tells a [`spawn_fed`] watch that a file moved.
 pub struct Feed {
     root: PathBuf,
-    listeners: PathBuf,
     raw_tx: tokio::sync::mpsc::UnboundedSender<Moved>,
 }
 
@@ -696,17 +695,26 @@ impl Feed {
             _ => path.to_path_buf(),
         };
         if let Some(moved) = classify(&self.root, &resolved) {
-            hear(moved, &self.listeners, &self.raw_tx);
+            hear(moved, &self.root, &self.raw_tx);
         }
     }
 }
 
+/// Announce to the loop, which re-reads its config when told to, that the
+/// config under `root` changed. Every function here that writes the config
+/// calls this: the OS can report a write late, or never.
+pub(crate) fn announce_config(root: &Path) {
+    use datalib_supervisor_store::announce::{
+        announce, listeners_dir, CONFIG_CHANGED, FROM_SERVER,
+    };
+    announce(&listeners_dir(root), FROM_SERVER, CONFIG_CHANGED);
+}
+
 /// One move heard, from the OS or a [`Feed`]. A config change is also
-/// announced to the loop, which re-reads its config when told to.
-fn hear(moved: Moved, listeners: &Path, raw_tx: &tokio::sync::mpsc::UnboundedSender<Moved>) {
+/// announced to the loop: it may be someone else's write.
+fn hear(moved: Moved, root: &Path, raw_tx: &tokio::sync::mpsc::UnboundedSender<Moved>) {
     if moved == Moved::Config {
-        use datalib_supervisor_store::announce::{announce, CONFIG_CHANGED, FROM_SERVER};
-        announce(listeners, FROM_SERVER, CONFIG_CHANGED);
+        announce_config(root);
     }
     let _ = raw_tx.send(moved);
 }
@@ -770,7 +778,6 @@ fn start(
         raw_tx.clone(),
         listening_tx,
     ));
-    let listeners = datalib_supervisor_store::announce::listeners_dir(&root);
 
     let mut feed = None;
     let mut make_watcher: Option<MakeWatcher> = None;
@@ -782,14 +789,13 @@ fn start(
         Ears::Fed => {
             feed = Some(Feed {
                 root: root.clone(),
-                listeners,
                 raw_tx,
             });
         }
         Ears::Os => {
             let make: MakeWatcher = {
                 let (root, raw_tx) = (root.clone(), raw_tx.clone());
-                Box::new(move || watcher_for(root.clone(), listeners.clone(), raw_tx.clone()))
+                Box::new(move || watcher_for(root.clone(), raw_tx.clone()))
             };
             let mut w = match make() {
                 Ok(w) => w,
@@ -929,7 +935,6 @@ fn start(
 /// A watcher reporting what [`classify`] names under `root`.
 fn watcher_for(
     root: PathBuf,
-    listeners: PathBuf,
     raw_tx: tokio::sync::mpsc::UnboundedSender<Moved>,
 ) -> notify::Result<notify::RecommendedWatcher> {
     notify::recommended_watcher(move |res: notify::Result<notify::Event>| {
@@ -941,7 +946,7 @@ fn watcher_for(
             );
         }
         for moved in moved_by(&root, &ev) {
-            hear(moved, &listeners, &raw_tx);
+            hear(moved, &root, &raw_tx);
         }
     })
 }

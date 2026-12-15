@@ -3,7 +3,8 @@
 //! of two things the grid index lists for the source:
 //!
 //! 1. a photo's own picture (`source_photos`): a Lightroom photo's
-//!    preview or the JPEG an Apple Photos library drew of it, found
+//!    preview or the JPEG an Apple Photos library drew of it, else its
+//!    original drawn turned and cropped as the app shows it, found
 //!    through `datalib_photo_pictures`;
 //! 2. an image a message or a note carries (`row_images`), read from the
 //!    blob store that keeps it, or from the stored email it is a part of.
@@ -23,8 +24,8 @@ use datalib_embedder::{Device, Embedder, Image, DECODES};
 use datalib_etl::progress::Progress;
 use datalib_etl::stop::StopFlag;
 pub use datalib_photo_pictures::Unreachable;
-use datalib_photo_pictures::{best_first, Drawn, Found, Lookup};
-use datalib_photo_schema::Pictures;
+use datalib_photo_pictures::{best_first, Drawn, Found, Lookup, Photo};
+use datalib_photo_schema::{MediaKind, Original, Pictures};
 use datalib_runtime::layout;
 use datalib_schema::row_images::PartOf;
 use datalib_search_index::{FiledImage, InferenceCache, PictureKey, OWN_PICTURE};
@@ -91,15 +92,41 @@ impl Listed {
     fn key(&self) -> PictureKey {
         (self.node_uuid.clone(), self.picture.clone())
     }
+
+    fn photo(&self) -> Option<Photo<'_>> {
+        match &self.at {
+            Where::Photo(photo) => Some(photo.photo()),
+            Where::Blob(_) => None,
+        }
+    }
 }
 
 /// Where a picture's bytes are.
 #[derive(Debug, Clone)]
 enum Where {
-    /// A photo's own pictures, which its source drew.
-    Photo(Pictures),
+    /// A photo's own pictures: those its source drew, and its original.
+    Photo(Box<Photographed>),
     /// A blob store's.
     Blob(Kept),
+}
+
+/// What [`Found`] reads of a photo, as its stored `NormalizedPhoto`
+/// says.
+#[derive(Debug, Clone)]
+struct Photographed {
+    kind: MediaKind,
+    original: Original,
+    pictures: Pictures,
+}
+
+impl Photographed {
+    fn photo(&self) -> Photo<'_> {
+        Photo {
+            kind: self.kind,
+            original: &self.original,
+            pictures: &self.pictures,
+        }
+    }
 }
 
 /// A picture a blob store keeps: a row of its own, or a part of a message
@@ -222,11 +249,8 @@ async fn embed_into<E: EmbedImage>(
 ) -> Result<Done> {
     let model = datalib_search_index::image_key();
     let filed = cache.images(&model, group).await?;
-    let mut found = Found::of_many(listed.iter().filter_map(|p| match &p.at {
-        Where::Photo(pictures) => Some(pictures),
-        Where::Blob(_) => None,
-    }))
-    .await?;
+    let photos: Vec<Photo<'_>> = listed.iter().filter_map(Listed::photo).collect();
+    let mut found = Found::of_many(&photos).await?;
     let unreachable = std::mem::take(&mut found.unreachable);
     let plan = plan(&listed, &filed, &found);
     cache.delete_images(group, &plan.gone).await?;
@@ -538,26 +562,31 @@ impl BlobStores {
         }
     }
 
-    /// The bytes `kept` names, `None` when its store keeps none, or no
-    /// message with that part, or there is no store.
-    async fn bytes(&mut self, kept: &Kept) -> Result<Option<Vec<u8>>> {
+    /// The bytes `kept` names, or what the store holds instead.
+    async fn bytes(&mut self, kept: &Kept) -> Result<InStore> {
         let step = kept.step.as_str();
         if !self.open.contains_key(step) {
             let path = self.root.join(step).join(datalib_blob_store::BLOBS_DB);
             if !path.exists() {
-                return Ok(None);
+                return Ok(InStore::Nothing);
             }
             let pool = datalib_blob_store::open_reader(&path).await?;
             self.open.insert(step.to_string(), pool);
         }
         let pool = &self.open[step];
-        let stored = match &kept.part_of {
-            None => datalib_blob_store::get(pool, &kept.blake3).await?,
-            Some(p) => datalib_blob_store::get_ref(pool, &p.edge, &p.message)
-                .await?
-                .and_then(|message| datalib_blob_store::part_of(&message, &kept.blake3)),
-        };
-        Ok(stored.map(|s| s.bytes))
+        Ok(match &kept.part_of {
+            None => match datalib_blob_store::get(pool, &kept.blake3).await? {
+                Some(stored) => InStore::Bytes(stored.bytes),
+                None => InStore::Nothing,
+            },
+            Some(p) => match datalib_blob_store::get_ref(pool, &p.edge, &p.message).await? {
+                None => InStore::Nothing,
+                Some(message) => match datalib_blob_store::part_of(&message, &kept.blake3) {
+                    Ok(part) => InStore::Bytes(part.bytes),
+                    Err(no_part) => InStore::NoPart(no_part),
+                },
+            },
+        })
     }
 
     async fn close(self) {
@@ -593,6 +622,17 @@ pub fn picture_hash(bytes: &[u8], orientation: u16) -> String {
     hasher.finalize().to_hex().to_string()
 }
 
+/// What a blob store holds where a picture should be.
+#[derive(Debug)]
+enum InStore {
+    Bytes(Vec<u8>),
+    /// No store, no row under the picture's hash, or no message under
+    /// its key.
+    Nothing,
+    /// The message is there, and gave no part with the picture's hash.
+    NoPart(datalib_blob_store::NoPart),
+}
+
 /// What a picture is now.
 #[derive(Debug)]
 enum Picture {
@@ -618,7 +658,9 @@ impl Picture {
     /// Its bytes, turn and hash, or why there are none to hand the model.
     async fn read(&self, blobs: &mut BlobStores) -> Result<Read> {
         Ok(match self {
-            Picture::Drawn(drawn) => drawn_read(self.words(), drawn, drawn.bytes().await),
+            Picture::Drawn(drawn) => {
+                drawn_read(self.words(), drawn, drawn.bytes(PREVIEW_LONG_EDGE).await)
+            }
             Picture::Blob(kept) => blob_read(self.words(), kept, blobs.bytes(kept).await?),
             Picture::Missing(why) => Read::Unread {
                 why: why.clone(),
@@ -652,29 +694,56 @@ fn drawn_read(words: String, drawn: &Drawn, bytes: Result<Option<Vec<u8>>>) -> R
     }
 }
 
-/// A blob's bytes, `None` when its store holds none. A blob it does not
-/// hold is filed as [`NO_PICTURE`], so the next run looks for it again.
-fn blob_read(render: String, kept: &Kept, bytes: Option<Vec<u8>>) -> Read {
+/// A blob's bytes, or why there are none. A blob its store does not give
+/// is filed as [`NO_PICTURE`], so the next run looks for it again.
+fn blob_read(render: String, kept: &Kept, found: InStore) -> Read {
     let Kept {
         step,
         blake3,
         part_of,
     } = kept;
-    match bytes {
-        None => Read::Unread {
-            why: match part_of {
-                None => format!("{step}'s blob store holds no bytes under {blake3}"),
-                Some(PartOf { edge, message }) => format!(
-                    "{step}'s blob store holds no message {edge}/{message} with a part {blake3}"
-                ),
-            },
-            render: NO_PICTURE.into(),
-        },
-        Some(bytes) if is_icon(&bytes) => Read::TooSmall,
-        Some(bytes) => {
+    let no_part = match found {
+        InStore::Bytes(bytes) if is_icon(&bytes) => return Read::TooSmall,
+        InStore::Bytes(bytes) => {
             let orientation = exif_orientation(&bytes);
-            Read::Bytes(Bytes::new(render, bytes, orientation))
+            return Read::Bytes(Bytes::new(render, bytes, orientation));
         }
+        InStore::Nothing => None,
+        InStore::NoPart(no_part) => Some(no_part),
+    };
+    Read::Unread {
+        why: unread_blob(step, blake3, part_of.as_ref(), no_part.as_ref()),
+        render: NO_PICTURE.into(),
+    }
+}
+
+/// Why a blob's bytes were not read: its store holds nothing where they
+/// should be, or (`no_part`) holds a message that gave no such part.
+fn unread_blob(
+    step: &str,
+    blake3: &str,
+    part_of: Option<&PartOf>,
+    no_part: Option<&datalib_blob_store::NoPart>,
+) -> String {
+    use datalib_blob_store::NoPart;
+    let Some(PartOf { edge, message }) = part_of else {
+        return format!("{step}'s blob store holds no bytes under {blake3}");
+    };
+    match no_part {
+        None => format!("{step}'s blob store holds no message {edge}/{message}"),
+        Some(NoPart::NoSuchPart) => {
+            format!("{step}'s message {edge}/{message} has no part {blake3}")
+        }
+        Some(NoPart::NotAMessage {
+            content_type: Some(content_type),
+        }) => format!(
+            "{step}'s blob store holds {edge}/{message} as {content_type}, \
+             not message/rfc822, so no part of it is read"
+        ),
+        Some(NoPart::NotAMessage { content_type: None }) => format!(
+            "{step}'s blob store holds {edge}/{message} with no type, \
+             and it does not read as a message"
+        ),
     }
 }
 
@@ -686,11 +755,11 @@ fn is_icon(bytes: &[u8]) -> bool {
 /// or its library are not on this computer, so nothing can be said of it
 /// this run.
 fn picture_of(item: &Listed, found: &Found) -> Option<Picture> {
-    let pictures = match &item.at {
-        Where::Photo(pictures) => pictures,
+    let photo = match &item.at {
+        Where::Photo(photo) => photo.photo(),
         Where::Blob(kept) => return Some(Picture::Blob(kept.clone())),
     };
-    Some(match found.lookup(pictures) {
+    Some(match found.lookup(photo) {
         Lookup::Unreachable => return None,
         Lookup::Missing(why) => Picture::Missing(why),
         Lookup::Drawn(drawn) => {
@@ -726,7 +795,9 @@ async fn listed_of(root: &Path, group: &str) -> Result<Vec<Listed>> {
 async fn photos_of(pool: &sqlx::SqlitePool, group: &str) -> Result<Vec<Listed>> {
     let rows = sql!(
         "step.embed_images.list_photos_of_source",
-        "SELECT photo_uuid, document_uuid, photo_json ->> '$.pictures' AS pictures \
+        "SELECT photo_uuid, document_uuid, photo_json ->> '$.kind' AS kind, \
+                photo_json ->> '$.original' AS original, \
+                photo_json ->> '$.pictures' AS pictures \
            FROM source_photos WHERE source_id = ? ORDER BY photo_uuid"
     )
     .query()
@@ -737,12 +808,21 @@ async fn photos_of(pool: &sqlx::SqlitePool, group: &str) -> Result<Vec<Listed>> 
     rows.into_iter()
         .map(|r| {
             let node_uuid: String = r.get("photo_uuid");
-            let pictures: String = r.get("pictures");
+            let stored = |field: &str| -> Result<String> {
+                r.try_get::<Option<String>, _>(field)?
+                    .with_context(|| format!("photo {node_uuid} stores no {field}"))
+            };
+            let kind = stored("kind")?;
+            let photo = Photographed {
+                kind: MediaKind::parse(&kind)
+                    .with_context(|| format!("photo {node_uuid} is a {kind:?}"))?,
+                original: serde_json::from_str(&stored("original")?)
+                    .with_context(|| format!("the stored original of photo {node_uuid}"))?,
+                pictures: serde_json::from_str(&stored("pictures")?)
+                    .with_context(|| format!("the stored pictures of photo {node_uuid}"))?,
+            };
             Ok(Listed {
-                at: Where::Photo(
-                    serde_json::from_str(&pictures)
-                        .with_context(|| format!("the stored pictures of photo {node_uuid}"))?,
-                ),
+                at: Where::Photo(Box::new(photo)),
                 picture: OWN_PICTURE.to_string(),
                 document_uuid: r.get("document_uuid"),
                 node_uuid,

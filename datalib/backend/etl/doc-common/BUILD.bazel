@@ -1,8 +1,7 @@
 load("@rules_rust//rust:defs.bzl", "rust_library", "rust_test")
 
-# One document model every source of documents renders into, and the one
-# writer that turns it into markdown and the text search reads
-# (README.md).
+# One document model every source of documents renders into, and what it
+# says as a page's blocks (README.md).
 rust_library(
     name = "datalib_etl_doc_common",
     srcs = glob(["src/**/*.rs"]),
@@ -12,7 +11,8 @@ rust_library(
     deps = [
         "//datalib/backend/etl/render:datalib_etl_render",
         "//datalib/backend/handle:datalib_handle",
-        "//datalib/backend/uri:datalib_uri",
+        "//datalib/backend/id:datalib_id",
+        "//datalib/backend/schema:datalib_schema",
     ],
 )
 

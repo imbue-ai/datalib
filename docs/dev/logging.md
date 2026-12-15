@@ -37,12 +37,10 @@ in place under the file's lock, never deleted, so a reader with the old
 file open cannot strand the new writer. `runs_two_process_test` runs
 four writers at once and checks that every line reaches the store.
 
-**A reader never waits on a writer**; that is what WAL buys. Every
-Manage answer, chip and log page reads this file while a sync writes
-it. On a busy disk, WAL cut a Manage answer's reads from a p95 of about
-3.5 s to about 1 s. Recent rows can sit in `runs.sqlite-wal` until
-SQLite folds them into the main file, so copy the store with
-`sqlite3 … ".backup …"` or `VACUUM INTO`, never with `cp` alone.
+**A reader never waits on a writer**; that is what WAL buys. Recent rows
+can sit in `runs.sqlite-wal` until SQLite folds them into the main file,
+so copy the store with `sqlite3 … ".backup …"` or `VACUUM INTO`, never
+with `cp` alone.
 
 **A reader reads the store in this build's shape, or fails.** Every
 reader opens it through `open_reader`, which answers nothing for a root
@@ -69,14 +67,12 @@ samples in `system/disk_stats.sqlite`, not this store.
 Nothing the loop decides reads this store: which steps are due and
 what each last succeeded with are in `system/supervisor.sqlite`. So
 losing it loses the logs, metrics and history the app shows, and
-nothing else. A store from an older schema version is
-upgraded in place, keeping its rows. One that will not open, or is at a
-version this build has no upgrade from (a newer build's, say), is
-emptied and remade; the old file is first copied to
-`runs.bak_<UTC stamp>.sqlite` beside it, which `sqlite3` reads and
-nothing deletes, so remove those by hand. A writer that cannot open the
-store at all is refused at its start with an ERROR saying why, and
-nothing is recorded.
+nothing else. So a store from another schema version, older or newer,
+or one that will not open, is emptied and remade, and nothing is copied
+aside: carrying a large store's lines forward took over a minute, and
+every process that opens the store waited for it. A writer that cannot
+open the store at all is refused at its start with an ERROR saying why,
+and nothing is recorded.
 
 ## Every line has an author
 
@@ -300,24 +296,21 @@ says `where the render's time went`, in `load_ms` (the store's answer),
 
 ## What is not a log line
 
-- **Anything about a record** — a fetch that failed, a render that
-  could not project a field — is a **problem** row, kept in the store
-  of the step that found it
+- **Anything about a record** — a fetch that failed, a render that could
+  not project a field — is a **problem** row, kept in the store of the
+  step that found it
   ([`step_protocol.md`](step_protocol.md#problems-what-you-could-not-do)).
-  It reaches the Manage counts and the document's banner; a `warn!`
-  reaches nobody who is not reading the log, so do not write one beside
-  a problem. The step logs what is new, once, at its end: one
-  `problems_recorded` line per kind of problem (stage, reason, rule,
-  field) with its `count`, at its loudest row's severity (`error`,
-  `warn`, or `debug` for a finding), and never a row's `sample` or key,
-  which hold the record's own contents. A row that says what it said
-  last run is not news and says nothing in the log. A writer that
-  stores a row it made, new or changed (`ProblemRow::is_news`), calls
-  `datalib_problems::note_recorded`.
+  A person sees it there; a `warn!` reaches nobody who is not reading
+  the log, so do not write one beside a problem. The step logs what is
+  new, once, at its end: one `problems_recorded` line per kind of
+  problem (stage, reason, rule, field) with its `count`, at its loudest
+  row's severity (`error`, `warn`, or `debug` for a finding), and never
+  a row's `sample` or key, which hold the record's own contents. A row
+  that says what it said last run is not news and says nothing in the
+  log. A writer that stores a row it made, new or changed
+  (`ProblemRow::is_news`), calls `datalib_problems::note_recorded`.
 - **A number** — rows written, requests made, queue depth — is a
-  `metric` event, not a sentence with a number in it. The Manage
-  screen's queue and ETA and the sync dashboard's charts come from
-  `invocation_metric_samples`.
+  `metric` event, not a sentence with a number in it.
 
 ## What a line may carry
 

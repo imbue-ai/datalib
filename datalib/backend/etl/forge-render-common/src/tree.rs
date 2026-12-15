@@ -30,11 +30,7 @@ pub(crate) fn of(profile: &ForgeProfile, cr: &ChangeRequest, stanza: &str) -> Tr
     }
     let own = DataNodeRow::new(md, stanza, profile.doc_kind)
         .named(Some(cr.title.clone()))
-        .upstream(
-            profile.doc_entity_kind,
-            datalib_id::composite_key(&[&cr.container, &cr.number.to_string()]),
-            None,
-        )
+        .upstream(profile.doc_entity_kind, cr.id.to_string(), None)
         .under(&at);
     let inside = at.below(&own);
     Tree { own, inside }

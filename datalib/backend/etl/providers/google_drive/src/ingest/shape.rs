@@ -1,6 +1,6 @@
 //! Pure functions over what Google answered: putting the listing's
-//! unordered arrays in an order, taking the image links out of a native
-//! file, and packing the native JSON for the CAS.
+//! unordered arrays in an order, taking out of a native file what
+//! moves with nothing edited, and packing the rest for the CAS.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::Write as _;
@@ -84,17 +84,22 @@ pub fn take_image_links(native: &mut Value) -> Vec<(String, String)> {
     out
 }
 
-/// The links [`take_image_links`] took, as the capture's volatile half:
-/// `{"image_links": {"<pointer>": "<url>"}}`, or `None` for none.
-pub fn image_links_volatile(links: &[(String, String)]) -> Option<Value> {
-    if links.is_empty() {
-        return None;
+/// What [`strip_native`] took out, as the capture's volatile half:
+/// `{"image_links": {"<pointer>": "<url>"}, "revision_id": "<token>"}`,
+/// each key left out when there is none, or `None` for neither.
+pub fn capture_volatile(links: &[(String, String)], revision_id: Option<&str>) -> Option<Value> {
+    let mut out = serde_json::Map::new();
+    if !links.is_empty() {
+        let by_pointer: serde_json::Map<String, Value> = links
+            .iter()
+            .map(|(pointer, url)| (pointer.clone(), Value::String(url.clone())))
+            .collect();
+        out.insert("image_links".into(), by_pointer.into());
     }
-    let by_pointer: serde_json::Map<String, Value> = links
-        .iter()
-        .map(|(pointer, url)| (pointer.clone(), Value::String(url.clone())))
-        .collect();
-    Some(serde_json::json!({ "image_links": by_pointer }))
+    if let Some(id) = revision_id {
+        out.insert("revision_id".into(), id.into());
+    }
+    (!out.is_empty()).then_some(Value::Object(out))
 }
 
 fn is_image_link(key: &str, v: &Value) -> bool {
@@ -165,16 +170,18 @@ pub fn union_of_listings(a: &[Value], b: &[Value]) -> (Vec<Value>, Vec<String>) 
     (out, disagreed)
 }
 
-/// The native file's own revision token (Docs and Slides).
-pub fn native_revision_id(native: &Value) -> Option<String> {
-    native
-        .get("revisionId")
-        .and_then(Value::as_str)
-        .map(str::to_string)
+/// Take the native file's own revision token out of it (Docs and Slides).
+/// Google can answer two reads of an unedited Doc with two tokens, so
+/// left in, it would make the Doc's JSON differ.
+fn take_revision_id(native: &mut Value) -> Option<String> {
+    match native.as_object_mut()?.remove("revisionId")? {
+        Value::String(id) => Some(id),
+        _ => None,
+    }
 }
 
-/// A native file as the capture keeps it: its image links taken out, its
-/// revision token, and the rest gzipped.
+/// A native file as the capture keeps it: its image links and its
+/// revision token taken out, and the rest gzipped.
 pub struct StrippedNative {
     pub links: Vec<(String, String)>,
     pub revision_id: Option<String>,
@@ -184,7 +191,7 @@ pub struct StrippedNative {
 pub fn strip_native(bytes: &[u8]) -> anyhow::Result<StrippedNative> {
     let mut native: Value = serde_json::from_slice(bytes)?;
     let links = take_image_links(&mut native);
-    let revision_id = native_revision_id(&native);
+    let revision_id = take_revision_id(&mut native);
     let gzipped = gzip(&serde_json::to_vec(&native)?)?;
     Ok(StrippedNative {
         links,
@@ -208,6 +215,26 @@ mod tests {
     use super::*;
     use serde_json::json;
     use std::io::Read as _;
+
+    /// Google gave one unedited Doc two `revisionId`s in turn, minutes
+    /// apart, so a re-download stored it as changed. Two reads that differ
+    /// in nothing else pack to the same blob, and the id is still read.
+    #[test]
+    fn a_new_revision_id_alone_does_not_move_the_stored_native_json() {
+        let read = |revision: &str| {
+            let native = json!({
+                "documentId": "1Picard",
+                "revisionId": revision,
+                "title": "Captain's log",
+                "body": {"content": [{"textRun": {"content": "Make it so."}}]},
+            });
+            strip_native(&serde_json::to_vec(&native).unwrap()).unwrap()
+        };
+        let (first, second) = (read("ALm37-a"), read("ALm37-b"));
+        assert_eq!(first.revision_id.as_deref(), Some("ALm37-a"));
+        assert_eq!(second.revision_id.as_deref(), Some("ALm37-b"));
+        assert_eq!(first.gzipped, second.gzipped);
+    }
 
     /// A shortcut files the Doc it points at under the shortcut's own
     /// folder. Two shortcuts listed in either order, and a shortcut's

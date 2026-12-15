@@ -2,6 +2,14 @@
 source: datalib/backend/unified_grid_and_search_index/tests/unified_grid_and_search_index_tests/fixture_terms_snapshot.rs
 expression: source.render()
 ---
+00000000-0000-80c2-9db9-21641c1ed118  Step
+  title: sms-backup-restore/render_markdown
+00000000-0000-837a-a984-5bd4127c6e63  Step
+  title: sms-backup-restore/ingest
+00000000-0000-87af-8188-b6ae6ac747d2  Source Data
+  title: sms-backup-restore
+00000000-0000-8a7a-97a4-d91f7c13976c  Source
+  title: sms-backup-restore
 00000000-0000-85d9-b5a3-420c27c71680  SMS Conversation
   title: Geordi La Forge
   participant: tel:+12025550104

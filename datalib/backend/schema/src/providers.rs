@@ -84,6 +84,9 @@ pub enum Provider {
     Todoist,
     Whatsapp,
     Yolink,
+    /// Datalib itself: the rows the grid index makes from the config, a
+    /// group, a step and a source's data.
+    Datalib,
     /// Fixtures and unit tests only. A real row never carries it; it
     /// exists so the builder's setter can stay typed instead of taking
     /// a free-form string for the benefit of tests.
@@ -138,6 +141,7 @@ impl Provider {
             Provider::Todoist => "Todoist",
             Provider::Whatsapp => "WhatsApp",
             Provider::Yolink => "YoLink",
+            Provider::Datalib => "Datalib",
             Provider::Test => "Test",
         }
     }

@@ -61,17 +61,19 @@ fn allowed(url: &str) -> Result<()> {
 }
 
 /// The TLS every HTTP client here is built with
-/// (`ClientBuilder::tls_backend_preconfigured`): rustls on ring, trusting
+/// (`ClientBuilder::tls_backend_preconfigured`): rustls on aws-lc, trusting
 /// webpki's bundled roots and nothing the host has installed.
 pub fn tls_config() -> rustls::ClientConfig {
     let roots = rustls::RootCertStore {
         roots: webpki_roots::TLS_SERVER_ROOTS.to_vec(),
     };
-    rustls::ClientConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
-        .with_safe_default_protocol_versions()
-        .expect("ring's provider supports rustls's default protocol versions")
-        .with_root_certificates(roots)
-        .with_no_client_auth()
+    rustls::ClientConfig::builder_with_provider(Arc::new(
+        rustls::crypto::aws_lc_rs::default_provider(),
+    ))
+    .with_safe_default_protocol_versions()
+    .expect("aws-lc's provider supports rustls's default protocol versions")
+    .with_root_certificates(roots)
+    .with_no_client_auth()
 }
 
 pub fn sha256_file(path: &Path) -> Result<String> {
@@ -363,6 +365,23 @@ fn sweep_stale_partials(tag: &str, dest: &Path) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Every client offers the hybrid post-quantum key exchange first;
+    /// rustls's ring provider has none, so a move back to ring fails here.
+    #[test]
+    fn tls_config_offers_post_quantum_key_exchange_first() {
+        let groups: Vec<rustls::NamedGroup> = tls_config()
+            .crypto_provider()
+            .kx_groups
+            .iter()
+            .map(|group| group.name())
+            .collect();
+        assert_eq!(
+            groups.first(),
+            Some(&rustls::NamedGroup::X25519MLKEM768),
+            "{groups:?}"
+        );
+    }
 
     const HELLO_SHA: &str = "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824";
 

@@ -83,6 +83,7 @@ async fn run_unboxed(
 
     let source = RenderSource {
         name: name.clone(),
+        provider: env.provider()?,
         data_root: data_root.to_path_buf(),
         rendered_root: rendered_root.clone(),
         // The run-pinned "now" (`--now` / `$DATALIB_DAG_NOW`), so every
@@ -231,6 +232,8 @@ fn decode_render_pages(s: &str) -> Option<(Option<u64>, Option<u64>)> {
 /// resolved from its environment, and nothing the step protocol knows.
 pub struct RenderSource {
     pub name: String,
+    /// What the rows the store writes itself, its problems', are of.
+    pub provider: datalib_schema::providers::Provider,
     pub data_root: PathBuf,
     /// The tree the store lives under — `<data_root>/<group>/render_markdown`.
     pub rendered_root: PathBuf,
@@ -275,6 +278,7 @@ pub fn render_source(
 ) -> Result<RenderReport> {
     let RenderSource {
         name,
+        provider,
         data_root,
         rendered_root,
         now,
@@ -288,7 +292,7 @@ pub fn render_source(
     let declared = declared_render_versions(processors);
     let declared_params = declared_render_params(processors);
     let declared_params_text = declared_params.to_string();
-    let store = IndexedMarkdownStore::open(&rendered_root)
+    let store = IndexedMarkdownStore::open(&rendered_root, provider)
         .map(|s| s.with_now(&now))
         .with_context(|| format!("open render store for {}", name))?;
     let on_disk = store.render_versions()?;
@@ -499,11 +503,11 @@ pub fn render_source(
     }
     store.commit_batch()?;
     let raw_commit = one_consumed_commit(&name, &consumed);
-    // The records the download could not fetch, at the commit this run
-    // rendered from, whose grid rows are looked up after the sweep.
-    let fetch_entities = raw_db
+    // What the download could not do, at the commit this run rendered
+    // from, filed after the sweep.
+    let found_by_download = raw_db
         .as_deref()
-        .map(|raw_db| fetch_problem_entities(raw_db, raw_commit.as_deref()))
+        .map(|raw_db| download_problems(raw_db, raw_commit.as_deref()).map(|found| (raw_db, found)))
         .transpose()
         .with_context(|| format!("read the download's problems for {name}"))?;
 
@@ -612,20 +616,18 @@ pub fn render_source(
              (see `problems` in its indexed_markdown.doltlite_db)"
         );
     }
-    // The download's problems are read in its own store; a copy an
-    // older build carried in here goes. After the sweep, the grid row
-    // each of them is about, where this store still holds it, so a
-    // reader can link a problem the download could only name by its raw
-    // record.
+    // A copy of the download's problems an older build carried in here
+    // goes. They are filed after the sweep, under nodes this store still
+    // holds, and whole: writing a document again took those under it.
     store
         .replace_stage_problems(Stage::Fetch, &[])
         .with_context(|| format!("drop the download's problems from {name}'s store"))?;
-    if let Some(entities) = fetch_entities {
-        let items = entity_items(&store, processors, &name, &entities)
-            .with_context(|| format!("find the rows {name}'s download problems are about"))?;
-        store
-            .replace_entity_items(&items)
-            .with_context(|| format!("record the rows {name}'s download problems are about"))?;
+    if let Some((raw_db, found)) = &found_by_download {
+        let step_id = datalib_store_meta::step_of(raw_db)
+            .with_context(|| format!("{} is in no step's tree", raw_db.display()))?;
+        file_download_problems(&store, processors, &name, &step_id, found)
+            .and_then(|filed| store.replace_entity_items(&filed))
+            .with_context(|| format!("file the problems of {name}'s download"))?;
     }
     if !endings.is_empty() {
         tracing::info!(
@@ -860,13 +862,13 @@ pub(crate) fn seal_run(store: &IndexedMarkdownStore, end: RunEnd<'_>) -> Result<
             ));
         }
         store
-            .put_problems(&problems)
+            .keep_documents(&problems)
             .context("record why kept render units kept their documents")?;
         let kept_documents: BTreeSet<&str> =
             held_by_kept.iter().map(|(_, uuid)| uuid.as_str()).collect();
         if end.sweep {
             let gone: Vec<String> = store
-                .all_owners()?
+                .rendered_owners()?
                 .into_iter()
                 .filter(|uuid| !end.keep.contains(uuid) && !kept_documents.contains(uuid.as_str()))
                 .collect();
@@ -1166,68 +1168,10 @@ fn emptied_table_evidence(
     Ok(Some(EmptiedTable { stale, left }))
 }
 
-/// `(entity_key, item_uuid)` for each of `entities` (a download's
-/// problem scopes, `<table>:<id>`) whose grid row this store holds: the
-/// uuid the first processor that knows the raw table mints for it
-/// (`item_of_entity`), else the row whose upstream key the processor
-/// names (`upstream_of_entity`).
-fn entity_items(
-    store: &IndexedMarkdownStore,
-    processors: &[Box<dyn RenderProcessor>],
-    source_id: &str,
-    entities: &[String],
-) -> Result<Vec<(String, String)>> {
-    let raw: Vec<Option<(&str, &str)>> = entities.iter().map(|e| raw_entity(e)).collect();
-    let mut items: Vec<Option<String>> = raw
-        .iter()
-        .map(|r| {
-            let (table, id) = (*r)?;
-            processors
-                .iter()
-                .find_map(|p| p.item_of_entity(source_id, table, id))
-        })
-        .collect();
-    let upstream: Vec<Option<(&'static str, String)>> = raw
-        .iter()
-        .zip(&items)
-        .map(|(r, item)| {
-            let (table, id) = (*r)?;
-            if item.is_some() {
-                return None;
-            }
-            processors
-                .iter()
-                .find_map(|p| p.upstream_of_entity(table, id))
-        })
-        .collect();
-    let keys: Vec<(&str, String)> = upstream.iter().flatten().cloned().collect();
-    let found = store.nodes_by_upstream(&keys)?;
-    for (item, key) in items.iter_mut().zip(upstream) {
-        if let Some((kind, id)) = key {
-            *item = found.get(&(kind.to_string(), id)).cloned();
-        }
-    }
-    let wanted: Vec<String> = items.iter().flatten().cloned().collect();
-    let held = store.datalib_nodes_among(&wanted)?;
-    Ok(entities
-        .iter()
-        .zip(items)
-        .filter_map(|(entity, item)| {
-            item.filter(|uuid| held.contains(uuid))
-                .map(|uuid| (entity.clone(), uuid))
-        })
-        .collect())
-}
-
-/// The raw `(table, id)` a download's problem names, `<table>:<id>`.
-fn raw_entity(scope_key: &str) -> Option<(&str, &str)> {
-    scope_key.split_once(':')
-}
-
-/// The entity scopes of the raw store's fetch problems at `commit` (HEAD
-/// when the run consumed none). None when there is no store or nothing
+/// What the raw store says its download could not do, at `commit` (HEAD
+/// when the run consumed none). Empty when there is no store or nothing
 /// committed.
-fn fetch_problem_entities(raw_db: &Path, commit: Option<&str>) -> Result<Vec<String>> {
+fn download_problems(raw_db: &Path, commit: Option<&str>) -> Result<Vec<ProblemRow>> {
     if !raw_db.exists() {
         return Ok(Vec::new());
     }
@@ -1239,19 +1183,37 @@ fn fetch_problem_entities(raw_db: &Path, commit: Option<&str>) -> Result<Vec<Str
     let pool = reader.pool().clone();
     let result = blocking(async {
         sql!(
-            "datalib_step.render.list_fetch_problem_entities",
-            "SELECT DISTINCT scope_key FROM problems INDEXED BY problems_by_scope \
-             WHERE stage = ? AND scope_kind = ? ORDER BY scope_key"
+            "datalib_step.render.read_download_problems",
+            "SELECT * FROM problems ORDER BY problem_uuid"
         )
-        .query_scalar::<String>()
-        .bind(Stage::Fetch.as_str())
-        .bind(datalib_schema::problems::ScopeKind::Entity.as_str())
+        .query()
         .fetch_all(&pool)
         .await
-        .context("read the raw store's problems")
+        .context("read the raw store's problems")?
+        .iter()
+        .map(ProblemRow::from_row)
+        .collect()
     });
     blocking(pool.close());
     result
+}
+
+/// File what the download `step_id` could not do as nodes. Returns which
+/// node each record is under, for the readers of the raw store's problems
+/// to link them by.
+fn file_download_problems(
+    store: &IndexedMarkdownStore,
+    processors: &[Box<dyn RenderProcessor>],
+    source_id: &str,
+    step_id: &str,
+    found: &[ProblemRow],
+) -> Result<Vec<(String, String)>> {
+    store.file_download_problems(step_id, found, |table, id| {
+        processors
+            .iter()
+            .flat_map(|p| p.nodes_of_record(source_id, table, id))
+            .collect()
+    })
 }
 
 /// How many of a render unit's keys one lookup at the cursor tries: the first
@@ -1472,6 +1434,8 @@ mod render_pages_tests {
 mod plan_tests {
     use super::*;
     use datalib_etl_render::grid_index::RenderedDocument;
+    use datalib_etl_render::processor::NodeName;
+    use datalib_schema::problems::{Outcome, Problem, Reason, Scope};
     use serde_json::json;
 
     fn cursor(raw_commit: &str, params: serde_json::Value) -> RenderCursorRow {
@@ -1547,13 +1511,14 @@ mod plan_tests {
     }
 
     fn write_doc_in(root: &Path, uuid: &str, render_unit_key: Option<&str>) {
-        let store = IndexedMarkdownStore::open(root).unwrap();
+        let store =
+            IndexedMarkdownStore::open(root, datalib_schema::providers::Provider::Test).unwrap();
         let row = datalib_schema::datalib_nodes::DatalibNode::builder()
             .uuid(uuid)
             .provider(datalib_schema::providers::Provider::Test)
             .kind(datalib_schema::kinds::Kind::new("Test"))
             .source_label("Test")
-            .body("body")
+            .words("body")
             .document_uuid(Some(uuid.to_string()))
             .is_document(true)
             .item_count(Some(1))
@@ -1593,23 +1558,27 @@ mod plan_tests {
         async fn run(&self, _ctx: &RenderCtx<'_>) -> Result<String> {
             Ok(String::new())
         }
-        fn item_of_entity(&self, _source_id: &str, table: &str, id: &str) -> Option<String> {
-            (table == self.0).then(|| id.to_string())
+        fn nodes_of_record(&self, _source_id: &str, table: &str, id: &str) -> Vec<NodeName> {
+            (table == self.0)
+                .then(|| NodeName::Uuid(id.to_string()))
+                .into_iter()
+                .collect()
         }
     }
 
-    /// A download's problem is linked to the grid row its raw record
-    /// belongs to only when the store holds that row after the sweep, so
-    /// a link always opens something; a record no processor knows, a
-    /// listing, and a row swept away are left unlinked.
+    /// A download's problem is linked to the node its raw record belongs to
+    /// only when the store holds that node after the sweep, so a link
+    /// always opens something; a record no processor knows, a listing, and
+    /// a node swept away are left unlinked.
     #[tokio::test(flavor = "multi_thread")]
-    async fn a_download_problem_is_linked_only_to_a_row_the_store_holds() {
+    async fn a_download_problem_is_linked_only_to_a_node_the_store_holds() {
         let td = tempfile::tempdir().unwrap();
         let root = td.path().join("src/render_markdown");
         write_doc(&root, "kept");
         write_doc(&root, "swept");
 
-        let store = IndexedMarkdownStore::open(&root).unwrap();
+        let store =
+            IndexedMarkdownStore::open(&root, datalib_schema::providers::Provider::Test).unwrap();
         let keep: BTreeSet<String> = ["kept".to_string()].into_iter().collect();
         seal_run(
             &store,
@@ -1622,27 +1591,32 @@ mod plan_tests {
             },
         )
         .unwrap();
-        let entities: Vec<String> = [
-            "things:kept",
+        let found: Vec<ProblemRow> = [
             "things:kept",
             "things:swept",
             "things:never-rendered",
             "others:kept",
             "listing:things",
         ]
-        .map(String::from)
+        .map(|key| {
+            ProblemRow::new(
+                "src",
+                Stage::Fetch,
+                Scope::Entity(key),
+                None,
+                Outcome::Dropped,
+                Problem::explained(Reason::FetchFailed, None, "HTTP 503"),
+                None,
+            )
+            .stamped(None, "2026-12-15T00:00:00Z", None)
+        })
         .to_vec();
         let processors: Vec<Box<dyn RenderProcessor>> =
             vec![Box::new(Resolves("users")), Box::new(Resolves("things"))];
-        let items = entity_items(&store, &processors, "src", &entities).unwrap();
+        let filed =
+            file_download_problems(&store, &processors, "src", "src/ingest", &found).unwrap();
         store.close();
-        assert_eq!(
-            items,
-            [
-                ("things:kept".to_string(), "kept".to_string()),
-                ("things:kept".to_string(), "kept".to_string()),
-            ]
-        );
+        assert_eq!(filed, [("things:kept".to_string(), "kept".to_string())]);
     }
 
     /// A full render sweeps what the walk did not produce and records
@@ -1655,7 +1629,8 @@ mod plan_tests {
         write_doc(&root, "kept");
         write_doc(&root, "stale");
 
-        let store = IndexedMarkdownStore::open(&root).unwrap();
+        let store =
+            IndexedMarkdownStore::open(&root, datalib_schema::providers::Provider::Test).unwrap();
         let keep: BTreeSet<String> = ["kept".to_string()].into_iter().collect();
         let sealed = seal_run(
             &store,
@@ -1689,7 +1664,8 @@ mod plan_tests {
     async fn a_full_walk_forgets_the_inputs_of_render_units_it_did_not_declare() {
         let td = tempfile::tempdir().unwrap();
         let root = td.path().join("src/render_markdown");
-        let store = IndexedMarkdownStore::open(&root).unwrap();
+        let store =
+            IndexedMarkdownStore::open(&root, datalib_schema::providers::Provider::Test).unwrap();
         let read = |unit: &str| {
             store
                 .put_inputs(unit, &[Input::new("messages", format!("{unit}-m1"))])
@@ -1743,7 +1719,8 @@ mod plan_tests {
         let root = td.path().join("src/render_markdown");
         write_doc_in(&root, "doc", Some("held"));
 
-        let store = IndexedMarkdownStore::open(&root).unwrap();
+        let store =
+            IndexedMarkdownStore::open(&root, datalib_schema::providers::Provider::Test).unwrap();
         let unexplained = || Ending {
             fate: Fate::Kept(Kept::Unexplained),
             inputs_unwritten: true,
@@ -1780,7 +1757,8 @@ mod plan_tests {
         write_doc(&root, "a");
         write_doc(&root, "b");
 
-        let store = IndexedMarkdownStore::open(&root).unwrap();
+        let store =
+            IndexedMarkdownStore::open(&root, datalib_schema::providers::Provider::Test).unwrap();
         let sealed = seal_run(
             &store,
             RunEnd {
@@ -1888,13 +1866,14 @@ mod stale_tree_tests {
     use datalib_schema::providers::Provider;
 
     fn write_doc(root: &Path, chat_uuid: &str, version: u32) {
-        let store = IndexedMarkdownStore::open(root).unwrap();
+        let store =
+            IndexedMarkdownStore::open(root, datalib_schema::providers::Provider::Test).unwrap();
         let row = DatalibNode::builder()
             .uuid(chat_uuid)
             .provider(Provider::Test)
             .kind(datalib_schema::kinds::Kind::new("Test"))
             .source_label("Test")
-            .body("body")
+            .words("body")
             .document_uuid(Some(chat_uuid.to_string()))
             .is_document(true)
             .item_count(Some(1))
@@ -1924,14 +1903,16 @@ mod stale_tree_tests {
     }
 
     fn stored_versions(root: &Path) -> BTreeSet<u32> {
-        let store = IndexedMarkdownStore::open(root).unwrap();
+        let store =
+            IndexedMarkdownStore::open(root, datalib_schema::providers::Provider::Test).unwrap();
         let v = store.render_versions().unwrap();
         store.close();
         v
     }
 
     fn document_count(root: &Path) -> usize {
-        let store = IndexedMarkdownStore::open(root).unwrap();
+        let store =
+            IndexedMarkdownStore::open(root, datalib_schema::providers::Provider::Test).unwrap();
         let n = store.all_document_uuids().unwrap().len();
         store.close();
         n

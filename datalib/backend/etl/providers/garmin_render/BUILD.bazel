@@ -24,7 +24,7 @@ rust_library(
         "//datalib/backend/time:datalib_time",
         "//datalib/backend/time_series_schema:datalib_time_series_schema",
         "@datalib_crates//:anyhow",
-        "@datalib_crates//:chrono",
+        "@datalib_crates//:jiff",
         "@datalib_crates//:serde_json",
         "@datalib_crates//:sqlx",
         "@datalib_crates//:tokio",
@@ -41,7 +41,7 @@ rust_test(
 )
 
 # Ingest the TNG fixture through playback, then render: the page, its
-# plot and its grid rows, and the skip on a second render of an
+# plot and its nodes, and the skip on a second render of an
 # unchanged HEAD.
 rust_test(
     name = "garmin_render_e2e",
@@ -59,7 +59,7 @@ rust_test(
         "//datalib/backend/etl/time_series:datalib_etl_time_series",
         "//datalib/backend/etl/timeseries_render:datalib_etl_timeseries_render",
         "//datalib/backend/time_series_schema:datalib_time_series_schema",
-        "@datalib_crates//:chrono",
+        "@datalib_crates//:jiff",
         "@datalib_crates//:tempfile",
         "@datalib_crates//:tokio",
         "//datalib/backend/time:datalib_time",

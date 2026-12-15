@@ -10,11 +10,11 @@ What it holds is kept like a directory:
 
 - **a folder**, with a name, holding folders and links;
 - **a link**, naming anything with a name that `datalib_uri::Name`
-  reads: a source's group (`datalib:group/<id>`), a step
-  (`datalib:step/<id>`), an applet (`datalib:applet/<id>`), a node
-  (`datalib:node/<uuid>`: a source's data, a place, a document or a
-  message in one, an area of the tree, a label a person made in the
-  Annotations app, or a folder of *Home*), a photo, a contact
+  reads: an applet (`datalib:applet/<id>`), a node
+  (`datalib:node/<uuid>`: a source's group or one of its steps, a
+  source's data, a place, a document or a message in one, an area of the
+  tree, a label a person made in the Annotations app, or a folder of
+  *Home*), a photo, a contact
   (`datalib:contact/<uuid>`), an annotation (`datalib:annotation/<uuid>`), a
   file in the library (`datalib:file/<path>`) or a handle, by its chip's link
   (`mailto:…`, `tel:…`).
@@ -26,7 +26,7 @@ time, and ★ removes it (`datalib/ui/src/views/favorites.ts`).
 A source stays in *Data*; putting it in a folder puts a link to it
 there. Removing a folder removes the folders and links in it, never what a
 link names. A link whose target is gone (a source removed from the
-config, a place no longer rendered) stays, with the name its target had
+config, a channel that is gone) stays, with the name its target had
 when the link was made, until the person removes it.
 
 ## The store
@@ -56,13 +56,11 @@ or re-download touches it.
 
 Its one writer and reader is the `unified_grid_and_search_index` applet
 (`applets/src/unified_grid_and_search_index/home.rs`), which also answers
-the tree route, so a level of *Home* and a level of *Data* come from
-one place. Its routes are in `docs/user/applets.md` § "Home". The TNG
+the rest of the tree. Its routes are in `docs/user/applets.md` § "Home". The TNG
 fixture makes a store through those routes with every build, and keeps
 the one each release left (`tests/fixtures/curated/`), so a change that
 moves its shape must carry a library's folders forward
 (`curated_overlay/README.md`).
 
-Any folder or link can be pinned to the sidebar, as any node of the tree
-can: the pin is the Library rooted at it. Not built: Undo (a change is a
-commit, so it would be a revert); a folder as a search scope.
+Not built: Undo (a change is a commit, so it would be a revert); a folder
+as a search scope.

@@ -9,9 +9,7 @@ In: People
 
 # William Riker <+17015550101>
 
-Phone:
-
-+17015550101
+Phone: +17015550101
 
 === whatsapp 00000000-0000-84b6-89f5-797c4490cbc1 Data
 --- chunk 0
@@ -22,9 +20,7 @@ In: People
 
 Second Officer · Starfleet
 
-Phone:
-
-+17015550102
+Phone: +17015550102
 
 === whatsapp 00000000-0000-84f0-8faa-a404dacb63b6 WhatsApp user …0108
 --- chunk 0
@@ -40,9 +36,7 @@ In: People
 
 # Geordi La Forge <+17015550103>
 
-Phone:
-
-+17015550103
+Phone: +17015550103
 
 === whatsapp 00000000-0000-8891-ab80-dd17e867538b Bridge Crew
 --- chunk 0
@@ -145,7 +139,7 @@ bridge-viewscreen.jpg
 --- chunk 3
 title: Data | text: Data <+17015550102> — Sat 11 Apr 2364 00:21
 
-Location: Starfleet Academy, Presidio, San Francisco (37.8, -122.47)
+Location: Starfleet Academy, Presidio, San Francisco
 
 
 --- chunk 4
@@ -182,7 +176,7 @@ A WhatsApp message of a kind Datalib cannot show yet (type 87)
 --- chunk 2
 title: Worf | text: Worf <+17015550104> — Sat 11 Apr 2364 00:29
 
-Live location (37.81, -122.42)
+Live location: 37.81, -122.42
 
 
 --- chunk 3
@@ -200,9 +194,7 @@ In: People
 
 Counselor · Starfleet
 
-Phone:
-
-+17015550105
+Phone: +17015550105
 
 === whatsapp 00000000-0000-8d08-85b0-d2533cc3a460 William Riker
 --- chunk 0
@@ -254,6 +246,4 @@ In: People
 
 # Worf <+17015550104>
 
-Phone:
-
-+17015550104
+Phone: +17015550104

@@ -1,7 +1,7 @@
 //! Golden of where every TNG row sits: each source's tree of rows, in
 //! `(sort_key, uuid)` order, with what each is (a document, a place) and
 //! what else it is filed under. Before the snapshot, the rules
-//! `docs/dev/datalib_nodes.md` §"Where a row sits" states: every parent and
+//! `docs/dev/datalib_nodes.md` §"where a row sits" states: every parent and
 //! filing is a row, no row is its own ancestor, a document names itself in
 //! `document_uuid` and any other row names the nearest document above it
 //! or none, `place_uuid` is the nearest place above, a place lives in a
@@ -18,10 +18,14 @@ use crate::fixture_db_snapshot::fixture_db_path;
 use crate::fixture_terms_snapshot::lightroom_index_path;
 use datalib_sql::test_sql;
 
+/// The provider of the rows the index makes from the config.
+const CONFIG_PROVIDER: &str = "datalib";
+
 #[derive(sqlx::FromRow)]
 struct Placed {
     uuid: String,
     source_id: String,
+    provider: String,
     kind: String,
     name: Option<String>,
     document_uuid: Option<String>,
@@ -56,7 +60,7 @@ impl Tree {
             .await
             .unwrap_or_else(|e| panic!("open {}: {e}", path.display()));
         let placed: Vec<Placed> = test_sql!(
-            "SELECT uuid, source_id, kind, name, document_uuid, \
+            "SELECT uuid, source_id, provider, kind, name, document_uuid, \
                     parent_uuid, place_uuid, diff_status \
                FROM datalib_nodes ORDER BY parent_uuid, sort_key, uuid"
         )
@@ -200,24 +204,32 @@ impl Tree {
         out
     }
 
-    /// One tree per source: its rows with no parent, or whose parent is
-    /// another source's or no row at all, and everything under them.
+    /// One tree per source, of the rows its render store holds: those with
+    /// no parent, or whose parent is another source's, a row the config
+    /// made (`datalib`, checked by the rules, not drawn here) or no row at
+    /// all, and everything under them. A top row says what it is under,
+    /// but when that is its own source's data node, where the index files
+    /// it.
     fn render(&self) -> BTreeMap<String, String> {
         let mut tops: Vec<&Placed> = self
             .rows
             .values()
+            .filter(|row| row.provider != CONFIG_PROVIDER)
             .filter(|row| {
                 row.parent_uuid
                     .as_ref()
                     .and_then(|p| self.rows.get(p))
-                    .is_none_or(|parent| parent.source_id != row.source_id)
+                    .is_none_or(|parent| {
+                        parent.source_id != row.source_id || parent.provider == CONFIG_PROVIDER
+                    })
             })
             .collect();
         tops.sort_by(|a, b| (&a.parent_uuid, &a.uuid).cmp(&(&b.parent_uuid, &b.uuid)));
         let mut out: BTreeMap<String, String> = BTreeMap::new();
         for top in tops {
             let text = out.entry(top.source_id.clone()).or_default();
-            if let Some(parent) = &top.parent_uuid {
+            let own_data = datalib_uri::library::source_data_uuid(&top.source_id);
+            if let Some(parent) = top.parent_uuid.as_ref().filter(|p| **p != own_data) {
                 match self.rows.get(parent) {
                     Some(p) => writeln!(text, "under {parent} ({})", p.source_id).unwrap(),
                     None => writeln!(text, "under {parent} (not a row)").unwrap(),

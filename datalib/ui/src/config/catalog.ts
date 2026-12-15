@@ -775,7 +775,7 @@ export const CATALOG: CatalogEntry[] = [
     credentialService: "chatgpt",
     // The credential is the bearer token chatgpt.com's own session
     // endpoint hands the page, so token-capture is the flow that fits.
-    // Same registration `docs/user/getting_your_data.md` gives by hand.
+    // Same registration `docs/user/sources/chatgpt.md` gives by hand.
     credentialRegister: {
       base_api_url: "https://chatgpt.com/",
       login_url: "https://chatgpt.com/auth/login",
@@ -1833,8 +1833,8 @@ export const CATALOG: CatalogEntry[] = [
     nameHint: "Work Drive",
     wizard: true,
     intro:
-      "Each Doc and Sheet becomes a document you can read and search, its comments beside the text. " +
-      "Slides are kept, but not shown yet.",
+      "Each Doc, Sheet and Slides deck becomes a document you can read and search, " +
+      "its comments beside the text.",
     credentialService: "google-drive",
     credentialAlso: [
       { service: "google-docs", label: "Google Docs" },

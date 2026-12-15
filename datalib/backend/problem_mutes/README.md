@@ -15,10 +15,8 @@ right-click, and pick **Mute**; **Unmute** undoes it.
 
 ## What a mute does
 
-- **The row stays.** It is still in the problems grid, faded, with a
-  MUTED chip whose hover says who muted it and when, and still in the
-  document's banner, marked muted. Nothing is hidden for good.
-  `muted:no` (or `-muted:yes`) in the grid's search bar leaves the
+- **The row stays.** It is still in the problems grid and the document's
+  banner, marked muted. `muted:no` in the grid's search bar leaves the
   muted rows out; `muted:yes` shows only them.
 - **It counts toward nothing.** It is left out of the count of the step
   that found it, so out of the Manage row and the group's sum. A source whose
@@ -54,12 +52,15 @@ each call. That applet is the one the app cannot run without, and the
 one that already reads the problems, so the route sits beside the rows
 it changes. It opens the store with `doltlite_raw::open_curated`, as the
 contacts applet opens its store, climbing `datalib_problem_mutes::LADDER`,
-and holds it, with the file's writer
-lock, from its first mute (or its first read of a store an earlier run
-made) for its life. `datalib-http` only reads it, at `main`'s head
+and holds it, with the file's writer lock, for its life. A store an
+earlier run made is opened when the applet starts, before it tells the
+gateway it is ready, so an upgrade brings the store to this build's shape
+as soon as the server has started its applets; a root with no store gets
+one at its first mute. `datalib-http` only reads it, at `main`'s head
 (`read_published`), and refuses a store whose `_datalib_meta` records
-another shape than `datalib_problem_mutes::shape()`; until the applet's
-open climbs it, the Manage counts are not drawn.
+another shape than `datalib_problem_mutes::shape()`. Until the applet's
+open climbs it, or if that open fails, the Manage counts are not drawn,
+and the server logs `could not count the problems in the index`.
 
 ## How a count is made, and why it is the list it opens
 
@@ -103,36 +104,26 @@ place, `datalib_problem_mutes`:
    and a source group's is the source's rows less the stages of the
    steps it lacks.
 
-A muted problem that was fixed is no longer in its step's store, so it
-counts nothing. The count reads the stores, and the list reads the grid
-index's copy of them, which the `unified_grid_and_search_index` step
-makes at the end of each run (`etl/README.md` §"Problems stay in the
-step that found them"). Once the index has run since a step last
-sealed, the two hold the same rows, and the number is the rows the list
-shows. `//datalib/backend/applets` checks it: for every counter over
-rows of every stage and severity, the number is the rows its query
-lists once the index has copied them. Until the index runs again, a
-step's number can count rows the list does not show yet, and the other
-way round.
+The count reads the steps' stores, and the list reads the grid index's
+copy of them, which the `unified_grid_and_search_index` step makes at the
+end of each run (`etl/README.md` §"Problems stay in the step that found
+them"). Once the index has run since a step last sealed, the two hold the
+same rows; until then a step's number can count rows the list does not
+show yet, and the other way round. `//datalib/backend/applets` checks
+that for every counter, over rows of every stage and severity, the number
+is the rows its query lists.
 
 What is not a row is not in those numbers. A step's process that
 failed and was started again in the same run, and the count of a step
 that writes no problem rows (a package's own program), are a grey
-number beside them, and a double-click on that opens the step's log. The time-series and
-calendar-occurrence renders write rows in their own stores, read like
-any other step's (`etl/README.md` §"Problems stay in the step that found
-them").
+number beside them.
 
-So `datalib-http` reads the mutes store and every step's `problems`,
-each read-only, and holds none of them. The Manage rows and every chip
-(`POST /api/entities`) ask for these counts on each refresh, often at
-the same moment; a caller that asks while a read is being made waits
-for it and takes it, so one refresh is one read.
+The Manage rows and every chip (`POST /api/entities`) ask for these counts
+on each refresh, often at the same moment; a caller that asks while a read
+is being made waits for it and takes it, so one refresh is one read.
 
-While a step runs, its number and the list a double-click opens can
-differ: a mute made during the run is taken off the number only once
-the step ends, since its stores are not counted again until then, and
-the list shows that step's rows as the index last copied them.
+A mute made while its step runs is taken off the number only once the
+step ends, since its stores are not counted again until then.
 
 A mute is a commit to a store under `datalib_curated/`, which the app's
 watch reports as `curated`; that, and the index moving, make the Manage

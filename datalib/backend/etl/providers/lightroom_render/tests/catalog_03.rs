@@ -7,9 +7,10 @@ use std::path::PathBuf;
 
 use datalib_etl::doltlite_raw as dr;
 use datalib_etl::progress::Progress;
-use datalib_etl_lightroom::ingest::{self, mirror, FetchOptions, MirrorOptions};
+use datalib_etl_lightroom::ingest::{self, FetchOptions, MirrorOptions};
 use datalib_etl_lightroom_render::photo::{self, Built, Context};
 use datalib_etl_lightroom_render::{read, tree};
+use datalib_etl_render::pages::RenderUnitPages;
 use datalib_photo_schema::{MediaKind, OffsetFrom, Pictures};
 use datalib_schema::search_terms::SearchTermKind;
 
@@ -25,12 +26,15 @@ fn catalog() -> PathBuf {
 async fn load() -> read::Catalog {
     let dir = tempfile::tempdir().unwrap();
     let store = dir.path().join("entities.doltlite_db");
-    let pool = mirror::open_mirror(&store).await.unwrap();
+    let pool = datalib_etl_lightroom::schema_raw::open(&store)
+        .await
+        .unwrap();
     ingest::fetch(FetchOptions {
         mirror_path: store.clone(),
         pool: Some(pool.clone()),
         options: MirrorOptions {
             stable_key_columns: vec!["id_global".to_string()],
+            indexes: datalib_etl_lightroom::schema_raw::CATALOG_INDEXES,
             ..MirrorOptions::new(catalog())
         },
         progress: Progress::noop(),
@@ -46,7 +50,14 @@ async fn load() -> read::Catalog {
         .await
         .unwrap()
         .expect("a commit");
-    let catalog = read::load(reader.pool()).await.unwrap();
+    let pool = reader.pool();
+    let mut catalog = read::load_catalog(pool).await.unwrap();
+    let mut ids = Vec::new();
+    let mut pages = RenderUnitPages::walk(read::IMAGE_KEY, 1000);
+    while let Some(page) = pages.next(pool).await.unwrap() {
+        ids.extend(page);
+    }
+    read::load_page(pool, &mut catalog, &ids).await.unwrap();
     reader.close().await;
     assert!(catalog.xmp_mirrored);
     assert!(
@@ -246,15 +257,24 @@ async fn faces_keyword_trees_and_albums() {
     assert_eq!(terms(king, SearchTermKind::Rating), ["5"]);
 }
 
-/// A photo whose metadata records no offset is read as UTC and answers to
-/// `time_zone:unknown`, until the source names a zone. The warning that
-/// counts such photos is the source's, not the photo's.
+/// A photo whose metadata records no offset is read as UTC, answers to
+/// `time_zone:unknown` and carries a warning naming the setting, until
+/// the source names a zone.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_photo_with_no_recorded_offset_uses_the_configured_zone() {
     let assumed = photos(None).await;
     let hesse = &assumed["Hermann_Hesse_2.jpg"];
     assert_eq!(hesse.photo.offset_from, Some(OffsetFrom::AssumedUtc));
-    assert!(hesse.problems.is_empty(), "{:?}", hesse.problems);
+    let rules: Vec<_> = hesse.problems.iter().map(|p| p.rule.as_deref()).collect();
+    assert_eq!(
+        rules,
+        [Some(datalib_etl_photo_common::problems::ASSUMED_UTC_RULE)]
+    );
+    assert!(
+        hesse.problems[0].sample.contains("`capture_time_zone`"),
+        "{}",
+        hesse.problems[0].sample
+    );
     assert_eq!(
         terms(hesse, SearchTermKind::TimeZone),
         [datalib_etl_photo_common::problems::UNKNOWN_TIME_ZONE]
@@ -271,10 +291,11 @@ async fn a_photo_with_no_recorded_offset_uses_the_configured_zone() {
     assert!(terms(hesse, SearchTermKind::TimeZone).is_empty());
 }
 
-/// Every folder the catalog lists is keyed by the catalog's id for it,
+/// Every folder the catalog lists is keyed by its `AgLibraryFolder` id,
 /// which a rename keeps, and every photo sits in one of them. Catalog 03
-/// keeps its photos in their root folders, so this checks the roots; a
-/// level below one is read in `tree.rs`'s tests.
+/// keeps its photos in their root folders, so this checks that a root is
+/// keyed by its own folder row, not by its `AgLibraryRootFolder` row,
+/// which Lightroom replaced between catalogs 01, 02 and 03.
 #[tokio::test(flavor = "multi_thread")]
 async fn every_folder_is_keyed_by_its_catalog_id() {
     let catalog = load().await;
@@ -286,8 +307,8 @@ async fn every_folder_is_keyed_by_its_catalog_id() {
     for f in &folders {
         let table = f.upstream_entity_kind.as_deref();
         assert!(
-            matches!(table, Some(tree::ROOT_FOLDER_TABLE | tree::FOLDER_TABLE)),
-            "{:?} is keyed by its path",
+            table == Some(tree::FOLDER_TABLE),
+            "{:?} is not keyed by its AgLibraryFolder row",
             f.name,
         );
     }

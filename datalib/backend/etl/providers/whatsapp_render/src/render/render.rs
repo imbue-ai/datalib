@@ -8,10 +8,9 @@ use anyhow::{Context, Result};
 
 use datalib_contact_schema::NormalizedContact;
 use datalib_etl::blob_cas::{self, BlobCas};
-use datalib_etl::doltlite_raw;
+use datalib_etl::doltlite_raw::{self, changed_column};
 use datalib_etl::pin::Pin;
 use datalib_etl::progress::Progress;
-use datalib_etl_chat_common::TextFormat;
 use datalib_etl_chat_common::{
     render::{ChatRenderer, RenderProfile, RenderUnit, RenderUnits},
     render_batched, ChatBlobs, NormalizedChat,
@@ -25,35 +24,9 @@ use sqlx::SqlitePool;
 
 use super::parse::{ChatRow, Dropped, Msgstore};
 
-/// Bump when the rendered markdown / datalib_nodes layout changes enough
-/// that we need every existing WhatsApp doc rebuilt. v6: the raw store
-/// is msgstore mirrored table for table, and the render cursor of a
-/// store written the old way (`wa_*` tables) names a commit nothing can
-/// diff against. v7: ids are minted through `datalib_id` under
-/// the configured source, every row carries its backpointer, and a message's
-/// id carries its stamp in its leading bits (`datalib_id`'s v8 layout).
-/// Every uuid moved, `chat_uuid` among them.
-/// v11: the author span carries the author's handle as `data-handle`.
-/// v12: a `+1` number without ten digits after the 1 has no handle.
-/// v13: each chat carries its authors' address-book entries as contacts.
-/// v14: a reaction follows the author's rule (the account's own names
-///      nobody; an empty sender is the chat's person), and a reactor gets
-///      their address-book account.
-/// v15: a message someone else sent is to the account (`to:me`).
-/// v16: a chat is one document, keyed on the chat's own uuid, rather
-///      than one per month.
-/// v17: WhatsApp's own account (`0@s.whatsapp.net`) is called "WhatsApp",
-///      not `+0`.
-/// v18: a media file is linked by its key, its path in the backup.
-/// v19: everyone in the address book is a card under `People`, and a
-///      chat carries no copy of who wrote in it.
-/// v20: a system notice (`message_type` 7) is a system item, not an empty
-///      message from the account.
-/// v21: a call, a deleted message and a location draw as what they are,
-///      and a type render does not know is a system line and a problem,
-///      never an empty message.
-/// v22: each chat's render unit is its raw key, not its document uuid.
-pub const RENDER_VERSION: u32 = 22;
+/// Bump when what this crate writes for a document changes, so that the
+/// documents already stored are rendered again.
+pub const RENDER_VERSION: u32 = 23;
 
 pub(crate) const SOURCE_LABEL: &str = "WhatsApp";
 
@@ -67,7 +40,6 @@ fn profile() -> RenderProfile {
         reaction_kind: crate::kinds::WHATSAPP_REACTION,
         chat_entity_kind: super::ids::KIND_CHAT,
         render_version: RENDER_VERSION,
-        text_format: TextFormat::Plain,
         layout: datalib_etl_chat_common::Layout::Chat,
         remote_media: None,
     }
@@ -277,26 +249,34 @@ const OPTIONAL_MESSAGE_ROWID_TABLES: &[&str] = &["message_location", "message_ca
 async fn changed_chats(pool: &sqlx::SqlitePool, from: &Pin, to: &Pin) -> Result<ChangedChats> {
     let mut chat_rowids: HashSet<i64> = HashSet::new();
 
-    chat_rowids.extend(diff_column::<i64>(pool, "chat", "_id", from, to).await?);
+    chat_rowids
+        .extend(changed_column::<i64>(pool, "chat", "_id", from.commit(), to.commit()).await?);
     for table in CHAT_ROWID_TABLES {
-        chat_rowids.extend(diff_column::<i64>(pool, table, "chat_row_id", from, to).await?);
+        chat_rowids.extend(
+            changed_column::<i64>(pool, table, "chat_row_id", from.commit(), to.commit()).await?,
+        );
     }
     // A chat's JID is its identity: a `jid` row that changed renames the
     // render unit, so the chats on it are named on both sides — the old JID
     // reads as gone, the new one as live.
-    let jid_rowids = diff_column::<i64>(pool, "jid", "_id", from, to).await?;
+    let jid_rowids = changed_column::<i64>(pool, "jid", "_id", from.commit(), to.commit()).await?;
     for pin in [to, from] {
         chat_rowids.extend(in_list::<i64, i64>(pool, CHAT_BY_JID_SQL, &jid_rowids, pin).await?);
     }
 
     let mut message_rowids: HashSet<i64> = HashSet::new();
     for table in MESSAGE_ROWID_TABLES {
-        message_rowids.extend(diff_column::<i64>(pool, table, "message_row_id", from, to).await?);
+        message_rowids.extend(
+            changed_column::<i64>(pool, table, "message_row_id", from.commit(), to.commit())
+                .await?,
+        );
     }
     for table in OPTIONAL_MESSAGE_ROWID_TABLES {
         if datalib_etl::doltlite_raw::table_exists(pool, table).await? {
-            message_rowids
-                .extend(diff_column::<i64>(pool, table, "message_row_id", from, to).await?);
+            message_rowids.extend(
+                changed_column::<i64>(pool, table, "message_row_id", from.commit(), to.commit())
+                    .await?,
+            );
         }
     }
     // A call's row is rewritten when the call ends; its message is the one
@@ -304,7 +284,8 @@ async fn changed_chats(pool: &sqlx::SqlitePool, from: &Pin, to: &Pin) -> Result<
     if datalib_etl::doltlite_raw::table_exists(pool, "call_log").await?
         && datalib_etl::doltlite_raw::table_exists(pool, "message_call_log").await?
     {
-        let calls = diff_column::<i64>(pool, "call_log", "_id", from, to).await?;
+        let calls =
+            changed_column::<i64>(pool, "call_log", "_id", from.commit(), to.commit()).await?;
         for pin in [to, from] {
             message_rowids
                 .extend(in_list::<i64, i64>(pool, MESSAGE_BY_CALL_SQL, &calls, pin).await?);
@@ -312,17 +293,19 @@ async fn changed_chats(pool: &sqlx::SqlitePool, from: &Pin, to: &Pin) -> Result<
     }
     // A media file arriving after its message (a `Media/` tree copied on a
     // later run) changes only the registry; find its messages by path.
-    let paths = diff_column::<String>(pool, "wa_media_files", "name", from, to).await?;
+    let paths =
+        changed_column::<String>(pool, "wa_media_files", "name", from.commit(), to.commit())
+            .await?;
     for pin in [to, from] {
         message_rowids
             .extend(in_list::<String, i64>(pool, MESSAGE_BY_PATH_SQL, &paths, pin).await?);
     }
-    let addon_rowids = diff_column::<i64>(
+    let addon_rowids = changed_column::<i64>(
         pool,
         "message_add_on_reaction",
         "message_add_on_row_id",
-        from,
-        to,
+        from.commit(),
+        to.commit(),
     )
     .await?;
     // Rows that still exist resolve at `to`; rows the diff removed only
@@ -367,36 +350,6 @@ const JID_BY_CHAT_SQL: &str = "SELECT coalesce(j.raw_string, j.user || '@' || j.
      FROM dolt_at_chat('{pin}') c JOIN dolt_at_jid('{pin}') j ON j._id = c.jid_row_id \
      WHERE c._id IN (SELECT value FROM json_each(?))";
 
-/// The `column` of every row `table` gained, lost or changed between the
-/// two commits — from whichever side of the diff carries it.
-async fn diff_column<T>(
-    pool: &sqlx::SqlitePool,
-    table: &str,
-    column: &str,
-    from: &Pin,
-    to: &Pin,
-) -> Result<Vec<T>>
-where
-    T: for<'r> sqlx::Decode<'r, sqlx::Sqlite> + sqlx::Type<sqlx::Sqlite> + Send + Unpin,
-{
-    // Audited: `table` and `column` are `&'static str` at every callsite;
-    // the commit hashes are bound.
-    let sql = Sql::dynamic(
-        sql_id!("whatsapp_render.list_changed_column_between_commits"),
-        format!(
-            "SELECT coalesce(to_{column}, from_{column}) FROM dolt_diff_{table} \
-         WHERE from_ref = ? AND to_ref = ? AND diff_type != 'unchanged' \
-           AND coalesce(to_{column}, from_{column}) IS NOT NULL"
-        ),
-    );
-    sql.query_scalar::<T>()
-        .bind(from.commit().to_string())
-        .bind(to.commit().to_string())
-        .fetch_all(pool)
-        .await
-        .with_context(|| format!("dolt_diff_{table}"))
-}
-
 /// Run `template` (hole: `{pin}`) against the tables as they were at
 /// `pin`, binding `ids` as one JSON array.
 async fn in_list<T, R>(
@@ -426,7 +379,7 @@ where
 mod tests {
     use super::*;
     use datalib_etl::doltlite_raw::{commit_run, has_dolt_extensions, open_migrating};
-    use datalib_etl_chat_common::NormalizedChat;
+    use datalib_etl_chat_common::{NormalizedChat, SharedPlace};
 
     /// The raw store as the download opens it, its ladder climbed.
     async fn open_doltlite(
@@ -838,6 +791,7 @@ mod tests {
 
         let parsed = parsed(&raw_dir).await;
 
+        use datalib_etl_render::blocks::typed;
         let kinds: Vec<_> = parsed.chats[0].render_units[0]
             .items
             .iter()
@@ -846,9 +800,9 @@ mod tests {
         assert_eq!(
             kinds,
             [
-                (Some("Engage.".to_string()), ItemKind::Text),
-                (None, ItemKind::System),
-                (Some("Ten Forward".to_string()), ItemKind::System),
+                (typed("Engage."), ItemKind::Text),
+                (Vec::new(), ItemKind::System),
+                (typed("Ten Forward"), ItemKind::System),
             ]
         );
         let dropped: Vec<(String, Reason, Option<Severity>)> = parsed
@@ -1028,44 +982,80 @@ mod tests {
         let parsed = parsed(&raw_dir).await;
 
         let items = &parsed.chats[0].render_units[0].items;
-        let drawn: Vec<(ItemKind, Option<&str>, Option<&str>)> = items
+        let drawn: Vec<(ItemKind, String, Option<&str>)> = items
             .iter()
-            .map(|i| (i.kind, i.text.as_deref(), i.system_note.as_deref()))
+            .map(|i| {
+                (
+                    i.kind,
+                    datalib_etl_render::blocks::draw(&i.text),
+                    i.system_note.as_deref(),
+                )
+            })
             .collect();
         assert_eq!(
             drawn,
             [
-                (ItemKind::Text, Some("Number One."), None),
+                (ItemKind::Text, "Number One.\n\n".to_string(), None),
                 (
                     ItemKind::System,
-                    None,
+                    String::new(),
                     Some("Missed voice call from +17015550101")
                 ),
                 (
                     ItemKind::System,
-                    None,
+                    String::new(),
                     Some("Video call to +17015550101, 4:12")
                 ),
                 (
                     ItemKind::System,
-                    None,
+                    String::new(),
                     Some("+17015550101 deleted a message")
                 ),
-                (ItemKind::System, None, Some("You deleted a message")),
-                (
-                    ItemKind::Text,
-                    Some("Location: Starfleet Academy, Presidio, San Francisco (37.8, -122.47)"),
-                    None
-                ),
-                (ItemKind::Text, Some("Live location (37.81, -122.48)"), None),
                 (
                     ItemKind::System,
-                    None,
+                    String::new(),
+                    Some("You deleted a message")
+                ),
+                (ItemKind::Text, String::new(), None),
+                (ItemKind::Text, String::new(), None),
+                (
+                    ItemKind::System,
+                    String::new(),
                     Some("A WhatsApp message of a kind Datalib cannot show yet (type 87)")
                 ),
-                (ItemKind::Text, Some("Photo, not in this backup"), None),
-                (ItemKind::System, None, Some("+17015550101 sent an album")),
+                (
+                    ItemKind::Text,
+                    "Photo, not in this backup\n\n".to_string(),
+                    None
+                ),
+                (
+                    ItemKind::System,
+                    String::new(),
+                    Some("+17015550101 sent an album")
+                ),
             ]
+        );
+        let places: Vec<Option<SharedPlace>> = items.iter().map(|i| i.place.clone()).collect();
+        let place = |name: Option<&str>, lat, lon, live| {
+            Some(SharedPlace {
+                name: name.map(str::to_string),
+                lat,
+                lon,
+                live,
+            })
+        };
+        assert_eq!(
+            places[5..7],
+            [
+                place(
+                    Some("Starfleet Academy, Presidio, San Francisco"),
+                    37.8,
+                    -122.47,
+                    false
+                ),
+                place(None, 37.81, -122.48, true),
+            ],
+            "a live location is where its sharing ended"
         );
         let problems: Vec<(usize, Reason)> = items
             .iter()

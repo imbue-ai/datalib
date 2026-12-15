@@ -232,7 +232,7 @@ function chipInto(el: unknown, a: Annotation) {
   if (!(el instanceof HTMLElement) || el.dataset.drawn === a.target) return;
   el.dataset.drawn = a.target;
   el.replaceChildren(targetChip(a.target, a.shown_as));
-  void resolveTargets(el, [a.target]);
+  void resolveTargets(el, a.target, a.shown_as);
 }
 
 const chipHost = { openCard: (source: string) => void props.ctx.host.open(source) };

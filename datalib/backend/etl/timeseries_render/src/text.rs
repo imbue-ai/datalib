@@ -1,24 +1,26 @@
 //! Number and time formatting for the rendered page.
 
+use datalib_etl_render::blocks::{text, Inline};
+
 pub fn iso(ms: i64) -> Option<String> {
     datalib_time::IsoOffsetTimestamp::from_unix_millis(ms).map(|t| t.to_rfc3339())
 }
 
 pub fn short(ms: i64) -> Option<String> {
     datalib_time::IsoOffsetTimestamp::from_unix_millis(ms)
-        .map(|t| t.inner().format("%Y-%m-%d %H:%M").to_string())
+        .map(|t| t.wall().strftime("%Y-%m-%d %H:%M").to_string())
 }
 
 pub fn short_ts(ms: i64) -> String {
     short(ms).unwrap_or_else(|| ms.to_string())
 }
 
-/// A stamp on the page, as a `<time>` like every document's; `short_ts`
-/// is for a grid row's text, which is not markdown.
-pub fn stamp(ms: i64) -> String {
+/// A stamp on the page, as every document writes one; `short_ts` is for
+/// a node's text.
+pub fn stamp(ms: i64) -> Inline {
     match datalib_time::IsoOffsetTimestamp::from_unix_millis(ms) {
-        Some(t) => datalib_etl_render::message::stamp_html(&t),
-        None => ms.to_string(),
+        Some(t) => Inline::Time(t.to_rfc9557_secs()),
+        None => text(ms.to_string()),
     }
 }
 

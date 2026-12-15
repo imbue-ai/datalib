@@ -24,6 +24,7 @@ use crate::grid_index::{RenderedDocument, RenderedNode};
 pub use crate::indexed_markdown::Input;
 use crate::inputs::{RawRange, RenderUnit};
 use crate::pages::PageSize;
+pub use crate::problem::NodeName;
 use datalib_schema::data_nodes::DataNodeRow;
 use datalib_schema::providers::Provider;
 
@@ -41,8 +42,8 @@ pub trait RenderProcessor: Send + Sync {
         None
     }
 
-    /// The knobs that shape this processor's output — a period, a label
-    /// filter. The driver stores them beside the cursor and, when they
+    /// The knobs that shape this processor's output — a label filter, a
+    /// size cap. The driver stores them beside the cursor and, when they
     /// differ from the stored ones, renders every render unit again rather
     /// than only the changed ones. A processor with no knobs returns the
     /// empty object, which never differs from itself. Every key of a
@@ -53,21 +54,12 @@ pub trait RenderProcessor: Send + Sync {
         serde_json::json!({})
     }
 
-    /// The `datalib_nodes.uuid` of the row a raw entity — `id` in raw table
-    /// `table` — is, or belongs to: how a download's problem, which
-    /// knows only the raw key, reaches the row a person can open. `None`
-    /// where this processor has no row for it. The driver keeps the
-    /// answer only when the store holds that row.
-    fn item_of_entity(&self, _source_id: &str, _table: &str, _id: &str) -> Option<String> {
-        None
-    }
-
-    /// Where [`item_of_entity`](Self::item_of_entity) cannot mint the
-    /// uuid, because it embeds a stamp the raw key does not carry: the
-    /// row's `(upstream_entity_kind, upstream_id)`, which the driver
-    /// looks up in the store.
-    fn upstream_of_entity(&self, _table: &str, _id: &str) -> Option<(&'static str, String)> {
-        None
+    /// The nodes the raw record `id` of `table` belongs to, nearest first:
+    /// the one it is, then those that hold it or would. A download's
+    /// problem, which knows only the raw key, is filed under the first the
+    /// store holds. Empty where this processor cannot place the record.
+    fn nodes_of_record(&self, _source_id: &str, _table: &str, _id: &str) -> Vec<NodeName> {
+        Vec::new()
     }
 }
 
@@ -89,14 +81,9 @@ pub trait SourceRender: Send + Sync + 'static {
         serde_json::json!({})
     }
 
-    /// See [`RenderProcessor::item_of_entity`].
-    fn item_of_entity(&self, _source_id: &str, _table: &str, _id: &str) -> Option<String> {
-        None
-    }
-
-    /// See [`RenderProcessor::upstream_of_entity`].
-    fn upstream_of_entity(&self, _table: &str, _id: &str) -> Option<(&'static str, String)> {
-        None
+    /// See [`RenderProcessor::nodes_of_record`].
+    fn nodes_of_record(&self, _source_id: &str, _table: &str, _id: &str) -> Vec<NodeName> {
+        Vec::new()
     }
 
     async fn run(&self, raw_path: &Path, ctx: &RenderCtx<'_>) -> Result<String>;
@@ -140,12 +127,8 @@ impl<R: SourceRender> RenderProcessor for SourceRenderProcessor<R> {
         self.render.render_params()
     }
 
-    fn item_of_entity(&self, source_id: &str, table: &str, id: &str) -> Option<String> {
-        self.render.item_of_entity(source_id, table, id)
-    }
-
-    fn upstream_of_entity(&self, table: &str, id: &str) -> Option<(&'static str, String)> {
-        self.render.upstream_of_entity(table, id)
+    fn nodes_of_record(&self, source_id: &str, table: &str, id: &str) -> Vec<NodeName> {
+        self.render.nodes_of_record(source_id, table, id)
     }
 }
 
