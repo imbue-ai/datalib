@@ -151,9 +151,7 @@ impl Synthesizer for GarminSynth {
             let body = weight_range_reply(&spec.weigh_ins, chunk_start, chunk_end);
             put(
                 get(&format!(
-                    "/weight-service/weight/range/{}/{}?includeAll=true",
-                    chunk_start.to_string(),
-                    chunk_end.to_string()
+                    "/weight-service/weight/range/{chunk_start}/{chunk_end}?includeAll=true"
                 )),
                 json_response(&body),
             )?;
@@ -191,7 +189,7 @@ impl Synthesizer for GarminSynth {
                     get(&format!(
                         "/activitylist-service/activities/search/activities?start={}&limit={ACTIVITY_PAGE}&startDate={}",
                         page * ACTIVITY_PAGE,
-                        start.to_string()
+                        start
                     )),
                     json_response(&Value::Array(chunk)),
                 )?;
