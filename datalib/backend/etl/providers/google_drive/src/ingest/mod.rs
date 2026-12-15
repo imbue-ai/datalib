@@ -907,7 +907,8 @@ enum LeftOut<'a> {
     /// An image larger than one plain request takes.
     ImageTooLarge { pointer: String },
     /// An image whose link is not on one of Google's hosts, never asked
-    /// for; `link` is its scheme, host and path.
+    /// for; `link` is its scheme, host and path, and the whole sample,
+    /// since the rule's name says why.
     ImageNotOnGoogle { pointer: String, link: String },
 }
 
@@ -943,15 +944,9 @@ impl LeftOut<'_> {
                 "an image larger than one download takes was left out",
             )
             .at(pointer.as_str()),
-            LeftOut::ImageNotOnGoogle { pointer, link } => Problem::lossy_explained(
-                GOOGLE_HOSTS_ONLY,
-                None,
-                &format!(
-                    "an image on a host that is not docs.google.com or googleusercontent.com \
-                     was left out: {link}"
-                ),
-            )
-            .at(pointer.as_str()),
+            LeftOut::ImageNotOnGoogle { pointer, link } => {
+                Problem::lossy_explained(GOOGLE_HOSTS_ONLY, None, link).at(pointer.as_str())
+            }
         }
     }
 }

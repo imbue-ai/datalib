@@ -417,14 +417,14 @@ NOTE_NOT_UTF8 = (
     "|not UTF-8 from byte 132: each byte that is not is stored as U+FFFD"
 )
 # Riker's away-team deck shows two images linked from a host that is not
-# Google's: the download leaves them out, and the deck lacks both.
+# Google's: the download leaves them out by its `google_hosts_only` rule,
+# one row for the two, and the deck lacks both.
 DRIVE_DECK = "00000000-0000-82ba-9f1d-9e3d360751f4"
 DRIVE_IMAGES_LEFT_OUT = (
-    "b23dac23-863a-51d9-8c97-e08c480a4eac"
+    "411dd45a-21a1-57c8-b325-e2cff6a35f85"
     "|warning|fetch|entity|files:1RikerAwayTeamBriefing"
-    "|||fetch_failed|2 image(s) were left out, their links not on "
-    "docs.google.com or googleusercontent.com: "
-    "https://holodeck.example/p2_bandi.png, https://holodeck.example/p2_tunnels.png"
+    "|||deliberate_loss|2 times: "
+    "https://holodeck.example/p2_bandi.png; https://holodeck.example/p2_tunnels.png"
 )
 # Each is a problem of its own, on the slide it is missing from.
 DRIVE_SECOND_SLIDE = "00000000-0000-88fd-b596-80c647a4bac4"
