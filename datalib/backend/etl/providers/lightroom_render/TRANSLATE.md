@@ -78,7 +78,9 @@ for an unedited video whose camera wrote true UTC. It is wrong for:
   is from before the edit ([Edit Capture
   Time](../lightroom/INGEST.md#edit-capture-time));
 - **an offset copied from a modify date or an import time**, which is
-  the zone a file was saved or imported in;
+  the zone a file was saved or imported in; and once such a photo's time
+  is edited, it has no offset at all, and is read in `capture_time_zone`
+  or as UTC;
 - **a time with no seconds, or a bare date**, which it cannot parse, so
   the photo gets no capture time;
 - **a camera that wrote local time into QuickTime's UTC field**, which

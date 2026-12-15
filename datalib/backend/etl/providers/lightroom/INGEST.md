@@ -279,8 +279,8 @@ the first says where a photo was taken:
    import time above, every video's `xmp:ModifyDate` (also set to the
    import time) and `xmp:MetadataDate` (when the metadata was last
    saved). So offsets from this source follow wherever the computer was.
-3. **nowhere new on an edit**: Edit Capture Time keeps what was there
-   (below).
+3. **nowhere new on an edit**: Edit Capture Time keeps an offset in
+   the XMP and removes one in `captureTime` (below).
 
 No other table holds a photo's offset, and there is no zone column. The
 Library filter's Date column reads its own year, month and day columns
@@ -345,7 +345,8 @@ Lightroom:
 
 ### Edit Capture Time
 
-**It moves the clock time and keeps the offset.** `originalCaptureTime`
+**It moves the clock time, keeps an offset kept in the XMP, and removes
+one kept in `captureTime`.** `originalCaptureTime`
 keeps the time from before the first edit, and so does `xmp:ModifyDate`;
 several edits leave only the first time and the last. For a file with no
 date, `originalCaptureTime` is the import's fallback (the file's
@@ -357,6 +358,12 @@ modified date in UTC), not a time the file ever held.
   −07:00 set to 14:00 becomes 14:00 −07:00.
 - **A video's edit adds `exif:DateTimeOriginal` with the new clock time
   and no offset**, and leaves `xmp:CreateDate`, with its `Z`, as it was.
+- **An offset in `captureTime` is removed**, even one Lightroom put there
+  itself: D05's `2024-07-03T14:00:00+02:00`, from the file's modify date,
+  shifted +3 hours with "time zone adjust", became `17:00:00.000` with
+  no offset, and the edit added `exif:DateTimeOriginal` and
+  `photoshop:DateCreated` at 17:00 with none either. Only the file still
+  says +02:00 (`RESULTS.md` §"Round 7").
 
 **Whether the kept offset is still right depends on what the edit was
 for**, and the catalog does not record that:
