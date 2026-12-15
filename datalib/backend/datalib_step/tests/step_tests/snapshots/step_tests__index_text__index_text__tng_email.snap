@@ -138,3 +138,30 @@ LCARS
 Ping @Geordi La Forge <laforge@enterprise.starfleet> if the glyph fails.
 
 End of report.
+
+
+=== tng_email 00000000-0000-8f7d-9c2c-0d472e9e7e01 riker@enterprise.starfleet
+--- chunk 0
+title: riker@enterprise.starfleet | text: riker@enterprise.starfleet to picard@enterprise.starfleet
+
+Labels: Chat
+
+A Google Talk chat of 3 messages.
+
+
+--- chunk 1
+title: riker@enterprise.starfleet | text: riker@enterprise.starfleet to picard@enterprise.starfleet — Sat 10 Jan 2026 22:14
+
+Poker in my quarters at 2100, Captain. Data is dealing.
+
+
+--- chunk 2
+title: riker@enterprise.starfleet | text: picard@enterprise.starfleet to riker@enterprise.starfleet — Sat 10 Jan 2026 22:15
+
+I'll bring the Earl Grey & my best bluff.
+
+
+--- chunk 3
+title: riker@enterprise.starfleet | text: riker@enterprise.starfleet to picard@enterprise.starfleet — Sat 10 Jan 2026 22:15
+
+Then I'll raise.

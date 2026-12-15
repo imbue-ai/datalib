@@ -1392,7 +1392,8 @@ fn format_address(addr: Option<AddressList<'_>>) -> String {
     for a in addr.mailboxes() {
         let email = a.address().unwrap_or_default();
         let name = a.name().unwrap_or_default();
-        if !name.is_empty() {
+        // Gmail writes a Google Talk chat's sender as `"addr" <addr>`.
+        if !name.is_empty() && !name.eq_ignore_ascii_case(email) {
             parts.push(format!("{name} <{email}>"));
         } else if !email.is_empty() {
             parts.push(email.to_string());
@@ -2328,5 +2329,24 @@ Content-Type: text/html; charset=utf-8
         assert!(body.contains("Number One, to my ready room."), "{body}");
         assert!(body.contains("A Google Talk chat of 2 messages."), "{body}");
         assert!(!body.contains("<b>riker</b>"), "{body}");
+    }
+
+    /// A sender whose name is their address, as Gmail writes a chat's
+    /// `From`, is shown once, not as `addr <addr>`.
+    #[test]
+    fn a_name_that_is_the_address_is_shown_once() {
+        let shown = |header: &str| {
+            let raw = format!("From: {header}\r\n\r\nbody");
+            let msg = MessageParser::default().parse(raw.as_bytes()).unwrap();
+            format_address(msg.from())
+        };
+        assert_eq!(
+            shown("\"riker@enterprise.example\" <riker@enterprise.example>"),
+            "riker@enterprise.example"
+        );
+        assert_eq!(
+            shown("William Riker <riker@enterprise.example>"),
+            "William Riker <riker@enterprise.example>"
+        );
     }
 }

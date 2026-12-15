@@ -523,7 +523,8 @@ email:
 
 - has no `Subject`, no `Date`, and a `Message-ID` ending in
   `.chat@gmail.com`;
-- is `From` the other person and `To` the account;
+- is `From` the other person, named by their address (`"addr" <addr>`,
+  which the render shows once), and `To` the account;
 - is `multipart/alternative`: a `text/xml` part holding the chat, and a
   `text/html` copy of it as bold names and lines.
 
