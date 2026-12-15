@@ -240,3 +240,25 @@ async fn a_problem_goes_with_what_it_was_about() {
     assert_eq!(codes(&repo, "kind:Problem").await, Vec::<String>::new());
     assert_eq!(codes(&repo, "").await, ["bridge", "t2", "ws"]);
 }
+
+/// A pass after the first copies only what changed, the problems'
+/// severities and codes included.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_problem_found_later_reaches_the_index_with_what_only_it_has() {
+    let root = fresh_root();
+    let repo = library_at(&root).await;
+    let mut t2 = thread_in("ws", "bridge", "t2", 2);
+    t2.problems = vec![found(
+        "t2",
+        "t2",
+        Outcome::Nulled,
+        Problem::lossy("no_table", None, "a star chart"),
+    )];
+    sync(&root, vec![], vec![t2], vec![]).await;
+    assert_eq!(codes(&repo, "code:no_table").await, ["no_table"]);
+    assert_eq!(codes(&repo, "severity:error").await, Vec::<String>::new());
+    assert_eq!(
+        codes(&repo, "severity:warning").await,
+        ["coercion_failed", "no_emoji", "no_table"]
+    );
+}
