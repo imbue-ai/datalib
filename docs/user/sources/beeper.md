@@ -173,8 +173,11 @@ How the mirrored tables are named and kept:
 | mx_reactions | `index.db` | one reaction: `eventID` is the message it is on, `description` the emoji | `roomID`, `reactionID` |
 | message | each `local-*/megabridge.db` | an on-device bridge's record of one message: the network's own id (`id`, `part_id`) beside its Matrix event (`mxid`) | `bridge_id`, `mxid` |
 
-The app's `mx_room_messages.id` column (a local row number the app
-renumbers on a re-index) and the bridge's `message.rowid` are left out.
+The app's `mx_room_messages.id` column and the bridge's `message.rowid`
+are left out. `id` is a local row number: a message the app deletes and
+fetches again gets a new one, which happens after clearing a chat's
+messages in Beeper's storage settings, or after logging out, which
+deletes the app's `index.db`.
 
 **Which id is which:**
 

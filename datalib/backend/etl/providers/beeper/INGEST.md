@@ -66,8 +66,12 @@ finds nothing new commits nothing.
    chats: `threads` (one row per chat), `participants`,
    `participant_identifiers` (the numbers and addresses the app knows
    for a person), `mx_room_messages` and `mx_reactions`.
-   `mx_room_messages` declares a local `id` as its key, which a re-index
-   renumbers, so the mirror leaves that column out and keys the table on
+   `mx_room_messages` declares a local `id` as its key (SQLite
+   `AUTOINCREMENT`). The app keeps a message's `id` when it rewrites the
+   row, but a message it deletes and fetches again gets a new one, and
+   a new `index.db` numbers from 1 again. Clearing a chat's messages in
+   Beeper's storage settings deletes them; logging out deletes
+   `index.db`. So the mirror leaves that column out and keys the table on
    `(roomID, eventID)`: a message is its Matrix event in its room.
 2. **Every `local-*/megabridge.db`**, the on-device bridges' own
    databases. Only `message` is mirrored, keyed on `(bridge_id, mxid)`:
@@ -118,8 +122,9 @@ sending the token in the environment variable `token_env_var` names
 
 The pass reads the API only to drive the download; every message is
 still read from `index.db`. The API names a message by `index.db`'s
-local row number (`mx_room_messages.id`), which a re-index renumbers,
-while the copy keys it by its Matrix event; and every message the API
+local row number (`mx_room_messages.id`), which changes when the app
+deletes the message and fetches it again (§ above), while the copy keys
+it by its Matrix event; and every message the API
 returned was in `index.db` with the same content.
 
 Nothing in `index.db` says whether a chat has been paged to its start,

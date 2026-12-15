@@ -192,8 +192,8 @@ pub fn default_beeper_data_dir() -> PathBuf {
 /// The tables of `index.db` render reads: the chats, their people and
 /// the numbers and addresses Beeper knows for them, the messages and the
 /// reactions. `mx_room_messages` declares its local row number as its
-/// key, which a re-index renumbers; a message is its Matrix event in its
-/// room.
+/// key, which changes when the app deletes a message and fetches it
+/// again (`INGEST.md`); a message is its Matrix event in its room.
 fn index_options(index_db: &Path) -> MirrorOptions {
     MirrorOptions {
         include_tables: [
