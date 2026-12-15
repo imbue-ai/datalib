@@ -338,13 +338,15 @@ async fn settle_own(conn: &mut SqliteConnection) -> Result<()> {
              SELECT k.uuid, coalesce(c.own, 0), CASE \
                  WHEN n.uuid IS NULL THEN 0 \
                  WHEN n.document_uuid IS NULL THEN 1 \
+                 WHEN n.document_uuid <> n.uuid THEN 0 \
                  ELSE (SELECT count(*) FROM datalib_nodes d INDEXED BY nodes_by_document \
                         WHERE d.document_uuid = n.uuid) END \
                FROM temp.counts_candidates k \
                LEFT JOIN datalib_nodes n INDEXED BY sqlite_autoindex_datalib_nodes_1 \
                  ON n.uuid = k.uuid \
                LEFT JOIN node_counts c ON c.node_uuid = k.uuid \
-              WHERE n.uuid IS NULL OR n.document_uuid IS NULL OR n.document_uuid = n.uuid"
+              WHERE n.uuid IS NULL OR n.document_uuid IS NULL OR n.document_uuid = n.uuid \
+                 OR c.own > 0"
         ),
         sql!(
             "etl.render.counts.keep_changed_own",
@@ -609,6 +611,29 @@ mod tests {
             .fetch_one(pool)
             .await
             .unwrap()
+    }
+
+    /// A node of its own that becomes a row of a document is counted there
+    /// and no longer beside it: a problem is filed under its source until
+    /// its document is rendered.
+    #[tokio::test]
+    async fn a_node_that_goes_into_a_document_is_counted_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let pool = open_index(&dir.path().join("db.sqlite")).await.unwrap();
+        let lock = WriteLock::for_index(pool.clone());
+        apply_nodes(&lock, &[place("ch", None), place("m1", None)])
+            .await
+            .unwrap();
+        seal(&lock).await.unwrap();
+        assert_eq!(counts(&pool).await, recounted(&pool).await);
+
+        delete_documents(&lock, &["m1".to_string()]).await.unwrap();
+        apply_one(&lock, &with_messages("t1", "ch", &["m1"]))
+            .await
+            .unwrap();
+        seal(&lock).await.unwrap();
+        assert_eq!(counts(&pool).await, recounted(&pool).await);
+        close_index(pool).await.unwrap();
     }
 
     /// The counts follow each kind of write as a count from nothing would
