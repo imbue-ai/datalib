@@ -148,7 +148,7 @@ class LibrarySyncTest(unittest.TestCase):
 
     @classmethod
     def datalib_nodes(cls) -> list[tuple[str, int]]:
-        """How many grid rows each source has. The grid index is plain
+        """How many nodes each source has. The grid index is plain
         SQLite."""
         db = (
             cls.root

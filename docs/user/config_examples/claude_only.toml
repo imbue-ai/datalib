@@ -49,7 +49,7 @@ inputs = ["*/render_markdown"]
 # The app's own surface: `unified_grid_and_search_index` serves the grid, the document
 # view and the document picker. Without it the UI has no search — it is
 # an applet rather than a built-in so the backend does not have to know
-# what a grid row is.
+# what a node is.
 [[applets]]
 group = "unified_grid_and_search_index"
 id = "unified_grid_and_search_index"

@@ -208,7 +208,7 @@ fn frame(says: Vec<Block>) -> Section {
     Section::says(None, says)
 }
 
-/// A part of a page that has a grid row of its own.
+/// A part of a page that has a node of its own.
 fn part(uuid: &str, says: Vec<Block>) -> Section {
     Section::in_box(uuid, format!("msg msg--garmin {PAGE_PART}"), says)
 }
@@ -366,7 +366,7 @@ fn render_family(
     Ok(!charts.is_empty())
 }
 
-/// One section and one grid row per day with any value, newest first.
+/// One section and one node per day with any value, newest first.
 /// Returns how many days.
 fn render_daily_log(out: &mut Out<'_>, parsed: &ParsedGarmin, who: &str) -> Result<usize> {
     let source_id = out.source_id;

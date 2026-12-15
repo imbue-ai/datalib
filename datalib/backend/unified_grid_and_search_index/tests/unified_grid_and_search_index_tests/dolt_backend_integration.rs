@@ -72,7 +72,7 @@ pub(crate) async fn insert_rows(writer: &sqlx::SqlitePool, rows: &[DatalibNode])
         row.bind_into(sql.query())
             .execute(writer)
             .await
-            .expect("insert grid row");
+            .expect("insert node");
     }
 }
 

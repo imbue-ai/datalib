@@ -8,7 +8,7 @@
 //! searched are `coverage` spans (`replies:<channel>`), and each run
 //! searches the gaps. A reply newer than its stored root's `latest_reply`
 //! sends the root to be read again, and the thread is then owed like any
-//! other. INGEST.md § "Threads" has the rules.
+//! other. INGEST.md § "What a run still owes" has the rules.
 
 use std::collections::{BTreeMap, HashSet};
 

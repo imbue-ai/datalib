@@ -1,8 +1,7 @@
 #!/usr/bin/env -S uv run python
 """What keying a render store's rows by their document costs and saves on
 a store larger than the page cache: the same rows under the key
-`datalib_nodes` has now and under `(document_uuid, uuid)`. The dated results
-are in `hack/doltlite_key_by_document/README.md`; the write-up is
+`datalib_nodes` has now and under `(document_uuid, uuid)`. The write-up is
 `docs/dev/doltlite.md` § "What a write costs".
 
     bazelisk build //third-party/doltlite:doltlite

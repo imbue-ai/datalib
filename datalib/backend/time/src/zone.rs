@@ -101,13 +101,6 @@ impl NamedZone {
         on_clock(instant, self.offset_at(instant))
     }
 
-    /// The offset from UTC here at the instant `ms` (Unix milliseconds),
-    /// in seconds east; `None` for an instant past the range.
-    pub fn offset_secs_at_millis(&self, ms: i64) -> Option<i32> {
-        let at = Timestamp::from_millisecond(ms).ok()?;
-        Some(self.offset_at(at).seconds())
-    }
-
     /// The instants a wall-clock time here can mean: one, two in the hour
     /// the clocks go back (earlier first), none in the hour they skip.
     pub fn from_local(&self, local: DateTime) -> LocalResult {

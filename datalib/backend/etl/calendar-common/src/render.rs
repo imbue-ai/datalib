@@ -1,4 +1,4 @@
-//! `render_all` — one document, one grid row and its edges per event,
+//! `render_all` — one document, one node and its edges per event,
 //! handed to the render driver's callback. Everything provider-specific
 //! arrives in the [`CalendarRenderProfile`] and the events.
 

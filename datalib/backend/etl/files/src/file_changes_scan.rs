@@ -378,26 +378,10 @@ impl<F: AtRel> Scan<F> {
         self.files.iter().find(|f| f.rel() == rel)
     }
 
-    /// Whether `rel` is a path this scan did not find and may only have
-    /// failed to see: it lies under, or is, an entry the walk could not
-    /// read. A row about such a path was not tried again this run.
-    pub fn could_not_see(&self, rel: &str) -> bool {
-        self.file(rel).is_none()
-            && self
-                .errors
-                .iter()
-                .any(|e| match e.path.strip_prefix(&self.root) {
-                    Ok(dir) => {
-                        let dir = dir.to_string_lossy();
-                        dir.is_empty() || dir == rel || is_under(rel, &dir)
-                    }
-                    Err(_) => true,
-                })
-    }
-
-    /// [`Self::could_not_see`] as a value that outlives the scan, for
-    /// [`RunProblems::records_tried_all_but`](datalib_etl::run_problems::RunProblems::records_tried_all_but):
-    /// the paths this walk has no verdict on.
+    /// Whether a root-relative path is one this scan did not find and may
+    /// only have failed to see: it lies under, or is, an entry the walk
+    /// could not read. A value that outlives the scan, for
+    /// [`RunProblems::records_tried_all_but`](datalib_etl::run_problems::RunProblems::records_tried_all_but).
     pub fn unseen(&self) -> impl Fn(&str) -> bool + Send + Sync + 'static {
         let blind: Vec<Option<String>> = self
             .errors
@@ -427,7 +411,7 @@ impl<F: AtRel> Scan<F> {
 
     /// Everything this walk could not do, into the run's problems: the
     /// listing row of [`Self::walk_problems_as`], and a
-    /// `record:<name>:<path>` row per file it found and did not read: one it
+    /// `<name>:<path>` row per file it found and did not read: one it
     /// could not open is an error, one over `max_bytes` a warning. A file
     /// read again loses its row; one under an entry the walk could not read
     /// keeps it.
@@ -448,7 +432,7 @@ impl<F: AtRel> Scan<F> {
         found.records_tried_all_but(name, self.unseen());
     }
 
-    /// A `record:<name>:<path>` row per file this scan found and could not
+    /// A `<name>:<path>` row per file this scan found and could not
     /// open, for a scan hashing part of a listing already reported.
     pub fn report_unreadable(&self, found: &datalib_etl::run_problems::RunProblems, name: &str) {
         found.records_failed(

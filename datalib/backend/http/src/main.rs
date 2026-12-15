@@ -17,10 +17,10 @@ pick a port). Every route needs the API token it writes to \
 <data_root>/system/api-token on each start, sent as \
 `Authorization: Bearer <token>`; DATALIB_TOKEN pins it instead. The \
 guides <origin>/agent/config.md and <origin>/agent/cards.md need no token. \
-It answers only to a request sent to localhost, a name under .localhost, \
-127.0.0.1, [::1] or Imbue Studio's names (*.personal-imbue.com, \
-studio.imbue.com); DATALIB_ALLOWED_HOSTS adds the names a proxy or \
-another machine reaches it by (`datalib.lan *.proxy.example`).";
+A request that carries the token is answered whatever name it was sent to; \
+one that does not only when sent to localhost, a name under .localhost, \
+127.0.0.1, [::1] or a name DATALIB_ALLOWED_HOSTS lists \
+(`datalib.lan *.proxy.example`).";
 
 const EXAMPLES: &[Example] = &[
     Example {
@@ -168,7 +168,7 @@ async fn main() -> anyhow::Result<()> {
     let allowed_hosts = AllowedHosts::from_env()?;
     if !allowed_hosts.names().is_empty() {
         tracing::info!(
-            "answers to {} besides the loopback names",
+            "answers to {} without a token, besides the loopback names",
             allowed_hosts.names().join(" ")
         );
     }

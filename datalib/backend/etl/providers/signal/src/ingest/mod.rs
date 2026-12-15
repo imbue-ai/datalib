@@ -68,7 +68,7 @@ pub struct FetchSummary {
     pub backups_read: Vec<String>,
     /// The last snapshot read, and what it held.
     pub snapshot: String,
-    /// Blake3 hex of that snapshot (see `schema_raw::SNAPSHOT_BLAKE3_RECIPE_DOC`).
+    /// Blake3 hex of that snapshot (see `schema_raw::INGESTED_BACKUPS_DDL`).
     pub snapshot_blake3: String,
     pub recipients: usize,
     pub chats: usize,

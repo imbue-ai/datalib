@@ -109,7 +109,7 @@ fn scrub_commit(s: &str) -> String {
 /// what names the snapshot directory, and the step whose tree the store
 /// sits in; `"*"` is every step of that stanza. A store not listed is
 /// dumped in full. Lightroom names only its `ingest`, because its render
-/// store is not a mirror of anything: it is the grid row per photo that
+/// store is not a mirror of anything: it is the node per photo that
 /// this golden is here to show.
 const ROW_COUNT_ONLY_STEPS: &[(&str, &str)] = &[
     ("apple_photos", "*"),

@@ -16,7 +16,7 @@ pub fn short_ts(ms: i64) -> String {
 }
 
 /// A stamp on the page, as every document writes one; `short_ts` is for
-/// a grid row's text.
+/// a node's text.
 pub fn stamp(ms: i64) -> Inline {
     match datalib_time::IsoOffsetTimestamp::from_unix_millis(ms) {
         Some(t) => Inline::Time(t.to_rfc9557_secs()),
