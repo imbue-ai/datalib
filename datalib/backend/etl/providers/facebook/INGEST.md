@@ -2,11 +2,13 @@
 
 The `facebook` source mirrors the export Facebook produces under
 **Accounts Center → Your information and permissions → Download your
-information**, in its **JSON** format. It is file-backed: the one
-setting is `export.path`, the directory the zips were unpacked into. The
-HTML format of the same export is not read — the two carry the same
-records, and JSON is the one a program can trust. What the records read
-as is in [`TRANSLATE.md`](../facebook_render/TRANSLATE.md).
+information**, in its **JSON** format. The HTML format of the same
+export carries the same records, and JSON is the one a program can
+trust. How to request the export, what is left out, and the store's
+tables are on the source's page,
+[`docs/user/sources/facebook.md`](../../../../../docs/user/sources/facebook.md)
+(`datalib-step help facebook`). What the records read as is in
+[`TRANSLATE.md`](../facebook_render/TRANSLATE.md).
 
 The shapes below were read off a real export; the TNG fixture under
 `tests/fixtures/facebook_tng/` reproduces them at the same paths.
@@ -88,40 +90,28 @@ Three things every file does that a reader has to know:
   as UTF-8, which leaves correct text — and genuine latin-1 — alone.
 - **A tagged person is markup.** `@[<id>:2048:<Name>]` in a caption or
   description.
-- **A person is a name.** No file gives a person an id. An account
-  deleted since is written `Facebook user` or as an empty name, and a
-  group can hold several of them, indistinguishable.
+- **A person is a name** (the page says what that costs). An account
+  deleted since is written `Facebook user` or as an empty name.
 
 ## What ingest does
 
-`ingest::fetch` walks every `*.json` under the export root. Each file
-becomes one table, named for its path with the extension dropped,
-non-alphanumerics collapsed to `_` and a trailing `_<digits>` removed —
-that suffix is the chunk index Facebook splits a long file on, and every
-chunk belongs in the one table
-(`your_facebook_activity_posts_your_posts_check_ins_photos_and_videos`,
-`your_facebook_activity_posts_album`). Each record is one row: `id` is
-the record's `fbid` when it has one, else a uuidv5 over the table and
-the record's canonical JSON; `payload` is the record. An `fbid` is not
-always one record's alone — two saved versions of one post can share
-it — so where an `fbid` names records that differ, each is keyed by
-its content instead, and neither overwrites the other. `schema_raw.rs`
-names the tables something reads and pins each to the path it comes from.
+`ingest::fetch` walks every `*.json` under the export root and makes
+each file a table, by the naming and keying rule on the page. The
+trailing `_<digits>` it drops is the chunk index Facebook splits a long
+file on. An `fbid` is not always one record's alone — two saved
+versions of one post can share it — hence the content key where they
+differ. `schema_raw.rs` names the tables something reads and pins each
+to the path it comes from.
 
 An export can be made by anyone (`etl/files/README.md` § "An export can
-be made by anyone"). A symbolic link under `export.path` is not followed:
-it is a `listing:files` problem naming it, and nothing is deleted that
-run. A `uri` is read only if the walk found that file, so one that
+be made by anyone"), so a symbolic link under `export.path` is not
+followed. A `uri` is read only if the walk found that file, so one that
 reaches past a link is a media file "not in the export".
 
-Messenger is the exception (`ingest/messenger.rs`): every conversation
-lands in two tables, not a table each. `messenger_threads` has a row
-per conversation, keyed by the digits its directory ends in, holding
-`{thread_id, folder, thread}` — the file without its messages.
-`messenger_messages` has a row per message, keyed
-`<thread id>:<timestamp_ms>:<n>`, holding `{thread_id, message}`; `n`
-counts messages of one millisecond from the oldest, so a key stays put
-as newer messages arrive. A message's media edges are its own.
+Messenger is the exception (`ingest/messenger.rs`), with the two
+tables the page describes. A message's `n` counts from the oldest so
+that its key stays put as newer messages arrive. A message's media
+edges are its own.
 
 The whole run is one snapshot in one transaction: every row is upserted,
 then every row of each table the export no longer holds is deleted. A
@@ -137,10 +127,9 @@ disk once and stored in the sibling `blobs.sqlite`, with one
 reference is stored once and reached twice. Bytes already in the CAS are
 found through the edge table's `blake3` and not re-read; a `uri` no file
 answers to (the export left it out, as it does for some videos) is a
-`not_found` warning on its edge, `media_blobs:<record>#<uri>`, and a
-`media_missing` count, never a failed run. A file that is there and
-will not read is an error on its edge instead. Either row is deleted by
-the next run that reads the file. The bytes are held in memory only
+problem on its edge (the page has the row) and a `media_missing` count,
+never a failed run. The row is deleted by the next run that reads the
+file. The bytes are held in memory only
 up to 32 MB between flushes, since a real export's media runs to
 gigabytes.
 
@@ -160,32 +149,26 @@ pruned this run (below) keeps its edges, as it keeps its row.
 
 Every file is mirrored, ad preferences, login history, search history
 and notification settings among them: they are the record of what
-Facebook holds about the account, and a table is cheap. A media file the
-export ships but no JSON record names is not.
+Facebook holds about the account, and a table is cheap.
 
 ## When part of a run fails
 
 Every run reads the whole export, so each of these is a `problems` row
 that the next run which reads the thing clears:
 
-- **A file that will not read or parse** is a `listing:file <path>` row.
-  Its table is upserted but not pruned this run: chunks of one table
-  (`album/0.json`, `album/1.json`) share it, and the rows of the chunk
-  that failed are missing from this run's set without having gone.
+- **A file that will not read or parse**: its table is upserted but
+  not pruned this run, since chunks of one table (`album/0.json`,
+  `album/1.json`) share it, and the rows of the chunk that failed are
+  missing from this run's set without having gone.
 - **A chunk missing from a table the export has the rest of** — an
-  export unpacked only in part — is a `listing:file <path>` row, and the
-  table is upserted but not pruned. Each run records in `ingested_files`
-  (scope `facebook/<table>`) the chunk files it read a table from, and a
-  table prunes only while every one of them is there. A table none of
-  whose files is in the export was left out of it, and keeps its rows.
-  An export that really has fewer parts of a table than the last one
-  looks the same as a partial unpack. Resetting the ingest step
-  (`datalib-pipeline reset <data_root> <group>/ingest`) deletes every
-  row of its store, those `ingested_files` rows included
-  (`doltlite_raw::reset_store`), so the next run stores the export as
-  it is.
+  export unpacked only in part — leaves the table upserted but not
+  pruned. Each run records in `ingested_files` (scope
+  `facebook/<table>`) the chunk files it read a table from, and a table
+  prunes only while every one of them is there. A reset deletes those
+  `ingested_files` rows with the rest of the store
+  (`doltlite_raw::reset_store`).
 - **A directory the walk could not list** (or an entry it could not
-  stat) is a `listing:files` row, and no table is pruned that run.
+  stat): no table is pruned that run.
 - **An export path with nothing at it** fails the run: there is nothing
   to mirror, and an empty walk would read as an export that holds
   nothing.

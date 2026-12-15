@@ -9,8 +9,8 @@ the raw store.
 
 **Settings & privacy** → **Settings** → **Accounts Center** → **Your
 information and permissions** → **Download your information**. Choose
-**Facebook**, pick **JSON** as the format (the HTML flavour is not
-read), **High** media quality, and the date range you want, then unzip
+**Facebook**, pick **JSON** as the format, **High** media quality, and
+the date range you want, then unzip
 the files it emails you into one directory:
 
 ```sh
@@ -21,10 +21,7 @@ A large account comes as several zips; unzipping them all into the one
 directory is right, because they are slices of one tree
 (`your_facebook_activity/`, `connections/`, …). Point `export.path` at
 that directory. Every JSON file in it becomes a table in the raw store,
-every photo or video a record points at is copied into the store, and
-the posts, albums, comments, reactions and friends are rendered. Each
-export is complete, so re-ingesting a newer one drops what Facebook
-stopped including.
+and every photo or video a record points at is copied into the store.
 
 ### Limitations
 
@@ -49,6 +46,13 @@ stopped including.
   can keep them except requesting each export with the full date range.
   A whole file or category missing from the newer export is different:
   its table is left as it was.
+- **A newer export that splits a file into fewer numbered parts than the
+  last one keeps the older records of that file.** It looks the same as
+  an export unzipped only in part, so the table keeps last sync's rows
+  and a `listing:file` problem names the missing part. Cause: Datalib's
+  implementation, chosen so a partial unzip never deletes. What changes
+  it: reset the ingest step (`datalib-pipeline reset <data_root>
+  <group>/ingest`), which empties the store, and sync again.
 - **Something you deleted on Facebook disappears from the copy only when
   you ingest an export made after the deletion.** Cause: the export
   format. Nothing makes it sooner.
@@ -130,20 +134,11 @@ filtered`, `Messenger · end-to-end encrypted`, …), and a group post
 under its group, a node of kind `Facebook Group`; `project:` finds
 either by name (`project:Messenger`). It renders no time series.
 
-The raw store is `<data_root>/<source id>/ingest/entities.doltlite_db`,
-and every JSON file of the export is a table in it, named after the
-file's path (`raw_stores.md` § Facebook). Messenger is in two tables,
-`messenger_threads` and `messenger_messages`. "Me" is the profile's
-full name: a message is yours when its `sender_name` equals
-`profile_v2.name.full_name` in
-`personal_information_profile_information_profile_information`. A
-message's row id starts with its conversation's id, which is the digits
-the conversation's folder name ends in.
-
 ## The raw store
 
-The store mirrors Facebook's "Download your information" export in its
-JSON format, read from the folder `export.path` names. Its tables are
+The raw store, `<data_root>/<source id>/ingest/entities.doltlite_db`,
+mirrors Facebook's "Download your information" export in its JSON
+format, read from the folder `export.path` names. Its tables are
 not fixed: **every JSON file of the export becomes a table of its own**,
 created the first time a sync meets that file, so `current.json` lists
 no record tables for this source. Use `.tables` in the shell to see

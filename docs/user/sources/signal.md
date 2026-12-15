@@ -40,8 +40,7 @@ params name.
   Cause: Datalib's implementation; the `backup` table takes only `path`
   and `aep_env_var`, and refuses any other key. Nothing can narrow it.
 - **The first sync decrypts every backup in the folder, one after
-  another.** Each snapshot is read whole and kept as its own version of
-  the store, dated when Signal took it. A folder of 30 daily backups
+  another.** Each snapshot is read whole. A folder of 30 daily backups
   costs 30 full decrypts on the first sync. Later syncs read only the
   backups the store does not yet hold. Cause: Datalib's implementation
   (it keeps every backup as a version so two can be compared). To make
@@ -126,34 +125,20 @@ params name.
 - **One rendered document per chat**: a one-to-one chat, a group, or
   Note to Self, with every message in it. Nodes have kind
   `Signal Chat` (the document) and `Signal Message` (one per message
-  shown). No time series.
+  shown). A message you sent shows as "Me". No time series.
 - **Everyone the backup holds a number or an account id for has a
   `Contact` card**, with the name the backup shows and both, under the
   source's one `People` place (kind `People`), which has no record in
   Signal. A group has no card, and neither have you: the backup does not
   say your number.
-- The raw store is `<data_root>/<source id>/ingest/entities.doltlite_db`;
-  attachment bytes are in `blobs.sqlite` beside it. Messages are in
-  `chat_items`, chats in `chats`, people and groups in `recipients`.
-  `docs/user/raw_stores.md` § "Signal (`signal`)" lists every column.
-- **"Me"** is the recipient whose id is `self`. A message you sent has
-  `author_id = 'self'` in `chat_items`, and the page shows it as "Me".
-- **A chat's id is the id of who it is with**: `chats.id` equals
-  `chats.recipient_id` (`aci:…`, `e164:+…`, `group:…`, `self`), except
-  for the rare chat that has nothing stable to go by.
-- **A message's id is `<chat>#<author>#<date_sent>`**, and the node's
-  `upstream_id` is that same string. `date_sent` is milliseconds since
-  1970.
-- **Each backup is a version of the store.** `dolt_log()` has one commit
-  per backup, `download signal: backup <folder name>`, dated when Signal
-  took it. To see what changed between two backups, diff the two
-  commits (`docs/dev/doltlite.md` § "What the upstream deleted on you").
 
 ## The raw store
 
-The store holds the newest Signal Android backup in the folder, decrypted:
-each `payload` is one frame of the backup (Signal's `backup.proto`),
-written as JSON by Datalib. Field names are the proto's in snake_case
+The raw store is `<data_root>/<source id>/ingest/entities.doltlite_db`,
+with attachment bytes in `blobs.sqlite` beside it. It holds the newest
+Signal Android backup in the folder, decrypted: each `payload` is one
+frame of the backup (Signal's `backup.proto`), written as JSON by
+Datalib. Field names are the proto's in snake_case
 (`date_sent`, `directional_details`). A field that can be one of several
 kinds is an object with one key naming the kind:
 `{"item": {"StandardMessage": {...}}}`, `{"directional_details":
@@ -163,9 +148,11 @@ backup's own numbers for recipients and chats (`$.id`, `$.chat_id`,
 `$.author_id`); those change when the account moves to a new phone, so
 **join on the `id` columns, never on those numbers.**
 
-Each backup read is one commit, so `dolt_log()` lists them, newest
+Each backup read is one commit, `download signal: backup <folder
+name>`, dated when Signal took it, so `dolt_log()` lists them, newest
 first, and `dolt_diff_chat_items('<older>', '<newer>')` lists what one
-backup lost or changed against another. A sync that finds no new
+backup lost or changed against another (`docs/dev/doltlite.md` § "What
+the upstream deleted on you"). A sync that finds no new
 backup commits only its `sync_runs` row, under the message `download
 <source id>: …`.
 

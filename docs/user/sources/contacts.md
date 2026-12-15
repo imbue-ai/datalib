@@ -12,8 +12,7 @@ the address book says; saying that several handles are one person is
 
 - **A `.vcf` export.** Most address books export vCards; point
   `vcf.path` at a directory of them. No credentials. Each file is an
-  address book, so deleting a `.vcf` deletes its contacts on the next
-  sync.
+  address book.
 - **A CardDAV server.** Put it in `carddav.server_url` — the host alone
   is usually enough, since discovery tries `/.well-known/carddav`. The
   login is latchkey's: register a service for the server's host
@@ -21,7 +20,7 @@ the address book says; saying that several handles are one person is
   `latchkey auth set`.
 
 An `addressbooks` list of names narrows a server to those address books,
-matched exactly; leave it out for all of them. The wizard's **Test
+matched exactly, case included; leave it out for all of them. The wizard's **Test
 connection** lists them to pick from.
 
 ### Limitations
@@ -29,10 +28,7 @@ connection** lists them to pick from.
 Both ways in (`carddav`, a server; `vcf`, a folder of files):
 
 - **The copy holds every address book unless `addressbooks` names some.**
-  With no `addressbooks` list, every address book the server lists
-  under your account is mirrored; with one, only the books whose name
-  matches exactly, case included. Cause: Datalib's own choice of
-  default. A name that matches no book is a `config:addressbooks:<name>`
+  Cause: Datalib's own choice of default. A name that matches no book is a `config:addressbooks:<name>`
   problem row, and if no name matches at all the run fails rather than
   mirroring every book.
 - **Narrowing `addressbooks` later does not remove what was already
@@ -147,20 +143,6 @@ From `.vcf` files (`vcf`):
   the raw store names one: a node of kind `Address Book`, whose name the
   grid's In column shows. Nothing else is rendered: no time series, no
   occurrences.
-- **The raw store** is `<data_root>/<source id>/ingest/entities.doltlite_db`.
-  The cards are in `contacts`, one row per vCard, the whole card as text
-  in `json_extract(payload, '$.vcard')`. Group membership is already
-  split out in `contact_group_members`, and labels (`CATEGORIES`, which
-  is how Google's export says which labels a contact has) in
-  `contact_categories`. Inline photos are in the blob store beside it.
-- **There is no "me" here.** An address book does not mark your own card.
-  To find which person a handle belongs to across sources, use the
-  contacts app ([contacts_app.md](../contacts_app.md)), not this store.
-- **A group's members are named by `UID`.** `contact_group_members.member`
-  is as the card wrote it (`urn:uuid:<UID>`, sometimes `mailto:`);
-  `member_id` is the `contacts.id` it points at, which may not exist if
-  the member card was deleted. A contact's keys are scoped to its
-  address book: the same `UID` in two books is two rows.
 
 ## Fastmail Contacts
 
@@ -194,10 +176,6 @@ nothing else; `addressbooks` narrows it to the address books you name.
 Everything under [Contacts (CardDAV)](#contacts-carddav) for a CardDAV
 server applies; the server is always `https://carddav.fastmail.com/dav/`.
 
-- **The copy holds every Fastmail address book unless `addressbooks`
-  names some.** Names are matched exactly against each book's name as
-  Fastmail shows it. Narrowing the list later leaves the dropped books'
-  contacts in the copy, unchanged, as described above.
 - **The creation time is known only for Fastmail.** Fastmail writes a
   `CREATED` line on every card, which becomes the contact's created
   time; other servers and files leave it empty. Cause: the services.
@@ -221,21 +199,17 @@ The first time, latchkey needs an OAuth client to sign in with:
 
 An empty `google` table copies every contact. `labels = ["Bridge crew"]`
 copies only the contacts with one of those labels, named as Google
-Contacts shows them. A contact that loses the label leaves the copy, and
-so does one whose label you take out of the list; a name no label has is
-reported on the source and deletes nothing. After the first sync, each run
-asks Google only for what changed since the last, and fetches only the
-photos that are new. Two lists Google keeps apart are not mirrored:
-**Other contacts** (the addresses Google saved because you wrote to
-them) and your organization's directory, since the login latchkey makes
-has no permission to read either. A contact of a colleague that you
-never saved is in the second.
+Contacts shows them: a contact that loses the label leaves the copy, and
+so does one whose label you take out of the list. After the first sync,
+each run asks Google only for what changed since the last, and fetches
+only the photos that are new.
 
 ### Limitations
 
 - **Only the account's own "Contacts" list is mirrored.** Other
   contacts (the addresses Google saved because you wrote to them) and
-  the organization's directory are not. Cause: the sign-in latchkey
+  the organization's directory, where a colleague's contact you never
+  saved is, are not. Cause: the sign-in latchkey
   makes has no permission to read either. Nothing changes it.
 - **`labels` narrows what is kept, not what is asked for.** Every
   contact is listed on every full listing, and those with none of the
@@ -277,7 +251,8 @@ under the blake3 hash of its bytes, which `contact_photos` names.
 
 The tables `contact_group_members`, `contact_categories` and `contact_photos` are derived from the cards:
 they are rewritten every time their card is written, and removed with
-it.
+it. `contact_categories` is the card's `CATEGORIES`, which is how
+Google's `.vcf` export says which labels a contact has.
 
 **Which id is which**
 
@@ -287,11 +262,13 @@ it.
 | an address book's URL path on the server; a file's path under the folder | `addressbooks.href` |
 | an address book | `addressbooks.id` = `<account id>!<href>`; `contacts.addressbook_id` |
 | a card's `UID` (or, for a `.vcf` card with none, an id made from its name) | `contacts.uid` |
-| a card | `contacts.id` = `<addressbook id>#<uid>` |
+| a card | `contacts.id` = `<addressbook id>#<uid>`, so the same `UID` in two books is two rows |
 | a card's URL path on the server; for a file, the file's path, with `#<n>` for its n-th card after the first | `contacts.href`, `listed_dav_resources.href` |
 | a card's version on the server (its etag) | `contacts.etag`, `listed_dav_resources.version` |
 
-**There is no "me".** An address book does not say which card is yours.
+**There is no "me".** An address book does not say which card is yours;
+the contacts app ([contacts_app.md](../contacts_app.md)) says which
+person a handle belongs to across sources.
 
 Every card with its address book's name:
 

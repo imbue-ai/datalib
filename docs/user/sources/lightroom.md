@@ -4,23 +4,21 @@
 
 `type = "lightroom"` — an Adobe Lightroom Classic catalog, the `.lrcat`
 file (`catalog.path`). Mirrors every table of the catalog as a
-deduplicated, versioned backup with full history; download-only,
-nothing is rendered.
+deduplicated, versioned backup with full history, and renders each
+photo and video as a document.
 
 The catalog is wherever Lightroom keeps it — by default
 `~/Pictures/Lightroom/Lightroom Catalog-v14.lrcat` or similar. It is
 safe to run while Lightroom has the catalog open: a `VACUUM INTO`
-snapshot is taken before reading. Only changed rows are stored on each
-run, every prior state stays queryable through `dolt_history_<table>`
-and `dolt_diff_<table>`, and an unchanged catalog produces no commit.
-Query the raw store directly with `datalib-doltlite`.
+snapshot is taken before reading (`snapshot`, `true` unless set;
+`false` reads the file in place).
 
 `catalog.path` can also be one of Lightroom's backup `.zip` files. And
 `backups.path`, beside the catalog or instead of it, is the folder
 Lightroom writes its backups into (by default a `Backups` folder beside
-the catalog): each backup becomes one commit, oldest first and dated
-when it was taken, so the store holds the catalog's history from before
-you started syncing it. Every later sync adds the backups taken since,
+the catalog): each backup is mirrored as an earlier version of the
+catalog, so the store holds the catalog's history from before you
+started syncing it. Every later sync adds the backups taken since,
 then mirrors the catalog on top.
 
 ### Limitations
@@ -51,9 +49,9 @@ then mirrors the catalog on top.
   Nothing changes it.
 - **History starts at the first sync, unless you point it at Lightroom's
   backups.** Cause: the file format: a catalog holds only its present
-  state. `backups.path` (unset unless given) replays each backup in that
-  folder as one commit, oldest first and dated when it was taken. A
-  backup is only as detailed as Lightroom's backup schedule.
+  state. `backups.path` (unset unless given) adds the history the
+  backups hold. A backup is only as detailed as Lightroom's backup
+  schedule.
 - **With a backups folder and no `catalog.path`, the copy is only as new
   as the newest backup.** Cause: the file format. If the newest backup
   the store holds is later removed from the folder, the copy stays on it
@@ -75,10 +73,13 @@ then mirrors the catalog on top.
   format (the XMP is the only place Lightroom keeps a title and the
   capture offset). The render then reports one problem on the source
   saying so.
-- **Every change to the catalog renders every photo again.** Cause:
-  Datalib's implementation: all photos are one render unit over 25 whole
-  tables, so a sync that changed any of them redoes the whole grid.
-  Nothing changes it.
+- **A change to a table's columns renders every photo again.** Cause:
+  Datalib's implementation: a render redraws only the photos whose rows
+  changed since the last render, found by comparing the two commits,
+  and when a table it reads cannot be compared that way (its columns
+  changed, as a Lightroom upgrade can do) it redraws them all. A change
+  to any folder, keyword or collection redraws that whole tree. Nothing
+  changes it.
 - **A smart collection holds no photos.** It is in the Library tree among
   the collections, empty, and is not a collection on the photo. Cause:
   the file format: a smart collection is stored as rules, with no member
@@ -111,23 +112,6 @@ faces or by person keywords (`pictured:`, which `with:` reads too), its
 rating (`rating:`) and each collection it is in (`collection:`). Nothing
 is rendered as time series or occurrences.
 
-The raw store, `<data_root>/<source id>/ingest/entities.doltlite_db`, is
-the catalog table for table, under Lightroom's own names: `Adobe_images`
-(one row per image), `AgLibraryFile`, `AgLibraryFolder` and
-`AgLibraryRootFolder` (where its file is), `AgHarvestedExifMetadata`,
-`AgLibraryKeyword` with `AgLibraryKeywordImage`, `AgLibraryCollection`
-with `AgLibraryCollectionImage`, and `Adobe_AdditionalMetadata` (the
-XMP).
-
-- **A photo's identity** is `Adobe_images.id_global`. The other tables
-  point at it by `id_local`, which Lightroom may renumber; join on
-  `id_local` within one commit.
-- **History** is the store's: `dolt_log()` lists the syncs and replayed
-  backups that changed something, `dolt_history_Adobe_images` every
-  version of a photo's row. A replayed backup's commit is dated when the
-  backup was taken, so commit dates do not follow commit order.
-- There is no "me": the catalog is one person's.
-
 ## The raw store
 
 The store holds a copy of an Adobe Lightroom Classic catalog (a
@@ -138,7 +122,10 @@ out (113 to 135 tables in the catalogs measured); `.tables` and
 `.schema <table>` in `datalib-doltlite` list them. There is no `payload`
 column: each row is the row the catalog had. Values keep the catalog's
 own types, so a column with no declared type can hold an integer in one
-row and a blob in the next. Besides the mirrored tables the store has the
+row and a blob in the next. A photo's facts are mostly in
+`Adobe_images` (one row per image), `AgHarvestedExifMetadata`, the
+keyword and collection tables, and `Adobe_AdditionalMetadata` (the
+XMP). Besides the mirrored tables the store has the
 shared `problems`, `sync_runs` and `sync_scope_state`. A source with
 `backups.path` also has the backups ledger below.
 
@@ -152,7 +139,9 @@ choose tables.
 **Each sync replaces the whole copy.** The mirror drops every table and
 fills it again from the catalog; the storage engine stores only what
 changed, so a sync of an unchanged catalog commits only its `sync_runs`
-row. A table the
+row. Every earlier state of a row stays in `dolt_history_<table>`, each
+change in `dolt_diff_<table>`, and one table as it was at a commit is
+`dolt_at_<table>('<commit>')`. A table the
 catalog no longer has is gone from the current copy, and a dropped
 column is gone from `dolt_history_<table>` too; opening an earlier
 commit read-only (`<file>@<commit>`) reads it back.
@@ -164,7 +153,9 @@ with the message `download <source id>: backup <file>`. It then mirrors
 the newest state on top: the live catalog when `catalog.path` is set
 (`download <source id>: catalog <path>`), otherwise the newest backup
 again. A backup is known by the hash of its file, so renaming its folder
-does not replay it.
+does not replay it. A changed filter (`include_tables`, `skip_xmp` and
+the rest) shapes that last commit at once; earlier commits keep the
+filters they were made with.
 
 **Keys.** A table with a single-column UNIQUE index on `id_global` is
 keyed on it, so a renumbered `id_local` reads as an edit; other tables
@@ -178,11 +169,13 @@ change this.
 
 | you have | it is in the mirror as |
 |---|---|
-| a photo's Lightroom UUID | `Adobe_images.id_global`; the node's `upstream_id` |
-| an image's row number | `Adobe_images.id_local`, which `AgLibraryKeywordImage.image`, `AgLibraryCollectionImage.image` and others reference |
+| a photo's Lightroom UUID | `Adobe_images.id_global`, its identity; the node's `upstream_id` |
+| an image's row number | `Adobe_images.id_local`, which `AgLibraryKeywordImage.image`, `AgLibraryCollectionImage.image` and others reference; Lightroom may renumber it, so join on it within one commit |
 | its file | `Adobe_images.rootFile` → `AgLibraryFile.id_local` (`baseName`, `extension`, `folder`) → `AgLibraryFolder.id_local` (`pathFromRoot`, `rootFolder`) → `AgLibraryRootFolder.id_local` (`absolutePath`) |
 | a keyword | `AgLibraryKeyword.id_local`, joined to images by `AgLibraryKeywordImage` |
 | a collection | `AgLibraryCollection.id_local`, joined by `AgLibraryCollectionImage` |
+
+There is no "me": the catalog is one person's.
 
 Each image with its file's full path, rating and capture time:
 
