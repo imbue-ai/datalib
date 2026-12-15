@@ -674,7 +674,7 @@ async fn put_documents(
 pub(crate) const PROBLEM_NODES_OF_SCOPES: Sql = sql!(
     "etl.render.store.list_problem_nodes_of_scopes",
     "SELECT uuid FROM problem_nodes INDEXED BY problem_nodes_by_scope \
-      WHERE scope_key IN (SELECT value FROM json_each(?))"
+      WHERE scope_key IN (SELECT value FROM json_each(?)) AND step_id = ?"
 );
 
 pub(crate) const DELETE_PROBLEM_NODES: &[Sql] = &[
@@ -693,22 +693,15 @@ pub(crate) const DELETE_PROBLEM_NODES: &[Sql] = &[
     ),
 ];
 
-/// Make the problems a render store holds as nodes for `scopes`
-/// (`ProblemNodeRow::scope_key`) exactly `wanted`: each one's row in
-/// `datalib_nodes`, its row in `problem_nodes`, and where it is in no
-/// document the `node_renders` row every such node has.
+/// Delete the problems `gone` from a render store and write `wanted`: each
+/// one's row in `datalib_nodes`, its row in `problem_nodes`, and where it is
+/// in no document the `node_renders` row every such node has.
 pub(crate) async fn replace_problem_nodes(
     conn: &mut SqliteConnection,
     write_lock: &WriteLock,
-    scopes: &str,
+    mut gone: Vec<String>,
     wanted: &[ProblemRows],
 ) -> Result<()> {
-    let mut gone: Vec<String> = PROBLEM_NODES_OF_SCOPES
-        .query_scalar()
-        .bind(scopes)
-        .fetch_all(&mut *conn)
-        .await
-        .context("list the problems filed before")?;
     // One filed under a document went with its rows; one the document
     // has now took their place, in no document until then.
     gone.extend(wanted.iter().map(|p| p.own.uuid.clone()));

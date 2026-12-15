@@ -6,10 +6,12 @@ use std::path::Path;
 use anyhow::{Context, Result};
 use async_trait::async_trait;
 use datalib_etl::processor::PlanContext;
+use datalib_etl_files::file_checkpoint::INGESTED_FILES_TABLE;
+use datalib_etl_markdown::ingest::CHECKPOINT_SCOPE;
 use datalib_etl_markdown_config::MarkdownRenderConfig;
 use datalib_etl_render::inputs::RenderUnit;
 use datalib_etl_render::processor::{
-    plan_source_render, Containers, RenderCtx, RenderProcessor, SourceRender,
+    plan_source_render, Containers, NodeName, RenderCtx, RenderProcessor, SourceRender,
 };
 
 use crate::render::headings::NoteKey;
@@ -36,15 +38,27 @@ impl SourceRender for MarkdownRender {
         render::RENDER_VERSION
     }
 
-    /// A problem the download keeps on a file names it by its path, which
-    /// is the note's unless the note gives itself an `id:`; the driver
-    /// then finds no row by that uuid, and the problem is on no note.
-    fn item_of_entity(&self, source_id: &str, table: &str, id: &str) -> Option<String> {
-        (table == "files").then(|| note::note_id(source_id, NoteKey::Path(id)).uuid)
-    }
-
-    fn upstream_of_entity(&self, table: &str, id: &str) -> Option<(&'static str, String)> {
-        (table == "files").then(|| (note::ENTITY_KIND_NOTE, id.to_string()))
+    fn nodes_of_record(&self, source_id: &str, table: &str, id: &str) -> Vec<NodeName> {
+        // A path the download could not read, or read only in part, is
+        // under the cursor's table rather than the store's own.
+        let path = match table {
+            "files" => Some(id),
+            INGESTED_FILES_TABLE => id
+                .strip_prefix(CHECKPOINT_SCOPE)
+                .and_then(|rest| rest.strip_prefix(':')),
+            _ => None,
+        };
+        let Some(path) = path else {
+            return Vec::new();
+        };
+        let mut names = vec![
+            note::note_id(source_id, NoteKey::Path(path)).into(),
+            NodeName::Upstream(note::ENTITY_KIND_NOTE, path.to_string()),
+        ];
+        names.extend(datalib_etl_render::folders::above_file(path, &|p| {
+            note::folder_id(source_id, p)
+        }));
+        names
     }
 
     async fn run(&self, raw_path: &Path, ctx: &RenderCtx<'_>) -> Result<String> {

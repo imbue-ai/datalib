@@ -55,9 +55,9 @@ pub(crate) mod contact_records;
 mod descendants;
 mod nodes;
 mod page;
-pub(crate) use page::replace_problem_nodes;
 #[cfg(test)]
-pub(crate) use page::{DELETE_PROBLEM_NODES, PROBLEM_NODES_OF_SCOPES};
+pub(crate) use page::DELETE_PROBLEM_NODES;
+pub(crate) use page::{replace_problem_nodes, PROBLEM_NODES_OF_SCOPES};
 mod planner_ranks;
 pub mod step_problems;
 

@@ -1053,9 +1053,12 @@ def _source_config(
         # export is asked for.
         source["api"] = {"exports": []}
     elif type_str == "discord":
-        # Two of the account's three servers. The limit is under the size
-        # of one file, which is left out and said to be.
-        source["api"] = {"servers": ["USS Enterprise", "Starfleet Academy"]}
+        # Two of the account's three servers, and one it is not in, which the
+        # download says. The limit is under the size of one file, which is
+        # left out and said to be.
+        source["api"] = {
+            "servers": ["USS Enterprise", "Starfleet Academy", "Deep Space Nine"]
+        }
         source["common"] = {"blob_size_limit_bytes": 1_000_000}
     elif type_str == "google_chat":
         # Picard signed in by browser, so latchkey names the account by his
