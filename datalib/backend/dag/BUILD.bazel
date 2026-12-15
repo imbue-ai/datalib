@@ -190,6 +190,7 @@ rust_test(
     deps = [
         "//datalib/backend/contacts:datalib_contacts",
         "//datalib/backend/curated_overlay:datalib_curated_overlay",
+        "//datalib/backend/env:datalib_env",
         "//datalib/backend/etl/render:datalib_etl_render",
         "//datalib/backend/migrate_config:datalib_migrate_config",
         "//datalib/backend/runtime:datalib_runtime",
@@ -267,6 +268,7 @@ rust_test(
         "@sample_library_0_59_0//file",
         "@sample_library_0_60_0//file",
         "@sample_library_0_61_0//file",
+        "@sample_library_0_62_0//file",
     ],
     edition = "2021",
     env = {
@@ -276,6 +278,7 @@ rust_test(
             "0.59.0=$(rlocationpath @sample_library_0_59_0//file)",
             "0.60.0=$(rlocationpath @sample_library_0_60_0//file)",
             "0.61.0=$(rlocationpath @sample_library_0_61_0//file)",
+            "0.62.0=$(rlocationpath @sample_library_0_62_0//file)",
         ]),
     },
     deps = [

@@ -56,11 +56,12 @@ reads it.
 | `start` | `"on_each_seal"` (the default) or `"after_inputs_settle"`: § "When you are started" |
 | `locks` | named locks it holds while it runs ([the runner's README](../../datalib/backend/dag/README.md) § "What keeps steps apart") |
 | `code_version` | any string; changing it runs the step again |
+| `config_entries` | `true` to be handed the config's groups and steps in `DATALIB_DAG_CONFIG_ENTRIES`, and run again when they change (§ "What your command receives"); `false` by default |
 
 A step's fingerprint, which decides whether its definition changed
 since its last success, covers `id`, `command`, `inputs`, `params`,
-`env` and `code_version`, and not `network`, `reads`, `start` or
-`locks`.
+`env`, `code_version` and, with `config_entries`, the config's groups
+and steps, and not `network`, `reads`, `start` or `locks`.
 
 Two top-level tables concern every step:
 
@@ -138,6 +139,7 @@ arrives in the environment.
 | `DATALIB_DAG_CHANGED_INPUTS` | the subset of the above whose version moved since this step's last success, `\n`-separated; every input when there is no last success to compare against (a first run, or the step's own config changed). Empty only when nothing moved |
 | `DATALIB_DAG_FAILED_INPUTS` | the subset of `DATALIB_DAG_INPUTS` whose producer's most recent run did not succeed — it failed (`incomplete` included), was stopped, or was blocked — `\n`-separated; empty when every one succeeded or is running now. You are started anyway, on what each committed before it ended; whether to go on is yours to decide |
 | `DATALIB_READS` | a JSON object, input path → the version the runner started this invocation against, as `<fingerprint>:<version>` (§ "When you are started"); an input with no version yet is absent. A version for what you *read*, where the output's own would say less (an `embed` step reports a hash of this as its version) |
+| `DATALIB_DAG_CONFIG_ENTRIES` | set only when the entry says `config_entries = true`: the config's groups and steps, as JSON, `{"groups": [{"id", "name", "type"}, …], "steps": ["<step id>", …]}`, each in the config's order (`datalib_step_protocol::ConfigEntries`). It is part of the step's fingerprint, so adding, removing or renaming a group or a step makes the step stale. The grid index's step reads it to give each group and step a row |
 | `DATALIB_DAG_NOW` | when the sync this invocation serves was asked for (RFC 3339, to the second): the time the oldest open request it serves was opened, or for an invocation a job started (`--prepare`, `--reset`, `--compact`, `--collect`) the time the job was opened; `datalib-pipeline --now` replaces it. Stamp times with this instead of sampling your own clock, so every output of one sync agrees |
 | `RUST_LOG` | the log filter, in `tracing-subscriber`'s grammar, built from the config's `log_level` ([`logging.md`](logging.md) § "Where a line comes from"). A `RUST_LOG` already set where the runner was started is passed through instead. A step in another language may honor it or ignore it; what it prints is kept regardless |
 
@@ -441,7 +443,7 @@ kinds of line and lets the runner write it:
   `listing:<name>` or `phase:<name>` for a part of your run. It is what
   `covered` matches.
 - **What it is about upstream** goes in `upstream_entity_kind`,
-  `upstream_id` and `upstream_account`, the names a grid row carries;
+  `upstream_id` and `upstream_account`, the names a node carries;
   never an id some other step mints.
 - **`covered`** says what this run checked again, so that a problem it
   covered and did not find again goes: `all`, `listings` (every

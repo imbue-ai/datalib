@@ -261,7 +261,7 @@ document.
 | `reason` | why: `fetch_failed`, `over_size_limit`, `not_found`, `forbidden`, … |
 | `scope_kind` | `entity` in a raw store |
 | `scope_key` | what it is about: `<table>:<id>` for a record (`emails:018f…`); `ingested_files:<scope>:<path>` for a file read with a problem; `<scan>:<path>` for a file a scan found and could not read (`files:Bridge.md`); `listing:…` for a listing, `phase:…` for a part of the run, `config:<setting>:<value>` for a configured entry. Each source's section says which of its rows mean something is missing |
-| `item_uuid` | empty here; the grid index's copy of the row (table `step_problems`, which the app's problems list reads) fills it with the record's grid row, from what render recorded |
+| `item_uuid` | empty here; the grid index's copy of the row (table `step_problems`, which the app's problems list reads) fills it with the record's node, from what render recorded |
 | `field` | the field it is about, when it is one field |
 | `path` | where in the payload, as a JSON pointer, when known |
 | `rule` | the rule that fired, when the loss was deliberate |
@@ -270,7 +270,7 @@ document.
 | `changed_at_utc` | when it last changed, in UTC |
 | `tz_offset` | the offset for the two stamps |
 | `render_version` | empty here; set on rows a render records |
-| `upstream_entity_kind` | the kind of upstream record the problem is about, as a grid row names it, where the download said; empty otherwise |
+| `upstream_entity_kind` | the kind of upstream record the problem is about, as a node names it, where the download said; empty otherwise |
 | `upstream_id` | that record's upstream id, likewise |
 | `upstream_account` | the upstream account it is in, likewise |
 
@@ -344,7 +344,7 @@ one row per scope of `ingested_files` that reads its input whole.
 ### `account`
 
 The account a source signs in as, in a store that has one: ChatGPT,
-Discord, GitHub, GitLab, Granola, Notion and Signal. One row; a run
+Discord, GitHub, GitLab, Google Chat, Granola, Notion and Signal. One row; a run
 signed in as another account replaces it. Each source's section says
 what its `id` and `payload` are. The `accounts` tables of `email`,
 `calendar` and `contacts` are something else: every mail or server
@@ -352,8 +352,8 @@ account the source reads, which can be several.
 
 | column | what it holds |
 |---|---|
-| `id` | upstream's id for the account |
-| `payload` | what upstream answered when asked who the account is (JSONB) |
+| `id` | upstream's id for the account; Google Chat's, the name latchkey gives it |
+| `payload` | what upstream answered when asked who the account is (JSONB); Google Chat's, that name |
 
 ## Gmail, Fastmail, Apple Mail and mbox (`email`)
 
@@ -4453,7 +4453,8 @@ changes from one answer to the next (below): `payload` is the space,
 membership, person or message JSON from `/v1/spaces`,
 `/v1/spaces/{id}/members`, `/v1/spaces/{id}/messages` and
 `/v1/spaces/{id}/messages/{id}`, or from a message event in
-`/v1/spaces/{id}/spaceEvents`.
+`/v1/spaces/{id}/spaceEvents`. The account is the name latchkey gives
+the account the sync signs in as.
 
 Every record is named by Google's *resource name*: `spaces/<id>`,
 `spaces/<id>/members/<id>`, `users/<id>`,
@@ -4466,13 +4467,15 @@ since 1970, padded to 20 digits, so they sort as times do.
 | you have | it is in the mirror as |
 |---|---|
 | a space, group chat or direct message | `spaces.id`, `members.space`, `messages.space` |
+| the account | `account.id`, `members.member.email` |
 | a person | `users.id`, `members.user`, a message's `$.sender.name` |
 | a membership | `members.id` |
 | a message's name | `messages.name`; the row's `id` is `<space>#<createTime in microseconds, padded to 20 digits>#<message id>` |
 | a file a person uploaded | `google_chat_attachments.name`, a message's `$.attachment[*].attachmentDataRef.resourceName` |
 
-**Me** is not named: Google Chat's API says nothing of who is signed
-in. In a direct message, `members` lists you and the other person.
+**Me** is `account.id`: the name latchkey gives the account you signed
+in as, which for a browser sign-in is your address. Your memberships
+are the `members` rows whose `$.member.email` it is.
 
 **Who wrote a message.** The payload keeps only the sender's `name` and
 `type`. Their name and address are on the space's `members` row; the
@@ -4499,7 +4502,8 @@ with that `thread.name` and no `threadReply`.
 
 **Set aside from the payload** (in `volatile_payload` on the table's
 `_bookkeeping` row): a space's `lastActiveTime` and `membershipCount`;
-a membership's `member.avatarUrl`; a person's fields beyond `name`,
+a membership's `member.avatarUrl`; a person's
+fields beyond `name`,
 `displayName`, `type`, `domainId` and `isAnonymous`; a message's
 sender beyond `name` and `type`, and its files' `thumbnailUri` and
 `downloadUri`.
@@ -4525,7 +4529,9 @@ were last read.
    `listing:messages of <space>` (that space was not read through),
    `listing:changes of <space>` (its events were not read; the next
    sync reads them, or its newest messages again),
-   `listing:members of <space>`, `listing:spaces`,
+   `listing:members of <space>`, `listing:spaces`, `listing:account`
+   (`latchkey services info` failed, so this sync could not learn who
+   is signed in; the account stored before stays),
    `google_chat_attachments:<id>` with reason `fetch_failed` (a file's
    bytes are missing) or `over_size_limit` (skipped on purpose), and
    `config:spaces:<entry>` (a name in the config matches nothing). One
@@ -4566,6 +4572,14 @@ were last read.
    SELECT count(*) AS files_owed FROM google_chat_attachments WHERE blake3 IS NULL;
    ```
 
+### `account`
+
+`id` is the name latchkey gives the account the sync signs in as: the
+source's `latchkey_settings.account`, else the one credential `latchkey
+services info google-chat --offline` lists, which for a browser sign-in
+is the address that signed in. `payload` is `{"latchkey_account":
+<that name>}`. With no name to take, there is no row.
+
 ### `spaces`
 
 One row per space, group chat and direct message the account is in and
@@ -4605,7 +4619,7 @@ One row per message; a message deleted upstream is deleted.
 | column | what it holds |
 |---|---|
 | `id` | `<space>#<createTime in microseconds, padded to 20 digits>#<message id>` |
-| `payload` | Google's message object: `text`, `formattedText`, `createTime`, `lastUpdateTime`, `thread`, `threadReply`, `attachment`, `annotations`, `emojiReactionSummaries` |
+| `payload` | Google's message object: `text`, `formattedText` in the syntax `markupSyntax` names, `createTime`, `lastUpdateTime`, `thread`, `threadReply`, `attachment`, `annotations`, `emojiReactionSummaries` |
 | `space` | the space it is in |
 | `name` | `spaces/<id>/messages/<id>`, which an event names it by |
 
@@ -5551,7 +5565,7 @@ change this.
 
 | you have | it is in the mirror as |
 |---|---|
-| a photo's Lightroom UUID | `Adobe_images.id_global`; the grid row's `upstream_id` |
+| a photo's Lightroom UUID | `Adobe_images.id_global`; the node's `upstream_id` |
 | an image's row number | `Adobe_images.id_local`, which `AgLibraryKeywordImage.image`, `AgLibraryCollectionImage.image` and others reference |
 | its file | `Adobe_images.rootFile` → `AgLibraryFile.id_local` (`baseName`, `extension`, `folder`) → `AgLibraryFolder.id_local` (`pathFromRoot`, `rootFolder`) → `AgLibraryRootFolder.id_local` (`absolutePath`) |
 | a keyword | `AgLibraryKeyword.id_local`, joined to images by `AgLibraryKeywordImage` |
@@ -5570,7 +5584,7 @@ SELECT i.id_global, rf.absolutePath || fo.pathFromRoot || f.baseName
 ```
 
 `captureTime` is a clock time, usually without an offset; the rendered
-grid row's `created_at` has the offset Datalib worked out.
+node's `created_at` has the offset Datalib worked out.
 
 Every value one photo's row has held, in commit order:
 
@@ -6175,7 +6189,7 @@ time.
 
 | you have | it is in the mirror as |
 |---|---|
-| a note's path under the folder (`Bridge/Warp core.md`) | `markdown_files.id`; `ingested_files.rel_path` under scope `markdown/files`; the grid row's `upstream_id` |
+| a note's path under the folder (`Bridge/Warp core.md`) | `markdown_files.id`; `ingested_files.rel_path` under scope `markdown/files`; the node's `upstream_id` |
 | an image's path under the folder (`Attachments/spot.png`) | `markdown_attachments.name`; `ingested_files.rel_path` under scope `markdown/files`; the ref of its key, `/data/<group>/ingest/ref/markdown_attachments/<path>` |
 | the folder that was scanned, as the config names it | `markdown_scan_meta.root` |
 | the source's id | `markdown_scan_meta.id` |
@@ -6992,7 +7006,7 @@ backup commits only its `sync_runs` row, under the message `download
 | a phone number | `recipients.phone` = `+<number>` |
 | a group | `recipients.id` = `group:` + a hash of its master key |
 | a chat | `chats.id`, the same as its `recipient_id`; `chat_items.chat_id` |
-| a message | `chat_items.id` = `<chat id>#<author id>#<date_sent>`; the grid row's `upstream_id` |
+| a message | `chat_items.id` = `<chat id>#<author id>#<date_sent>`; the node's `upstream_id` |
 | an attachment slot | `chat_item_attachments.id` = `<message id>#<slot>`, slot counting from 0 |
 | a backup folder | `ingested_backups.snapshot_dir` |
 
@@ -7197,7 +7211,7 @@ two backups gets the same id.
 | a group MMS's members | `address` in the payload, the numbers joined by `~`; `conversation_key` is their digits run together |
 | an MMS's carrier message id (`m_id`) or transaction id (`tr_id`) | `m_id`, `tr_id` in the payload |
 | an MMS part's file name (`image000000.jpg`) | the end of `sms_attachments.name`, which is `<message id>/<part name>` |
-| a grid row's `upstream_id` | `sms_messages.id` or `sms_calls.id`; a conversation's is `sms:<conversation_key>` |
+| a node's `upstream_id` | `sms_messages.id` or `sms_calls.id`; a conversation's is `sms:<conversation_key>` |
 
 **Telling "me" from others.** `box_kind = 'sent'` is a message the
 phone's owner sent (Android's type 2, or `msg_box` 2 for an MMS); every

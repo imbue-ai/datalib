@@ -7,15 +7,16 @@ use datalib_query::table::{Column, SearchTable};
 use datalib_schema::datalib_nodes::DatalibNodeColumn;
 
 use crate::db::build_where;
+use crate::kind_columns::{self, RowValue};
 use crate::query::ParsedQuery;
 use crate::search::SearchRow;
 
-/// One step of the way into a group: the column it groups by (a
-/// column's `SearchTable::sorts_by`) and the value its rows share, `None`
-/// for the rows with none.
+/// One step of the way into a group: what it groups by (for a column, its
+/// `SearchTable::sorts_by`) and the value its rows share, `None` for the
+/// rows with none.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Within<C = DatalibNodeColumn> {
-    pub column: C,
+    pub by: RowValue<C>,
     pub value: Option<String>,
 }
 
@@ -57,13 +58,17 @@ pub fn where_within<C: Column>(q: &ParsedQuery<C>, within: &[Within<C>]) -> (Str
     let (where_sql, mut params) = build_where(q);
     let mut clauses: Vec<String> = Vec::new();
     for w in within {
-        let column = w.column.as_str();
-        match &w.value {
-            Some(v) => {
-                clauses.push(format!("{column} = ?"));
+        match (&w.value, w.by) {
+            (Some(v), RowValue::Column(c)) => {
+                clauses.push(format!("{} = ?", c.as_str()));
                 params.push(v.clone());
             }
-            None => clauses.push(format!("{column} IS NULL")),
+            (Some(v), RowValue::OfKind(k)) => {
+                let (clause, bound) = kind_columns::clause(k, v, false);
+                clauses.push(clause);
+                params.extend(bound);
+            }
+            (None, by) => clauses.push(format!("{} IS NULL", by.sql())),
         }
     }
     if clauses.is_empty() {
@@ -85,10 +90,10 @@ pub fn where_within<C: Column>(q: &ParsedQuery<C>, within: &[Within<C>]) -> (Str
 /// its newest row by the table's own order (a bare column beside the one
 /// `max()` is taken from the row the maximum came from). At most one more
 /// than [`MAX_GROUPS`], so the caller can tell there were more.
-pub fn group_sql<C: Column>(table: &str, where_sql: &str, by: &[C]) -> String {
+pub fn group_sql<C: Column>(table: &str, where_sql: &str, by: &[RowValue<C>]) -> String {
     let values: Vec<String> = by
         .iter()
-        .map(|c| format!("CAST({} AS TEXT)", c.as_str()))
+        .map(|v| format!("CAST({} AS TEXT)", v.sql()))
         .collect();
     let positions: Vec<String> = (1..=by.len()).map(|i| i.to_string()).collect();
     let (newest, _) = <C::Table as SearchTable>::ORDER[0];
@@ -142,11 +147,11 @@ mod tests {
     fn a_group_narrows_the_query_and_a_missing_value_is_null() {
         let within = [
             Within {
-                column: DatalibNodeColumn::Kind,
+                by: RowValue::Column(DatalibNodeColumn::Kind),
                 value: Some("Chat".into()),
             },
             Within {
-                column: DatalibNodeColumn::Author,
+                by: RowValue::Column(DatalibNodeColumn::Author),
                 value: None,
             },
         ];
@@ -185,7 +190,7 @@ mod tests {
             group_sql(
                 "datalib_nodes",
                 " WHERE x = ?",
-                &[DatalibNodeColumn::Kind, DatalibNodeColumn::Author]
+                &[DatalibNodeColumn::Kind, DatalibNodeColumn::Author].map(RowValue::Column)
             ),
             format!(
                 "SELECT CAST(kind AS TEXT), CAST(author AS TEXT), count(*), uuid, max(touched_at_utc) \

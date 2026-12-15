@@ -241,6 +241,7 @@ fn to_item(
         // the small italic line every provider's system events get, and
         // kept out of the chat row's search text.
         return NormalizedChatItem {
+            place: None,
             reply_to,
             message_uuid: ids::event(source_id, &m.native_event_id, m.timestamp_ms).uuid,
             author_handle: m.sender_handle.clone(),
@@ -268,6 +269,7 @@ fn to_item(
     }
 
     NormalizedChatItem {
+        place: None,
         reply_to,
         message_uuid: ids::event(source_id, &m.native_event_id, m.timestamp_ms).uuid,
         author_handle: m.sender_handle.clone(),

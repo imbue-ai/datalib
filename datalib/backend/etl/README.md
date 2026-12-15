@@ -104,6 +104,13 @@ per-file tables (`datalib_etl_files::export_files`).
 
 ## Problems stay in the step that found them
 
+Render's own are nodes too: its store files each as a row of
+`datalib_nodes` under what it is about, which the grid index copies with
+the rest (`docs/dev/data_architecture_parse_and_render.md` §4). The table
+below is what the Manage counts, the problems list and a document's
+banner still read, for every step; `docs/dev/plans/problems_as_nodes.md`
+is the way from one to the other.
+
 Every store a step owns holds a `problems` table (`datalib_problems`,
 in every raw store's `SHARED_DDL`): one row per thing the step could
 not fully do to one record, with a severity, a deterministic id and a
@@ -111,7 +118,14 @@ sweep key. The owner sweeps it — per document in a render store, per
 entity in a raw store — and only the grid index copies it (reader 2
 below). Raw and render stores
 index it as `problems_by_scope` (`scope_kind, scope_key`), and a lookup
-for one record's rows names that index. A reader finds a step's
+for one record's rows names that index. A problem's
+id names the record, the field and the reason but not where in the
+record, which moves when the record is edited. Where a record can hold
+several things that each go wrong, name the one by upstream's id for it
+(`Problem::about`), and each is a problem of its own: every image a deck
+lacks. Problems that still share an id are folded into one as the store
+writes them (`datalib_problems::one_per_id`): the row says how many times
+and quotes the first few. A reader finds a step's
 problems in the stores directly in its folder, each read as its `main`
 commit has it, which is what the step last sealed
 (`datalib_step_problems::of_step`); a step with no store of its own
@@ -134,7 +148,7 @@ package that writes a store's `problems` table
 table needs a reason"). A download's problem names
 only its raw entity (`<table>:<id>`, `ProblemKey::record`) and, where it knows them, the
 upstream record (`upstream_entity_kind`, `upstream_id`,
-`upstream_account`); the grid row it is about is not stored on it.
+`upstream_account`); the node it is about is not stored on it.
 Render knows that row: for each record the download's problems name,
 it asks its processors which row the record is or belongs to
 (`RenderProcessor::item_of_entity`, else `upstream_of_entity` and the

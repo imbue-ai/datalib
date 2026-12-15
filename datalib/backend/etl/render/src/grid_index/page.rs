@@ -10,12 +10,15 @@ use std::collections::{HashMap, HashSet};
 use anyhow::{bail, Context, Result};
 use datalib_etl::bulk::BulkUpsertable;
 use datalib_schema::datalib_nodes::DatalibNode;
+use datalib_schema::problem_nodes::ProblemNodeRow;
 use datalib_schema::row_images::RowImage;
 use datalib_sql::values::fetch as values;
-use datalib_sql::{sql, sql_id};
+use datalib_sql::{sql, sql_id, Sql};
 use sqlx::{Row, SqliteConnection};
 
 use datalib_schema::node_renders::RenderedNodeRow;
+
+use crate::problem::ProblemRows;
 
 use super::{
     contact_records, delete_document_rows, document_row, first_repeated, misfiled, NodeRows,
@@ -75,6 +78,7 @@ pub(super) async fn apply_nodes<N: Borrow<RenderedNode>>(
         .map(|n| {
             let row = super::nodes::node_row(&n.node, n.provider, n.source_label.clone())
                 .with_context(|| format!("node {} makes no grid row", n.uuid()))?;
+            let row = super::nodes::under_its_source(row, store);
             Ok(super::nodes::differing(row, n.diff_status))
         })
         .collect::<Result<Vec<_>>>()?;
@@ -176,6 +180,7 @@ async fn apply_run(write_lock: &WriteLock, run: &[&RenderedDocument]) -> Result<
     put_datalib_nodes(conn, write_lock, kept, &documents).await?;
     put_edges(conn, kept, &documents).await?;
     put_filings(conn, kept, &documents).await?;
+    write_lock.note_documents(kept.iter().map(|md| md.document_uuid.clone()));
     put_contacts(conn, store, kept, &documents).await?;
     put_photos(conn, kept, &documents).await?;
     put_images(conn, kept, &documents).await?;
@@ -188,12 +193,17 @@ async fn apply_run(write_lock: &WriteLock, run: &[&RenderedDocument]) -> Result<
 
 /// What a store writes for each document: its rows, filed under its
 /// source.
-fn rows_written(md: &RenderedDocument) -> Vec<DatalibNode> {
+fn rows_written(md: &RenderedDocument, store: Store) -> Vec<DatalibNode> {
     md.rows
         .iter()
-        .map(|row| DatalibNode {
-            source_id: Some(md.source_id.clone()),
-            ..row.clone()
+        .map(|row| {
+            super::nodes::under_its_source(
+                DatalibNode {
+                    source_id: Some(md.source_id.clone()),
+                    ..row.clone()
+                },
+                store,
+            )
         })
         .collect()
 }
@@ -213,7 +223,7 @@ async fn put_datalib_nodes(
 ) -> Result<()> {
     let mut rows: Vec<DatalibNode> = Vec::new();
     for md in kept {
-        rows.extend(rows_written(md));
+        rows.extend(rows_written(md, write_lock.store()));
     }
     let held: Vec<(&str, &str)> = rows
         .iter()
@@ -327,6 +337,11 @@ pub(super) async fn write_datalib_nodes(
         return Ok(());
     }
     let moved_uuids: Vec<String> = moved.iter().map(|r| r.uuid.clone()).collect();
+    write_lock.note_documents(
+        moved
+            .iter()
+            .filter_map(|r| owners.get(&r.uuid).map(|(_, md)| md.clone())),
+    );
     sql!(
         "etl.render.grid.delete_moved_datalib_nodes",
         "DELETE FROM datalib_nodes WHERE uuid IN (SELECT value FROM json_each(?))"
@@ -655,6 +670,137 @@ async fn put_documents(
         })
         .collect::<Vec<_>>();
     insert_node_renders(conn, &rows).await
+}
+
+pub(crate) const PROBLEM_NODES_OF_SCOPES: Sql = sql!(
+    "etl.render.store.list_problem_nodes_of_scopes",
+    "SELECT uuid FROM problem_nodes INDEXED BY problem_nodes_by_scope \
+      WHERE scope_key IN (SELECT value FROM json_each(?))"
+);
+
+pub(crate) const DELETE_PROBLEM_NODES: &[Sql] = &[
+    sql!(
+        "etl.render.store.delete_rows_of_problems",
+        "DELETE FROM datalib_nodes INDEXED BY sqlite_autoindex_datalib_nodes_1 \
+          WHERE uuid IN (SELECT value FROM json_each(?))"
+    ),
+    sql!(
+        "etl.render.store.delete_node_renders_of_problems",
+        "DELETE FROM node_renders WHERE uuid IN (SELECT value FROM json_each(?))"
+    ),
+    sql!(
+        "etl.render.store.delete_problem_nodes",
+        "DELETE FROM problem_nodes WHERE uuid IN (SELECT value FROM json_each(?))"
+    ),
+];
+
+/// Make the problems a render store holds as nodes for `scopes`
+/// (`ProblemNodeRow::scope_key`) exactly `wanted`: each one's row in
+/// `datalib_nodes`, its row in `problem_nodes`, and where it is in no
+/// document the `node_renders` row every such node has.
+pub(crate) async fn replace_problem_nodes(
+    conn: &mut SqliteConnection,
+    write_lock: &WriteLock,
+    scopes: &str,
+    wanted: &[ProblemRows],
+) -> Result<()> {
+    let mut gone: Vec<String> = PROBLEM_NODES_OF_SCOPES
+        .query_scalar()
+        .bind(scopes)
+        .fetch_all(&mut *conn)
+        .await
+        .context("list the problems filed before")?;
+    // One filed under a document went with its rows; one the document
+    // has now took their place, in no document until then.
+    gone.extend(wanted.iter().map(|p| p.own.uuid.clone()));
+    if gone.is_empty() {
+        return Ok(());
+    }
+    let gone = serde_json::to_string(&gone)?;
+    for delete in DELETE_PROBLEM_NODES {
+        delete
+            .query()
+            .bind(&gone)
+            .execute(&mut *conn)
+            .await
+            .context("delete the problems filed before")?;
+    }
+    if wanted.is_empty() {
+        return Ok(());
+    }
+    let nodes: Vec<DatalibNode> = wanted.iter().map(|p| p.node.clone()).collect();
+    write_datalib_nodes(conn, write_lock, &nodes).await?;
+    let alone: Vec<RenderedNodeRow> = wanted
+        .iter()
+        .filter(|p| p.node.document_uuid.is_none())
+        .map(|p| RenderedNodeRow {
+            uuid: p.own.uuid.clone(),
+            renderer_version: None,
+            render_unit_key: None,
+            text_hash_blake3: None,
+            front: None,
+            heading: None,
+        })
+        .collect();
+    insert_node_renders(conn, &alone).await?;
+    let own: Vec<ProblemNodeRow> = wanted.iter().map(|p| p.own.clone()).collect();
+    insert_problem_nodes(conn, &own).await
+}
+
+/// What of a source's `problem_nodes` a pass over it replaces in the index.
+#[derive(Debug)]
+pub(super) enum ProblemsRead {
+    /// All of them.
+    Whole,
+    /// Those of these uuids: what moved since the source was last read.
+    Of(Vec<String>),
+}
+
+/// Put `rows`, which the source's render store holds, in place of what the
+/// index holds of them. `true` when there was anything to change.
+pub(super) async fn copy_problem_nodes(
+    conn: &mut SqliteConnection,
+    source: &str,
+    read: &ProblemsRead,
+    rows: &[ProblemNodeRow],
+) -> Result<bool> {
+    let deleted = match read {
+        ProblemsRead::Of(uuids) if uuids.is_empty() => return Ok(false),
+        ProblemsRead::Of(uuids) => sql!(
+            "etl.render.grid.delete_changed_problem_nodes",
+            "DELETE FROM problem_nodes WHERE uuid IN (SELECT value FROM json_each(?))"
+        )
+        .query()
+        .bind(serde_json::to_string(uuids)?),
+        ProblemsRead::Whole => sql!(
+            "etl.render.grid.delete_problem_nodes_of_source",
+            "DELETE FROM problem_nodes INDEXED BY problem_nodes_by_source WHERE source_id = ?"
+        )
+        .query()
+        .bind(source),
+    }
+    .execute(&mut *conn)
+    .await
+    .context("delete a source's problems from the index")?
+    .rows_affected();
+    insert_problem_nodes(conn, rows).await?;
+    Ok(deleted > 0 || !rows.is_empty())
+}
+
+async fn insert_problem_nodes(conn: &mut SqliteConnection, rows: &[ProblemNodeRow]) -> Result<()> {
+    let (head, columns) = datalib_etl::bulk::insert_head::<ProblemNodeRow>();
+    values(
+        conn,
+        sql_id!("etl.render.grid.insert_problem_nodes"),
+        &head,
+        columns,
+        "",
+        rows,
+        |q, r| r.bind_into(q),
+    )
+    .await
+    .context("insert what only problems have")?;
+    Ok(())
 }
 
 async fn insert_node_renders(conn: &mut SqliteConnection, rows: &[RenderedNodeRow]) -> Result<()> {

@@ -91,7 +91,10 @@ use datalib_schema::providers::Provider;
 /// v30: each chat's render unit is its raw key, not its document uuid.
 /// v31: a workspace's own emoji whose image is held is drawn as that
 ///     image, in a message's text and on its reaction.
-pub const RENDER_VERSION: u32 = 32;
+/// v33: a person Slack lists from another organization is filed in the
+///     login workspace's `People`, not one under a workspace never written;
+///     only the login's workspace has its name, another by its team id.
+pub const RENDER_VERSION: u32 = 33;
 
 pub const SOURCE_LABEL: &str = "Slack";
 
@@ -116,7 +119,6 @@ struct Lookups<'a> {
     shared: &'a Shared,
     user_labels: BTreeMap<String, String>,
     channel_labels: BTreeMap<String, String>,
-    workspace_name: Option<String>,
 }
 
 impl<'a> Lookups<'a> {
@@ -133,11 +135,6 @@ impl<'a> Lookups<'a> {
                 .iter()
                 .filter_map(|(id, c)| Some((id.clone(), c.name.clone()?)))
                 .collect(),
-            workspace_name: shared
-                .workspace
-                .as_ref()
-                .and_then(|w| w.team_name.clone())
-                .filter(|n| !n.trim().is_empty()),
         }
     }
 }
@@ -302,7 +299,7 @@ fn build_chat(
         source_id,
         &root.team_id,
         &root.channel_id,
-        lookups.workspace_name.clone(),
+        shared.workspace_name(&root.team_id),
         cname,
         is_dm,
     );
@@ -491,7 +488,7 @@ pub fn containers(
         .as_ref()
         .and_then(|w| w.self_user_id.as_deref());
     let workspace =
-        |team_id: &str| workspace_node(source_id, team_id, lookups.workspace_name.clone());
+        |team_id: &str| workspace_node(source_id, team_id, shared.workspace_name(team_id));
     let mut out: BTreeMap<String, DataNodeRow> = BTreeMap::new();
     let teams = shared
         .workspace
@@ -508,7 +505,7 @@ pub fn containers(
             source_id,
             team_id,
             channel_id,
-            lookups.workspace_name.clone(),
+            shared.workspace_name(team_id),
             name,
             is_dm,
         );
@@ -530,26 +527,32 @@ fn people_of(source_id: &str, team_id: &str) -> DataNodeRow {
 /// What the directory reads, whole.
 pub const PEOPLE_READ: &[&str] = &["users", "workspaces"];
 
-/// Each workspace's `People`, under it, and a card there for everyone
-/// Slack listed in `users`. The account's own card is marked as the
-/// account.
+/// The login workspace's `People`, under it, and a card there for
+/// everyone Slack listed in `users`. A person from another organization
+/// (a Slack Connect partner) is listed with their own team's id, and
+/// their card sits here too: their team's workspace is not one the render
+/// writes. The account's own card is marked as the account; a store that
+/// names no login has no directory.
 pub fn directory(source_id: &str, shared: &Shared) -> (Vec<DataNodeRow>, Vec<ContactDoc>) {
-    let workspace_name = Lookups::new(shared).workspace_name;
-    let places = shared
-        .users
-        .values()
-        .map(|u| u.team_id.as_str())
-        .collect::<BTreeSet<&str>>()
-        .into_iter()
-        .map(|team_id| {
-            let workspace = workspace_node(source_id, team_id, workspace_name.clone());
-            people_of(source_id, team_id).under(&Lineage::top().below(&workspace))
-        })
-        .collect();
-    (places, people_cards(source_id, shared))
+    let Some(login) = &shared.workspace else {
+        return (Vec::new(), Vec::new());
+    };
+    let workspace = workspace_node(
+        source_id,
+        &login.team_id,
+        shared.workspace_name(&login.team_id),
+    );
+    let people = people_of(source_id, &login.team_id).under(&Lineage::top().below(&workspace));
+    let cards = people_cards(source_id, shared, &people);
+    let places = if cards.is_empty() {
+        Vec::new()
+    } else {
+        vec![people]
+    };
+    (places, cards)
 }
 
-fn people_cards(source_id: &str, shared: &Shared) -> Vec<ContactDoc> {
+fn people_cards(source_id: &str, shared: &Shared, people: &DataNodeRow) -> Vec<ContactDoc> {
     let self_user_id = shared
         .workspace
         .as_ref()
@@ -564,7 +567,7 @@ fn people_cards(source_id: &str, shared: &Shared) -> Vec<ContactDoc> {
                 doc_uuid: ids::user(source_id, &user.team_id, &contact.key).uuid,
                 contact,
                 group_label: "People".to_string(),
-                address_book: Some(people_of(source_id, &user.team_id)),
+                address_book: Some(people.clone()),
                 groups: Vec::new(),
                 member_handles: Vec::new(),
                 upstream_account: Some(user.team_id.clone()),
@@ -649,6 +652,7 @@ fn build_item(
     let mut problems = Vec::new();
     let date_ms = own_stamp_ms(Some(&m.ts), "ts", ts_to_ms, &mut problems);
     let item = NormalizedChatItem {
+        place: None,
         reply_to: None,
         message_uuid: msg_id.uuid.clone(),
         author_handle: m
@@ -1007,7 +1011,6 @@ mod reaction_tests {
             shared: &shared,
             user_labels: BTreeMap::new(),
             channel_labels: BTreeMap::new(),
-            workspace_name: None,
         };
         let render_unit = SlackThreadRenderUnit {
             thread_key: "T1#C1#12604000100.000100".to_string(),
@@ -1361,6 +1364,38 @@ mod tests {
         );
     }
 
+    /// Every workspace was named after the login's: a channel in another
+    /// organization's workspace sat under a second "Enterprise".
+    #[test]
+    fn only_the_logins_workspace_has_its_name() {
+        let shared = Shared {
+            workspace: Some(super::super::Workspace {
+                row_id: "T1".into(),
+                team_id: "T1".into(),
+                team_name: Some("Enterprise".into()),
+                team_url: None,
+                self_user_id: None,
+            }),
+            ..Default::default()
+        };
+        let conversations = [("T1", "C1"), ("T_ROMULAN", "C2")]
+            .map(|(t, c)| (t.to_string(), c.to_string()))
+            .into();
+        let names: BTreeMap<String, Option<String>> = containers("src", &shared, &conversations)
+            .into_iter()
+            .filter(|n| n.kind == crate::kinds::SLACK_WORKSPACE)
+            .map(|n| (n.uuid, n.name))
+            .collect();
+        let workspace = |team: &str| ids::workspace("src", team).uuid;
+        assert_eq!(
+            names,
+            BTreeMap::from([
+                (workspace("T1"), Some("Enterprise".to_string())),
+                (workspace("T_ROMULAN"), Some("T_ROMULAN".to_string())),
+            ])
+        );
+    }
+
     /// A root opening with a ``` block was titled "```Kitchen".
     #[test]
     fn a_title_leaves_out_a_code_fence() {
@@ -1375,11 +1410,11 @@ mod tests {
         assert_eq!(thread_title("```Kitchen\nx = 1```", labels), "Kitchen");
     }
 
-    /// Everyone Slack listed gets a card under their workspace's
+    /// Everyone Slack listed gets a card under the login workspace's
     /// `People`, which sits under the workspace; only the account's card
-    /// is the account.
+    /// is the account. A store that names no login has no directory.
     #[test]
-    fn everyone_has_a_card_under_their_workspaces_people() {
+    fn everyone_has_a_card_under_the_workspaces_people() {
         let user = |id: &str, name: &str| super::super::User {
             user_id: id.into(),
             team_id: "T1".into(),
@@ -1431,5 +1466,9 @@ mod tests {
                 ("Will Riker", Some(people.as_str()), false),
             ]
         );
+
+        shared.workspace = None;
+        let (places, cards) = directory("src", &shared);
+        assert!(places.is_empty() && cards.is_empty());
     }
 }

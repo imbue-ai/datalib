@@ -143,9 +143,9 @@ impl RawDb {
     /// `merge request → its document's uuid`, for each whose bodies load
     /// remote media the store does not hold.
     pub async fn remote_media_documents(&self, source_id: &str) -> Result<HashMap<String, String>> {
-        let rows: Vec<(String, String, i64, Option<String>)> = sql!(
+        let rows: Vec<(String, Option<i64>, Option<String>)> = sql!(
             "gitlab.remote_media.list_unheld_merge_requests",
-            "SELECT DISTINCT m.id, m.project_full_path, m.mr_iid, \
+            "SELECT DISTINCT m.id, json_extract(json(m.payload), '$.id'), \
                     json_extract(json(m.payload), '$.created_at') \
                FROM gitlab_remote_media r JOIN merge_requests m ON m.id = r.owner_id \
               WHERE r.blake3 IS NULL"
@@ -156,10 +156,9 @@ impl RawDb {
         .context("list the merge requests of the remote media not held")?;
         Ok(rows
             .into_iter()
-            .map(|(id, proj, iid, created)| {
-                let uuid =
-                    crate::ids::merge_request(source_id, &proj, iid as u32, created.as_deref());
-                (id, uuid.uuid)
+            .filter_map(|(row, id, created)| {
+                let uuid = crate::ids::merge_request(source_id, id?, created.as_deref());
+                Some((row, uuid.uuid))
             })
             .collect())
     }

@@ -2,7 +2,6 @@
 // What needs the person: each source whose last sync did not finish
 // well, or whose store holds errors or warnings, with the fix beside it.
 // Nothing at all when nothing does.
-import { uriFromEntity } from "./chipLinks";
 import EntityChip from "./EntityChip.ce.vue";
 import type { Dashboard } from "./useDashboard";
 
@@ -16,7 +15,7 @@ defineProps<{ d: Dashboard }>();
     </h2>
     <div v-for="a in d.attention" :key="a.row.id" class="row">
       <EntityChip
-        :uri="uriFromEntity('group', a.row.id)"
+        :uri="a.row.node ?? undefined"
         :shown="a.row.name.label"
         quiet
         :open-card="(source) => d.open(source)"

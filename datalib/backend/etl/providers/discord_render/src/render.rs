@@ -333,6 +333,7 @@ impl Building<'_> {
         };
         let guild = self.channel.and_then(|c| c.guild_id.as_deref());
         NormalizedChatItem {
+            place: None,
             message_uuid: id.uuid.clone(),
             reply_to: reply.map(|r| ids::message(self.source_id, &r.id).uuid),
             recipients: Vec::new(),

@@ -11,8 +11,8 @@ and [`data_architecture_parse_and_render.md` §5](../../../../../docs/dev/data_a
 
 A thread's root and all of its replies are one document; reactions,
 files and edits fold into its items. A message that starts no thread is
-a thread of one. The grid rows are one `Slack Thread` row per document
-and one `Slack Message` row per message. The document is titled
+a thread of one. The nodes are one `Slack Thread` per document
+and one `Slack Message` per message. The document is titled
 `#channel: <root snippet>`; a DM is named after the people in it
 (`@Jean-Luc Picard`), less the account itself.
 
@@ -29,7 +29,9 @@ A thread is in its channel or DM. A channel is in its workspace; a DM
 or group DM is in the workspace's `DMs` (kind `Slack DMs`, which Slack
 has no record of), so the DMs do not bury the channels in the Library
 tree. `DMs` is emitted only for a workspace with a DM that holds a
-stored message. Each workspace, `DMs` and channel is emitted once,
+stored message. The login's workspace has the name `auth.test` gave
+it; any other has its team id, which is all the store holds of it.
+Each workspace, `DMs` and channel is emitted once,
 owning itself
 (`RenderCtx::emit_containers`, [`datalib_nodes.md`](../../../../../docs/dev/datalib_nodes.md)
 §"`parent_uuid`, …"), under the render unit `workspaces and channels`,
@@ -43,11 +45,15 @@ for. A thread's own row names its channel as its parent.
 
 ## People
 
-Everyone Slack listed in `users` has a card, a `Contact` under their
-workspace's `People` (kind `People`, which Slack has no record of): every
-name the profile shows, their Slack user, their email where the scope
-served it, their title and their avatar's address. The account's own
-card is marked as the account, so `me` finds its Slack user and email.
+Everyone Slack listed in `users` has a card, a `Contact` under the
+login workspace's `People` (kind `People`, which Slack has no record of):
+every name the profile shows, their Slack user, their email where the
+scope served it, their title and their avatar's address. A person from
+another organization, such as a Slack Connect partner, is listed with
+their own team's id; their card keeps it in its handle and its id, and
+sits in the same `People`, since the render writes no workspace for
+their team. The account's own card is marked as the account, so `me`
+finds its Slack user and email.
 `People` and every card are one render unit, `people`, which reads
 `users` and `workspaces` whole (`contact_common::emit_directory`): a
 changed profile renders every card again, and a user Slack stops

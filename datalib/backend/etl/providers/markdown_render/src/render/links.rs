@@ -11,7 +11,8 @@ use std::collections::{BTreeSet, HashMap};
 use datalib_etl_markdown::ingest::schema_raw::MARKDOWN_ATTACHMENTS;
 use datalib_etl_render::html::{closes_fence, code_span_parts, opens_fence};
 
-use super::headings;
+use super::headings::{self, HeadingKey, NoteKey};
+use super::ids::NoteIds;
 use super::note::note_id;
 
 /// Every note and image the store holds, by the forms a link may name
@@ -29,7 +30,14 @@ pub struct Vault {
     /// Each path, by the ASCII-lowercase name of its file, and a note's
     /// by that name without its extension too.
     by_name: HashMap<String, Vec<String>>,
+    /// The ids of each note that gives any, by its path.
+    ids: HashMap<String, NoteIds>,
+    /// The note each `id:` is the id of: the first by path of the notes
+    /// that give it.
+    holders: HashMap<String, String>,
 }
+
+static NO_IDS: std::sync::LazyLock<NoteIds> = std::sync::LazyLock::new(NoteIds::default);
 
 impl Vault {
     pub fn new<'a>(
@@ -72,6 +80,52 @@ impl Vault {
         }
         vault.image_blobs = images;
         vault
+    }
+
+    /// This vault, knowing the ids each note in `ids` gives, by its path.
+    pub fn with_ids(mut self, ids: impl IntoIterator<Item = (String, NoteIds)>) -> Self {
+        self.ids = ids.into_iter().collect();
+        let mut paths: Vec<&String> = self.ids.keys().collect();
+        paths.sort();
+        for path in paths {
+            if let Some(id) = &self.ids[path].note {
+                self.holders
+                    .entry(id.clone())
+                    .or_insert_with(|| path.clone());
+            }
+        }
+        self
+    }
+
+    /// The ids the note at `path` gives.
+    pub fn ids_of(&self, path: &str) -> &NoteIds {
+        self.ids.get(path).unwrap_or(&NO_IDS)
+    }
+
+    /// The note `id:` is the id of.
+    pub fn holder_of(&self, id: &str) -> Option<&str> {
+        self.holders.get(id).map(String::as_str)
+    }
+
+    /// The notes that give `id:`, the one it is the id of first.
+    pub fn giving(&self, id: &str) -> Vec<&str> {
+        let mut out: Vec<&str> = self
+            .ids
+            .iter()
+            .filter(|(_, ids)| ids.note.as_deref() == Some(id))
+            .map(|(path, _)| path.as_str())
+            .collect();
+        out.sort();
+        out
+    }
+
+    /// What the note at `path` is known by: the `id:` it gives, unless a
+    /// note before it by path gives it too, else its path.
+    pub fn note_key<'a>(&'a self, path: &'a str) -> NoteKey<'a> {
+        match self.ids_of(path).note.as_deref() {
+            Some(id) if self.holder_of(id) == Some(path) => NoteKey::Id(id),
+            _ => NoteKey::Path(path),
+        }
     }
 
     pub fn blob_step(&self) -> &str {
@@ -126,21 +180,23 @@ impl Vault {
     /// of a note names its section; `None` when the link names nothing
     /// the store holds.
     pub fn link(&self, target: &str, from: &str) -> Option<(String, Named<'_>)> {
-        let (path_part, heading) = match target.split_once('#') {
-            Some((path, heading)) => (path, section_key(heading)),
+        let (path_part, fragment) = match target.split_once('#') {
+            Some((path, fragment)) => (path, Fragment::of(fragment)),
             None => (target, None),
         };
         let (path, is_note) = if path_part.trim().is_empty() {
-            heading.as_ref()?;
+            fragment.as_ref()?;
             (from, true)
         } else {
             self.resolve(path_part, from)?
         };
-        let href = match heading.filter(|_| is_note) {
-            Some(key) => {
-                datalib_uri::Name::node(&headings::section_id(&self.source_id, path, &key, 1).uuid)
-                    .write()
-            }
+        let fragment = fragment.filter(|_| is_note);
+        let heading = fragment.as_ref().and_then(|f| self.heading_named(path, f));
+        let href = match heading {
+            Some(heading) => datalib_uri::Name::node(
+                &headings::section_id(&self.source_id, self.note_key(path), heading).uuid,
+            )
+            .write(),
             None => self.href(path, is_note),
         };
         let named = match self.image_blobs.get(path) {
@@ -152,10 +208,26 @@ impl Vault {
         Some((href, named))
     }
 
+    /// The heading of the note at `path` a link's `#…` names. A heading
+    /// is named by its id or its text, a block (`#^id`) only by its id:
+    /// `None` for a block no heading has, which names the note.
+    fn heading_named<'a>(&'a self, path: &str, fragment: &'a Fragment) -> Option<HeadingKey<'a>> {
+        let ids = self.ids_of(path);
+        match fragment {
+            Fragment::Block(id) => Some(HeadingKey::Id(ids.with_id(id)?.id.as_deref()?)),
+            Fragment::Heading { written, key } => {
+                Some(match ids.named(written).and_then(|h| h.id.as_deref()) {
+                    Some(id) => HeadingKey::Id(id),
+                    None => HeadingKey::Text { key, nth: 1 },
+                })
+            }
+        }
+    }
+
     /// Where a link to `path` goes.
     pub fn href(&self, path: &str, is_note: bool) -> String {
         if is_note {
-            datalib_uri::Name::node(&note_id(&self.source_id, path).uuid).write()
+            datalib_uri::Name::node(&note_id(&self.source_id, self.note_key(path)).uuid).write()
         } else {
             datalib_blob_store::ref_address(&self.blob_step, MARKDOWN_ATTACHMENTS, path)
         }
@@ -313,15 +385,27 @@ fn note_image(named: Named<'_>, images: &mut BTreeSet<String>) {
     }
 }
 
-/// The key of the heading a link's `#…` names: the last of Obsidian's
-/// `Heading#Subheading`. `None` for a block (`#^id`), which has no
-/// section, or nothing.
-fn section_key(heading: &str) -> Option<String> {
-    let last = heading.rsplit('#').find(|h| !h.trim().is_empty())?;
-    if last.trim_start().starts_with('^') {
-        return None;
+/// What a link's `#…` names, by its key: a heading, the last of
+/// Obsidian's `Heading#Subheading`, or a block (`#^id`).
+enum Fragment {
+    /// The text after `#` as written, and its key.
+    Heading { written: String, key: String },
+    /// The id after `#^`, as written.
+    Block(String),
+}
+
+impl Fragment {
+    fn of(fragment: &str) -> Option<Self> {
+        let last = fragment.rsplit('#').find(|h| !h.trim().is_empty())?.trim();
+        if let Some(id) = last.strip_prefix('^') {
+            return (!id.is_empty()).then(|| Self::Block(id.to_string()));
+        }
+        let key = headings::key(last);
+        (!key.is_empty()).then(|| Self::Heading {
+            written: last.to_string(),
+            key,
+        })
     }
-    Some(headings::key(last)).filter(|k| !k.is_empty())
 }
 
 /// A wiki link's target as Obsidian shows it: `Note > Heading`, or
@@ -452,7 +536,10 @@ mod tests {
     }
 
     fn note(path: &str) -> String {
-        format!("datalib:node/{}", note_id("notes", path).uuid)
+        format!(
+            "datalib:node/{}",
+            note_id("notes", NoteKey::Path(path)).uuid
+        )
     }
 
     #[test]
@@ -562,7 +649,15 @@ mod tests {
     fn section(path: &str, heading: &str) -> String {
         format!(
             "datalib:node/{}",
-            headings::section_id("notes", path, heading, 1).uuid
+            headings::section_id(
+                "notes",
+                NoteKey::Path(path),
+                HeadingKey::Text {
+                    key: heading,
+                    nth: 1
+                }
+            )
+            .uuid
         )
     }
 
@@ -606,5 +701,39 @@ mod tests {
         assert_eq!(out, "[[Spot|a ]b[c]]", "a `[` inside is not a wiki link");
         let out = rewrite("[[Spot|*bold* ]x]]", "Captain's log.md", &v).text;
         assert!(out.starts_with("[\\*bold\\* \\]x]("), "{out}");
+    }
+
+    /// A link names a heading by the id its line gives it or by its text,
+    /// and a block link (`#^id`) by its id, so each finds the heading's
+    /// row whatever its text; a note that gives itself an `id:` is named
+    /// by it.
+    #[test]
+    fn a_link_finds_a_heading_and_a_note_by_their_ids() {
+        let core = "---\nid: warp-core\n---\n## Containment breach {#breach}\n";
+        let v = vault().with_ids([(
+            "Bridge/Warp core.md".to_string(),
+            crate::render::ids::of_note(core),
+        )]);
+        let breach = format!(
+            "datalib:node/{}",
+            headings::section_id("notes", NoteKey::Id("warp-core"), HeadingKey::Id("breach")).uuid
+        );
+        let out = rewrite(
+            "[[Warp core#Containment breach]] [[Warp core#^breach]] [b](Bridge/Warp%20core.md#breach) [[Warp core]] [[Warp core#^gone]]",
+            "Captain's log.md",
+            &v,
+        )
+        .text;
+        let note = format!(
+            "datalib:node/{}",
+            note_id("notes", NoteKey::Id("warp-core")).uuid
+        );
+        assert_eq!(
+            out,
+            format!(
+                "[Warp core > Containment breach](<{breach}>) [Warp core > ^breach](<{breach}>) [b](<{breach}>) \
+                 [Warp core](<{note}>) [Warp core > ^gone](<{note}>)"
+            )
+        );
     }
 }

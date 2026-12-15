@@ -4,6 +4,7 @@
 use datalib_schema::datalib_nodes::DatalibNodeColumn;
 use strum::{EnumString, IntoStaticStr, VariantArray};
 
+use crate::kind_columns;
 use crate::sort::SortBy;
 use crate::view::View;
 
@@ -28,6 +29,9 @@ pub enum GridColumn {
     ItemCount,
     DiffStatus,
     DiffChangedColumns,
+    Severity,
+    Code,
+    StepId,
 }
 
 impl GridColumn {
@@ -77,6 +81,9 @@ impl View for GridColumn {
             GridColumn::ItemCount => same(G::ItemCount),
             GridColumn::DiffStatus => same(G::DiffStatus),
             GridColumn::DiffChangedColumns => same(G::DiffChangedColumns),
+            GridColumn::Severity => (SortBy::OfKind(&kind_columns::SEVERITY), None),
+            GridColumn::Code => (SortBy::OfKind(&kind_columns::CODE), None),
+            GridColumn::StepId => (SortBy::OfKind(&kind_columns::STEP), None),
         }
     }
 
@@ -87,8 +94,8 @@ impl View for GridColumn {
         match self {
             GridColumn::Author => Some(("from", "author")),
             GridColumn::AuthorRef => Some(("from", "author_term")),
-            GridColumn::NameRef => Some(("node", "uuid")),
-            GridColumn::AboveRef => Some(("node", "above_uuid")),
+            GridColumn::NameRef => Some(("under", "uuid")),
+            GridColumn::AboveRef => Some(("under", "above_uuid")),
             _ => None,
         }
     }
@@ -157,11 +164,24 @@ mod tests {
             for_column::<GridColumn>("source_ref"),
             Some(("source", "source_id"))
         );
-        assert_eq!(for_column::<GridColumn>("name_ref"), Some(("node", "uuid")));
+        assert_eq!(
+            for_column::<GridColumn>("name_ref"),
+            Some(("under", "uuid"))
+        );
         assert_eq!(
             for_column::<GridColumn>("above_ref"),
-            Some(("node", "above_uuid"))
+            Some(("under", "above_uuid"))
         );
+        assert!(crate::view::filters_by_terms::<GridColumn>("author_ref"));
+        assert!(!crate::view::filters_by_terms::<GridColumn>("name_ref"));
+        for k in kind_columns::KIND_COLUMNS {
+            assert_eq!(
+                for_column::<GridColumn>(k.column),
+                Some((k.key, k.column)),
+                "a column of one kind's table is its own grid column"
+            );
+            assert!(!crate::view::filters_by_terms::<GridColumn>(k.column));
+        }
         assert_eq!(for_column::<GridColumn>("score"), None);
         assert_eq!(for_column::<GridColumn>("snippet"), None);
     }

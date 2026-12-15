@@ -13,7 +13,7 @@ import {
 import { useApi } from "@/cards/cardApi";
 import { changed, oneAtATime, subscribeLive } from "@/live";
 import { formatRelative } from "@/config/timeFormat";
-import { formatAt, parseInstant, timeView } from "@/config/timeView";
+import { listDateText } from "./dates";
 import { syncAllButton } from "@/config/syncAll";
 import { isDesktopApp, revealActionLabel, revealInFileManager } from "@/desktop";
 import { copyToClipboard } from "@/clipboard";
@@ -73,14 +73,20 @@ export function useDashboard(
     const total = rootBytes.value;
     if (total <= 0) return [];
     const bySource = sources.value
-      .map((r) => ({ id: r.id, label: r.name.label, bytes: r.disk.value ?? 0 }))
+      .map((r) => ({ id: r.id, node: r.node, label: r.name.label, bytes: r.disk.value ?? 0 }))
       .filter((s) => s.bytes > 0)
       .sort((a, b) => b.bytes - a.bytes);
     const shown = bySource.slice(0, 5);
     const rest = total - shown.reduce((n, s) => n + s.bytes, 0);
     const out = shown.map((s, i) => ({ ...s, tone: `seg-${i}` }));
     if (rest > 0)
-      out.push({ id: "rest", label: "Search index and app data", bytes: rest, tone: "seg-rest" });
+      out.push({
+        id: "rest",
+        node: null,
+        label: "Search index and app data",
+        bytes: rest,
+        tone: "seg-rest",
+      });
     return out.map((s) => ({ ...s, pct: (100 * s.bytes) / total }));
   });
 
@@ -164,11 +170,7 @@ export function useDashboard(
   }
 
   function when(iso: string | null): string {
-    const at = iso ? parseInstant(iso) : null;
-    if (!iso || !at) return "";
-    return now.value - at.ms < 86_400_000
-      ? formatRelative(iso, now.value)
-      : formatAt(at, timeView.value, { day: "monthDay" });
+    return iso ? listDateText(iso, now.value) : "";
   }
 
   function statusClass(row: ManageRow): string {

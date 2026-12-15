@@ -61,7 +61,7 @@ pub struct SearchRow {
     /// document from the document's row; never stored on it.
     pub above: Vec<AboveNode>,
     /// The nearest of `above`: what the In cell's Keep only keeps the rows
-    /// under (`node:`).
+    /// under (`under:`).
     pub above_uuid: Option<String>,
     /// The In cell: `above` as chips, each named by its `datalib:node`
     /// URI. Resolved by the applet; never read from the index.
@@ -170,6 +170,12 @@ pub struct SearchRow {
     /// The row's picture, as a `datalib:photo/…` name; `None` on a row
     /// with none of its own.
     pub image: Option<String>,
+    /// On a problem's own row: `error` or `warning`, what went wrong as
+    /// its writer names it, and the step that found it. Read beside the
+    /// row from `problem_nodes`; `None` on any other.
+    pub severity: Option<String>,
+    pub code: Option<String>,
+    pub step_id: Option<String>,
     /// Rank score for this row, when the search ranked its free text.
     /// `None` for a query of structured terms alone. Surfaced to the UI as
     /// a sortable "Score" column.

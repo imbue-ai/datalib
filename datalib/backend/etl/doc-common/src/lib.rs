@@ -11,11 +11,16 @@ use datalib_etl_render::html::{
 use datalib_etl_render::message::{chip_link, stamp_text_html};
 use datalib_handle::Handle;
 
+pub mod outline;
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Block {
     Heading {
         level: u8,
         content: Vec<Inline>,
+        /// Upstream's own id for it within the document, where the source
+        /// keys its headings by one (a Doc's `headingId`).
+        id: Option<String>,
     },
     Para(Vec<Inline>),
     /// Each item is the blocks inside it; a list nested in an item is one
@@ -107,7 +112,7 @@ pub fn markdown(blocks: &[Block]) -> String {
 impl Block {
     pub fn markdown(&self) -> String {
         match self {
-            Block::Heading { level, content } => format!(
+            Block::Heading { level, content, .. } => format!(
                 "{} {}",
                 "#".repeat(usize::from(*level).clamp(1, 6)),
                 inlines_md(content).replace('\n', " ")
@@ -543,6 +548,7 @@ mod tests {
             Block::Heading {
                 level: 2,
                 content: vec![Inline::plain("Away\nteam")],
+                id: None,
             },
             Block::Quote(vec![para("Make it so."), para("Engage.")]),
             Block::CodeBlock {

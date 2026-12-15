@@ -4,6 +4,14 @@ expression: source.render()
 ---
 00000000-0000-84c7-91f8-bd39d614956a  People
   title: People
+00000000-0000-8520-ae09-59f487e5c8a8  Step
+  title: signal/ingest
+00000000-0000-8526-8273-9edd1c95ddac  Step
+  title: signal/render_markdown
+00000000-0000-85b1-802f-a3a914cdbbf7  Source Data
+  title: signal
+00000000-0000-8b30-8983-76680cec0efa  Source
+  title: signal
 00000000-0000-8039-8a5b-241873b9eef9  Signal Chat
   title: Will Riker
   participant: tel:+17015550101

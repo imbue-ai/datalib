@@ -69,6 +69,7 @@ name = "Grid and Search Index"
 [[steps]]
 id = "unified_grid_and_search_index/unified_grid_and_search_index"
 command = "datalib-step run unified_grid_and_search_index"
+config_entries = true
 network = "any"
 inputs = ["*/render_markdown"]
 reads = "pinned"
@@ -1891,8 +1892,8 @@ file_ids = [               # only these files, as a bare id or a pasted docs.goo
   "https://docs.google.com/document/d/1PicardCaptainsLogStardate41153/edit",
 ]
 
-# Each Doc as one document, its comment threads folded in; Sheets and
-# Slides are kept but not rendered yet. No options.
+# Each Doc, Sheet and Slides deck as one document, its comment threads
+# folded in. No options.
 [[steps]]
 id = "google_drive/render_markdown"
 command = "datalib-step run render_markdown google_drive"

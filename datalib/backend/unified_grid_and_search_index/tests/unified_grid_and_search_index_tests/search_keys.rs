@@ -1,7 +1,7 @@
 //! What the keys for where a row lives find in the TNG library, as
 //! `docs/dev/plans/containers_as_nodes.md` has them: `channel:` keeps
 //! every row under a channel of that name, `subject:` every row under a
-//! document of that name, and `node:` a node and every row
+//! document of that name, and `under:` a node and every row
 //! under it. Each case names rows it must find and rows it must not, by
 //! their source's own id.
 
@@ -97,9 +97,9 @@ const WHATSAPP_BRIDGE_CREW: Row = ("whatsapp", "WhatsApp Chat", "bridge-crew@g.u
 const CALENDAR_BRIDGE_EVENT: Row = (
     "tng_calendar",
     "Event",
-    "Bridge#tng-risa-shore-leave@enterprise.test",
+    "tng-risa-shore-leave@enterprise.test",
 );
-const CONTACTS_BRIDGE_CARD: Row = ("tng_contacts", "Contact", "Bridge#tng-riker");
+const CONTACTS_BRIDGE_CARD: Row = ("tng_contacts", "Contact", "tng-riker");
 const EMAIL_BRIDGE_LABEL: Row = ("tng_email", "Email Label", "mbox-5dfc09e7c0685f33299b3753");
 
 /// A query, where `{node}` stands for the uuid of `node`.
@@ -217,7 +217,7 @@ const CASES: &[Case] = &[
     },
     // A container node and everything under it.
     Case {
-        query: "node:{node}",
+        query: "under:{node}",
         node: Some(SLACK_BRIDGE),
         finds: &[
             SLACK_BRIDGE,
@@ -229,7 +229,7 @@ const CASES: &[Case] = &[
     },
     // A document node and its rows.
     Case {
-        query: "node:{node}",
+        query: "under:{node}",
         node: Some(DISCORD_RIFT_THREAD),
         finds: &[DISCORD_RIFT_THREAD, DISCORD_RIFT_MESSAGE],
         misses: &[DISCORD_BRIDGE_MESSAGE, DISCORD_ENTERPRISE_BRIDGE],

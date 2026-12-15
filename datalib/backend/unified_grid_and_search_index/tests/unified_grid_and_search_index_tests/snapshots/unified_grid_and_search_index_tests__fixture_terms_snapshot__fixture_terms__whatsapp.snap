@@ -2,8 +2,16 @@
 source: datalib/backend/unified_grid_and_search_index/tests/unified_grid_and_search_index_tests/fixture_terms_snapshot.rs
 expression: source.render()
 ---
+00000000-0000-891f-bf2e-6eab9d851a45  Step
+  title: whatsapp/ingest
 00000000-0000-8b53-b80c-0df195d664b4  People
   title: People
+00000000-0000-8c43-98ed-b4287fb2c6f8  Source
+  title: whatsapp
+00000000-0000-8c8d-a193-2f6a345269cd  Source Data
+  title: whatsapp
+00000000-0000-8cc1-a235-0f23e75b7c7b  Step
+  title: whatsapp/render_markdown
 00000000-0000-83c4-ab92-3f0a7e9fbe71  Contact
   title: William Riker
   about: Number One
@@ -124,6 +132,7 @@ expression: source.render()
   title: Worf
   participant: tel:+17015550104
   subject: tel:+17015550104
+00000000-0000-8fbe-9af2-fc1e1e5d37c8  Problem
 0b50e81b-b860-83fd-88c2-2f8ca4d6ba7d  WhatsApp Message
   from: tel:+17015550104
   to: me:self
@@ -147,6 +156,7 @@ expression: source.render()
   title: William Riker
   participant: tel:+17015550101
   subject: tel:+17015550101
+00000000-0000-8e48-a139-88f6c66d8395  Problem
 0b50e814-8c70-8f37-9055-53f77edad01c  WhatsApp Reaction
   from: tel:+17015550101
   author: William Riker

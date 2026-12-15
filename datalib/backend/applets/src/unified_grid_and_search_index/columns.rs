@@ -16,6 +16,7 @@ use datalib_handle::{Handle, HandleKind};
 use datalib_query::table::{Column, FreeText, SearchTable};
 use datalib_schema::datalib_nodes::{DatalibNode, DatalibNodeColumn};
 use datalib_unified_grid_and_search_index::grid_columns::GridColumn;
+use datalib_unified_grid_and_search_index::kind_columns::KIND_COLUMNS;
 use datalib_unified_grid_and_search_index::search::{AboveNode, SearchRow, SubjectPerson};
 use datalib_unified_grid_and_search_index::terms_keys::{Cells, TERMS_KEYS};
 use datalib_unified_grid_and_search_index::under_node;
@@ -43,6 +44,8 @@ pub fn author_identity(author: &str, handle: Option<&str>) -> Option<Identity> {
         icon: handle.as_ref().map(|h| handle_mark(h.kind()).to_string()),
         detail: handle.as_ref().map(|h| h.describe(author)),
         entity: None,
+        group: None,
+        step: None,
     })
 }
 
@@ -98,6 +101,8 @@ pub fn contact_identity(
         icon: handle.as_ref().map(|h| handle_mark(h.kind()).to_string()),
         detail: handle.as_ref().map(|h| h.describe(name)),
         entity: None,
+        group: None,
+        step: None,
     })
 }
 
@@ -193,7 +198,8 @@ pub fn keys_of<T: SearchTable>() -> Vec<SearchKeySpec> {
     keys
 }
 
-/// The grid's keys: its columns' and those that read the search terms.
+/// The grid's keys: its columns', those that read the search terms, and
+/// those of what only one kind of row has.
 pub fn grid_keys() -> Vec<SearchKeySpec> {
     let mut keys = keys_of::<DatalibNode>();
     keys.extend(TERMS_KEYS.iter().map(|k| SearchKeySpec {
@@ -214,6 +220,15 @@ pub fn grid_keys() -> Vec<SearchKeySpec> {
         values: KeyValues::Node,
         partial: false,
     });
+    keys.extend(KIND_COLUMNS.iter().map(|k| SearchKeySpec {
+        key: k.key,
+        aliases: &[],
+        values: match k.vocabulary {
+            Some(words) => KeyValues::Words { words: words() },
+            None => KeyValues::Text,
+        },
+        partial: false,
+    }));
     keys.extend(under_node::names().map(|key| SearchKeySpec {
         key,
         aliases: &[],
@@ -293,7 +308,7 @@ pub fn searchable<V: View>(mut columns: Vec<ColumnSpec>) -> Vec<ColumnSpec> {
         c.search = view::for_column::<V>(&c.field).map(|(key, field)| ColumnSearch {
             key: key.into(),
             field: field.into(),
-            partial: datalib_unified_grid_and_search_index::terms_keys::key(key).is_some(),
+            partial: view::filters_by_terms::<V>(&c.field),
         });
     }
     columns
@@ -391,6 +406,19 @@ fn declared() -> Vec<ColumnSpec> {
         ColumnSpec::new("diff_changed_columns", "Changed columns", ColumnType::Text)
             .describe("For a modified row, the columns whose value differs.")
             .hidden(),
+        // What only a problem has; `kind:Problem` finds them.
+        ColumnSpec::new("severity", "Severity", ColumnType::Text)
+            .describe(
+                "On a problem: error when something is not in your library, warning when it \
+                 is but not all of it, or not as the source had it.",
+            )
+            .hidden(),
+        ColumnSpec::new("code", "Problem", ColumnType::Text)
+            .describe("On a problem, what went wrong, in one word: render_failed.")
+            .hidden(),
+        ColumnSpec::new("step_id", "Found by", ColumnType::Text)
+            .describe("On a problem, the step that found it: slack/render_markdown.")
+            .hidden(),
     ]
 }
 
@@ -412,6 +440,8 @@ pub fn document_identity(document_uuid: &str, title: Option<&str>, source: &Iden
         icon: source.icon.clone(),
         detail: Some(source.label.clone()),
         entity: Some(datalib_uri::Name::node(document_uuid).write()),
+        group: None,
+        step: None,
     }
 }
 
@@ -430,6 +460,8 @@ pub fn node_identity(node: &AboveNode, source: &Identity) -> Identity {
         icon: source.icon.clone(),
         detail: Some(node.kind.clone()),
         entity: Some(datalib_uri::Name::node(&node.uuid).write()),
+        group: None,
+        step: None,
     }
 }
 
@@ -575,14 +607,20 @@ impl Sources {
             .find(|id| datalib_uri::library::source_data_uuid(id) == uuid)
     }
 
-    /// Whether the config has a `[[groups]]` entry `id`.
-    pub fn has_group(&self, id: &str) -> bool {
-        self.order.iter().any(|g| g == id)
+    /// The `[[groups]]` entry whose node is `uuid`.
+    pub fn group_of_node(&self, uuid: &str) -> Option<&str> {
+        self.order
+            .iter()
+            .map(String::as_str)
+            .find(|id| datalib_uri::library::group_uuid(id) == uuid)
     }
 
-    /// Whether the config has a `[[steps]]` entry `id`.
-    pub fn has_step(&self, id: &str) -> bool {
-        self.steps.iter().any(|s| s == id)
+    /// The `[[steps]]` entry whose node is `uuid`.
+    pub fn step_of_node(&self, uuid: &str) -> Option<&str> {
+        self.steps
+            .iter()
+            .map(String::as_str)
+            .find(|id| datalib_uri::library::step_uuid(id) == uuid)
     }
 
     /// Every applet the config runs, in its order.
@@ -663,12 +701,9 @@ impl Sources {
             detail: r#type.map(|t| t.label),
             // A group the config declares is a chip the viewer can
             // resolve and open; an id it does not know is only a name.
-            entity: group.map(|_| {
-                datalib_uri::Name::Group {
-                    id: source_id.to_string(),
-                }
-                .write()
-            }),
+            entity: group.map(|_| datalib_uri::library::group_name(source_id)),
+            group: group.map(|_| source_id.to_string()),
+            step: None,
         }
     }
 }
@@ -971,6 +1006,9 @@ mod tests {
             diff_status: Some("modified".into()),
             diff_changed_columns: Some("text".into()),
             image: Some("datalib:photo/p-1".into()),
+            severity: Some("error".into()),
+            code: Some("render_failed".into()),
+            step_id: Some("slack/render_markdown".into()),
             score: Some(0.5),
             link: Some("datalib:node/m-1".into()),
         };

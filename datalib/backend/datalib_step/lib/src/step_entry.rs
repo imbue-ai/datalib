@@ -88,10 +88,13 @@ pub fn lock(function: Function, group_type: Option<&str>) -> Option<&'static str
 /// `examples --append` write it.
 pub fn entry(group: &str, function: Function, group_type: Option<&str>, inputs: &[&str]) -> String {
     let mut out = format!(
-        "[[steps]]\nid = \"{group}/{function}\"\ncommand = \"{}\"\nnetwork = \"{}\"\n",
-        command(function, group_type, None),
-        Network::Any.as_str()
+        "[[steps]]\nid = \"{group}/{function}\"\ncommand = \"{}\"\n",
+        command(function, group_type, None)
     );
+    if function == Function::UnifiedGridAndSearchIndex {
+        out.push_str("config_entries = true\n");
+    }
+    out.push_str(&format!("network = \"{}\"\n", Network::Any.as_str()));
     if function != Function::Ingest {
         let quoted: Vec<String> = inputs.iter().map(|i| format!("\"{i}\"")).collect();
         out.push_str(&format!("inputs = [{}]\n", quoted.join(", ")));

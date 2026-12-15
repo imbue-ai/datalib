@@ -47,6 +47,7 @@ Data  [area]
         - Warp core efficiency at 99.7%.  (Slack Thread)
       People  [People]
         - Jean-Luc Picard  (Contact)
+        - Leah Brahms  (Contact)
         - Lt. Cmdr. Data  (Contact)
         - Slackbot  (Contact)
         - William T. Riker  (Contact)
@@ -263,8 +264,11 @@ Data  [area]
       - Senior staff briefing  (Recurring Event)
     Engineering  [Calendar]
       - Dilithium shipment arrives  (Event)
+      - Reception for the Klingon delegation  (Event)
       - Data's activation day  (Recurring Event)
       - Warp core maintenance  (Recurring Event)
+    Ten Forward  [Calendar]
+      - Reception for the Klingon delegation  (Event)
   google-drive  [data]
     Enterprise-D Engineering  [Shared Drive]
       Engineering  [Folder]
@@ -352,11 +356,14 @@ Data  [area]
       - Geordi La Forge  (Contact)
       - Guinan  (Contact)
       - Jean-Luc Picard  (Contact)
+      - Ship's Computer  (Contact)
       - William Riker  (Contact)
     Senior Staff  [Google Chat Space] · document
-    Beverly Crusher, Deanna Troi, Guinan, Jean-Luc Picard  [Google Chat] · document
-    Jean-Luc Picard, William Riker  [Google Chat] · document
-    Deleted User, Jean-Luc Picard  [Google Chat] · document
+    Beverly Crusher, Deanna Troi, Guinan  [Google Chat] · document
+    William Riker  [Google Chat] · document
+    Deleted User  [Google Chat] · document
+    Data  [Google Chat] · document
+    Ship's Computer  [Google Chat] · document
   granola  [data]
     Ten Forward: poker night  [Granola Meeting] · document
     Ready room: Lieutenant Barclay  [Granola Meeting] · document
@@ -427,7 +434,7 @@ Home  [area]
     bridge  [link] → datalib:node/00000000-0000-8f60-ba32-16c7cfd5d914
     Bridge Operations Handbook  [link] · document → datalib:node/0b75b842-ba60-8131-881b-f4b981d5c44a
     Missions  [link] → datalib:node/00000000-0000-8395-83d6-5ff519acb829
-    tng_email  [link] → datalib:group/tng_email
+    tng_email  [link] → datalib:node/00000000-0000-89b2-ad8c-7e69c40674a6
   Contacts  [link] → datalib:applet/datalib_contacts
   Senior staff (Datalib)  [link] → datalib:node/[label Senior staff (Datalib)]
   ten-forward  [link] → datalib:node/00000000-0000-81e6-aaab-37bb9584a20e

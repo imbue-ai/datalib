@@ -27,7 +27,7 @@ Three things to know before the rest:
 The chat-like sources (email, Slack, Discord, Google Chat, WhatsApp,
 Signal, Messages, the AI chats and more) each translate their raw rows into one neutral
 shape, `NormalizedChat`, and chat-common turns that into the document
-and its grid rows. People get the same treatment. A Slack profile, an
+and its nodes. People get the same treatment. A Slack profile, an
 address-book card, a LinkedIn connection and a WhatsApp address-book
 entry all describe a person; each is translated into
 `NormalizedContact` (`datalib_contact_schema`): what one source knows
@@ -60,7 +60,7 @@ What is still to build is §"Not built" at the end.
 | word | means |
 |---|---|
 | **handle** | one identifier in one namespace, normalized: `email:riker@enterprise.org`, `tel:+12025550101`, `slack:T01/U02`, `signal_aci:<uuid>`, `facebook:name/Will Riker`. `datalib_handle` makes them; the UI's `chipLinks.js` mirrors its rules by hand. |
-| **render** | the pipeline's render step: it writes a source's documents (their markdown) and grid rows into its render store during a sync, and the grid index and the search index read them from there. "Renders again" means those stored documents are rewritten. |
+| **render** | the pipeline's render step: it writes a source's documents (their markdown) and nodes into its render store during a sync, and the grid index and the search index read them from there. "Renders again" means those stored documents are rewritten. |
 | **draw** | what the UI does with a chip when it is shown: it asks who the handle is and paints the name, photo and mark. Nothing is stored. |
 | **chip link** | how a document names a person: a markdown link whose href is the handle as a URI, `[Will Riker](mailto:riker@enterprise.org "Will Riker <riker@enterprise.org>")`. The viewer draws it as a chip. |
 | **source contact** | what one source says of one person, as a `NormalizedContact` keyed by `source_id` and the source's own `key`. A card's is stored: a render store keeps it in `contact_records`, on the person's card, and the index in a table of the same name. A source with no card for the person has one made by `/people` from the names its rows showed. The UI holds them as `Who.sourceContacts`. |
@@ -318,8 +318,8 @@ its `Handle` if one could be made, a label, and `stopped_working_by`),
 follow), `photo_url` (where the app serves it; see below), `org`, `title`, `note`,
 `details`, `groups`, `members`, `source_url`, the record's own
 stamps, and `account` (whether the person is the one whose account the
-source is, which the search reads as `me`). How much the person wrote is not on the record: the grid's rows
-say it (§"How much someone wrote").
+source is, which the search reads as `me`). How much the person wrote is not on the record: the nodes
+they wrote say it (§"How much someone wrote").
 
 Two producers write them:
 
@@ -332,8 +332,8 @@ Two producers write them:
   knows files their cards under one `People` place (kind `People`,
   `contact_common::people_node`), which it emits once and which has no
   record upstream: LinkedIn's connections, Facebook's friends, Slack's
-  users (one `People` per workspace), Discord's users, Signal's
-  recipients (number and ACI together), WhatsApp's address book
+  users (one `People`, under the login's workspace), Discord's users,
+  Signal's recipients (number and ACI together), WhatsApp's address book
   (`JidNames::directory`) and Beeper's participants (names, numbers and
   addresses, the avatar the app cached). A source whose directory is
   read whole renders it as one render unit
@@ -397,7 +397,7 @@ at all.
 
 ### How much someone wrote
 
-**One count: the grid's rows a person wrote, which is what `from:`
+**One count: the nodes a person wrote, which is what `from:`
 finds.** A row's author is its `author_handle`, and
 `nodes_by_author` (`author_handle`, `source_id`, `document_uuid`,
 `created_at_utc`, `author`) answers how many rows a handle wrote in a
@@ -803,7 +803,7 @@ The contacts card's list and its *Unfiled* tab say how much each person
 wrote, read from the index by two routes of the
 `unified_grid_and_search_index` applet
 (`applets/src/unified_grid_and_search_index/people_list.rs`). Both count
-the grid's rows (§"How much someone wrote", `authors.rs` in
+nodes (§"How much someone wrote", `authors.rs` in
 `unified_grid_and_search_index`), and read who is filed from the
 contacts store (`ContactsReader::filing`, a detached read):
 

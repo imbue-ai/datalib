@@ -14,8 +14,10 @@ use datalib_etl_google_drive::ingest::shape::gzip;
 use datalib_etl_google_drive::ingest::RawDb;
 use datalib_etl_google_drive_render::render::{render_file, FileInput};
 use datalib_etl_google_drive_render::{ids, store, tree};
+use datalib_etl_render::grid_index::RenderedDocument;
 use datalib_etl_render::inputs::{Inputs, RawRange};
 use datalib_etl_render::section::join;
+use datalib_schema::problems::ProblemRow;
 use serde_json::{json, Value};
 use std::collections::HashMap;
 
@@ -45,7 +47,8 @@ fn native() -> Value {
                   "documentTab": {
                       "body": {"content": [
                           {"paragraph": {"elements": [{"textRun": {"content": "Captain's log\n"}}],
-                                         "paragraphStyle": {"namedStyleType": "HEADING_1"}}},
+                                         "paragraphStyle": {"namedStyleType": "HEADING_1",
+                                                            "headingId": "h.log"}}},
                           {"paragraph": {"elements": [
                               {"textRun": {"content": "We have reached Farpoint. "}},
                               {"inlineObjectElement": {"inlineObjectId": "kix.enterprise"}},
@@ -150,7 +153,7 @@ async fn a_doc_in_the_store_renders_with_its_image_and_its_thread() {
         Vec::new(),
     );
     let deck_native = json!({"presentationId": DECK, "title": "Away team", "slides": [
-        {"pageElements": [{"objectId": "i", "title": "Farpoint Station", "image": {}}]}]});
+        {"objectId": "p1", "pageElements": [{"objectId": "i", "title": "Farpoint Station", "image": {}}]}]});
     let deck = capture(
         DECK,
         "application/vnd.google-apps.presentation",
@@ -300,6 +303,27 @@ async fn a_doc_in_the_store_renders_with_its_image_and_its_thread() {
         "a Doc holds no folder: {:?}",
         md.rows
     );
+
+    // A heading is a row in the Doc, and a comment thread sits in the
+    // heading whose part it was made on.
+    let log = md
+        .rows
+        .iter()
+        .find(|r| r.kind == "Heading")
+        .unwrap_or_else(|| panic!("no heading: {:?}", md.rows));
+    assert_eq!(log.name.as_deref(), Some("Captain's log"));
+    assert_eq!(log.parent_uuid.as_deref(), Some(md.rows[0].uuid.as_str()));
+    assert_eq!(log.document_uuid, Some(md.document_uuid.clone()));
+    let thread = md
+        .rows
+        .iter()
+        .find(|r| r.kind == "Google Doc Comment")
+        .expect("the thread");
+    assert_eq!(thread.parent_uuid.as_deref(), Some(log.uuid.as_str()));
+    assert!(
+        join(&md.sections).contains(&format!("data-section-uuid=\"{}\"", log.uuid)),
+        "the heading's part is boxed under its row"
+    );
     let listed = listing.places.containers("drive", &listing.all_documents);
     let mut places: Vec<(&str, Option<&str>)> = listed
         .iter()
@@ -369,6 +393,7 @@ async fn a_doc_in_the_store_renders_with_its_image_and_its_thread() {
         kinds,
         vec![
             ("Google Doc", Some("email:picard@enterprise.test")),
+            ("Heading", None),
             ("Google Doc Comment", Some("google:name/Geordi La Forge")),
         ]
     );
@@ -483,7 +508,10 @@ fn a_doc_sits_in_its_folder_and_its_threads_inside_it() {
     .unwrap();
     // kind, name, is a place, parent
     type Role<'a> = (&'a str, Option<&'a str>, bool, Option<&'a str>);
-    let nodes: Vec<_> = md.rows.iter().take(2).collect();
+    // The Doc's heading is a row of its own; this thread quotes nothing,
+    // so it sits in the Doc rather than in the heading.
+    let rows: Vec<_> = md.rows.iter().filter(|r| r.kind != "Heading").collect();
+    let nodes: Vec<_> = rows.iter().take(2).collect();
     let roles: Vec<Role> = nodes
         .iter()
         .map(|n| {
@@ -497,7 +525,7 @@ fn a_doc_sits_in_its_folder_and_its_threads_inside_it() {
         .collect();
     let folder = ids::folder("drive", "0BridgeLogs").uuid;
     let file = md.document_uuid.as_str();
-    let thread = md.rows[1].uuid.as_str();
+    let thread = rows[1].uuid.as_str();
     assert_eq!(
         roles,
         vec![
@@ -511,8 +539,7 @@ fn a_doc_sits_in_its_folder_and_its_threads_inside_it() {
         ]
     );
     assert_eq!(nodes[1].uuid, thread);
-    let at: Vec<(Option<&str>, Option<&str>, Option<&str>)> = md
-        .rows
+    let at: Vec<(Option<&str>, Option<&str>, Option<&str>)> = rows
         .iter()
         .map(|r| {
             (
@@ -671,4 +698,221 @@ async fn a_doc_a_page_renders_what_one_page_does() {
         assert_eq!(render(&alone, file), render(&whole, file));
     }
     db.close().await;
+}
+
+/// A Doc stored before its headings carried a `headingId` renders: its
+/// headings are no rows, and one problem says so. Two problems, one per
+/// heading, shared an id and failed the render store's write.
+#[test]
+fn headings_with_no_heading_id_are_one_problem() {
+    let entry = json!({
+        "id": DOC, "name": "Captain's log, supplemental", "mimeType": store::DOC_MIME,
+    });
+    let heading = |text: &str| {
+        json!({"paragraph": {"elements": [{"textRun": {"content": text}}],
+                             "paragraphStyle": {"namedStyleType": "HEADING_1"}}})
+    };
+    let native = json!({
+        "tabs": [{"tabProperties": {"tabId": "t.0", "title": "Tab 1"},
+                  "documentTab": {"body": {"content": [heading("Bridge\n"), heading("Engineering\n")]}}}]
+    });
+    let md = render_file(
+        "drive",
+        &FileInput {
+            file_id: DOC,
+            entry: &entry,
+            capture: &store::Capture {
+                id: CaptureRow::id_for(DOC, "12"),
+                parts: Vec::new(),
+            },
+            native: Ok(&native),
+            blob_step: "drive/ingest",
+            comments: &[],
+            places: &tree::Places::default(),
+        },
+        &Inputs::default(),
+    )
+    .unwrap();
+    assert!(md.rows.iter().all(|r| r.kind != "Heading"), "{:?}", md.rows);
+    let unkeyed: Vec<_> = md
+        .problems
+        .iter()
+        .filter(|p| p.field.as_deref() == Some("headingId"))
+        .collect();
+    assert_eq!(unkeyed.len(), 1, "{:?}", md.problems);
+    assert!(
+        unkeyed[0].sample.starts_with("2 heading(s)"),
+        "{:?}",
+        unkeyed[0]
+    );
+}
+
+/// The deck `native` renders to, its images with or without bytes, and
+/// its comments.
+fn deck(
+    native: &Value,
+    images: &[(&str, Option<&str>)],
+    comments: &[(String, Value)],
+) -> RenderedDocument {
+    let entry = json!({
+        "id": DECK, "name": "Away team",
+        "mimeType": "application/vnd.google-apps.presentation",
+    });
+    let parts = images
+        .iter()
+        .map(|(pointer, blake3)| {
+            let part = image_part(DECK, pointer);
+            (format!("{DECK}#12#{part}"), part, blake3.map(String::from))
+        })
+        .collect();
+    render_file(
+        "drive",
+        &FileInput {
+            file_id: DECK,
+            entry: &entry,
+            capture: &store::Capture {
+                id: CaptureRow::id_for(DECK, "12"),
+                parts,
+            },
+            native: Ok(native),
+            blob_step: "drive/ingest",
+            comments,
+            places: &tree::Places::default(),
+        },
+        &Inputs::default(),
+    )
+    .unwrap()
+}
+
+/// A box of text on a slide; `kind` is the placeholder it fills.
+fn text_box(kind: Option<&str>, text: &str) -> Value {
+    json!({"shape": {
+        "placeholder": kind.map(|k| json!({"type": k})),
+        "text": {"textElements": [
+            {"paragraphMarker": {}}, {"textRun": {"content": format!("{text}\n")}}]}}})
+}
+
+fn image_problems(md: &RenderedDocument) -> Vec<&ProblemRow> {
+    md.problems
+        .iter()
+        .filter(|p| p.field.as_deref() == Some("image"))
+        .collect()
+}
+
+/// An image the download left out on purpose (too large, or linked from a
+/// host that is not Google's) keeps its part, with no bytes. It was drawn
+/// as a link to nothing, and no problem said so.
+#[test]
+fn an_image_kept_with_no_bytes_says_it_was_not_downloaded() {
+    let native = json!({"slides": [{"objectId": "p1", "pageElements": [
+        {"objectId": "i", "title": "Farpoint Station", "image": {}}]}]});
+    let md = deck(&native, &[(DECK_IMAGE, None)], &[]);
+    let text = md.markdown();
+    assert!(
+        text.contains("*(image not downloaded: Farpoint Station)*"),
+        "{text}"
+    );
+    assert_eq!(image_problems(&md).len(), 1, "{:?}", md.problems);
+}
+
+/// Each slide is a row in the deck with its own text and its own part of
+/// the document, and a comment made on a slide sits under it. A slide is
+/// known by its `objectId`: one added above it changes "Slide 2" to
+/// "Slide 3" and nothing else.
+#[test]
+fn a_slide_is_a_row_that_keeps_its_id_when_one_is_added_above_it() {
+    let titled = json!({"objectId": "p1", "pageElements": [
+        text_box(Some("TITLE"), "Away team"), text_box(None, "Beam down at 0900.")]});
+    let untitled = json!({"objectId": "p2", "pageElements": [text_box(None, "Phasers on stun.")]});
+    let punctuation = json!({"objectId": "p3", "pageElements": [text_box(Some("TITLE"), "?")]});
+    let comments = [(
+        format!("{DECK}#AAA"),
+        json!({"id": "AAA", "createdTime": "2364-03-02T10:00:00.000Z",
+               "author": {"displayName": "Geordi La Forge", "me": false},
+               "content": "Agreed.",
+               "quotedFileContent": {"value": "Phasers on stun."}}),
+    )];
+    let slides_of = |md: &RenderedDocument| -> Vec<(String, String)> {
+        md.rows
+            .iter()
+            .filter(|r| r.kind == "Slide")
+            .map(|r| {
+                assert_eq!(r.parent_uuid.as_deref(), Some(md.document_uuid.as_str()));
+                (r.uuid.clone(), r.name.clone().unwrap())
+            })
+            .collect()
+    };
+    let id = |object: &str| ids::slide("drive", DECK, object).uuid;
+
+    let md = deck(
+        &json!({"slides": [titled, untitled, punctuation]}),
+        &[],
+        &comments,
+    );
+    assert_eq!(
+        slides_of(&md),
+        [
+            (id("p1"), "Away team".to_string()),
+            (id("p2"), "Slide 2".to_string()),
+            (id("p3"), "?".to_string()),
+        ]
+    );
+    let text = md.markdown();
+    let (_, second) = text
+        .split_once(&format!("data-section-uuid=\"{}\"", id("p2")))
+        .unwrap_or_else(|| panic!("no box for the second slide: {text}"));
+    let (second, _) = second.split_once("data-section-uuid=").expect(&text);
+    assert!(second.contains("Phasers on stun."), "{second}");
+    let comment = md
+        .rows
+        .iter()
+        .find(|r| r.kind == "Google Slides Comment")
+        .expect("the thread");
+    assert_eq!(comment.parent_uuid, Some(id("p2")));
+
+    let added = json!({"objectId": "p9", "pageElements": [text_box(None, "Red alert.")]});
+    let md = deck(
+        &json!({"slides": [added, titled, untitled, punctuation]}),
+        &[],
+        &[],
+    );
+    assert_eq!(
+        slides_of(&md),
+        [
+            (id("p9"), "Slide 1".to_string()),
+            (id("p1"), "Away team".to_string()),
+            (id("p2"), "Slide 3".to_string()),
+            (id("p3"), "?".to_string()),
+        ]
+    );
+}
+
+/// Each image a deck lacks is a problem of its own, on its slide, even
+/// where two on one slide are called the same. It keeps its id when an
+/// element is added before it, which moves where it is in the JSON.
+#[test]
+fn each_missing_image_is_a_problem_of_its_own() {
+    let image = |id: &str| json!({"objectId": id, "title": "Farpoint", "image": {}});
+    let ids_of = |elements: Vec<Value>| -> Vec<String> {
+        let md = deck(
+            &json!({"slides": [{"objectId": "p1", "pageElements": elements}]}),
+            &[],
+            &[],
+        );
+        let found = image_problems(&md);
+        for p in &found {
+            assert_eq!(
+                p.item_uuid,
+                Some(ids::slide("drive", DECK, "p1").uuid),
+                "{p:?}"
+            );
+            assert_eq!(p.sample, "Farpoint");
+        }
+        found.iter().map(|p| p.problem_uuid.clone()).collect()
+    };
+    let before = ids_of(vec![image("i1"), image("i2")]);
+    assert_eq!(before.len(), 2);
+    assert_ne!(before[0], before[1]);
+    let after = ids_of(vec![text_box(None, "Beam down."), image("i1"), image("i2")]);
+    assert_eq!(before, after);
 }

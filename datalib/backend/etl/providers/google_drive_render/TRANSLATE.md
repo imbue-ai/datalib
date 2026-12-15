@@ -17,7 +17,16 @@ suggestions inline:
 - **Headings.** The `TITLE` and `HEADING_1` styles are `#`, and
   `HEADING_2` to `HEADING_6` are `##` to `######`. A `SUBTITLE` is an
   italic line. A Doc with more than one tab gets a `#` heading per tab,
-  named for it; child tabs follow their parent.
+  named for it; child tabs follow their parent. Each heading of a Doc
+  is a `Heading` row under the heading above it with a lower level
+  (doc-common's `outline`), its part of the Doc up to the next heading
+  boxed under that row, and a comment thread made in that part sits
+  under it. Its uuid is minted from the file's id, its tab's `tabId` and
+  the paragraph's `headingId` (`ids::heading`), which Docs keeps through
+  edits to the heading's text, so a renamed heading keeps its row and a
+  link to it; a tab's own heading is keyed by the `tabId` alone. A
+  heading with no `headingId` is drawn but is no row, and one problem on
+  the Doc says how many there are. A Sheet's headings are not rows.
 - **Text.** Bold, italic, strikethrough, superscript, subscript and
   links stay. A run set in a monospace font (Courier New, Roboto Mono,
   Consolas and the like) is inline code, and a run of paragraphs set
@@ -36,8 +45,9 @@ suggestions inline:
 - **Images** are `![title](/data/<group>/<function>/blob/<hash>)`,
   linked where the download stored the image's bytes. The alt text is the
   image's title, else its description. An image whose bytes the store
-  does not hold reads `(image not downloaded)` and is a `blob_missing`
-  problem on the document.
+  does not hold reads `(image not downloaded)`, and each is a
+  `blob_missing` problem of its own on the document, told apart by the
+  image's id within its tab.
 - **Chips.** A person chip is a chip link to their address
   (`mailto:`), drawn as a contact like any author. A rich link (a Doc,
   a Sheet, a video) is a link to it, named by its title. A date chip and
@@ -75,6 +85,13 @@ suggestions inline:
 
 - **Each slide is a `#` heading**: the text of its title placeholder
   (`TITLE` or `CENTERED_TITLE`), else `Slide <n>`.
+- **Each slide is a `Slide` row** directly in the deck, named as its
+  heading is, with its part of the deck boxed under it and any comment
+  thread made on its text inside it. Its uuid is minted from the file's
+  id and the slide's `objectId` (`ids::slide`), so a slide keeps its row,
+  and the links to it, when slides are added, moved or edited around it.
+  A slide with no `objectId` is drawn but is no row, and one problem on
+  the deck says how many there are.
 - **What is on a slide follows, top to bottom, then left to right**, by
   where each element sits (its `transform`). The API lists a slide's
   elements back to front, which is not the order a person reads them
@@ -87,7 +104,8 @@ suggestions inline:
 - **Tables** are markdown tables, the first row as the header.
 - **Images**, and charts drawn from a Sheet, are images as a Doc's
   are, named by the element's title or description, else `image` or
-  `chart`. A video is a link to it.
+  `chart`. One that was not downloaded is a problem of its own on its
+  slide, told apart by the element's `objectId`. A video is a link to it.
 - **Speaker notes** follow the slide, in a collapsed `<details>`
   headed "Speaker notes".
 - **Left out on purpose:** lines and the slide-number placeholder

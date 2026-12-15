@@ -48,6 +48,7 @@ use datalib_unified_grid_and_search_index::grid_columns::GridColumn;
 use datalib_unified_grid_and_search_index::group::Within;
 use datalib_unified_grid_and_search_index::hits::index_state::{DocReport, IndexStamp};
 use datalib_unified_grid_and_search_index::hits::{display_snippet, GridIndex, IndexSummary};
+use datalib_unified_grid_and_search_index::kind_columns::{self, RowValue};
 use datalib_unified_grid_and_search_index::query::{parse_query, ParsedQuery, Semantic};
 use datalib_unified_grid_and_search_index::repo::{DocRow, DynIndexRepo, EdgeRowOut};
 use datalib_unified_grid_and_search_index::search::SearchRow;
@@ -272,6 +273,7 @@ fn routes() -> Router<Index> {
         .route("/node/{uuid}", get(places::node_handler))
         .route("/library/children", get(library::handler))
         .route("/library/node", get(library::node_handler))
+        .route("/library/nodes", post(library::nodes_handler))
         .route("/library/path", get(library::path_handler))
         .route("/library/folder", post(home::folder))
         .route("/library/link", post(home::link))
@@ -785,7 +787,7 @@ async fn group_list(
     s: &Index,
     q: &str,
     parsed: &ParsedQuery,
-    by: &[DatalibNodeColumn],
+    by: &[RowValue<DatalibNodeColumn>],
 ) -> Result<datalib_unified_grid_and_search_index::group::Grouping, SearchFailure> {
     let among = if parsed.free_text.is_empty() {
         None
@@ -1855,9 +1857,7 @@ async fn with_said(
                         .extend(reach.get(&id).into_iter().flatten().cloned()),
                     Some(datalib_uri::Name::Handle(h)) => rows.handles.push(h.as_str().to_string()),
                     Some(
-                        datalib_uri::Name::Group { .. }
-                        | datalib_uri::Name::Step { .. }
-                        | datalib_uri::Name::Applet { .. }
+                        datalib_uri::Name::Applet { .. }
                         | datalib_uri::Name::Annotation { .. }
                         | datalib_uri::Name::File { .. },
                     )
@@ -2034,6 +2034,22 @@ async fn search_values(
             .node_name_counts(under, &p.typed)
             .await
             .map(|names| Json(columns::counted(names)))
+            .map_err(|e| {
+                (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    format!("suggest values: {e}"),
+                )
+            });
+    }
+    if let Some(column) = kind_columns::key(&p.key) {
+        if let Some(words) = column.vocabulary {
+            return Ok(Json(columns::words_holding(&words(), &p.typed)));
+        }
+        return s
+            .repo
+            .kind_value_counts(&parse_query(&p.q), column, &p.typed)
+            .await
+            .map(|values| Json(columns::counted(values)))
             .map_err(|e| {
                 (
                     StatusCode::INTERNAL_SERVER_ERROR,
@@ -2367,6 +2383,7 @@ mod tests {
             for source in sources_of(&docs) {
                 let store = datalib_etl_render::indexed_markdown::IndexedMarkdownStore::open(
                     &datalib_etl::layout::render_markdown_root(&at, &source),
+                    datalib_schema::providers::Provider::Test,
                 )
                 .unwrap();
                 for d in docs.iter().filter(|d| d.source_id == source) {
@@ -2501,6 +2518,7 @@ mod tests {
         since.sections = vec![Section::unkeyed("rewritten since\n".into())];
         let store = datalib_etl_render::indexed_markdown::IndexedMarkdownStore::open(
             &datalib_etl::layout::render_markdown_root(root, &doc.source_id),
+            datalib_schema::providers::Provider::Test,
         )
         .unwrap();
         let rerendered = since.clone();

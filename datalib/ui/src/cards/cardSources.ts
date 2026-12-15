@@ -101,38 +101,38 @@ export function appletBrowseSource(appletId: string): string | null {
   return null;
 }
 
-/// A place of the Library a search is held to, everything under it:
-/// its `datalib:` name, what it is called, and for a source's data, the
-/// source, whose documents are what the place holds.
-export type Within = { node: string; name: string; source?: string };
-
-/// The source of a search card on `q`, held to `within` when given.
-export function searchSource(q: string, within: Within | null = null): string {
-  const opts = within
-    ? {
-        q,
-        within: within.node,
-        withinName: within.name,
-        ...(within.source ? { withinSource: within.source } : {}),
-      }
-    : { q };
-  return `searchView(${JSON.stringify(opts)})`;
+/// The source of a search card on `q`.
+export function searchSource(q: string): string {
+  return `searchView(${JSON.stringify({ q })})`;
 }
 
 /// What a node card shows, by its `datalib:` name (`datalib:node/<uuid>`):
-/// a place, or a source's data, with `source` naming the source.
-/// `name` titles it, and `doc` is the document the place is, when it is
-/// one.
+/// a place, a source's data among them. `name` titles it, and `doc` is the
+/// document the place is, when it is one.
 export type NodeViewOpts = {
   node: string;
   name?: string | null;
   doc?: string | null;
-  source?: string | null;
+  /// The search it opens on; its place's documents when none is given.
+  q?: string | null;
 };
 
 /// The source of a node card.
 export function nodeSource(opts: NodeViewOpts): string {
   return `nodeView(${JSON.stringify(opts)})`;
+}
+
+/// What the places map shows: the located rows of `q`, and for a place a
+/// chip names, the map centred `at` it with a pin, titled by its `name`.
+export type PlacesViewOpts = {
+  q?: string;
+  at?: { lat: number; lng: number };
+  name?: string;
+};
+
+/// The source of a places map.
+export function placesSource(opts: PlacesViewOpts): string {
+  return `placesView(${JSON.stringify(opts)})`;
 }
 
 /// The source of the Library tree, down the sidebar.

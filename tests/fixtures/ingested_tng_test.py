@@ -162,6 +162,15 @@ FACEBOOK_CALL_DURATION_UNREAD = (
     "|0b75aa8d-8300-8a42-b652-9507008d5441"  # the video-chat message
     "|call_duration|uncovered_type|int"
 )
+# Both photos of one of his messages carry a key the render does not read:
+# one problem, found twice.
+FACEBOOK_PHOTOS_BACKUP_UNREAD = (
+    "fe43f467-e8ec-5d00-960a-e8f681ab7e97"
+    "|warning|parse|markdown"
+    "|00000000-0000-8c82-8a32-5b80abc87553"  # Riker's conversation
+    "|0b75aa88-04c0-89b5-a659-bd6a070a5dd7"  # the message with two photos
+    "|backup_uri|uncovered_type|2 times: string(44 chars)"
+)
 FACEBOOK_TEN_FORWARD = "00000000-0000-8ef0-a5ad-33a9d1bb3c0b"  # its document
 FACEBOOK_SENDER_WHO_LEFT = (
     "4351998a-60ae-52f5-a8d4-3721f9bb495c"
@@ -400,6 +409,41 @@ NOTE_NOT_UTF8 = (
     "||text|coercion_failed"
     "|not UTF-8 from byte 132: each byte that is not is stored as U+FFFD"
 )
+# Riker's away-team deck shows two images linked from a host that is not
+# Google's: the download leaves them out, and the deck lacks both.
+DRIVE_DECK = "00000000-0000-82ba-9f1d-9e3d360751f4"
+DRIVE_IMAGES_LEFT_OUT = (
+    "b23dac23-863a-51d9-8c97-e08c480a4eac"
+    "|warning|fetch|entity|files:1RikerAwayTeamBriefing"
+    "|||fetch_failed|2 image(s) were left out, their links not on "
+    "docs.google.com or googleusercontent.com: "
+    "https://holodeck.example/p2_bandi.png, https://holodeck.example/p2_tunnels.png"
+)
+# Each is a problem of its own, on the slide it is missing from.
+DRIVE_SECOND_SLIDE = "00000000-0000-88fd-b596-80c647a4bac4"
+DRIVE_IMAGES_MISSING = [
+    (
+        "97d0f089-3893-5acd-b984-7e9aea359c20"
+        f"|warning|render|markdown|{DRIVE_DECK}|{DRIVE_SECOND_SLIDE}"
+        "|image|blob_missing|The Bandi city, simulated"
+    ),
+    (
+        "341ff42a-457e-5b05-8a31-1afa4bd87fc0"
+        f"|warning|render|markdown|{DRIVE_DECK}|{DRIVE_SECOND_SLIDE}"
+        "|image|blob_missing|The tunnels below it, simulated"
+    ),
+]
+# The Klingon reception is on three calendars, and the second and third
+# copies each say something else: a problem for each.
+CALENDAR_COPIES_DIFFER = [
+    f"{problem}|info|parse|markdown|00000000-0000-8809-b2d8-95faeb21f0ec"
+    f"|||deliberate_loss|{calendar} holds this event too, and its copy says "
+    "something else; that copy is not shown"
+    for problem, calendar in [
+        ("9656b856-c7a3-5052-9b35-b2cd9b39b59c", "Engineering"),
+        ("4a80dff0-88a3-5fd7-9ee9-eeb36f3d7080", "Ten Forward"),
+    ]
+]
 EXPECTED_PROBLEMS = {
     "claude-api": [POISONED_PROBLEM, CLAUDE_ATTACHMENT_WITHOUT_BYTES],
     "garmin": [GARMIN_RIDE_WITH_NO_FIT],
@@ -411,12 +455,15 @@ EXPECTED_PROBLEMS = {
             FACEBOOK_TABLES_NOT_READ,
             FACEBOOK_VIDEO_NOT_IN_EXPORT,
             FACEBOOK_CALL_DURATION_UNREAD,
+            FACEBOOK_PHOTOS_BACKUP_UNREAD,
             FACEBOOK_SENDER_WHO_LEFT,
             FACEBOOK_DELETED_ACCOUNTS_TOGETHER,
             FACEBOOK_EDIT_OF_A_DELETED_POST,
             FACEBOOK_GROUP_LEFT_SINCE,
         ]
     ),
+    "google-drive": sorted([DRIVE_IMAGES_LEFT_OUT, *DRIVE_IMAGES_MISSING]),
+    "tng_calendar": sorted(CALENDAR_COPIES_DIFFER),
     "tng_notes": [NOTE_NOT_UTF8],
     "tng_pdfs": [PDFS_WITH_NO_TEXT, PDF_THAT_WILL_NOT_IDENTIFY],
     "whatsapp": [
@@ -554,6 +601,9 @@ EXPECTED_PROVIDERS = frozenset(
         "granola",
         # File-backed: a Photos library, its albums, people and photos.
         "apple_photos",
+        # Not a source: the rows the index makes from the config, for the
+        # Library's areas, each group and step, and each source's data.
+        "datalib",
     }
 )
 
@@ -1000,6 +1050,9 @@ class IngestedTngPipelineTest(unittest.TestCase):
         under the diff group's name, so its rows carry the source's
         provider and backpointer and regenerate under the diff group's
         id, like any other source's.
+
+        A problem's uuid is minted from the row it is under, not from a
+        record, so it has no backpointer to check.
         """
         rows = self._query(
             self._index_db,
@@ -1008,6 +1061,7 @@ class IngestedTngPipelineTest(unittest.TestCase):
             "       IFNULL(g.created_at_utc, ''), m.source_id "
             "FROM datalib_nodes g JOIN datalib_nodes m ON m.uuid = g.document_uuid AND m.is_document = 1 "
             f"WHERE g.provider IN ({_sql_in(EXPECTED_PROVIDERS)}) "
+            "AND g.kind <> 'Problem' "
             "ORDER BY g.uuid;",
         )
         failures = []
@@ -1511,9 +1565,12 @@ class IngestedTngPipelineTest(unittest.TestCase):
         # name and address; the address an AI
         # chat's account names, tied to its "Me"; the address a Takeout's
         # Chat, a Drive, a LinkedIn export or a Granola account names as its
-        # owner; the owner of Notion's token; the number
+        # owner; the address latchkey names Google Chat's sign-in by, with
+        # the account id its card holds; the owner of Notion's token; the
+        # number
         # an SMS backup's sent MMS came from. A card marks the account
-        # (Slack, Discord, Beeper, GitHub, GitLab, Google Drive, Notion);
+        # (Slack, Discord, Beeper, GitHub, GitLab, Google Chat, Google
+        # Drive, Notion);
         # every other source's documents name it.
         # The search reads these handles as `me` (docs/dev/contacts.md).
         self.assertEqual(
@@ -1534,6 +1591,8 @@ class IngestedTngPipelineTest(unittest.TestCase):
                 "github|github:jlpicard",
                 "gitlab|gitlab:gitlab.com/jlpicard",
                 "google-calendar|email:picard@enterprise.starfleet",
+                "google-chat|email:picard@enterprise.starfleet",
+                "google-chat|google:id/110000000000000001701",
                 "google-drive|email:picard@enterprise.starfleet",
                 "google-takeout|email:picard@enterprise.starfleet",
                 "granola|email:picard@enterprise.starfleet",
@@ -2142,14 +2201,16 @@ class IngestedTngPipelineTest(unittest.TestCase):
         )
         # A diff keeps the tree of what it compares, pruned to what
         # changed: every parent its rows and nodes name is one of its own
-        # nodes.
+        # nodes. The rows the index makes from the config (provider
+        # `datalib`) hang from the Library's areas instead.
         for group in DIFF_GROUPS:
             self.assertGreater(
                 int(
                     self._scalar(
                         self._index_db,
                         "SELECT COUNT(*) FROM datalib_nodes "
-                        f"WHERE source_id = '{group}' AND parent_uuid IS NOT NULL;",
+                        f"WHERE source_id = '{group}' AND parent_uuid IS NOT NULL "
+                        "AND provider <> 'datalib';",
                     )
                 ),
                 0,
@@ -2160,6 +2221,7 @@ class IngestedTngPipelineTest(unittest.TestCase):
                     self._index_db,
                     "SELECT c.kind || '|' || c.uuid || '|' || c.parent_uuid FROM datalib_nodes c "
                     f"WHERE c.source_id = '{group}' AND c.parent_uuid IS NOT NULL "
+                    "AND c.provider <> 'datalib' "
                     "AND NOT EXISTS (SELECT 1 FROM datalib_nodes n "
                     "WHERE n.uuid = c.parent_uuid "
                     "AND n.source_id = c.source_id) "
@@ -2177,7 +2239,7 @@ class IngestedTngPipelineTest(unittest.TestCase):
                 "SELECT source_id || '|' || kind || '|' || name || '|' "
                 "|| diff_status FROM datalib_nodes "
                 f"WHERE source_id IN ({_sql_in(DIFF_GROUPS)}) AND document_uuid IS NULL "
-                "ORDER BY 1;",
+                "AND provider <> 'datalib' ORDER BY 1;",
             ),
             [
                 "slack-diff|Slack Channel|bridge|modified",
@@ -2250,10 +2312,17 @@ class IngestedTngPipelineTest(unittest.TestCase):
             "render units that emitted nothing in any source of their type",
         )
         # A data node no document holds a row for has a row of its own
-        # (`document_uuid` null) in its render store as in the index.
+        # (`document_uuid` null) in its render store as in the index. The
+        # index's rows made from the config (provider `datalib`) are in
+        # no store.
         self.assertEqual(
             sum(stores.values()),
-            int(self._scalar(self._index_db, "SELECT COUNT(*) FROM datalib_nodes;")),
+            int(
+                self._scalar(
+                    self._index_db,
+                    "SELECT COUNT(*) FROM datalib_nodes WHERE provider <> 'datalib';",
+                )
+            ),
             "the stores and the index must hold the same number of rows — "
             f"per-source: {stores}",
         )
@@ -2268,7 +2337,8 @@ class IngestedTngPipelineTest(unittest.TestCase):
             int(
                 self._scalar(
                     self._index_db,
-                    "SELECT COUNT(*) FROM datalib_nodes WHERE document_uuid IS NULL;",
+                    "SELECT COUNT(*) FROM datalib_nodes WHERE document_uuid IS NULL "
+                    "AND provider <> 'datalib';",
                 )
             ),
             0,
@@ -2355,8 +2425,8 @@ class IngestedTngPipelineTest(unittest.TestCase):
         # that record belongs to, and the reader links the two. These are
         # the rows a person opens from the problem: the claude
         # conversation (its uuid minted from the raw key), Riker's and
-        # Data's Takeout messages (found by their upstream ids), and the
-        # Discord message each file is on.
+        # Data's Takeout messages (found by their upstream ids), Riker's
+        # deck, and the Discord message each file is on.
         self.assertEqual(
             self._linked_fetch_problems(),
             {
@@ -2369,6 +2439,7 @@ class IngestedTngPipelineTest(unittest.TestCase):
                 TAKEOUT_CHAT_ATTACHMENT_AMBIGUOUS.split("|")[0]: (
                     "01956840-4f80-8afb-8f82-3320564eac1a"
                 ),
+                DRIVE_IMAGES_LEFT_OUT.split("|")[0]: DRIVE_DECK,
                 DISCORD_FILE_GONE.split("|")[0]: (
                     "018f33da-ac00-8cd8-95e0-e67cf1265158"
                 ),

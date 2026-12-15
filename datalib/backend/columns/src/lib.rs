@@ -290,12 +290,21 @@ pub struct Identity {
     /// What the icon stands for, for its hover.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub detail: Option<String>,
-    /// The entity this names, as the URI a chip link would carry
-    /// (`datalib:group/slack`), when the viewer should draw it as a chip
-    /// it can resolve, open and copy (docs/dev/chips.md). Beside
+    /// The entity this names, as the URI a chip link would carry (a
+    /// group's node or a document's, `datalib:node/<uuid>`), when the
+    /// viewer should draw it as a chip it can resolve, open and copy
+    /// (docs/dev/chips.md). Beside
     /// `id` rather than in it: other code keys on the bare id.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub entity: Option<String>,
+    /// The `[[groups]]` entry `entity` is the node of, by its id, when it
+    /// is one: the viewer draws it as that group's chip rather than a
+    /// document's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group: Option<String>,
+    /// The `[[steps]]` entry `entity` is the node of, likewise.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub step: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

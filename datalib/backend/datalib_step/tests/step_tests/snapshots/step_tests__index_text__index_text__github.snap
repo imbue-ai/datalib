@@ -9,7 +9,7 @@ In: People
 
 # Jean-Luc Picard
 
-=== github 0b75b9f9-4400-87fe-99ef-2db45ad92cb6 Recalibrate replicator templates for Earl Grey, hot
+=== github 0b75b9f9-4400-8626-ba5d-6e1ccc589fe2 Recalibrate replicator templates for Earl Grey, hot
 --- chunk 0
 title: Recalibrate replicator templates for Earl Grey, hot | text: Source: GitHub
 In: enterprise-d/replicator-firmware (GitHub Repository)
@@ -57,7 +57,7 @@ Should be 85 degC, not 82. Earl Grey wants it HOT.
 
 Quite right, Number One. Fixed in the next push.
 
-=== github 0b75bad4-fe00-82b8-ab37-5a103480b51c Add holodeck safety interlock for live phaser fire
+=== github 0b75bad4-fe00-853f-a230-2a0dcdf8413f Add holodeck safety interlock for live phaser fire
 --- chunk 0
 title: Add holodeck safety interlock for live phaser fire | text: Source: GitHub
 In: enterprise-d/replicator-firmware (GitHub Repository)

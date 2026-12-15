@@ -120,10 +120,12 @@ pub fn spaces_request(token: Option<&str>) -> HttpRequest {
     get(&format!("spaces?pageSize={LIST_PAGE}{}", page(token)))
 }
 
-/// Who is in `space` (`spaces/<id>`).
+/// Who is in `space` (`spaces/<id>`), and who is invited and has not
+/// joined: Google leaves them out unless asked, and a direct message
+/// whose other person has not answered then lists only the account.
 pub fn members_request(space: &str, token: Option<&str>) -> HttpRequest {
     get(&format!(
-        "{space}/members?pageSize={LIST_PAGE}{}",
+        "{space}/members?pageSize={LIST_PAGE}&showInvited=true{}",
         page(token)
     ))
 }

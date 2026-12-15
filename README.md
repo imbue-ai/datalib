@@ -31,40 +31,29 @@ data in and never writes anything back to a source.
 
 ## What it's for
 
-- **Gather, organize, search and annotate all your data in one place.**
-  Your mail, chats, documents and photos from every service come into
-  one folder on your computer. One search box reads every source at
-  once, by words or by meaning
-  ([Searching your mirror](docs/user/searching.md)). You can organize
-  and annotate data of any kind, whether a message, a document, a
-  photo, a contact or another annotation: add labels, stars and
-  comments, and file it into folders of your own
+- **Gather, view, organize, search and annotate all your data in one place.**
+  Your mail, chats, documents, photos, and health and fitness data from
+  every service come into one folder on your computer, including data
+  with no good viewer of its own: a Takeout export of JSON files, an
+  encrypted Signal or WhatsApp backup, a Garmin activity's binary FIT
+  file. Datalib renders each as pages you can read and browse, and
+  keeps daily metrics such as sleep, heart rate and weigh-ins as charts
+  and time series you can query ([Time series](docs/dev/time_series.md)).
+  One search box reads every source at once, by words or by meaning
+  ([Searching your mirror](docs/user/searching.md)). Add labels, stars
+  and comments to anything, and file it into folders of your own
   ([the Annotations app](docs/user/annotations_app.md)).
-- **An LLM Wiki over all your data.** Andrej Karpathy's
-  [LLM Wiki](https://gist.github.com/karpathy/442a6bf555914893e9891c11519de94f)
-  has an AI agent read a set of raw sources it never changes, and write
-  and keep up a set of linked Markdown pages about them, so that what
-  it learns builds up instead of being worked out again for every
-  question. Datalib is a more advanced base for one:
-  1. **The sources are everything you have**, not a hand-picked set of
-     articles: mail, chats, documents, photos, health data. Datalib
-     keeps them up to date and never writes to the services they came
-     from, and every sync is kept in each store's history.
-  2. **Search keeps working as the library grows.** Karpathy's index
-     file works up to about a hundred sources, and past that he
-     suggests a search tool. Datalib's search reads every source by
-     words and by meaning, and an agent can run it from the command
-     line and get JSON back, or query the stores with SQL
-     ([Agent user guide](docs/agent_user.md)).
-  3. **A page can cite exactly what it is about.** Every message,
-     document, photo and contact has a `datalib:` link that survives
-     edits to it, so a page can point at the email it summarizes.
-  4. **You review what the agent writes.** An agent's labels, ratings
-     and comments wait for you to accept or refuse them, and every
-     change is a commit you can undo. The wiki itself, kept as a folder
-     of Markdown, can be a source of its own, searched beside
-     everything else.
-
+- **Provide context to your agents.** An agent can search every source
+  from the command line and get JSON back, or query the stores with SQL
+  ([Agent user guide](docs/agent_user.md)), and cite any message,
+  document or photo by a `datalib:` link that survives edits to it. Its
+  labels, ratings and comments wait for you to accept or refuse them,
+  and every change is a commit you can undo. For an
+  [LLM Wiki](https://gist.github.com/karpathy/442a6bf555914893e9891c11519de94f),
+  this is a more robust and queryable base than a folder of raw files:
+  the sources are everything you have, kept up to date; search keeps
+  working past the hundred or so sources an index file can hold; and
+  the wiki, kept as Markdown, can be a source searched beside the rest.
   Datalib does not run the agent; you point your own at it. Read
   [the warnings below](#read-this-before-you-point-an-agent-at-it)
   before you do.
@@ -83,17 +72,6 @@ data in and never writes anything back to a source.
   chat and calendar from the local mirror instead of calling each
   service itself, and join them as it likes
   ([Building an app on Datalib](docs/user/building_on_datalib.md)).
-- **Tracking your health and fitness over time.** Garmin's daily
-  metrics (sleep, heart rate, stress, Body Battery, HRV, steps), your
-  weigh-ins and each activity's heart rate and speed are kept as
-  charts and as time series you can query, next to everything else in
-  your library ([Time series](docs/dev/time_series.md)).
-- **Viewing data that has no good viewer of its own.** A Facebook or
-  Google Takeout export is a folder of JSON files, a Signal or WhatsApp
-  backup is an encrypted file only the phone app reads, and a Garmin
-  activity is a binary FIT file. Datalib renders each as pages you can
-  read, browse and search: conversations as chats, an activity as a
-  page with its heart rate and speed charted.
 - **Organizing historical documents and media for research.** PDFs,
   photo libraries (Apple Photos, Lightroom) and Markdown notes become
   searchable next to the mail and messages about them, and photos can
@@ -362,7 +340,7 @@ Two mechanisms carry it here:
   source makes a *diff group*: the source's own renderer run at both
   commits and subtracted, written as an ordinary source. Its documents
   carry the changes marked — added and removed sections on green and
-  red, edited words inside a modified one — and its grid rows say
+  red, edited words inside a modified one — and its nodes say
   `added`, `removed` or `modified` and which columns moved, so
   everything that works on a source works on the difference.
 
@@ -403,7 +381,7 @@ A mirror you can't leave is just another silo, so the exits are plain:
 - **Search** — `datalib-applet search <data_root> '<query>'` answers as
   the app's search box does, as JSON, with no server: for scripts and
   agents.
-- **SQL** — the grid's table, `unified_grid_and_search_index/unified_grid_and_search_index/db.sqlite`,
+- **SQL** — the table of every node, `datalib_nodes` in `unified_grid_and_search_index/unified_grid_and_search_index/db.sqlite`,
   is plain SQLite. Each source's own stores are doltlite:
   `datalib-doltlite` ships with the tools and is a `sqlite3` shell that
   understands the versioned format, and one pipe writes a plain SQLite

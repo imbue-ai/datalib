@@ -178,6 +178,61 @@ files = ["*/unified_grid_and_search_index/db.sqlite"]
 why = "Once per index pass: `search_sources` holds one row per source."
 
 [[scan]]
+statement = "/* sql:etl.render.counts.count_own */ INSERT INTO temp.counts_own (uuid, was, now) SELECT k.uuid, coalesce(c.own, 0), CASE WHEN n.uuid IS NULL THEN 0 WHEN n.document_uuid IS NULL THEN 1 ELSE (SELECT count(*) FROM datalib_nodes d INDEXED BY nodes_by_document WHERE d.document_uuid = n.uuid) END FROM temp.counts_candidates k LEFT JOIN datalib_nodes n INDEXED BY sqlite_autoindex_datalib_nodes_1 ON n.uuid = k.uuid LEFT JOIN node_counts c ON c.node_uuid = k.uuid WHERE n.uuid IS NULL OR n.document_uuid IS NULL OR n.document_uuid = n.uuid"
+files = ["*/unified_grid_and_search_index/db.sqlite"]
+why = "Reads this follow's own staging table, `temp.counts_candidates`, whole by design; each row's node and count are seeks."
+
+[[scan]]
+statement = "/* sql:etl.render.counts.give_own_change */ INSERT INTO node_counts (node_uuid, own, items) SELECT a.ancestor_uuid, 0, sum(o.now - o.was) FROM temp.counts_own o CROSS JOIN node_descendants a INDEXED BY node_descendants_by_node WHERE a.node_uuid = o.uuid GROUP BY a.ancestor_uuid ON CONFLICT (node_uuid) DO UPDATE SET items = items + excluded.items"
+files = ["*/unified_grid_and_search_index/db.sqlite"]
+why = "Reads this follow's own staging table, `temp.counts_own`, whole by design; each node's ancestors are a seek on `node_descendants_by_node`."
+
+[[scan]]
+statement = "/* sql:etl.render.counts.keep_changed_own */ DELETE FROM temp.counts_own WHERE now = was"
+files = ["*/unified_grid_and_search_index/db.sqlite"]
+why = "Reads this follow's own staging table, `temp.counts_own`, whole by design."
+
+[[scan]]
+statement = "/* sql:etl.render.counts.note_own_lowered */ INSERT OR IGNORE INTO temp.counts_touched (uuid) SELECT uuid FROM temp.counts_own WHERE now < was"
+files = ["*/unified_grid_and_search_index/db.sqlite"]
+why = "Reads this follow's own staging table, `temp.counts_own`, whole by design."
+
+[[scan]]
+statement = "/* sql:etl.render.counts.set_own */ INSERT INTO node_counts (node_uuid, own, items) SELECT uuid, now, 0 FROM temp.counts_own WHERE true ON CONFLICT (node_uuid) DO UPDATE SET own = excluded.own"
+files = ["*/unified_grid_and_search_index/db.sqlite"]
+why = "Reads this follow's own staging table, `temp.counts_own`, whole by design; each node is a seek on `node_counts`."
+
+[[scan]]
+statement = "/* sql:etl.render.counts.stage_candidates */ INSERT OR IGNORE INTO temp.counts_candidates (uuid) SELECT uuid FROM temp.descendants_touched UNION SELECT n.document_uuid FROM datalib_nodes n INDEXED BY sqlite_autoindex_datalib_nodes_1 WHERE n.uuid IN (SELECT uuid FROM temp.descendants_touched) AND n.document_uuid IS NOT NULL"
+files = ["*/unified_grid_and_search_index/db.sqlite"]
+why = "Reads this follow's own staging table, `temp.descendants_touched`, whole by design; each row's document is a seek."
+
+[[scan]]
+statement = "/* sql:etl.render.descendants.find_moved */ INSERT OR IGNORE INTO temp.descendants_redo (uuid) SELECT node_uuid FROM (SELECT node_uuid, ancestor_uuid FROM temp.descendants_fresh EXCEPT SELECT a.node_uuid, a.ancestor_uuid FROM node_descendants a INDEXED BY node_descendants_by_node WHERE a.node_uuid IN (SELECT uuid FROM temp.descendants_touched)) UNION SELECT node_uuid FROM (SELECT a.node_uuid, a.ancestor_uuid FROM node_descendants a INDEXED BY node_descendants_by_node WHERE a.node_uuid IN (SELECT uuid FROM temp.descendants_touched) EXCEPT SELECT node_uuid, ancestor_uuid FROM temp.descendants_fresh)"
+files = ["*/unified_grid_and_search_index/db.sqlite"]
+why = "Reads this follow's own staging tables, `temp.descendants_fresh` and `temp.descendants_touched`, whole by design; `node_descendants` is read by seeks on the rows touched."
+
+[[scan]]
+statement = "/* sql:etl.render.descendants.is_empty_beside_rows */ SELECT NOT EXISTS (SELECT 1 FROM node_descendants) AND EXISTS (SELECT 1 FROM datalib_nodes)"
+files = ["*/unified_grid_and_search_index/db.sqlite"]
+why = "Once per index pass; each `EXISTS` stops at the first row it finds."
+
+[[scan]]
+statement = "/* sql:etl.render.descendants.note_walked */ INSERT OR IGNORE INTO temp.descendants_walked (uuid) SELECT uuid FROM temp.descendants_from"
+files = ["*/unified_grid_and_search_index/db.sqlite"]
+why = "Reads this follow's own staging table, `temp.descendants_from`, whole by design."
+
+[[scan]]
+statement = "/* sql:etl.render.descendants.redo_below_moved */ INSERT OR IGNORE INTO temp.descendants_redo (uuid) SELECT uuid FROM temp.descendants_from"
+files = ["*/unified_grid_and_search_index/db.sqlite"]
+why = "Reads this follow's own staging table, `temp.descendants_from`, whole by design."
+
+[[scan]]
+statement = "/* sql:etl.render.descendants.walk_touched */ INSERT INTO temp.descendants_from (uuid) SELECT uuid FROM temp.descendants_touched"
+files = ["*/unified_grid_and_search_index/db.sqlite"]
+why = "Reads this follow's own staging table, `temp.descendants_touched`, whole by design."
+
+[[scan]]
 statement = "/* sql:etl.render.terms.keep_dropped_values_still_used */ DELETE FROM temp.dropped WHERE EXISTS (SELECT 1 FROM terms t WHERE t.val_id = dropped.val_id)"
 files = ["*/unified_grid_and_search_index/db.sqlite"]
 why = "Reads this pass's own staging table, `temp.dropped`, whole by design."
@@ -328,9 +383,29 @@ files = ["*/render_markdown/indexed_markdown.doltlite_db"]
 why = "Reads every row by design: the statement has no WHERE."
 
 [[scan]]
-statement = "/* sql:etl.render.store.list_renderer_versions */ SELECT DISTINCT renderer_version FROM node_renders WHERE renderer_version IS NOT NULL AND uuid NOT IN ( SELECT scope_key FROM problems INDEXED BY problems_by_scope WHERE scope_kind = ? AND stage = ? AND reason IN (SELECT value FROM json_each(?)))"
+statement = "/* sql:etl.render.store.list_renderer_versions */ SELECT DISTINCT renderer_version FROM node_renders WHERE renderer_version IS NOT NULL AND uuid NOT IN (SELECT document_uuid FROM kept_documents)"
 files = ["*/render_markdown/indexed_markdown.doltlite_db"]
-why = "Twice per render pass: which versions every document and every node in no document carries, so it reads every row of node_renders, which holds no text. The problems it leaves out are read once, as a set."
+why = "Twice per render pass: which versions every document and every node in no document carries, so it reads every row of node_renders, which holds no text. The documents a run kept are read once, as a set."
+
+[[scan]]
+statement = "/* sql:etl.render.store.find_any_problem_node */ SELECT 1 FROM problem_nodes LIMIT 1"
+files = ["*/render_markdown/indexed_markdown.doltlite_db"]
+why = "Once per open of a store by its owner, and it reads one row: whether the store's problems have been filed as nodes."
+
+[[scan]]
+statement = "/* sql:etl.render.store.list_scopes_of_problems */ SELECT DISTINCT scope_key FROM problems WHERE stage <> ? AND severity <> ?"
+files = ["*/render_markdown/indexed_markdown.doltlite_db"]
+why = "Once per open of a store by its owner, and only while it has no problem filed as a node: what an earlier build's problems are of. With none to file the table holds only what is not filed, the findings that lost nothing."
+
+[[scan]]
+statement = "/* sql:etl.render.store.list_problem_nodes */ SELECT uuid FROM problem_nodes"
+files = ["*/render_markdown/indexed_markdown.doltlite_db"]
+why = "Once at the sweep after a full walk, which reads every node the store holds: the problems are the store's own and no walk produces them, so the sweep passes them over."
+
+[[scan]]
+statement = "/* sql:etl.render.store.read_problem_nodes */ SELECT * FROM problem_nodes ORDER BY uuid"
+files = ["*/render_markdown/indexed_markdown.doltlite_db"]
+why = "The index reads a source's problems whole only in a pass that reads its store whole (a first index, or a rebuild); a later pass reads the ones that changed, by uuid."
 
 [[scan]]
 statement = "/* sql:etl.render.first_page_of_keys */ SELECT DISTINCT thread_id FROM emails INDEXED BY emails_by_thread WHERE thread_id IS NOT NULL ORDER BY thread_id LIMIT ?1"
@@ -1025,7 +1100,7 @@ files = ["*/render_markdown/indexed_markdown.doltlite_db"]
 why = "Once per render pass: the render store's own problems by severity, a few rows beside the documents."
 
 [[scan]]
-statement = "/* sql:etl.render.grid.list_documents_by_source */ SELECT source_id, uuid AS document_uuid FROM datalib_nodes INDEXED BY documents_by_source WHERE is_document = 1 UNION ALL SELECT n.source_id, n.uuid AS document_uuid FROM datalib_nodes n INDEXED BY nodes_by_document WHERE n.document_uuid IS NULL"
+statement = "/* sql:etl.render.grid.list_documents_by_source */ SELECT source_id, uuid AS document_uuid FROM datalib_nodes INDEXED BY documents_by_source WHERE is_document = 1 UNION ALL SELECT n.source_id, n.uuid AS document_uuid FROM datalib_nodes n INDEXED BY nodes_by_document WHERE n.document_uuid IS NULL AND n.provider <> ?1"
 files = ["*/unified_grid_and_search_index/db.sqlite"]
 why = "Reads every row by design: the statement has no WHERE that an index answers. Once a pass, every document and every node in no document the index holds, by source: all of `documents_by_source`, one entry a document, and the rows `nodes_by_document` holds under a null `document_uuid`."
 
@@ -1508,6 +1583,11 @@ why = "The SQLite mirror copies each table of the source file whole on every run
 statement = "/* sql:markdown.list_notes */ SELECT id, blake3, size_bytes, modified_at, text FROM markdown_files ORDER BY id"
 files = ["*/ingest/entities.doltlite_db"]
 why = "A render with no cursor to diff from (the first, or after a reset or a new render version) renders every note. Later renders read the notes they render by key (`markdown.list_notes_named`)."
+
+[[scan]]
+statement = "/* sql:markdown.list_notes_with_ids */ SELECT id, text FROM markdown_files WHERE instr(text, '{') > 0 OR instr(text, '^') > 0 OR instr(text, 'id:') > 0 ORDER BY id"
+files = ["*/ingest/entities.doltlite_db"]
+why = "Once per render pass: the ids every note that may give one gives (markdown_render TRANSLATE.md §\"Ids\"), which a link inside a note is resolved by. It reads every note's text to find the few that hold an id's mark; no index can answer a substring."
 
 [[scan]]
 statement = "/* sql:markdown.list_note_paths */ SELECT id FROM markdown_files ORDER BY id"

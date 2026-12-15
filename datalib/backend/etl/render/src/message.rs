@@ -26,11 +26,24 @@ pub fn chip_link(shown: &str, handle: &Handle) -> String {
     link_with_title(text, &handle.to_uri(), &handle.describe(shown))
 }
 
-/// A chip naming anything else the app resolves — a group, a step — by
-/// its URI (`datalib:group/slack`). The same link shape as a person's:
+/// A chip naming anything else the app resolves by its URI (a contact's
+/// page, `datalib:contact_page/<page>`). The same link shape as a person's:
 /// the text is the name to show until it resolves, the title the hover.
 pub fn entity_link(text: &str, uri: &str, title: &str) -> String {
     link_with_title(text, uri, title)
+}
+
+/// A place: a link to its `geo:` URI (RFC 5870), named where the source
+/// names it and by its coordinates otherwise, with the coordinates as its
+/// title (`docs/user/rendered_documents.md` § "A place").
+pub fn place_link(name: Option<&str>, lat: f64, lon: f64) -> String {
+    let coordinates = format!("{lat}, {lon}");
+    let name = name.map(str::trim).filter(|n| !n.is_empty());
+    link_with_title(
+        name.unwrap_or(&coordinates),
+        &format!("geo:{lat},{lon}"),
+        &coordinates,
+    )
 }
 
 fn link_with_title(text: &str, href: &str, title: &str) -> String {
@@ -222,6 +235,21 @@ pub fn display_ts(date_ms: Option<i64>) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A place is named where the source names it and by its coordinates
+    /// otherwise; a name cannot break out of its link.
+    #[test]
+    fn a_place_is_a_geo_link() {
+        assert_eq!(
+            place_link(Some("Longbourn House"), 51.82, -0.09),
+            "[Longbourn House](geo:51.82,-0.09 \"51.82, -0.09\")"
+        );
+        assert_eq!(
+            place_link(Some("  "), 51.4618, -0.1384),
+            "[51.4618, -0.1384](geo:51.4618,-0.1384 \"51.4618, -0.1384\")"
+        );
+        assert!(place_link(Some("a](https://e.test)"), 0.0, 0.0).starts_with("[a\\]"));
+    }
 
     /// A header with no clock wrote `+00:00`, which a viewer read as the
     /// sender's UTC; `Z` says the clock is unknown (RFC 9557).

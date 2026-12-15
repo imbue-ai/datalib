@@ -41,6 +41,7 @@ async fn github_synth_playback_extract_roundtrip() {
     let repo = "octocat/hello";
     let num = 7u64;
     let pr_raw = json!({
+        "id": 1_701_000 + num,
         "number": num,
         "title": "T",
         "state": "open",

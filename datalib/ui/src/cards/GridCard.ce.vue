@@ -47,6 +47,7 @@ import { copyText, typedColumns, groupTitle } from "./typedColumns";
 import type { Identity } from "@/api";
 import { handleFromUri } from "./chipLinks";
 import { entities, entityCopyText } from "./entities";
+import { nodes, onNodeChipsMoved, titleOfNode, useNodeTitle } from "./nodeChip";
 import { addContactPages, contactPages } from "./contactPages";
 import {
   addedSummary,
@@ -60,7 +61,8 @@ import {
   people,
   sharedName,
 } from "./contacts";
-import { CONTACT } from "@/search/queryText";
+import { CONTACT, chipFor, keyNamed } from "@/search/queryText";
+import { keysOf } from "@/search/field";
 import { dateWallText, datesInText, parseStamp } from "./dates";
 import {
   CHIP_SELECTOR,
@@ -81,9 +83,10 @@ import {
   type DocIndexState,
   type RowsResponse,
   type RowsSpec,
+  type SearchKeySpec,
   type SearchRow,
 } from "@/api";
-import { isUuid, parseNode } from "@/uri";
+import { isUuid, parseNode, writeNode } from "@/uri";
 import { thumbnailUrl } from "./photos";
 import { ensureFrontend, frontendManifest } from "./frontendRegistry";
 import { useApi } from "@/cards/cardApi";
@@ -101,6 +104,7 @@ import {
   sameSearch,
   searchDelay,
   withToken,
+  filterToken,
   type FilterEntry,
 } from "@/grid/query";
 import { menuSlots, onAfterMenuShowFit, perOpening } from "@/grid/menu";
@@ -115,7 +119,7 @@ import {
 import { markdownsToAsk, widen } from "@/grid/indexStateAsk";
 import { searchNotices, type SearchEcho } from "@/grid/searchCoverage";
 import { registerSearchCard } from "@/search/searchCards";
-import { placeTerm, type Place } from "./library";
+import { holdsPlace, placeTerm, type Place } from "./library";
 import {
   chosenSort,
   sortChoices,
@@ -192,21 +196,12 @@ const props = defineProps<{
   // it the search opens on the view picked last; the persisted state's
   // wins over both.
   view?: SearchViewId;
-  // The place of the library's tree every search here is held to, kept
-  // out of the box (`library.ts::placeTerm`).
+  // The place of the library's tree a node card opens on, whose term
+  // (`library.ts::placeTerm`) its query starts with.
   place?: Place;
   // The document that place is, when it is one.
   lead?: string;
 }>();
-
-const scope = props.place ? placeTerm(props.place) : null;
-/// `q` as it is asked: held to the card's place.
-const inScope = (q: string) => (scope ? `${scope} ${q}`.trim() : q);
-type AfterQuery<F> = F extends (url: string, q: string, ...rest: infer R) => unknown ? R : never;
-const fetchRows = <R,>(of: string, q: string, ...rest: AfterQuery<typeof api.fetchRows>) =>
-  api.fetchRows<R>(of, inScope(q), ...rest);
-const fetchGroups = <R,>(q: string, by: string, signal: AbortSignal, of: string) =>
-  api.fetchGroups<R>(inScope(q), by, signal, of);
 
 const url = props.url ?? SEARCH;
 // The search itself, not another table that pages the way it does.
@@ -225,7 +220,7 @@ const MAP_ICON =
 
 /// The places map of what this search holds, beside the card.
 function openMap() {
-  props.ctx.host.open(`placesView(${JSON.stringify({ q: inScope(lastRunQuery.value) })})`);
+  props.ctx.host.open(`placesView(${JSON.stringify({ q: lastRunQuery.value })})`);
 }
 
 const initialState = new URLSearchParams(props.ctx.initialState);
@@ -251,12 +246,9 @@ props.ctx.setHelp(
   isSearch
     ? `${
         props.place
-          ? `<p>${
-              props.place.listing
-                ? "What is directly in this part of your library, newest first."
-                : "A search in this part of your library and everything under it."
-            } What you type in the search box searches this part and everything under it;
-remove the place from the box to search all your data.</p>`
+          ? `<p>This part of your library and everything under it, newest first. The place is
+the first term in the search box: take it out to search all your data, or pick <b>Only what
+is directly in</b> from its menu.</p>`
           : ""
       }
 <p>Type what you are looking for. Plain words find the ids, people, titles and names a row
@@ -283,10 +275,27 @@ rows selected ↑ and ↓ move among them alone.</p>
     : null,
 );
 
+// What the card's place is called now: a conversation by its people.
+const { title: placeName } = useNodeTitle(
+  () => props.place?.node ?? null,
+  () => props.place?.name ?? "",
+);
+
 // An unnamed card's name tracks the live query, not just the factory
 // argument — searching from inside the card renames it — and calls a
-// person in it by their name once it is known, and a date as its chip.
-function shownValue(value: string): string | null {
+// person in it by their name once it is known, a date as its chip, and a
+// node by the title its chip shows.
+const searchKeys = shallowRef<SearchKeySpec[]>([]);
+if (isSearch) void keysOf(url).then((keys) => (searchKeys.value = keys));
+function shownValue(value: string, key: string): string | null {
+  if (props.place && placeTerm(props.place) === filterToken(key, value, false))
+    return placeName.value;
+  const spec = keyNamed(searchKeys.value, key);
+  const chip = spec ? chipFor(spec.values, value) : null;
+  if (chip?.kind === "node") {
+    const facts = nodes.lookup(chip.uri);
+    return facts ? titleOfNode(chip.uri, facts.label, facts) : null;
+  }
   const stamp = parseStamp(value);
   if (stamp) return dateWallText(stamp);
   if (value.startsWith(CONTACT)) {
@@ -302,18 +311,17 @@ function shownValue(value: string): string | null {
 const namesAnswered = ref(0);
 const stopTitlePeople = people.subscribe(() => namesAnswered.value++);
 const stopTitleContacts = contactsById.subscribe(() => namesAnswered.value++);
+const stopTitleNodes = onNodeChipsMoved(() => namesAnswered.value++);
 onBeforeUnmount(() => {
   stopTitlePeople();
   stopTitleContacts();
+  stopTitleNodes();
 });
 watch(
-  [query, namesAnswered],
+  [query, namesAnswered, placeName, searchKeys],
   ([q]) =>
     props.ctx.setTitle(
-      props.name ??
-        `${q && q !== DEFAULT_QUERY ? searchTitle(q, shownValue) : "Search"}${
-          props.place ? ` in ${props.place.name}` : ""
-        }`,
+      props.name ?? (q && q !== DEFAULT_QUERY ? searchTitle(q, shownValue) : "Search"),
     ),
   { immediate: true },
 );
@@ -400,12 +408,16 @@ function refreshIndexState() {
 // document and grid asks (docs/dev/chips.md § Resolving): a
 // cell that draws a handle asks as it draws, and when an answer changes —
 // it lands, or a link made anywhere drops it — the cells are drawn again.
-// The Source cells are group chips, answered by `entities` the same way.
-const PERSON_COLUMNS = ["author_ref", "contact_ref", "name_ref"];
+// The Source cells are group chips, answered by `entities` the same way,
+// and a node's chips are titled by what `nodes` says, a conversation's by
+// its people.
+const PERSON_COLUMNS = ["author_ref", "contact_ref", "name_ref", "above_ref", "document_ref"];
+const NODE_COLUMNS = ["name_ref", "above_ref", "document_ref"];
 const SOURCE_COLUMN = "source_ref";
 const stopPeople = people.subscribe(() => PERSON_COLUMNS.forEach(refreshCells));
 const stopPages = contactPages.subscribe(() => PERSON_COLUMNS.forEach(refreshCells));
 const stopEntities = entities.subscribe(() => refreshCells(SOURCE_COLUMN));
+const stopNodes = nodes.subscribe(() => NODE_COLUMNS.forEach(refreshCells));
 
 function refreshCells(columnId: string) {
   const grid = vueGrid?.slickGrid;
@@ -778,6 +790,9 @@ type FilterCtx = {
   value: string;
   // Written quoted, for a key that matches a bare value in part.
   whole?: boolean;
+  // What the menu calls the value, where the cell names it: a place's
+  // title, not its uuid.
+  shown?: string;
 };
 
 function appendFilterToQuery(token: string) {
@@ -837,6 +852,18 @@ async function copyIds(targets: Row[], pick: (r: Row) => string) {
 
 // Build a FilterCtx for the cell at `colId` on the given row, from the
 // search key the applet declares for the column.
+/// The title of the identity in `cell` (one, or a list as the In column
+/// holds) whose id or node is `value`, as its chip draws it.
+function identityTitle(cell: unknown, value: string): string | undefined {
+  const all = (Array.isArray(cell) ? cell : [cell]) as (Identity | null | undefined)[];
+  const node = isUuid(value) ? writeNode(value) : null;
+  const hit = all.find(
+    (i) => i && typeof i === "object" && (i.id === value || (node && i.entity === node)),
+  );
+  if (!hit) return undefined;
+  return hit.entity ? titleOfNode(hit.entity, hit.label) : hit.label;
+}
+
 function buildFilterCtx(colId: string, data: Row): FilterCtx | null {
   const spec = columns.value.find((c) => c.field === colId);
   if (!spec?.search) return null;
@@ -846,13 +873,14 @@ function buildFilterCtx(colId: string, data: Row): FilterCtx | null {
   const value = String(raw);
   // A uuid rides with the name a person reads, as `slug-uuid`: a
   // conversation's from its own cell.
-  const shown = row[colId];
+  const cell = row[colId];
   const label =
-    colId !== "author_ref" && spec.search.field !== colId && typeof shown === "string" ? shown : "";
+    colId !== "author_ref" && spec.search.field !== colId && typeof cell === "string" ? cell : "";
   return {
     key: spec.search.key,
     header: spec.header,
     value: formatSlugUuid(label, value),
+    shown: label || identityTitle(cell, value),
     // A handle is matched whole bare; a name only quoted.
     whole: spec.search.partial === true && handleKind(value) === null,
   };
@@ -967,7 +995,14 @@ async function runSearch(q: string, refresh = false) {
   searchIndexMissing.value = false;
   try {
     // The card shows a failure itself, beside the rows it concerns.
-    const r = await fetchRows<Row>(url, q, limit, ctrl.signal, { toast: false }, { sort, through });
+    const r = await api.fetchRows<Row>(
+      url,
+      q,
+      limit,
+      ctrl.signal,
+      { toast: false },
+      { sort, through },
+    );
     unfinished.value = r.refused?.[0] ?? null;
     if (unfinished.value !== null) return answered(q, "refused");
     rowsSpec = { row_key: r.row_key, document: r.document, free_text: r.free_text };
@@ -1018,7 +1053,7 @@ async function loadThrough(through: number, uuid: string | null = null) {
   win = asking(win, fetch);
   const load = (async () => {
     try {
-      const r = await fetchRows<Row>(
+      const r = await api.fetchRows<Row>(
         url,
         search.q,
         fetch.limit,
@@ -1118,7 +1153,7 @@ async function runGrouped(q: string, refresh: boolean) {
   searchError.value = null;
   searchIndexMissing.value = false;
   try {
-    const r = await fetchGroups<Row>(q, by.join(","), ctrl.signal, url);
+    const r = await api.fetchGroups<Row>(q, by.join(","), ctrl.signal, url);
     unfinished.value = r.refused?.[0] ?? null;
     if (unfinished.value !== null) return answered(q, "refused", { grouped_by: by });
     const windows = new Map(r.groups.map((g) => [groupKey(g.values), unread(g, r.at)]));
@@ -1128,7 +1163,7 @@ async function runGrouped(q: string, refresh: boolean) {
           const held = was.windows.get(groupKey(g.values));
           const last = held?.rows[held.rows.length - 1];
           if (!last) return;
-          const page = await fetchRows<Row>(
+          const page = await api.fetchRows<Row>(
             url,
             q,
             refreshLimit(held!),
@@ -1176,7 +1211,7 @@ async function loadGroupPage(key: string) {
   g.windows.set(key, asking(held, fetch));
   const values = JSON.parse(key) as (string | null)[];
   try {
-    const r = await fetchRows<Row>(
+    const r = await api.fetchRows<Row>(
       url,
       g.q,
       fetch.limit,
@@ -1318,9 +1353,9 @@ function tryRestoreSelection() {
 // This list is what the rule may *reveal*, so it is deliberately not
 // "every optional column": a column named here appears in the default
 // grid whenever its values vary, which is exactly what `hidden` on a
-// definition is there to prevent. Contact and Picture are the hidden
-// columns here: each varies only when contacts or photos are among the
-// results, and then it is the cell that says what the row is.
+// definition is there to prevent. Contact, Picture and Severity are the
+// hidden columns here: each varies only when contacts, photos or problems
+// are among the results, and then it is the cell that says what the row is.
 /// Column id → the row field it reads.
 const ADAPTIVE_FIELDS: Record<string, keyof SearchRow> = {
   image: "image",
@@ -1331,6 +1366,7 @@ const ADAPTIVE_FIELDS: Record<string, keyof SearchRow> = {
   touched_at: "touched_at",
   author_ref: "author",
   contact_ref: "contact",
+  severity: "severity",
 };
 
 /// The preset's columns, or null when this card has none — or when the
@@ -1508,6 +1544,7 @@ onBeforeUnmount(() => unsubscribeLive?.());
 onBeforeUnmount(stopPeople);
 onBeforeUnmount(stopPages);
 onBeforeUnmount(stopEntities);
+onBeforeUnmount(stopNodes);
 
 function docSource(doc: { md: string; anchor: string | null }): string {
   const args = [doc.md, doc.anchor].map((a) => JSON.stringify(a)).join(", ");
@@ -1764,13 +1801,13 @@ function menuScope(args: MenuFromCellCallbackArgs): MenuScope {
   const targets = resolveTargetRows(anchor);
   const filterCtx = anchor ? buildFilterCtx(colId, anchor) : null;
   // "Filter by Notion Page": the nearest Notion page at or above the
-  // right-clicked row, which `node:` keeps with everything under
+  // right-clicked row, which `under:` keeps with everything under
   // it, its discussions and its sub-pages included. A discussion is a
   // document of its own, so the page is not the row's document.
   const page = anchor ? nearestNotionPage(anchor) : null;
   const notionCtx: FilterCtx | null = page
     ? {
-        key: "node",
+        key: "under",
         header: "Notion Page",
         value: formatSlugUuid(page.name ?? "", page.uuid),
       }
@@ -2318,7 +2355,7 @@ async function keepWhatTheSearchHolds() {
     try {
       const answers = await Promise.all(
         batches.map((among) =>
-          fetchRows<Row>(
+          api.fetchRows<Row>(
             url,
             search.q,
             1,
@@ -2381,8 +2418,8 @@ function pickAndOpen(data: Row) {
   openBeside(data);
 }
 
-/// Whether a document chip names the document `row` opens; a chip of a
-/// place above the row names another node.
+/// Whether a node chip names the document `row` opens; a chip of a place
+/// above the row names another node.
 function isRowDocument(uri: string, row: Row): boolean {
   const node = parseNode(uri);
   return node !== null && node === documentOf(row)?.md;
@@ -2487,7 +2524,7 @@ function onDblClick(e: SlickEventData, args: OnDblClickEventArgs) {
   if (!chip) return;
   e.stopImmediatePropagation();
   const data = rowData(args.row);
-  if (chip.ref.kind === "document" && data && isRowDocument(chip.ref.uri, data)) {
+  if (chip.ref.kind === "node" && data && isRowDocument(chip.ref.uri, data)) {
     pickAndOpen(data);
     return;
   }
@@ -2533,7 +2570,7 @@ if (isSearch) {
     id: props.ctx.cardId,
     query,
     lastRun: lastRunQuery,
-    place: props.place ?? null,
+    holds: (q) => !props.place || holdsPlace(q, props.place),
     run: (q) => {
       query.value = q;
     },
@@ -2574,7 +2611,7 @@ onBeforeUnmount(() => {
           class="search-input"
           testid="grid-search-input"
           :open-card="(source: string) => props.ctx.host.open(source)"
-          :autofocus="!scope"
+          autofocus
         />
         <button
           v-if="query.length > 0"
@@ -2645,14 +2682,11 @@ onBeforeUnmount(() => {
       v-if="listSeen"
       v-show="view === 'list'"
       :ctx="ctx"
-      :query="inScope(lastRunQuery)"
+      :query="lastRunQuery"
       :active="view === 'list'"
       :sort="sortOrder"
-      :within="place?.name ?? null"
+      :within="place ? placeName : null"
       :lead="lead ?? null"
-      :nothing="
-        place?.listing ? 'Nothing is directly in here. Look in the places below it.' : undefined
-      "
       @answered="searchEcho = $event"
     />
 

@@ -1064,6 +1064,12 @@ def _source_config(
         # of one file, which is left out and said to be.
         source["api"] = {"servers": ["USS Enterprise", "Starfleet Academy"]}
         source["common"] = {"blob_size_limit_bytes": 1_000_000}
+    elif type_str == "google_chat":
+        # Picard signed in by browser, so latchkey names the account by his
+        # address; a replayed download runs no latchkey to ask, so it is
+        # named here, and his card is the account's.
+        source["api"] = {}
+        source["latchkey_settings"] = {"account": "picard@enterprise.starfleet"}
     elif type_str == "granola":
         # Every meeting: the fixture's tapes answer the listing from the
         # start of time.

@@ -7,9 +7,9 @@
 // hosts; a card with a grid of its own (`GridCard`) calls this and
 // keeps driving its grid itself.
 import type { Column, Formatter, GroupingFormatterItem } from "@slickgrid-universal/common";
-import { contactFromUri, contactPageFromUri, entityFromUri, handleFromUri } from "./chipLinks";
+import { contactFromUri, contactPageFromUri, handleFromUri } from "./chipLinks";
 import { contactPageCell, type PageAnswer } from "./contactPages";
-import { documentCell } from "./documentChip";
+import { nodeCell } from "./nodeChip";
 import { entityCell, type EntityView } from "./entities";
 import { chipCell, contactCell, type NormalizedContact, type Who } from "./contacts";
 import { CELL_MEASURE, fitChips } from "./chipFit";
@@ -331,17 +331,21 @@ function text(value: unknown): string {
 const plain: Formatter = (_r, _c, value) => ({ text: text(value), toolTip: text(value) });
 
 /// An identity as the chip it names — a node (a page, or a place above a
-/// row) as a document chip, a group or step, else a person by handle — or
-/// null for one that names none of them, or, for any but a node, when the
-/// grid draws no chips. A document chip needs nothing resolved: its label
-/// is its title.
+/// row), a group or step, else a person by handle — or null for one that
+/// names none of them, or, for any but a node, when the grid draws no
+/// chips. A node chip is titled by what `nodes` says of it, its label
+/// until then.
 function identityChip<T>(
   v: Identity,
   chips: SlickColumnOptions<T>["chips"],
 ): HTMLAnchorElement | null {
-  const doc = v.entity ? documentCell(v.entity, v.label, v.icon ?? null, v.detail ?? null) : null;
-  if (doc) return doc;
-  if (chips?.entity && v.entity && entityFromUri(v.entity)) {
+  const isEntry = Boolean(v.group || v.step);
+  const node =
+    v.entity && !isEntry
+      ? nodeCell(v.entity, v.label, { icon: v.icon ?? null, detail: v.detail ?? null })
+      : null;
+  if (node) return node;
+  if (chips?.entity && v.entity && isEntry) {
     return entityCell(v.entity, v.label, chips.entity(v.entity), v.icon ?? null, {
       keepShown: chips.keepLabels === true,
       quiet: chips.quiet === true,

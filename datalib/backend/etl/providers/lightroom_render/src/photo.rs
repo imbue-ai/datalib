@@ -37,7 +37,10 @@ pub use datalib_etl_photo_common::Built;
 /// v15: no caption term: the caption is in the photo's document.
 /// v16: a photo's original says how Lightroom turns and crops it, and a
 /// face is placed on the cropped picture.
-pub const RENDER_VERSION: u32 = 16;
+/// v17: a root folder is keyed by its own `AgLibraryFolder` row.
+/// v18: an offset from `photoshop:DateCreated`, and one already in
+///      `captureTime` named as `captureTime`'s.
+pub const RENDER_VERSION: u32 = 18;
 
 pub const ENTITY_KIND: &str = "image";
 
@@ -200,18 +203,19 @@ pub struct Capture {
 }
 
 /// When a photo was taken, with an offset: Lightroom's wall clock, which
-/// the person may have edited, and the offset the photo's own metadata
-/// recorded, else the configured zone's, else UTC.
+/// the person may have edited, and the offset `captureTime` carries, else
+/// the one the photo's XMP recorded, else the configured zone's, else UTC.
 pub fn capture_time(capture: &str, xmp: &XmpFields, zone: Option<&NamedZone>) -> Option<Capture> {
     if parse_strict(capture).is_ok() {
         return Some(Capture {
             at: capture.to_string(),
-            from: OffsetFrom::DateTimeOriginal,
+            from: OffsetFrom::CaptureTime,
         });
     }
     let wall = civil(capture)?;
     let recorded = [
         (&xmp.date_time_original, OffsetFrom::DateTimeOriginal),
+        (&xmp.date_created, OffsetFrom::DateCreated),
         (&xmp.create_date, OffsetFrom::CreateDate),
     ]
     .into_iter()
@@ -272,6 +276,41 @@ mod tests {
             create_date: create.map(str::to_string),
             ..XmpFields::default()
         }
+    }
+
+    /// An IPTC date and time comes in with its offset kept only in
+    /// `photoshop:DateCreated` (INGEST.md §"The offset", RESULTS.md F07);
+    /// that offset is the photo's, before a video's `xmp:CreateDate`.
+    #[test]
+    fn the_offset_of_an_iptc_date_created_is_read() {
+        let iptc = XmpFields {
+            date_time_original: Some("2364-03-02T07:59:12".into()),
+            date_created: Some("2364-03-02T07:59:12-08:00".into()),
+            create_date: Some("2364-03-02T15:59:12Z".into()),
+            ..XmpFields::default()
+        };
+        assert_eq!(
+            capture_time("2364-03-02T07:59:12", &iptc, None),
+            Some(Capture {
+                at: "2364-03-02T07:59:12-08:00".into(),
+                from: OffsetFrom::DateCreated
+            })
+        );
+    }
+
+    /// An offset Lightroom wrote into `captureTime` came from a modify date
+    /// or the import (INGEST.md §"The offset"), so the photo says it came
+    /// from `captureTime`, not from the capture time the camera recorded.
+    #[test]
+    fn an_offset_in_capture_time_is_named_as_capture_times() {
+        let recorded = xmp(Some("2364-03-02T07:59:12-08:00"), None);
+        assert_eq!(
+            capture_time("2364-03-02T07:59:12+01:00", &recorded, None),
+            Some(Capture {
+                at: "2364-03-02T07:59:12+01:00".into(),
+                from: OffsetFrom::CaptureTime
+            })
+        );
     }
 
     /// A face on a cropped photo is placed on the cropped picture, as the

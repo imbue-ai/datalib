@@ -294,6 +294,7 @@ fn item(
     kind_label: Kind,
 ) -> NormalizedChatItem {
     NormalizedChatItem {
+        place: None,
         message_uuid: id.uuid,
         reply_to: None,
         recipients: Vec::new(),

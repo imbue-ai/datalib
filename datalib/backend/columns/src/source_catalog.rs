@@ -195,6 +195,8 @@ pub fn source_type(r#type: &str, params: &serde_json::Value) -> Identity {
             icon: c.icon.map(str::to_string),
             detail: None,
             entity: None,
+            group: None,
+            step: None,
         },
         None => Identity {
             id: r#type.to_string(),
@@ -202,6 +204,8 @@ pub fn source_type(r#type: &str, params: &serde_json::Value) -> Identity {
             icon: None,
             detail: None,
             entity: None,
+            group: None,
+            step: None,
         },
     }
 }

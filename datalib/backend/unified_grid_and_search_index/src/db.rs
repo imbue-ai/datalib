@@ -43,6 +43,8 @@ fn set_of<C: Column>(q: &ParsedQuery<C>) -> &'static str {
         Field::Column(key) => !t.negate && t.value != ANY_VALUE && starts_an_index(key.column),
         Field::At => !t.negate,
         Field::Under(_) => !t.negate && t.value != ANY_VALUE,
+        // Its table holds a row for each row of its kind alone.
+        Field::OfKind(_) => !t.negate,
         Field::Before
         | Field::After
         | Field::Is(_)
@@ -95,6 +97,7 @@ pub fn build_where<C: Column>(q: &ParsedQuery<C>) -> (String, Vec<String>) {
             Field::Text => text_clause(set, pk, term),
             Field::At => crate::at_node::clause(&term.value, term.arms, term.negate),
             Field::Under(under) => crate::under_node::clause(under, &term.value, term.negate),
+            Field::OfKind(column) => crate::kind_columns::clause(column, &term.value, term.negate),
             Field::Before | Field::After | Field::Is(_) | Field::Column(_) => {
                 (String::new(), Vec::new())
             }
@@ -291,7 +294,8 @@ fn documents_and_sources_only(q: &ParsedQuery<DatalibNodeColumn>) -> bool {
             | Field::Text
             | Field::Names
             | Field::At
-            | Field::Under(_) => false,
+            | Field::Under(_)
+            | Field::OfKind(_) => false,
         })
 }
 
@@ -827,19 +831,19 @@ mod tests {
         assert_eq!(params, ["M-ncc1701-0042"]);
     }
 
-    /// `node:` takes a Notion page's id at the end of its slug or link,
+    /// `under:` takes a Notion page's id at the end of its slug or link,
     /// without dashes, as "Filter by Notion Page" writes it, and keeps the
     /// page and every row under it, a sub-page's and a comment's included.
     #[test]
-    fn node_takes_a_page_id_at_the_end_of_its_slug() {
+    fn under_takes_a_page_id_at_the_end_of_its_slug() {
         let (sql, params) = build_where(&parse_query(
-            "node:Away-Team-1701d000abcd4e00a0000000000000ef",
+            "under:Away-Team-1701d000abcd4e00a0000000000000ef",
         ));
         let (by_id, by_id_params) =
-            build_where(&parse_query("node:1701d000-abcd-4e00-a000-0000000000ef"));
+            build_where(&parse_query("under:1701d000-abcd-4e00-a000-0000000000ef"));
         assert_eq!((&sql, &params), (&by_id, &by_id_params));
-        assert!(sql.contains("WITH RECURSIVE below"), "{sql}");
-        assert_eq!(params, ["1701d000-abcd-4e00-a000-0000000000ef"; 2]);
+        assert!(sql.contains("node_descendants"), "{sql}");
+        assert_eq!(params, ["1701d000-abcd-4e00-a000-0000000000ef"; 4]);
     }
 
     /// A pasted uuid keeps its row and its document's rows through `rows`,

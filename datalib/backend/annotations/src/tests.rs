@@ -498,3 +498,62 @@ async fn doc_targets_become_their_nodes_and_a_slot_keeps_one() {
         ]
     );
 }
+
+/// Rung 2: a store holding annotations on a group or a step by its
+/// retired name opens with each on the group's or the step's node.
+#[tokio::test]
+async fn group_and_step_targets_become_their_nodes() {
+    use datalib_uri::library::{group_name, step_name};
+    let root = tempfile::tempdir().unwrap();
+    let row = |uuid: &str, target: &str| AnnotationRow {
+        annotation_uuid: uuid.to_string(),
+        kind: AnnotationKind::Comment,
+        target: target.to_string(),
+        shown_as: None,
+        label_uuid: None,
+        value: None,
+        text: Some("noted".to_string()),
+        decided_how: DecidedHow::Manual,
+        agent: None,
+        reason: None,
+        confidence: None,
+        run: None,
+        decided_at_utc: "2026-01-01".to_string(),
+        reviewed_at_utc: None,
+        edited_at_utc: None,
+        tz_offset: "+00:00".to_string(),
+    };
+    let path = store_path(root.path());
+    let pool = doltlite_raw::open_curated(&path, DDL, StoreKind::Annotations, &LADDER[..1])
+        .await
+        .unwrap();
+    for r in [
+        row("on-group", "datalib:group/slack"),
+        row("on-step", "datalib:step/slack/ingest"),
+        row("on-node", &thread()),
+    ] {
+        upsert_row(&pool, &r).await.unwrap();
+    }
+    doltlite_raw::commit_run(&pool, "annotations before rung 2")
+        .await
+        .unwrap();
+    pool.close().await;
+
+    let store = Store::open(root.path()).await.unwrap();
+    let mut after: Vec<(String, String)> = all_rows_in(&store.pool)
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|r| (r.annotation_uuid, r.target))
+        .collect();
+    after.sort();
+    store.close().await;
+    assert_eq!(
+        after,
+        [
+            ("on-group".to_string(), group_name("slack")),
+            ("on-node".to_string(), thread()),
+            ("on-step".to_string(), step_name("slack/ingest")),
+        ]
+    );
+}

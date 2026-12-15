@@ -2,6 +2,16 @@
 source: datalib/backend/unified_grid_and_search_index/tests/unified_grid_and_search_index_tests/fixture_terms_snapshot.rs
 expression: source.render()
 ---
+00000000-0000-82f7-8292-b7262eb29af5  Step
+  title: garmin/ingest
+00000000-0000-8327-9665-bb5ae7d00b97  Step
+  title: garmin/render_markdown
+00000000-0000-86c9-85e0-07b7d77b0b5c  Source
+  title: garmin
+00000000-0000-87b6-91ef-957cb3f95c65  Source Data
+  title: garmin
+00000000-0000-89b7-b814-43d768297dc1  Step
+  title: garmin/render_time_series
 00000000-0000-80b6-a0f6-2a808ceb34db  Garmin Daily Log
   title: Daily log — Jean-Luc Picard
   author: Jean-Luc Picard

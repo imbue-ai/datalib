@@ -101,10 +101,11 @@
                                                   row in `processes`
                                                   (plain SQLite; any sqlite3 opens it).
                                                   Its own directory, so the journal beside
-                                                  it counts with it on the Manage screen,
-                                                  as does each `runs.bak_<stamp>.sqlite`: the
-                                                  old file, copied aside when a new build
-                                                  or a torn file made it start over
+                                                  it counts with it on the Manage screen.
+                                                  A new shape or a torn file makes it
+                                                  start over, keeping nothing; a
+                                                  `runs.bak_<stamp>.sqlite` there is an
+                                                  older build's copy, safe to delete
 <data_root>/system/supervisor.sqlite              requests (every sync anyone asked for,
                                                   and how it ended), steps turned off and
                                                   jobs (a reset, a purge, a compaction;

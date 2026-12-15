@@ -14,7 +14,7 @@ expression: dump
     {
       "key": "schema_version",
       "tz_offset": "[redacted]",
-      "value": "1",
+      "value": "2",
       "written_at_utc": "[redacted]"
     },
     {
@@ -82,7 +82,7 @@ expression: dump
     {
       "name": "tng_email",
       "parent_uuid": "[Home Away missions]",
-      "target": "datalib:group/tng_email",
+      "target": "datalib:node/00000000-0000-89b2-ad8c-7e69c40674a6",
       "uuid": "[Home Away missions › tng_email]"
     }
   ]

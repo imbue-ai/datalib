@@ -40,7 +40,22 @@ import { chainHref } from "@/cards/chainHref";
 import { newCardId } from "@/cards/cardId";
 import { setCardHelp } from "@/cards/help";
 import { contactsSource, librarySource } from "@/cards/cardSources";
-import { HOME, leadOf, paneSource, treeNameOf, withinOf } from "@/cards/library";
+import { HOME, knowTreeName, leadOf, treeNameOf, withinOf } from "@/cards/library";
+import { entries } from "@/cards/entities";
+import { onNodeChipsMoved, titleOfNode, treeChipCell } from "@/cards/nodeChip";
+import { treeChip, treeNode, type TreeChip } from "@/cards/library";
+import ChipMenu from "@/cards/ChipMenu.ce.vue";
+import {
+  chipElAt,
+  chipMenuOf,
+  chipOf,
+  runChipAction,
+  type Chip,
+  type ChipEntryId,
+  type MenuItem,
+} from "@/cards/chipActions";
+import { adoptStyles } from "@/cards/documentStyles";
+import "@/cards/chip.css";
 import { changed, subscribeLive } from "@/live";
 import { writeNode } from "@/uri";
 import { favoriteLink, favoritesFolder, FAVORITES_FOLDER } from "@/views/favorites";
@@ -79,12 +94,16 @@ import {
   updateCard,
   trailOf,
   type Browser,
+  crumbPane,
   type Crumb,
   type Card,
   type From,
   type How,
   type Tab,
 } from "@/views/browser";
+
+// The crumbs draw chips and their menu outside every card.
+adoptStyles(ChipMenu);
 
 const route = useRoute();
 const router = useRouter();
@@ -325,17 +344,23 @@ function closeCard(cardId: string) {
 
 type Where = { crumbs: Crumb[]; place: Crumb | null };
 
-const labels = new Map<string, Promise<string>>();
-function labelOf(name: string): Promise<string> {
-  let label = labels.get(name);
-  if (!label) {
-    label = fetchLibraryNode(name).then(
-      (n) => n.label,
-      () => name,
+const crumbOf = new Map<string, Promise<Crumb>>();
+function crumbNamed(name: string): Promise<Crumb> {
+  let crumb = crumbOf.get(name);
+  if (!crumb) {
+    crumb = fetchLibraryNode(name).then(
+      (n) => ({
+        name,
+        label: n.label,
+        ...(n.group ? { group: n.group } : {}),
+        ...(n.step ? { step: n.step } : {}),
+        child: n,
+      }),
+      () => ({ name, label: name }),
     );
-    labels.set(name, label);
+    crumbOf.set(name, crumb);
   }
-  return label;
+  return crumb;
 }
 
 /// Where the tree says `name` lives: the nodes from the top down to it,
@@ -347,9 +372,7 @@ async function whereIs(name: string): Promise<Where | null> {
   } catch {
     return null;
   }
-  const crumbs = await Promise.all(
-    at.path.map(async (n) => ({ name: n, label: await labelOf(n) })),
-  );
+  const crumbs = await Promise.all(at.path.map(crumbNamed));
   // A thing the tree does not list (a document) is at the last node of
   // its path; one it lists is that last node, held by the one before.
   const place = (at.open === undefined ? crumbs.at(-2) : crumbs.at(-1)) ?? null;
@@ -358,6 +381,7 @@ async function whereIs(name: string): Promise<Where | null> {
 
 /// Puts the place `view` lives in beside it, once the tree says where.
 async function findPlace(view: Card) {
+  await knowTreeName(view.source);
   const name = treeNameOf(view.source);
   if (!name) return;
   const where = await whereIs(name);
@@ -374,6 +398,7 @@ watch(
   () => (now.value.view ?? now.value.list)?.source ?? null,
   async (source) => {
     const run = ++crumbsFor;
+    if (source) await knowTreeName(source);
     // A search held to a place is under it, as a document is.
     const name = source ? (treeNameOf(source) ?? withinOf(source)) : null;
     const where = name ? await whereIs(name) : null;
@@ -382,16 +407,54 @@ watch(
   { immediate: true },
 );
 
-/// The crumbs, and last the view itself when the tree does not list it.
+/// The crumbs, and last the view itself when the tree does not list it;
+/// a node's crumb called what it is called now, a conversation by its
+/// people.
+const nodesMoved = ref(0);
+onBeforeUnmount(onNodeChipsMoved(() => nodesMoved.value++));
 const trail = computed(() => {
+  void nodesMoved.value;
   const shown = now.value.view ?? now.value.list;
-  return trailOf(crumbs.value, shown ? { source: shown.source, title: titleOf(shown) } : null);
+  const named = crumbs.value.map((c) => ({ ...c, label: titleOfNode(c.name, c.label) }));
+  return trailOf(named, shown ? { source: shown.source, title: titleOf(shown) } : null);
 });
 
 function openCrumb(c: Crumb) {
-  const source = paneSource({ node: c.name, name: c.label });
+  const source = crumbPane(c);
   if (source) openIn(tab.value.id, "elsewhere", source, takeHow());
   else locate(c.name);
+}
+
+/// A crumb the tree draws as a chip is that chip (`treeChipCell`): a
+/// double-click opens it here, a right-click its menu. One the tree draws
+/// as words (an area, an applet, a folder of Home) stays a button.
+function crumbChip(c: Crumb): TreeChip | null {
+  return c.child ? treeChip(treeNode(c.child)) : null;
+}
+
+const drawnCrumb = new WeakMap<Element, string>();
+function drawCrumb(el: Element | null, chip: TreeChip) {
+  if (!el) return;
+  const key = `${nodesMoved.value}:${JSON.stringify(chip)}`;
+  if (drawnCrumb.get(el) === key) return;
+  drawnCrumb.set(el, key);
+  el.replaceChildren(treeChipCell(chip) ?? chip.kind);
+}
+
+const crumbHost = {
+  openCard: (source: string) => openIn(tab.value.id, "elsewhere", source, takeHow()),
+};
+const crumbMenu = ref<{ chip: Chip; entries: MenuItem[]; x: number; y: number } | null>(null);
+function openCrumbMenu(ev: MouseEvent) {
+  const el = chipElAt(ev.target as Element);
+  const chip = el ? chipOf(el) : null;
+  if (!chip) return;
+  crumbMenu.value = { chip, entries: chipMenuOf(chip), x: ev.clientX, y: ev.clientY };
+}
+async function pickCrumbMenu(id: string) {
+  const menu = crumbMenu.value;
+  crumbMenu.value = null;
+  if (menu) await runChipAction(id as ChipEntryId, menu.chip, crumbHost);
 }
 
 // ---- the address ----
@@ -552,7 +615,10 @@ const canForward = computed(() => tab.value.at < tab.value.steps.length - 1);
 
 /// The `datalib:` name of what the tab shows, which ☆ links to; null for
 /// a card with no place in the Library (a search, the logs).
+const entriesAnswered = ref(0);
+onBeforeUnmount(entries.subscribe(() => entriesAnswered.value++));
 const shownName = computed(() => {
+  void entriesAnswered.value;
   const shown = now.value.view ?? now.value.list;
   return shown ? treeNameOf(shown.source) : null;
 });
@@ -715,7 +781,16 @@ async function toggleFavorite() {
             @click.self="editAddress"
           >
             <li v-for="(c, i) in trail" :key="i" class="br-crumb">
-              <button v-if="!c.here && c.name" @click="openCrumb(c)">{{ c.label }}</button>
+              <span
+                v-if="crumbChip(c)"
+                :ref="(el) => drawCrumb(el as Element | null, crumbChip(c)!)"
+                class="br-crumb-chip"
+                :class="{ 'is-here': c.here }"
+                @click.prevent.stop
+                @dblclick.prevent.stop="openCrumb(c)"
+                @contextmenu.prevent.stop="openCrumbMenu"
+              />
+              <button v-else-if="!c.here && c.name" @click="openCrumb(c)">{{ c.label }}</button>
               <span v-else class="is-here">{{ c.label }}</span>
             </li>
           </ol>
@@ -782,6 +857,14 @@ async function toggleFavorite() {
         </div>
       </div>
     </div>
+    <ChipMenu
+      v-if="crumbMenu"
+      :entries="crumbMenu.entries"
+      :x="crumbMenu.x"
+      :y="crumbMenu.y"
+      @pick="pickCrumbMenu"
+      @close="crumbMenu = null"
+    />
   </div>
 </template>
 
@@ -1028,6 +1111,14 @@ async function toggleFavorite() {
 .br-crumb .is-here {
   padding: 2px 4px;
   font-weight: 600;
+}
+.br-crumb .br-crumb-chip {
+  display: inline-flex;
+  min-width: 0;
+  max-width: 100%;
+  padding: 0;
+  font-weight: normal;
+  cursor: default;
 }
 .br-address {
   flex: 1 1 auto;

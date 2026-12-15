@@ -9,11 +9,10 @@ import { useApi } from "@/cards/cardApi";
 import type { CardCtx } from "./types";
 import { oneAtATime, subscribeLive } from "@/live";
 import { iconUrl } from "@/config/icons";
-import { formatRelative } from "@/config/timeFormat";
 import { ensureFrontend } from "./frontendRegistry";
 import { thumbnailUrl } from "./photos";
 import { freeText, markWords, titleWithin } from "./search";
-import { datesInText } from "./dates";
+import { datesInText, listDateText } from "./dates";
 import { contactPageCell, contactPages } from "./contactPages";
 import { people, peopleTitle } from "./contacts";
 import { contactPageFromUri, handleFromUri } from "./chipLinks";
@@ -46,8 +45,6 @@ const props = defineProps<{
   // The document that place is, when it is one: the result picked until
   // another is, and all there is where nothing else is directly there.
   lead?: string | null;
-  // What to say when nothing is found and no words were typed.
-  nothing?: string;
 }>();
 const emit = defineEmits<{
   // What the answer said beyond its rows, for the host's line above them.
@@ -360,8 +357,7 @@ function drawTitle(el: unknown, row: SearchRow) {
 }
 
 function when(iso: string | null): string {
-  if (!iso) return "";
-  return formatRelative(iso, now);
+  return iso ? listDateText(iso, now) : "";
 }
 
 const listEl = useTemplateRef<HTMLDivElement>("listEl");
@@ -486,7 +482,7 @@ onBeforeUnmount(() => {
           <template v-if="nextOffset != null && loadingMore">Loading more…</template>
         </li>
         <li v-if="!loading && results.length === 0 && !notice" class="sc-empty">
-          {{ nothing && wordless(shownQuery) ? nothing : "Nothing matches. Try fewer words." }}
+          Nothing matches. Try fewer words.
         </li>
       </ul>
       <span ref="afterList" class="sc-edge" tabindex="-1" />

@@ -26,7 +26,6 @@ import { groupCharts, groupSpan, stepCharts, type Chart } from "./dashboardChart
 import { rowActions, withBrowse, type ActionRow } from "./rowActions";
 import { renderBadges, renderQuantity, renderStatus } from "./cellRenderers";
 import { logSource, sourceCardOpts, type SourceViewOpts } from "./cardSources";
-import { uriFromEntity } from "./chipLinks";
 import EntityChip from "./EntityChip.ce.vue";
 import { logLineSource } from "./libs/logLineView";
 import type { CardCtx } from "./types";
@@ -343,7 +342,7 @@ onUnmounted(() => {
       <header class="sd-head">
         <span class="sd-name">
           <EntityChip
-            :uri="uriFromEntity('group', group)"
+            :uri="groupRow.node ?? undefined"
             :shown="groupRow.name.label"
             quiet
             :open-card="openFromChip"
@@ -431,7 +430,7 @@ onUnmounted(() => {
         <header class="sd-head">
           <span class="sd-name">
             <EntityChip
-              :uri="uriFromEntity('step', row.id)"
+              :uri="row.node ?? undefined"
               :shown="row.name.label"
               short
               quiet

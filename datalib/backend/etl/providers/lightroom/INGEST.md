@@ -18,8 +18,8 @@ there.
 
 The result is an incremental, versioned backup that costs one pass over
 the catalog per run and stores only what actually changed, with every
-prior state still queryable. Its `render_markdown` step makes a grid
-row per photo and video, and a document summarizing it that search
+prior state still queryable. Its `render_markdown` step makes a node
+per photo and video, and a document summarizing it that search
 reads; see [Rendering](#rendering).
 
 [`CASE_STUDY.md`](CASE_STUDY.md) tells the story of this provider with
@@ -488,8 +488,10 @@ before the edit. Each file's modified date becomes the time of the save.
 ### What the render makes of it today
 
 `lightroom_render/src/photo.rs::capture_time` takes `captureTime` whole
-when it carries an offset; otherwise its clock time, with the offset
-from `exif:DateTimeOriginal`, else `xmp:CreateDate`, else
+when it carries an offset, and the photo says the offset came from
+`captureTime` (`offset_from: capture_time`); otherwise its clock time,
+with the offset from `exif:DateTimeOriginal`, else
+`photoshop:DateCreated`, else `xmp:CreateDate`, else
 `capture_time_zone`, else UTC. The photos read as UTC are counted in one
 `capture_time_assumed_utc` warning on the source, not one each: setting
 `capture_time_zone` fixes them all. That is right for an unedited photo whose
@@ -500,8 +502,9 @@ shifted video's new `DateTimeOriginal` has none, so it takes the `Z`
 from `CreateDate`), which is right only when the edit fixed the clock
 rather than the zone. It is wrong for:
 
-- **an offset copied from a modify date or an import time**, which it
-  reports as from `DateTimeOriginal` though it is a save or import time;
+- **an offset copied from a modify date or an import time**, which is
+  the zone a file was saved or imported in, not necessarily the one the
+  photo was taken in;
 - **a time with no seconds, or a bare date**, which it cannot parse, so
   the photo gets no capture time (157 videos in the real catalog);
 - **a camera that wrote local time into QuickTime's UTC field**, which
@@ -905,7 +908,7 @@ range; a Lightroom catalog (tens of MB) is nowhere near that.
 
 ## Rendering
 
-`lightroom_render` makes one grid row per image, and one document whose
+`lightroom_render` makes one node per image, a document whose
 one section lists its title, caption, file, time taken, keywords,
 people, albums, place and rating; the keyword index and the embeddings
 read that section, and the `photos` applet draws the picture. How a photo's time gets its
@@ -930,6 +933,22 @@ each person keyword (a place under People rather than Keywords, as
 Lightroom's People view shows them), and each collection and set — an
 empty one too. A smart collection sits among them and holds nothing: the
 catalog keeps its rules (`AgLibraryCollectionContent`), not its members.
+
+Each container keeps its node through a rename or a move inside
+Lightroom, because its uuid comes from the catalog's id for it rather
+than its name or path:
+
+- **A keyword or collection** by its table's `id_local`. A collection
+  has no `id_global`.
+- **A folder** by its `AgLibraryFolder.id_global`.
+- **A root folder** by its own `AgLibraryFolder` row, the one whose
+  `pathFromRoot` is empty, not by its `AgLibraryRootFolder` row. Test
+  catalogs 02 and 03 each have a new `AgLibraryRootFolder` row, a new
+  `id_local` and `id_global` for the same `absolutePath`, made when the
+  copied catalog was pointed at the photos, while the folder row under
+  it kept its `id_global` in all four.
+- **A folder level or a root with no `AgLibraryFolder` row** by its
+  path, so renaming it makes a new node.
 
 A photo's keywords are `keyword:` terms, the people tagged on its faces
 or by person keywords `pictured:` terms (which `with:` reads too), its

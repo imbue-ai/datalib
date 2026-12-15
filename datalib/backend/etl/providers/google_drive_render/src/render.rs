@@ -3,8 +3,10 @@
 //! grid row for the file and for every comment and reply.
 
 use std::collections::{BTreeMap, HashMap};
+use std::ops::Range;
 
 use datalib_blob_store::ref_address;
+use datalib_etl_doc_common::outline::{outline_of, Heading, HeadingNodes};
 use datalib_etl_doc_common::{markdown, Block};
 use datalib_etl_google_drive::ingest::api::kind_of_mime;
 use datalib_etl_google_drive::ingest::schema_raw::{image_pointer, CAPTURE_PARTS};
@@ -12,7 +14,8 @@ use datalib_etl_google_drive_config::FileKind;
 use datalib_etl_render::front_matter::Front;
 use datalib_etl_render::grid_index::RenderedDocument;
 use datalib_etl_render::inputs::Inputs;
-use datalib_etl_render::section::Section;
+use datalib_etl_render::kinds::HEADING;
+use datalib_etl_render::section::{msg_class, Section, PAGE_PART};
 use datalib_etl_render::title::{first_line_name, Title};
 use datalib_handle::Handle;
 use datalib_schema::data_nodes::{DataNodeRow, Lineage};
@@ -25,6 +28,7 @@ use serde_json::Value;
 
 use crate::comments::{self, Thread};
 use crate::ids;
+use crate::kinds::SLIDE;
 use crate::store::Capture;
 use crate::tree::{self, Places};
 use crate::unsupported;
@@ -57,7 +61,13 @@ use crate::{doc, sheet, slide};
 /// v17: Sheets render; a Doc's list is one block, and a comment thread on
 ///      one of its items follows that list rather than the next.
 /// v18: Slides decks render.
-pub const RENDER_VERSION: u32 = 18;
+/// v19: a Doc's heading is a row under the heading above it, its part of
+///      the Doc a box under it, and a comment thread sits in the heading
+///      whose part it was made on.
+/// v20: an image the download kept no bytes of says so.
+/// v21: a slide is a row in its deck, its part of the deck a box under
+///      it, and each image not downloaded is a problem of its own.
+pub const RENDER_VERSION: u32 = 21;
 
 pub const SOURCE_LABEL: &str = "Google Drive";
 
@@ -104,7 +114,8 @@ pub fn render_file(
     let image_paths: HashMap<String, String> = capture
         .parts
         .iter()
-        .filter_map(|(_, part, _)| {
+        .filter_map(|(_, part, bytes)| {
+            bytes.as_ref()?;
             let pointer = image_pointer(part, file_id)?;
             let key = ref_address(blob_step, CAPTURE_PARTS, part);
             Some((pointer.to_string(), key))
@@ -131,23 +142,30 @@ pub fn render_file(
     let threads = comments::threads(source_id, comment_rows, file.me.as_ref());
     let placed = comments::place(&threads, &body.blocks);
 
+    let tree = file.tree(places, inputs);
+    let headings = match file.kind {
+        Rendered::Doc => doc_headings(source_id, file_id, &body.blocks, &tree.inside),
+        Rendered::Deck => slides(source_id, file_id, &body.blocks, &tree.inside),
+        Rendered::Sheet => doc_headings(source_id, file_id, &[], &tree.inside),
+    };
+
     let front = file.front();
     let mut sections = vec![Section::unkeyed(file.head())];
-    sections.extend(interleave(&body.blocks, &threads, &placed));
+    sections.extend(interleave(&body.blocks, &threads, &placed, &headings));
 
     let mut problems: Vec<ProblemRow> = Vec::new();
     let mut rows: Vec<DatalibNode> = Vec::new();
-    let text = body
-        .blocks
-        .iter()
-        .map(Block::text)
-        .filter(|t| !t.is_empty())
-        .collect::<Vec<_>>()
-        .join("\n");
-    let tree = file.tree(places, inputs);
-    rows.extend(file.row(&text, &tree.file, &mut problems));
-    for (t, first) in threads.iter().zip(first_comment_indexes(&threads, &placed)) {
-        let thread = file.thread_node(t, &tree.inside);
+    rows.extend(file.row(&text_of(&body.blocks), &tree.file, &mut problems));
+    for (node, part) in headings.parts(body.blocks.len()) {
+        rows.extend(file.heading_row(node, &text_of(&body.blocks[part]), &mut problems));
+    }
+    let firsts = first_comment_indexes(&threads, &placed);
+    for ((t, first), at) in threads.iter().zip(firsts).zip(&placed) {
+        let in_part = match at {
+            Some(at) => headings.holding(*at, &tree.inside),
+            None => &tree.inside,
+        };
+        let thread = file.thread_node(t, in_part);
         rows.extend(comment_rows_of(
             &file,
             t,
@@ -175,9 +193,30 @@ pub fn render_file(
     if let Err(p) = native {
         problems.push(problem_row(Some(&file.id.uuid), Outcome::Nulled, p.clone()));
     }
-    for pointer in &body.images_missing {
-        let p = Problem::field("image", Reason::BlobMissing, pointer).at(pointer.clone());
+    if let Some(first) = body.headings_unkeyed.first() {
+        let n = body.headings_unkeyed.len();
+        let (what, id) = match file.kind {
+            Rendered::Deck => ("slide", "objectId"),
+            Rendered::Doc | Rendered::Sheet => ("heading", "headingId"),
+        };
+        let p = Problem::explained(
+            Reason::NoIdentity,
+            Some(id.to_string()),
+            &format!("{n} {what}(s) have no {id}, so none of them is a row of its own"),
+        )
+        .at(first.clone());
         problems.push(problem_row(Some(&file.id.uuid), Outcome::Nulled, p));
+    }
+    for image in &body.images_missing {
+        let mut p =
+            Problem::field("image", Reason::BlobMissing, &image.name).at(image.pointer.clone());
+        if let Some(id) = &image.id {
+            p = p.about(id.clone());
+        }
+        let slide = image.slide.as_deref();
+        let on = slide.map(|s| ids::slide(source_id, file_id, s).uuid);
+        let on = on.as_deref().unwrap_or(&file.id.uuid);
+        problems.push(problem_row(Some(on), Outcome::Nulled, p));
     }
 
     let doc = RenderedDocument {
@@ -215,9 +254,72 @@ fn first_comment_indexes(threads: &[Thread], placed: &[Option<usize>]) -> Vec<i6
     first
 }
 
+/// A Doc's headings as rows, each keyed by its id within the Doc. A
+/// heading with no id is no row: its text is the part above's.
+fn doc_headings(
+    source_id: &str,
+    file_id: &str,
+    blocks: &[Block],
+    in_file: &Lineage,
+) -> HeadingNodes {
+    let keyed = blocks.iter().enumerate().filter_map(|(at, b)| match b {
+        Block::Heading {
+            level, id: Some(_), ..
+        } => Some((at, *level, b.text())),
+        _ => None,
+    });
+    HeadingNodes::new(HEADING, outline_of(keyed), source_id, in_file, |h| {
+        let Block::Heading { id: Some(id), .. } = &blocks[h.at] else {
+            unreachable!("the outline holds only headings with an id")
+        };
+        ids::heading(source_id, file_id, id)
+    })
+}
+
+/// A deck's slides as rows, each directly in the deck, whatever it is
+/// called: [`outline_of`] would leave out one titled "?". A slide with no
+/// `objectId` is no row: its text is the slide above's.
+fn slides(source_id: &str, file_id: &str, blocks: &[Block], in_file: &Lineage) -> HeadingNodes {
+    let outline = blocks.iter().enumerate().filter_map(|(at, b)| match b {
+        Block::Heading {
+            level,
+            id: Some(id),
+            ..
+        } => Some(Heading {
+            at,
+            level: *level,
+            name: b.text(),
+            key: id.clone(),
+            nth: 1,
+            parent: None,
+        }),
+        _ => None,
+    });
+    HeadingNodes::new(SLIDE, outline.collect(), source_id, in_file, |h| {
+        ids::slide(source_id, file_id, &h.key)
+    })
+}
+
+/// What search reads of `blocks`, a line each.
+fn text_of(blocks: &[Block]) -> String {
+    blocks
+        .iter()
+        .map(Block::text)
+        .filter(|t| !t.is_empty())
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
 /// The body with each thread after the block it was made on; threads
-/// placed nowhere go at the end, under a heading of their own.
-fn interleave(blocks: &[Block], threads: &[Thread], placed: &[Option<usize>]) -> Vec<Section> {
+/// placed nowhere go at the end, under a heading of their own. A
+/// heading's part is boxed under its node, so a link to the heading
+/// opens the Doc there, up to the next heading or the first thread in it.
+fn interleave(
+    blocks: &[Block],
+    threads: &[Thread],
+    placed: &[Option<usize>],
+    headings: &HeadingNodes,
+) -> Vec<Section> {
     let mut after: BTreeMap<usize, Vec<&Thread>> = BTreeMap::new();
     let mut unplaced: Vec<&Thread> = Vec::new();
     for (t, at) in threads.iter().zip(placed) {
@@ -226,28 +328,35 @@ fn interleave(blocks: &[Block], threads: &[Thread], placed: &[Option<usize>]) ->
             None => unplaced.push(t),
         }
     }
+    let class = msg_class(Provider::GoogleDrive, &[PAGE_PART]);
+    let piece = |part: Range<usize>, tail: &str| match headings.starting_at(part.start) {
+        Some(node) => Section::boxed(
+            &node.uuid,
+            class.clone(),
+            &format!("{}\n", markdown(&blocks[part])),
+        ),
+        None => Section::unkeyed(format!("{}{tail}", markdown(&blocks[part]))),
+    };
     let mut out = Vec::new();
     let mut pending: Vec<&Thread> = Vec::new();
     let mut start = 0;
     for i in 0..blocks.len() {
+        if i > start && headings.starting_at(i).is_some() {
+            out.push(piece(start..i, "\n\n"));
+            start = i;
+        }
         pending.extend(after.remove(&i).unwrap_or_default());
         if pending.is_empty() {
             continue;
         }
-        out.push(Section::unkeyed(format!(
-            "{}\n\n",
-            markdown(&blocks[start..=i])
-        )));
+        out.push(piece(start..i + 1, "\n\n"));
         for t in pending.drain(..) {
             out.extend(comments::sections(t));
         }
         start = i + 1;
     }
     if start < blocks.len() {
-        out.push(Section::unkeyed(format!(
-            "{}\n",
-            markdown(&blocks[start..])
-        )));
+        out.push(piece(start..blocks.len(), "\n"));
     }
     if !unplaced.is_empty() {
         out.push(Section::unkeyed(
@@ -398,6 +507,22 @@ impl FileFacts {
         }
     }
 
+    /// A heading's or a slide's row: its node, and the text of its part.
+    fn heading_row(
+        &self,
+        node: &DataNodeRow,
+        text: &str,
+        problems: &mut Vec<ProblemRow>,
+    ) -> Option<DatalibNode> {
+        DatalibNode::builder()
+            .node(node)
+            .provider(Provider::GoogleDrive)
+            .source_label(SOURCE_LABEL)
+            .body(text.to_string())
+            .document_uuid(Some(self.id.uuid.clone()))
+            .build_or_record(&self.source_id, &self.file_id, RENDER_VERSION, problems)
+    }
+
     /// A comment thread inside the file. It is its first comment, and its
     /// replies sit in it.
     fn thread_node(&self, t: &Thread, in_file: &Lineage) -> DataNodeRow {
@@ -521,10 +646,29 @@ mod tests {
     use super::*;
     use datalib_etl_doc_common::Inline;
     use datalib_etl_render::section::join;
+    use datalib_id::composite_key;
     use serde_json::json;
 
     fn para(text: &str) -> Block {
         Block::Para(vec![Inline::plain(text)])
+    }
+
+    fn heading(level: u8, text: &str) -> Block {
+        Block::Heading {
+            level,
+            content: vec![Inline::plain(text)],
+            id: Some(text.to_string()),
+        }
+    }
+
+    fn no_headings() -> HeadingNodes {
+        HeadingNodes::new(HEADING, Vec::new(), "src", &Lineage::top(), |_| {
+            unreachable!("no heading to mint")
+        })
+    }
+
+    fn headings_of(blocks: &[Block]) -> HeadingNodes {
+        doc_headings("src", "f", blocks, &Lineage::top())
     }
 
     fn thread(source: &str, key: &str, quote: &str) -> Thread {
@@ -554,7 +698,7 @@ mod tests {
         ];
         let t = vec![thread("src", "f#1", "Riker")];
         let placed = comments::place(&t, &b);
-        let md = join(&interleave(&b, &t, &placed));
+        let md = join(&interleave(&b, &t, &placed, &no_headings()));
         let list = md.find("- Riker\n- Worf\n\n<details").expect(&md);
         assert!(md[list..].contains("</details>\n\nEnergize.\n"), "{md}");
     }
@@ -570,7 +714,7 @@ mod tests {
         ];
         let placed = comments::place(&t, &b);
         assert_eq!(first_comment_indexes(&t, &placed), [2, 1, 0]);
-        let md = join(&interleave(&b, &t, &placed));
+        let md = join(&interleave(&b, &t, &placed, &no_headings()));
         let at = |k: usize| md.find(&t[k].messages[0].id.uuid).expect(&md);
         assert!(at(2) < at(1) && at(1) < at(0), "{md}");
     }
@@ -580,10 +724,69 @@ mod tests {
         let b = vec![para("Captain's log.")];
         let t = vec![thread("src", "f#1", "not in the text")];
         let placed = comments::place(&t, &b);
-        let md = join(&interleave(&b, &t, &placed));
+        let md = join(&interleave(&b, &t, &placed, &no_headings()));
         assert!(
             md.starts_with("Captain's log.\n\n## Comments not tied to the text\n\n<details"),
             "{md}"
+        );
+    }
+
+    /// A heading's row is known by its `headingId`, so renaming the
+    /// heading keeps its row, and a link to it, where they were.
+    #[test]
+    fn a_renamed_heading_keeps_its_row() {
+        let keyed = |text: &str| Block::Heading {
+            level: 1,
+            content: vec![Inline::plain(text)],
+            id: Some(composite_key(&["t.0", "h.away"])),
+        };
+        let before = headings_of(&[keyed("Away team")]);
+        let after = headings_of(&[keyed("Away team, revised")]);
+        assert_eq!(before.nodes[0].uuid, after.nodes[0].uuid);
+        assert_eq!(after.nodes[0].name.as_deref(), Some("Away team, revised"));
+    }
+
+    /// A heading's part of a Doc is boxed under its row, so a link to it
+    /// opens the Doc there; a thread made in it ends the box.
+    #[test]
+    fn a_headings_part_is_boxed_under_its_row_up_to_the_next_heading() {
+        let b = vec![
+            para("Captain's log."),
+            heading(1, "Away team"),
+            para("Phaser on stun."),
+            para("Beam down."),
+            heading(2, "Bridge"),
+            para("Engage."),
+        ];
+        let t = vec![thread("src", "f#1", "Phaser on stun.")];
+        let placed = comments::place(&t, &b);
+        let headings = headings_of(&b);
+        let sections = interleave(&b, &t, &placed, &headings);
+        let uuid = |name: &str| {
+            let at = headings
+                .outline
+                .iter()
+                .position(|h| h.name == name)
+                .unwrap();
+            Some(headings.nodes[at].uuid.clone())
+        };
+        let part = |name: &str| {
+            let uuid = uuid(name);
+            sections
+                .iter()
+                .find(|s| s.uuid == uuid)
+                .map(|s| s.md.as_str())
+        };
+        assert_eq!(sections[0].md, "Captain's log.\n\n");
+        assert_eq!(part("Away team"), Some("# Away team\n\nPhaser on stun.\n"));
+        assert_eq!(part("Bridge"), Some("## Bridge\n\nEngage.\n"));
+        let md = join(&sections);
+        let thread = md.find("<details").expect(&md);
+        assert!(md[thread..].contains("</details>\n\nBeam down."), "{md}");
+        assert_eq!(
+            headings.nodes[1].parent_uuid,
+            uuid("Away team"),
+            "Bridge sits under Away team"
         );
     }
 }

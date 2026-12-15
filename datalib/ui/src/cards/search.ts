@@ -4,6 +4,7 @@
 // was clicked are the same thing.
 // Also which words of a snippet to mark.
 import { filterToken, isFilterWord, queryWords, unquoteValue } from "@/grid/query";
+import { DEFAULT_QUERY } from "./searchDefaults";
 
 const SOURCE = /^source:/;
 
@@ -25,19 +26,32 @@ export function pickedSource(query: string): string | null {
   return picked.length === 1 ? carried(picked[0]) : null;
 }
 
-/// A search's tab name: the query, each value in it (a person, a date)
-/// called what `nameOf` calls it where it knows, and a search for
-/// everything with one person called that, as the menu entry that opens
-/// it is.
-export function searchTitle(query: string, nameOf: (value: string) => string | null): string {
+/// The keys a search is held to a place by, which its tab name ends with.
+const PLACE_KEYS: ReadonlySet<string> = new Set(["under", "source"]);
+
+/// A search's tab name: the query, each value in it (a person, a date, a
+/// place) called what `nameOf` calls it under its key where it knows. A
+/// search held to one place it names is called the place, after what else
+/// it asks ("Search: tactical in Bridge crew"); a search for everything with
+/// one person is called that, as the menu entry that opens it is.
+export function searchTitle(
+  query: string,
+  nameOf: (value: string, key: string) => string | null,
+): string {
   const named = queryWords(query).map((w) => {
     const colon = w.indexOf(":");
     if (colon <= 0) return { w, key: null, name: null };
     const key = w.slice(0, colon);
-    const name = nameOf(unquoteValue(w.slice(colon + 1)));
+    const name = nameOf(unquoteValue(w.slice(colon + 1)), key.replace(/^-/, ""));
     return { w: name ? `${key}:${name}` : w, key, name };
   });
   if (named.length === 0) return "Search";
+  const places = named.filter((n) => n.key !== null && PLACE_KEYS.has(n.key) && n.name);
+  if (places.length === 1) {
+    const place = places[0]!;
+    const rest = named.filter((n) => n !== place && n.w !== DEFAULT_QUERY);
+    return rest.length ? `Search: ${rest.map((n) => n.w).join(" ")} in ${place.name}` : place.name!;
+  }
   const [only] = named;
   if (named.length === 1 && only!.key === "with" && only!.name)
     return `Everything with ${only!.name}`;
@@ -96,13 +110,17 @@ export function setOneRowPerDocument(query: string, on: boolean): string {
 /// holds: a name that only repeats `within` (a channel's threads, each
 /// named for the channel) says nothing, so its author leads instead, else
 /// the first line of its text, which the text under it then leaves out.
+/// Text that is the name again, as a problem's is, is not drawn under it.
 export function titleWithin(
   row: { name: string | null; author: string | null; snippet: string; kind: string },
   within: string | null,
 ): { title: string; snippet: string; repeats: boolean } {
   const name = row.name?.trim() || null;
   const repeats = name !== null && name === within?.trim();
-  if (!repeats) return { title: name ?? (row.kind || "Untitled"), snippet: row.snippet, repeats };
+  if (!repeats) {
+    const snippet = row.snippet.trim() === name ? "" : row.snippet;
+    return { title: name ?? (row.kind || "Untitled"), snippet, repeats };
+  }
   const [first, ...rest] = row.snippet.trim().split("\n");
   const author = row.author?.trim();
   if (author) return { title: author, snippet: row.snippet, repeats };

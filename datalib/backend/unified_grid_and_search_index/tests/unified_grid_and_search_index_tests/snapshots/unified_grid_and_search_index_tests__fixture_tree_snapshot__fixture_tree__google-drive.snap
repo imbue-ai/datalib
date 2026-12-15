@@ -5,16 +5,20 @@ expression: text
 Folder "Geordi's notes"  00000000-0000-80bf-b6fa-1d8997f44142 [place]
   Google Doc "Engineering notes"  00000000-0000-868f-8a6f-73021b82d3b0 [document]
     also under 00000000-0000-8314-854f-902a0d92d117 (Folder)
+    Heading "Warp core"  00000000-0000-8f6a-8896-df95e0919716
+    Heading "Holodeck"  00000000-0000-8b94-af79-f99e802efa97
 Folder "My Drive"  00000000-0000-853e-9284-51c842a4df55 [place]
   Folder "Captain's logs"  00000000-0000-82bd-b860-59039b8a3969 [place]
     Folder "Stardate 41000s"  00000000-0000-8792-b657-5359eab62263 [place]
       Google Doc "Captain's log, stardate 41153.7"  00000000-0000-8602-beba-b894e74a00cd [document]
         also under 00000000-0000-8314-854f-902a0d92d117 (Folder)
         also under 00000000-0000-8661-a1c9-d5d483470502 (Folder)
-        Google Doc Comment "beyond which lies the great unexplored mass"  0b75a070-6680-8cc2-9ce1-272f21bcee82
-          Google Doc Comment  0b75a079-8e40-8558-9fb7-57f19b63173a
-          Google Doc Comment  0b75a08b-ddc0-8fc5-bf17-66d295bf7908
-        Google Doc Comment "Phaser on stun"  0b75a5cd-b100-843c-a987-eaee55760165
+        Heading "Captain's log, stardate 41153.7"  00000000-0000-8b97-9b85-64fe34e15219
+          Heading "Away team"  00000000-0000-8825-a2ec-2e03acc38399
+            Google Doc Comment "Phaser on stun"  0b75a5cd-b100-843c-a987-eaee55760165
+          Google Doc Comment "beyond which lies the great unexplored mass"  0b75a070-6680-8cc2-9ce1-272f21bcee82
+            Google Doc Comment  0b75a079-8e40-8558-9fb7-57f19b63173a
+            Google Doc Comment  0b75a08b-ddc0-8fc5-bf17-66d295bf7908
         Google Doc Comment "Send this to Starfleet Command when done."  0b75ab2a-fb80-8310-993b-c47a37ec481d
   Folder "Ready room"  00000000-0000-8314-854f-902a0d92d117 [place]
   Folder "Senior staff"  00000000-0000-8661-a1c9-d5d483470502 [place]
@@ -22,8 +26,13 @@ Folder "My Drive"  00000000-0000-853e-9284-51c842a4df55 [place]
       Google Sheet Comment "Aldebaran whiskey"  0b75b509-d680-83a4-ab30-fa8e2a327ca5
     Google Doc "Duty roster"  00000000-0000-8b20-b75b-bda55d97b662 [document]
     Google Slides "Away team briefing"  00000000-0000-82ba-9f1d-9e3d360751f4 [document]
-      Google Slides Comment "Tricorder sweeps of the lower levels"  0b759b1c-43c0-8828-ba1d-b980d2955a3c
-        Google Slides Comment  0b759b25-6b80-8790-9a08-05e67e0d6c17
+      Slide "Away team briefing"  00000000-0000-8574-995b-7d3c35c51bf7
+      Slide "Who goes"  00000000-0000-88fd-b596-80c647a4bac4
+        Google Slides Comment "Tricorder sweeps of the lower levels"  0b759b1c-43c0-8828-ba1d-b980d2955a3c
+          Google Slides Comment  0b759b25-6b80-8790-9a08-05e67e0d6c17
+        Problem "image was fetched once, but its bytes are not in the blob store: The Bandi city, simulated"  00000000-0000-8ada-8fdf-996f56a41955
+        Problem "image was fetched once, but its bytes are not in the blob store: The tunnels below it, simulated"  00000000-0000-8fb7-805a-dd6015698010
+      Slide "Schedule"  00000000-0000-8b5e-abcb-793010d19762
 People "People"  00000000-0000-8705-bfd8-2502133dbf9c [place]
   Contact "Jean-Luc Picard"  00000000-0000-8555-8237-96f7d7563dd9 [document]
 Shared Drive "Enterprise-D Engineering"  00000000-0000-8b11-8d55-f6e87e7b066d [place]

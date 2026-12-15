@@ -14,7 +14,10 @@ message. A message that changes renders its whole space again.
 
 A space with no name is named after its members, or where it lists none
 (a direct message with a deleted account refuses to), after whoever
-wrote in it. A named space is a document of the kind `Google Chat Space`,
+wrote in it, leaving out the account itself: a direct message is named
+after the other person. The account is known by the address it signed
+in with; with none stored, or with nobody else to name, everyone is
+named. A named space is a document of the kind `Google Chat Space`,
 which `channel:` finds by its name (`channel:"Senior Staff"`), as it
 finds a Slack or Discord channel; a group chat or a direct message is one
 of the kind `Google Chat`, which `channel:` does not find. Every space links to where
@@ -25,28 +28,38 @@ copy of Google Chat renders to the same kinds: a space whose
 ## A message's text
 
 A message's text comes from its `formattedText`, Google's text with its
-formatting. That is Slack's markup, and chat-common's translator
-(`chat-common/src/mrkdwn.rs`) turns it into markdown for both. Before
-it does, `formatted.rs` rewrites the three things Google writes
-differently:
+formatting. Google writes it in one of two syntaxes, and the message's
+`markupSyntax` says which. `*x*` is italic in one and bold in the other,
+so `formatted.rs` reads each in its own:
 
-1. An app writes a link `[label](url)`, and Google draws it as a link;
-   it becomes `<url|label>`. Where the message's plain `text` holds the
-   same characters, someone typed them, and they stay as typed.
-2. A `* ` that opens a line outside code is a bullet Google draws: `•`.
-3. A `<…>` that names no one and is no link is text someone typed.
+**`MARKUP_SYNTAX_MARKDOWN`** is what every message seen live is in.
+Google wraps it at 80 columns and escapes what it shows as typed (`\!`,
+`\*`, `\<`), so it goes into the page as Google wrote it, but for the
+tags outside code:
 
-Then:
+| Google writes | becomes |
+|---|---|
+| `<chat-user data-user="users/{id}">` | a chip link naming the person, by their address, else their account's id; `@all` for `users/all` |
+| `<chat-emoji data-emoji-name=":x:">` | `:x:`: a custom emoji's picture is not held |
+| `<chat-citation data-id="…">x</chat-citation>` | `x` |
+| `<u>` | underlined |
+| any other tag | text |
 
-| typed | becomes |
+**Anything else** is Chat's own markup (`MARKUP_SYNTAX_CHAT`), which a
+project whose Chat app is set to it answers in. That is Slack's markup,
+and chat-common's translator (`chat-common/src/mrkdwn.rs`) turns it into
+markdown for both. It has no escapes: a backslash is one someone typed.
+`formatted.rs` first writes a `* ` that opens a line as the bullet
+Google draws, and a `<…>` that names no one and is no link as text:
+
+| Google writes | becomes |
 |---|---|
 | `*x*`, `_x_`, `~x~` | bold, italic, struck |
 | `` `x` ``, ```` ```x``` ```` | code |
-| `<users/{id}>` | a chip link naming the person, by their address, else their account's id |
-| `<users/all>` | `@all` |
+| `<users/{id}>` | a chip link naming the person, as above |
 | `<url\|label>`, `<url>` | a link; only a web or mail address becomes one |
-| markdown's own syntax: `#`, `[x](y)` someone typed, `\|` | as typed, escaped |
-| `:name:` | as typed: a custom emoji's picture is not held |
+| markdown's own syntax: `#`, `[x](y)`, `\|` | as typed, escaped |
+| `:name:` | as typed |
 
 A message with no `formattedText` shows its `text` as typed.
 
@@ -72,14 +85,23 @@ Every person has a card, a `Contact` under the source's one `People`:
 
 - each member, with the names and the address their memberships give
   and their account's id, so the two handles are one person;
-- each sender no membership names, such as a deleted account, with the
-  name Google gave them and their account's id.
+- each sender no membership names, with the name Google gave them on
+  their messages: a deleted account, which no membership lists, and an
+  app, whose membership gives no name.
 
 A card is keyed by the handle on the person's messages: the address
 where there is one, else the account's id. `People` and the cards are
-one render unit, `people`, which reads `members` and `users` whole
-(`contact_common::emit_directory`). No card is marked as the account:
-the store does not hold which account it is.
+one render unit, `people`, which reads `members`, `users` and `account`
+whole (`contact_common::emit_directory`).
+
+The card keyed by the address in the `account` row, the name latchkey
+gives the account the download signs in as, is marked as the account,
+so `me` finds the account's messages. When no membership gives that
+address (the account's only space refuses its members), it gets a card
+of its own. With no `account` row, or one latchkey names by something
+other than an address (a pasted credential stored under a name of its
+own), no card is marked. A message names no account, so a change of
+account renders `people` again and no space.
 
 A message's time is its `createTime`, which Google writes in UTC
 naming no clock (`Z`).
@@ -89,7 +111,7 @@ naming no clock (`Z`).
 The forward scan is the spaces with a message, a membership, a space
 row or a file edge that changed. Everything else reaches a space
 through what it declared reading: its space row, its members, each
-sender's user row, the membership found in another space (every
+sender's user row, the account for a space with no name, the membership found in another space (every
 membership, for a sender found in none, who may join one later), and
 its files' edges.
 

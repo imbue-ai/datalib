@@ -218,6 +218,7 @@ fn chat(provider: Provider, format: TextFormat, text: String) -> Result<(String,
         remote_media: None,
     };
     let item = |uuid: &str, author: &str, text: String| NormalizedChatItem {
+        place: None,
         reply_to: None,
         message_uuid: uuid.to_string(),
         author_handle: None,
@@ -305,6 +306,7 @@ fn forge(text: &str) -> Result<(String, Pieces)> {
     };
     let cr = ChangeRequest {
         uuid: FIRST.into(),
+        id: 1,
         row_id: "r".into(),
         container: "starfleet/enterprise".into(),
         container_node: None,

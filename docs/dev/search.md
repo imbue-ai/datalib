@@ -31,8 +31,8 @@ source together. Neither is doltlite.
 **The grid index**, `unified_grid_and_search_index/db.sqlite`, written by
 the `unified_grid_and_search_index` step alone:
 
-- `datalib_nodes`: one wide row per thing the grid can show, each node of the
-  tree among them, with its indexes.
+- `datalib_nodes`: one wide row per node of the Library's tree, a message as much
+  as a folder, with its indexes.
 - `rows`: the same rows, narrow: each one's row id, uuid and document.
   A uuid typed as it is keeps its row and its document's rows off
   `rows`' own indexes, its unique `uuid` and `rows_by_doc`: no term
@@ -56,6 +56,10 @@ the `unified_grid_and_search_index` step alone:
   stretch of a page, filed under its node (a message, or the document's
   own part before its first message); the postings and which node each
   piece is in, never the text.
+- `node_descendants`: each node beside every row not inside a document
+  under it, filings and a source's top node included, so `under:` and
+  the keys like it read what is under a node as one range
+  ([`datalib_nodes.md`](datalib_nodes.md) §"`parent_uuid`, `sort_key`, `document_uuid`, `place_uuid`: where a row sits").
 - `node_filings`, `contact_records` and the rest of what the grid
   shows.
 

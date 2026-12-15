@@ -1,14 +1,18 @@
-# `datalib_nodes` — the union table behind the grid
+# `datalib_nodes` — one table of every node
 
-The grid shows one row per displayable thing in the mirror: a
-conversation, a message, a reaction, a content block, a PR, a page, a
-channel. **Every row is a node**, a message and a reaction as much as a
-channel or a folder: "node" is not a word for the things above the
-messages (§"`parent_uuid`, `sort_key`, `document_uuid`, `place_uuid`:
-where a row sits"). Every source's render writes a denormalized
-projection of its records into one table, **`datalib_nodes`**, and the
+Every displayable thing in the mirror is a **node**: a conversation, a
+message, a reaction, a content block, a PR, a page, a channel, a folder.
+A message and a reaction are nodes as much as a channel is: "node" is
+not a word for the things above the messages. The nodes make one tree,
+the Library (§"`parent_uuid`, `sort_key`, `document_uuid`, `place_uuid`:
+where a row sits"), and each is one row of one table,
+**`datalib_nodes`**. Every source's render writes a denormalized
+projection of its records into it, and the
 `unified_grid_and_search_index` applet reads it with one query and no
-per-provider branches.
+per-provider branches. The Library's tree, a search's list and its
+table, the places map and a person's card are all ways to look at these
+rows; say "node", or "`datalib_nodes` row" where the table is the point,
+and "grid" only for the table a search draws.
 
 The same file, the grid index, also holds `problems`, the index step's
 own rows about a render store it could not read, and `step_problems`,
@@ -86,10 +90,10 @@ alone, its tables dropped and made again. So each part records how far
 it has read each render store in a table of its own, which is emptied
 with it:
 
-1. `source_cursors`, in the grid's part: the commit and the tree the
-   grid's rows are in line with, and when they were read.
+1. `source_cursors`, in the nodes' part: the commit and the tree the
+   nodes are in line with, and when they were read.
 2. `contact_cursors`, in the contacts' part: written in the same
-   transaction as the grid's, with the same commit. It is missing only
+   transaction as the nodes', with the same commit. It is missing only
    after the contacts' part alone was emptied, and that tells the next
    pass to fill the source's cards from its render store without
    reading its rows again (`contacts.md`).
@@ -238,7 +242,26 @@ differ. It cannot show that a statement really sorts or walks by the
 column; the reviewer checks that. A value that is only ever matched,
 never shown or sorted, is a search term, not a column: a Notion
 comment's page is a `Container` term its render supplies, and
-`node:` finds the page's rows by walking down from the page's node.
+`under:` finds the page's rows as the rows under the page's node.
+
+## What only one kind of row has
+
+A value that only one kind of row has, and has one of, goes in a table of
+that kind keyed by the row's `uuid`, not in a column every other row
+leaves null. A problem, something a step could not fully do, is a row
+like any other (its kind is `Problem`, its `name` says what happened, and
+its parent is what it is about); its severity, its code and the step
+that found it are its row of `problem_nodes`
+(`schema/src/problem_nodes.rs`), in the render store and the grid index
+alike.
+
+Such a column is a key, a sort, a grouping and a cell like one of the
+row's own: `kind_columns.rs` in `unified_grid_and_search_index` lists
+them (`severity:`, `code:`, `step:`), and the repo reads their values
+beside the page's rows (`SearchRow::severity`). A row with no row in the
+table has no value there. To add one, add the column and its index to
+the kind's table, a `KindColumn`, a `GridColumn` and a column of the
+grid (`applets/…/columns.rs`).
 
 ## Column conventions
 
@@ -393,8 +416,8 @@ grid reads beside the row as the last of its In cell. The Name column
 on a conversation's row, where it is named after its people, a chip for
 each; on any other named row, its chip; nothing on a row inside a
 document. No column is a search key: `subject:` finds the document node
-of that name, and `node:` a node by its uuid, each with every
-row under it. Keep only on a Name cell writes `node:` with
+of that name, and `under:` a node by its uuid, each with every
+row under it. Keep only on a Name cell writes `under:` with
 the row's own `uuid`; on an In cell, with the nearest node above, which
 for a row inside a document is that document. `id:` is the row's
 `upstream_id`.
@@ -461,6 +484,34 @@ a node that turns from one into the other is never held twice.
 A Notion page this source does not mirror, above one it does, is still
 a document: its text says its content is not here.
 
+**Above a source, the index adds the config.** A renderer knows nothing
+above its source, so a row at a source's top has no parent, and one
+with no place above it no `place_uuid`, in its render store; the grid
+index fills both with the source's data node
+(`datalib_uri::library::source_data_uuid`) as it copies the row. The
+index step, whose entry says `config_entries = true`, also writes a row
+for each area of the Library that holds the config, each group, each
+step and each source's data, with the `Datalib` provider and the
+`source_label` "Datalib", since that is where each of them opens
+(`etl/render/src/grid_index/config_nodes.rs`). A group's rows carry its
+id as `source_id`, so `source:<id>` finds them beside the source's own. A run handed no config
+(`DATALIB_DAG_CONFIG_ENTRIES` unset) leaves those rows as they are.
+
+| row | kind | under |
+|---|---|---|
+| *Data*, *Manage* | `Area` | nothing |
+| *Sources*, *Comparisons*, *Indexes* | `Area` | *Manage* |
+| a group that is a source | `Source` | *Manage › Sources* |
+| a comparison | `Comparison` | *Manage › Comparisons* |
+| an index | `Index` | *Manage › Indexes* |
+| a step | `Step` | its group |
+| a source's data | `Source Data` | *Data*; a comparison's, its group |
+
+So `under:` from any of them keeps everything below it. The Library
+still draws these levels from the config, and Manage reads the config
+itself; a node's path in the Library walks up its rows only as far as
+its source's data (`places::ANCESTORS_SQL`).
+
 What a source emits is its own to say, and the choice follows what a
 person sees upstream. Email lists every account and mailbox, an empty
 one too, as a mail client does, and Lightroom every folder, keyword,
@@ -480,17 +531,41 @@ past a `(sort_key, uuid)` pair and a null in that comparison would put
 the place on no page. The Library tree's route lists the places in a place in that
 order ([the route](../user/applets.md#places)), off `nodes_that_are_places`,
 a partial index over the rows with `is_place = 1`, which only the grid
-index has (`data_nodes::TREE_INDEXES`). The keys that walk down the tree
-(`channel:`, `subject:`, `node:`) take any node: a channel, a
-thread, a Google Doc's comment. From the nodes a key names, the walk
-goes down through the rows that are not inside a document (a document's
-own row, or a node in no document) off `nodes_outside_documents_by_parent`,
-a partial index over those rows alone, so it never visits a document's
-messages one by one; from a row inside a document it goes down every
-child, off `nodes_by_parent`. A row answers when the walk reached it or
-its document (`unified_grid_and_search_index/src/under_node.rs`,
-`data_nodes::UNDER_INDEXES`); `dolt_backend_integration`'s plan test
-names the index each part reads.
+index has (`data_nodes::TREE_INDEXES`). The keys that keep the rows
+under a node (`channel:`, `subject:`, `under:`) take any node: a
+channel, a thread, a Google Doc's comment, and a source's data, the
+node the Library names a source by. They read
+`node_descendants` (`data_nodes::DESCENDANTS_DDL`), which the grid index
+alone has: each node beside every row not inside a document (a
+document's own row, or a node in no document) under it at any depth,
+and itself. A row is under its parent and every node above that,
+every node it is filed under (`node_filings`, below) and every node
+above those. A source's top rows have its data as their parent (above),
+so every row of a source is under its data. So a folder of albums is above
+the albums' photos, and a thread under its account and filed under
+three labels is under all four. A row answers when it is in that range or its document is; from
+a row inside a document, named or filed under the node, the key goes
+down every child off `nodes_by_parent`
+(`unified_grid_and_search_index/src/under_node.rs`,
+`data_nodes::UNDER_INDEXES`). The index's writer keeps the table as it
+writes rows: each row a write touched is walked up again, and the rows
+under one whose ancestors came out different are walked up again too
+(`etl/render/src/grid_index/descendants.rs`). The table is a part of the
+file of its own, so a build that changes it, or drops it, refills that
+table alone, from the rows the index holds.
+
+Beside it in that part, `node_counts` (`data_nodes::COUNTS_DDL`) holds
+for each node how many rows are below it, which the Library's tree
+draws at the right of each row. A node's `own` is its own row and, for
+a document, every row inside it; its `items` is the `own` of every node
+`node_descendants` puts below it, itself included. The writer keeps it
+in the same pass: a node that moves takes its `own` from the nodes it
+was below and gives it to the ones it is below now, and a document
+whose rows change gives the difference to every node above it. A row
+inside a document that a filing puts somewhere other than its document,
+which no source writes, is counted only where its document is.
+`dolt_backend_integration`'s plan test names the index each part
+reads.
 
 `place_uuid` is the nearest place above the row, so grouping by place is
 one column, as grouping by document is. A place lives in a place, and in
@@ -636,7 +711,7 @@ under it was, `modified` otherwise. The search key
 `change:` reads `diff_status`, off `nodes_by_diff_status`, which covers
 only the rows that fill the column (`filled_index`), so a library with no
 diff group pays nothing for it. Its negation keeps NULL, so
-`-change:unchanged` over the whole grid keeps every real source's row,
+`-change:unchanged` over every source keeps every real source's row,
 and a diff group's Browse opens on `source:<group> -change:unchanged`
 (`ui/src/config/browsePresets.ts`). How the rows are made:
 [parse and render § "Rendering the delta itself"](data_architecture_parse_and_render.md#rendering-the-delta-itself).

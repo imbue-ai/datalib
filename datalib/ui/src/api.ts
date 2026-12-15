@@ -132,6 +132,11 @@ export type SearchRow = {
   // The row's picture, as a `datalib:photo/<id>` name (`uri.ts`). Null on
   // a row with none of its own.
   image: string | null;
+  // On a problem's own row (`kind:Problem`): `error` or `warning`, what
+  // went wrong in one word, and the step that found it. Null elsewhere.
+  severity: string | null;
+  code: string | null;
+  step_id: string | null;
   // Rank score. Present when the row came from a ranked free-text
   // search; omitted for a query of structured terms alone.
   score?: number;
@@ -456,6 +461,10 @@ export type LibraryChild = {
   /// A word drawn after the label: how much is filed under a person's
   /// label.
   description?: string;
+  /// How many rows of the index are below it, at any depth: what
+  /// `under:` it finds besides itself. Absent for a node the index holds
+  /// nothing below.
+  items?: number;
   has_children: boolean;
   /// The document a place is, when it is one.
   doc?: string;
@@ -464,6 +473,8 @@ export type LibraryChild = {
   /// The source whose data this node is, or a link names: drawn as that
   /// source's group, which lives under Manage › Sources.
   source?: string;
+  /// That source's group's node, as its chip names it.
+  source_node?: string;
   /// A folder or a link a person keeps under Home.
   home?: boolean;
   /// What a link names, a `datalib:` name.
@@ -472,9 +483,17 @@ export type LibraryChild = {
   gone?: boolean;
   /// A label a person made, in the Annotations app: drawn with ✊.
   annotation_label?: boolean;
+  /// The group of the config this node is, or a link names, by its id.
+  group?: string;
+  /// The step of the config this node is, or a link names, by its id.
+  step?: string;
   /// Who a conversation with no name of its own is named after, the most
   /// active first: by handle, and the name it showed for each.
   people?: NamedPerson[];
+  /// Who wrote it, by handle: a message's sender.
+  author?: string;
+  /// A node of a source's tree, which the index holds.
+  indexed?: boolean;
 };
 
 /// Someone a node is named after; one with no handle is known by the name
@@ -497,6 +516,20 @@ export async function fetchLibraryChildren(
 export async function fetchLibraryNode(node: string, signal?: AbortSignal): Promise<LibraryChild> {
   const path = `${UNIFIED_GRID_AND_SEARCH_INDEX}/library/node?node=${encodeURIComponent(node)}`;
   return (await getJson<{ node: LibraryChild }>(path, signal, { toast: false })).node;
+}
+
+/// Each of `names` as `fetchLibraryNode` answers it, by the name it was
+/// asked by, but for whether it opens, which is not read; a name of
+/// nothing in this library is absent. What a node chip is drawn from.
+export async function fetchLibraryNodes(names: string[]): Promise<Map<string, LibraryChild>> {
+  const r = await fetch(`${UNIFIED_GRID_AND_SEARCH_INDEX}/library/nodes`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ names }),
+  });
+  if (!r.ok) throw new Error(`library/nodes → ${r.status}: ${await r.text()}`);
+  const body = (await r.json()) as { nodes: Record<string, LibraryChild> };
+  return new Map(Object.entries(body.nodes));
 }
 
 /// Where a node of the Library tree lives, its canonical path: the nodes
@@ -1487,10 +1520,13 @@ export type Identity = {
   label: string;
   icon?: string | null;
   detail?: string | null;
-  /// The group, step or node this names, as a chip's URI
-  /// (`datalib:group/slack`, `datalib:node/<uuid>`), when the viewer should
-  /// draw it as a chip it can open.
+  /// The node this names, as a chip's URI (`datalib:node/<uuid>`), when
+  /// the viewer should draw it as a chip it can open.
   entity?: string | null;
+  /// The `[[groups]]` or `[[steps]]` entry `entity` is the node of, by
+  /// its id, when it is one: drawn as that entry's chip, not a document's.
+  group?: string | null;
+  step?: string | null;
 };
 
 export type Sample = { at: string; value: number };
@@ -1567,6 +1603,9 @@ export type ManageRow = {
   key: string;
   path: string[];
   kind: ManageRowKind;
+  /// A group's or a step's node, `datalib:node/<id as words>-<uuid>`: what
+  /// its chip names it by. Null for any other row.
+  node: string | null;
   group: string | null;
   written_group: string | null;
   inputs: string[];
@@ -1984,6 +2023,9 @@ export type RunLogLine = {
   // The commit the writing process was built from, when it knew: what
   // `filename` and `line_number` in `fields` are relative to.
   git_hash: string | null;
+  // The nodes of `step` and `group_id`, as their chips name them.
+  step_node: string | null;
+  group_node: string | null;
 };
 
 // Recent runs, newest first; with `step`, only the runs an invocation of

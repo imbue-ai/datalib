@@ -283,6 +283,7 @@ fn me_item(
     let date_ms = own_stamp_ms(Some(date), "Date", parse_date_ms, &mut problems);
     let id = mint(date_ms);
     NormalizedChatItem {
+        place: None,
         reply_to: None,
         message_uuid: id.uuid,
         author_handle: author_handle.cloned(),
@@ -321,6 +322,7 @@ fn post_placeholder(
     };
     let id = ids::post_origin(source_id, key, date_ms);
     NormalizedChatItem {
+        place: None,
         reply_to: None,
         message_uuid: id.uuid,
         author_handle: None,

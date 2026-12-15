@@ -460,10 +460,15 @@ test.describe("onboarding: empty folder → indexed PDFs", () => {
     await openExplore(page);
     await searchAndAwaitResults(page, "source:signal");
     const signalRows = await gridRows(page);
-    expect(signalRows.length, "the Signal messages should be indexed").toBeGreaterThan(0);
+    // `source_id`, not `source`: the source's own steps and data node are
+    // rows of it too, and open in Datalib, not in Signal.
     expect(
-      signalRows.every((r) => r.source === "Signal"),
-      `every row should be from Signal: ${JSON.stringify(signalRows.slice(0, 5))}`,
+      signalRows.every((r) => r.source_id === "signal"),
+      `every row should be the Signal source's: ${JSON.stringify(signalRows.slice(0, 5))}`,
+    ).toBe(true);
+    expect(
+      signalRows.some((r) => r.source === "Signal"),
+      "the Signal messages should be indexed",
     ).toBe(true);
   });
 });

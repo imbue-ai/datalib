@@ -2,11 +2,14 @@
 as a folder a person unpacks anywhere and opens with the app
 (docs/user/sample_library.md). `lay_tng_root.sh` lays the stores down;
 this adds Picard's curated stores, writes a config that names nothing
-outside the folder, and packs it as a zip (`library_builder.pack_library`):
-`star_trek_tng_demo_library.datalib/…`.
+outside the folder, syncs it once with the shipped binaries in
+`<bin_dir>` on TNG's clock and keeps the record of that sync
+(`library_builder.sync_and_keep_record`), and packs it as a zip
+(`library_builder.pack_library`): `star_trek_tng_demo_library.datalib/…`.
 
-    make_sample_library.py <out.zip> <datalib_curated.tar> <applets.toml>
-        <lay_tng_root.sh> <lay_tng_root.sh's arguments after the root>…
+    make_sample_library.py <out.zip> <bin_dir> <now> <model>
+        <datalib_curated.tar> <applets.toml> <lay_tng_root.sh>
+        <lay_tng_root.sh's arguments after the root>…
 """
 
 import os
@@ -15,9 +18,10 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+from pathlib import Path
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from library_builder import pack_library
+from library_builder import pack_library, sync_and_keep_record
 
 TOP = "star_trek_tng_demo_library"
 
@@ -48,7 +52,7 @@ def portable_config(config_body, applets_toml):
     return HEADER + body.replace(INPUTS_PLACEHOLDER, "inputs") + "\n" + applets
 
 
-def main(out, curated_tar, applets_toml, lay, *lay_args):
+def main(out, bin_dir, now, model, curated_tar, applets_toml, lay, *lay_args):
     # lay_tng_root.sh's arguments after the root: the applet, then the
     # index, the cache (its vectors files beside it), the three archives,
     # the config and the scanner's folder.
@@ -67,6 +71,7 @@ def main(out, curated_tar, applets_toml, lay, *lay_args):
             tar.extractall(root, filter="data")
         with open(os.path.join(root, "config.toml"), "w") as f:
             f.write(portable_config(config_body, applets_toml))
+        sync_and_keep_record(Path(root), Path(bin_dir).resolve(), [model], now)
         pack_library(root, out)
     finally:
         shutil.rmtree(work, ignore_errors=True)

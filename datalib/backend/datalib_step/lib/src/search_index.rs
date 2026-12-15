@@ -996,7 +996,11 @@ mod tests {
     }
 
     fn commit_of(root: &Path, group: &str, docs: &[RenderedDocument], removed: &[String]) {
-        let store = IndexedMarkdownStore::open(&render_root_of(root, group)).unwrap();
+        let store = IndexedMarkdownStore::open(
+            &render_root_of(root, group),
+            datalib_schema::providers::Provider::Test,
+        )
+        .unwrap();
         for d in docs {
             store.put_document(d).unwrap();
         }
@@ -1486,7 +1490,11 @@ mod tests {
         let td = tempfile::tempdir().unwrap();
         let root = td.path();
         let put_place = |name: &str| {
-            let store = IndexedMarkdownStore::open(&render_root_of(root, GROUP)).unwrap();
+            let store = IndexedMarkdownStore::open(
+                &render_root_of(root, GROUP),
+                datalib_schema::providers::Provider::Test,
+            )
+            .unwrap();
             store
                 .put_nodes(&[datalib_etl_render::grid_index::RenderedNode::new(
                     datalib_schema::data_nodes::DataNodeRow::new(

@@ -69,6 +69,7 @@
             }
            ],
            "paragraphStyle": {
+            "headingId": "h.captainslog",
             "namedStyleType": "TITLE"
            }
           }
@@ -129,6 +130,7 @@
             }
            ],
            "paragraphStyle": {
+            "headingId": "h.awayteam",
             "namedStyleType": "HEADING_2"
            }
           }
@@ -1721,6 +1723,36 @@
         },
         "image": {
          "contentUrl": "https://docs.google.com/slides-images-rt/tng-farpoint",
+         "imageProperties": {}
+        }
+       },
+       {
+        "objectId": "p2_bandi",
+        "title": "The Bandi city, simulated",
+        "transform": {
+         "scaleX": 1,
+         "scaleY": 1,
+         "translateX": 1000000,
+         "translateY": 3200000,
+         "unit": "EMU"
+        },
+        "image": {
+         "contentUrl": "https://holodeck.example/p2_bandi.png",
+         "imageProperties": {}
+        }
+       },
+       {
+        "objectId": "p2_tunnels",
+        "title": "The tunnels below it, simulated",
+        "transform": {
+         "scaleX": 1,
+         "scaleY": 1,
+         "translateX": 3000000,
+         "translateY": 3200000,
+         "unit": "EMU"
+        },
+        "image": {
+         "contentUrl": "https://holodeck.example/p2_tunnels.png",
          "imageProperties": {}
         }
        },

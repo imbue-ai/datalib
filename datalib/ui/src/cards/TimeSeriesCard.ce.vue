@@ -32,7 +32,6 @@ import {
 } from "./timeWindow";
 import { UTC } from "@/config/timeView";
 import EntityChip from "./EntityChip.ce.vue";
-import { uriFromEntity } from "./chipLinks";
 import type { CardCtx } from "./types";
 
 const props = defineProps<{ ctx: CardCtx }>();
@@ -271,7 +270,7 @@ onBeforeUnmount(() => {
         <section v-for="g in groups" :key="g.source" class="ts-group">
           <h3 class="ts-source">
             <EntityChip
-              :uri="uriFromEntity('group', g.source)"
+              :entry="{ kind: 'group', id: g.source }"
               :shown="g.source"
               quiet
               :open-card="(source) => props.ctx.host.open(source)"

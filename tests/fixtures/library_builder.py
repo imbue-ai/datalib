@@ -13,9 +13,12 @@ from __future__ import annotations
 import json
 import os
 import shutil
+import sqlite3
 import stat
 import subprocess
 import tarfile
+import tempfile
+import tomllib
 import zipfile
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
@@ -219,12 +222,15 @@ def config_texts(
     groups = [s.id for s in sources] + [e.id for e in extra_groups]
     has_series = any(s.type in TIME_SERIES_TYPES for s in sources)
     grid_list = '"*/render_markdown"'
-    grid_step = step(
-        "unified_grid_and_search_index",
-        "unified_grid_and_search_index",
-        run("unified_grid_and_search_index"),
-        "pinned",
-        "index",
+    grid_step = (
+        step(
+            "unified_grid_and_search_index",
+            "unified_grid_and_search_index",
+            run("unified_grid_and_search_index"),
+            "pinned",
+            "index",
+        )
+        + "\nconfig_entries = true"
     )
     blocks.append(
         f"""[[groups]]
@@ -340,6 +346,18 @@ def step_bindir(workspace: Path, step_bin: Path) -> Path:
 # ── Curated stores ──────────────────────────────────────────────────
 
 
+def config_entries(config_text: str) -> str:
+    """`DATALIB_DAG_CONFIG_ENTRIES` for a config: what the runner hands a
+    step whose entry says `config_entries = true`, its groups and steps."""
+    config = tomllib.loads(config_text)
+    groups = [
+        {"id": g["id"], "name": g.get("name"), "type": g.get("type")}
+        for g in config.get("groups", [])
+    ]
+    steps = [s["id"] for s in config.get("steps", [])]
+    return json.dumps({"groups": groups, "steps": steps})
+
+
 def curated_applets(applet_bin: str) -> str:
     """The contacts and Annotations apps as config entries: the tree places
     the labels under the Annotations app only when the config runs it."""
@@ -391,6 +409,89 @@ def pack_curated(curated_dir: str, out_tar: str) -> None:
                         arcname=os.path.join(rel, name),
                         filter=plain,
                     )
+
+
+# ── The record of its first sync ────────────────────────────────────
+
+# What a library keeps under `system/` of the sync it shipped after: each
+# step's state and last run, and what each run reported, the items it
+# counted among them. Everything else there is a running server's.
+SYNC_RECORD = ("system/supervisor.sqlite", "system/runs/runs.sqlite")
+
+
+def lay_models(given: Sequence[str], models: Path) -> None:
+    """Link each pinned model file in `given` (the text model, and the
+    image projector for a library that embeds pictures) into `models` at
+    the `<repo>/<revision>/<file>` its output path ends with. Every
+    `embed` and `embed_images` names its files from `--prepare`, and the
+    runner checks they are in place before the step runs, even when there
+    is nothing left to embed; with fetching off, these are the copies it
+    finds."""
+    for path in given:
+        _, sep, relative = path.partition("embedding_models/models/")
+        if not sep:
+            raise SystemExit(f"not a pinned model's output: {path}")
+        link = models / relative
+        link.parent.mkdir(parents=True, exist_ok=True)
+        link.symlink_to(Path(path).resolve())
+
+
+def sync_env(bin_dir: Path, scratch: Path, models: Sequence[str]) -> dict[str, str]:
+    """The environment a sync of a laid-down library runs in: the shipped
+    binaries first on `PATH`, a fingerprint cache under `scratch` handed
+    down to the steps, and the pinned models laid under `scratch` with
+    fetching off."""
+    lay_models(models, scratch / "models")
+    child_env = [os.environ.get("DATALIB_CHILD_ENV"), "DATALIB_CACHE_DIR"]
+    return {
+        **os.environ,
+        "PATH": f"{bin_dir}:{os.environ.get('PATH', '')}",
+        "DATALIB_CACHE_DIR": str(scratch / "fingerprint_cache"),
+        "DATALIB_CHILD_ENV": ",".join(filter(None, child_env)),
+        "DATALIB_MODELS_DIR": str(scratch / "models"),
+        "DATALIB_MODELS_NO_FETCH": "1",
+    }
+
+
+def sync_and_keep_record(
+    root: Path, bin_dir: Path, models: Sequence[str], now: str
+) -> None:
+    """Sync the finished library once under its own config, as a person's
+    first sync would, and keep only its `SYNC_RECORD` under `system/`: the
+    library then opens with every step's last run and the items it
+    counted, and a person's first sync redoes nothing. The record's times
+    are the build's, and its log names the folder the build synced in."""
+    with tempfile.TemporaryDirectory() as tmp:
+        argv = [str(bin_dir / "datalib-pipeline"), "sync", str(root)]
+        proc = subprocess.run(
+            [*argv, "--by", "library_build", "--now", now],
+            env=sync_env(bin_dir, Path(tmp), models),
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if proc.returncode != 0:
+            raise SystemExit(
+                f"the library's sync exited {proc.returncode}:\n"
+                f"{proc.stdout[-4000:]}\n{proc.stderr[-4000:]}"
+            )
+    # Each file whole, its write-ahead log folded in and its free pages,
+    # which still hold what retention deleted, dropped.
+    for rel in SYNC_RECORD:
+        con = sqlite3.connect(root / rel)
+        try:
+            con.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+            con.execute("VACUUM")
+        finally:
+            con.close()
+    keep = {root / rel for rel in SYNC_RECORD}
+    for path in sorted((root / "system").rglob("*"), reverse=True):
+        if path in keep or any(k.is_relative_to(path) for k in keep):
+            continue
+        if path.is_dir() and not path.is_symlink():
+            path.rmdir()
+        else:
+            path.unlink()
 
 
 # ── The archive a library ships in ──────────────────────────────────

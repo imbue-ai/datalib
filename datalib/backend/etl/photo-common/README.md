@@ -2,7 +2,7 @@
 
 Lightroom and Apple Photos each read their own database into a
 `NormalizedPhoto` (`datalib/backend/photo_schema`) and hand it to this
-crate. This crate makes the photo's grid row, the words it answers to
+crate. This crate makes the photo's node, the words it answers to
 in search, and the `RenderedDocument` the render store keeps. A third
 photo source fills the same struct and gets the same grid, search and
 `photos` applet without writing any of that again.
@@ -23,10 +23,9 @@ What each source still does itself:
 A [`PhotoDoc`](src/document.rs) is the photo, the path of each album or
 collection it is in (the folders or sets above it, then its own name),
 and the source's own id for it. `build` returns the photo with its
-`albums` written as those paths joined by ` › `, its grid row, its
+`albums` written as those paths joined by ` › `, its node, its
 front matter and its one section. `document` makes the
-`RenderedDocument`: the row is the photo's own node, so a photo is one
-row in the grid, filed where its source's tree puts it.
+`RenderedDocument`: a photo is one node, the document itself, filed where its source's tree puts it.
 
 A photo with no time zone the source can name is read as UTC.
 `problems::assumed_utc` writes the one warning row that counts them, and

@@ -48,6 +48,7 @@ fn build_events(api: &Path, comment_ids: &[i64]) {
         ENTITY_PR,
         k,
         json!({
+            "id": 1_701_000 + NUM,
             "number": NUM,
             "title": "T",
             "state": "open",

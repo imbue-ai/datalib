@@ -16,7 +16,7 @@ use serde::{Deserialize, Serialize};
 
 /// One row in the datalib_nodes table. Provider render steps emit one or more
 /// per source entity; the grid backend and UI read them as a single union.
-#[derive(Debug, Clone, Serialize, Deserialize, PortableTable, sqlx::FromRow)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, PortableTable, sqlx::FromRow)]
 #[portable_table(
     table = "datalib_nodes",
     primary_key = "uuid",
@@ -142,7 +142,7 @@ pub struct DatalibNode {
     /// a channel's or a folder's name on its node's row. Null on a row
     /// inside a document, whose names are its containers', read up
     /// `parent_uuid`. `subject:` finds the
-    /// node of a name instead, and `node:` a node by its id
+    /// node of a name instead, and `under:` a node by its id
     /// (`unified_grid_and_search_index::under_node`).
     #[col(sql = "TEXT")]
     pub name: Option<String>,

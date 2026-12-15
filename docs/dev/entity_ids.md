@@ -110,8 +110,9 @@ provider has one:
 
 - **It is on every row the provider writes.** "The source could look
   it up" does not count: a GitHub login is not on the PR, so github
-  passes `None`. A repository is not an account either; it leads the
-  natural key (`{repo}#{number}`) instead.
+  passes `None`. A repository is not an account either, nor part of
+  the key: a PR is keyed by GitHub's own `id` for it, which a renamed
+  repository keeps.
 - **It is present-or-never.** If the value is `Option` and merely
   *usually* set, the first ingest that finds it populated re-keys every
   row minted while it was empty — precisely the silent re-keying this
@@ -150,6 +151,34 @@ One kind of row is about a source's data without being it:
   component of every id is then the diff group's, so the diff's rows
   are distinct from the source's by construction and nothing has to be
   re-keyed. `upstream_id` is the source's: it points at the real thing.
+
+The Library's own nodes are minted from what names them, with no
+record behind them (`datalib_uri::library`): namespace and source
+`datalib`, no account, and
+
+| node | kind | key |
+|---|---|---|
+| an area of the tree (*Data*, *Manage*, …) | `library_area` | the area's key (`manage/sources`) |
+| a source's data, under *Data* | `library_source_data` | the source's group id |
+| a `[[groups]]` entry, under *Manage › Sources* | `library_group` | its id (`slack`) |
+| a `[[steps]]` entry, under its group's | `library_step` | its id (`slack/ingest`) |
+
+Each is the same on every machine and in every build, and moves only
+when its key does: a group's id is the directory its data lives in,
+so changing it is a migration already. Its name carries the id as
+words for a person to read, `datalib:node/slack-ingest-<uuid>`; a reader
+goes by the uuid alone. The server writes these names, and the UI only
+reads them.
+
+A **problem**, something a step could not fully do, is a node under the
+node it is about (`datalib_etl_render::problem`). Its id
+(`datalib_id::problem_node_id`) is minted the same way, kind `problem`,
+from the problem's own id in the `problems` table
+(`datalib_id::problem_id`), so what makes two problems two is decided in
+one recipe. The message is not in it, so a failure that comes back with
+other words is the same problem, and nor is the node it is under, which
+may appear later. It carries no stamp: its `created_at` is when it was
+first seen, which the recipe cannot know.
 
 ### The one id a person mints
 
@@ -290,17 +319,17 @@ back by render as the natural key.
 | apple_messages | none — `message.guid` is a UUID Messages mints | messages, tapbacks |
 | apple_photos | none — an asset, album or keyword on the `ZUUID` Photos mints for it, a person on its `ZPERSONUUID` | none — a photo's time can be edited, and must not move its id |
 | beeper | none — `threads.accountID` is nullable; keys are Matrix ids | events, at millisecond precision |
-| calendar | none — keyed on `{calendar}#{UID}` (iCalendar) or `{calendar}#{event id}` (Google); a changed iCalendar occurrence adds its `RECURRENCE-ID` as a UTC instant | none — an event's start moves when it is rescheduled |
+| calendar | none — keyed on the event's own id alone, not its calendar: its `UID` (iCalendar), its event id (Google) or its uuid (Calendly), so renaming or moving a calendar keeps its events and an event two calendars hold is one event, filed under both; a changed iCalendar occurrence adds its `RECURRENCE-ID` as a UTC instant | none — an event's start moves when it is rescheduled |
 | chatgpt | none — keys are OpenAI's conversation id, and a message's `{conversation}#{message}`, since a conversation branched into a new chat repeats the original's message ids | messages |
 | claude | none — `org_uuid` is nullable (see above); keys are Anthropic's uuids | messages, blocks, project documents |
 | claude_code | none — session ids, record uuids and tool-use ids are all Claude Code's own | records, blocks |
 | codex | none — a thread id is Codex's own UUIDv7; a line is keyed by its number within the thread | records — each rollout line's own `timestamp` |
-| contacts | none — keyed on `addressbook#uid` | none — a card has no creation event |
+| contacts | none — keyed on the card's own `UID` alone (a Google contact's resource name), so renaming or moving an address book keeps its cards and a `UID` two books hold is one card, filed under both; a card with no `UID` is keyed on the address book's id and the one its download made up | none — a card has no creation event |
 | email | `account_id` — the JMAP account, the Gmail address, or the mbox's configured id | emails |
 | facebook | none — keyed on the raw row id (`fbid` where the record has one, else a hash of it) | posts, comments, reactions, photos |
 | discord | none — a snowflake is unique across the service; a channel as a place and its conversation are two kinds | messages, reactions — the instant in the message's id |
 | garmin | none — the page keyed on the source id, a device on Garmin's id | none |
-| github, gitlab | none — the repository / project leads the key: `{repo}#{number}` | PRs, MRs, comments, reviews, notes — the record's own `created_at` |
+| github, gitlab | none — keyed on the forge's own numeric `id` for the PR, MR, comment or note, not on `{repo}#{number}`, so a renamed or moved repository or project keeps every id in it | PRs, MRs, comments, reviews, notes — the record's own `created_at` |
 | google_chat | none — Google's resource names (`spaces/<id>/messages/<id>`) are unique across the service | messages, reactions — the message's `createTime` |
 | google_takeout | none — a Chat message id names its space, a Voice row id is the ingest's | messages, a Chat message's earlier versions |
 | linkedin | none — keyed on the profile URL, the post link, the raw row id; the one skills page on its kind | messages, shares, comments |

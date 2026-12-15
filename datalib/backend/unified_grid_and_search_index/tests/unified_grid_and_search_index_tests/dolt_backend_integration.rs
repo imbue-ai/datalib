@@ -15,6 +15,7 @@ use datalib_unified_grid_and_search_index::db::{
 use datalib_unified_grid_and_search_index::dolt_repo::{listing_sql, DoltRepo};
 use datalib_unified_grid_and_search_index::grid_columns::GridColumn;
 use datalib_unified_grid_and_search_index::group::{group_sql, where_within, Within};
+use datalib_unified_grid_and_search_index::kind_columns::RowValue;
 use datalib_unified_grid_and_search_index::problems::{Ids, ProblemsQuery};
 use datalib_unified_grid_and_search_index::query::{parse_query, ParsedQuery};
 use datalib_unified_grid_and_search_index::repo::{DocumentStore, IndexRepo, LocatedProblem};
@@ -616,8 +617,8 @@ async fn every_wire_field_survives_the_round_trip() {
         assert!(wire.get(key).is_none(), "{key}: {wire}");
     }
     // Set from the card `contact_records` holds for the row's document,
-    // which this one has none of.
-    let not_the_rows = ["contact"];
+    // which this one has none of, or what only a problem has.
+    let not_the_rows = ["contact", "severity", "code", "step_id"];
     for (key, value) in wire.as_object().unwrap() {
         if not_the_rows.contains(&key.as_str()) {
             continue;
@@ -762,23 +763,28 @@ async fn every_filter_key_is_served_by_an_index() {
             _ => unserved.push(format!("{q:?} (not served by its location): {plan:?}")),
         }
     }
-    // A key that walks the tree finds its nodes by name among the rows
-    // not inside a document, goes down through those rows alone, and from
-    // a row inside a document down every child. The rows come out by node
-    // and are sorted after. `at:` reads a node's own rows and what is
-    // filed there off the document's index.
+    // A key that keeps the rows under a node finds its nodes by name among
+    // the rows not inside a document, reads what is under them off
+    // `node_descendants` by its key, and goes down from a row inside a
+    // document filed under one of them, or named, through every child.
+    // The rows come out by node and are sorted after. `at:` reads a
+    // node's own rows and what is filed there off the document's index.
     let node = "00000000-0000-4000-8000-000000000001";
     let by_name = "nodes_outside_documents_by_name";
-    let walk = ["nodes_outside_documents_by_parent", "nodes_by_parent"];
+    let walk = ["PRIMARY KEY", "nodes_by_parent", "node_filings_by_under"];
     for (q, wanted) in [
         ("channel:x".to_string(), [&[by_name][..], &walk].concat()),
         ("subject:x".to_string(), [&[by_name][..], &walk].concat()),
-        (format!("node:{node}"), walk.to_vec()),
+        (format!("under:{node}"), walk.to_vec()),
         (format!("at:{node}"), vec!["nodes_in_document"]),
     ] {
         let plan = plan_of(&writer, &q).await;
         for index in wanted {
-            if !plan.iter().any(|d| d.contains(&format!("INDEX {index} "))) {
+            let served = |d: &String| {
+                d.contains(&format!("INDEX {index} "))
+                    || (index == "PRIMARY KEY" && d.contains("USING PRIMARY KEY (ancestor_uuid=?)"))
+            };
+            if !plan.iter().any(served) {
                 unserved.push(format!("{q:?} (not served by {index}): {plan:?}"));
             }
         }
@@ -853,7 +859,11 @@ fn statements_of(
         (
             "groups",
             (
-                group_sql("datalib_nodes", &where_sql, &[DatalibNodeColumn::Author]),
+                group_sql(
+                    "datalib_nodes",
+                    &where_sql,
+                    &[RowValue::Column(DatalibNodeColumn::Author)],
+                ),
                 params,
             ),
         ),
@@ -911,7 +921,7 @@ async fn beside_a_key_a_source_is_tested_never_walked() {
             let index = searched_index(&alone).expect("served alone").to_string();
             let covered = !NAMES_ONE_THING.contains(&key.key);
             let held = |column| Within {
-                column,
+                by: RowValue::Column(column),
                 value: Some("x".to_string()),
             };
             for beside in BESIDE {
@@ -954,7 +964,7 @@ async fn beside_a_key_a_source_is_tested_never_walked() {
                     (
                         format!("at:{node}{beside}"),
                         vec![Within {
-                            column: DatalibNodeColumn::SourceId,
+                            by: RowValue::Column(DatalibNodeColumn::SourceId),
                             value: Some("x".to_string()),
                         }],
                     ),

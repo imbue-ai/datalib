@@ -13,19 +13,22 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 
 use anyhow::Result;
 use datalib_etl::progress::Progress;
+use datalib_etl_doc_common::outline::{outline, HeadingNodes};
 use datalib_etl_doc_common::{markdown, Block, Inline, Marks, Table};
 use datalib_etl_render::front_matter::Front;
 use datalib_etl_render::grid_index::RenderedDocument;
 use datalib_etl_render::inputs::{Lookup, RenderUnit, RenderUnits};
+use datalib_etl_render::kinds::HEADING;
 use datalib_etl_render::message::MessageHeader;
-use datalib_etl_render::section::Section;
+use datalib_etl_render::section::{msg_class, Section, PAGE_PART};
 use datalib_etl_render::title::Title;
 use datalib_handle::Handle;
 use datalib_schema::providers::Provider;
 use serde_json::Value;
 
 use super::datalib_nodes::{
-    comment_author_handle, gather_documents, unmirrored_page_row, PageDocument, ThreadDocument,
+    comment_author_handle, gather_documents, heading_row, unmirrored_page_row, PageDocument,
+    ThreadDocument,
 };
 use super::enhanced;
 use super::parse::{in_trash, ParsedNotion};
@@ -75,7 +78,9 @@ use datalib_etl_notion::ingest::schema_raw::TreeKind;
 /// v30: a page and a comment are written by doc-common: a comment keeps
 ///      its bold, italic, code and links, a nested list sits four spaces
 ///      in, and a numbered list's items are each `1.`.
-pub const RENDER_VERSION: u32 = 30;
+/// v31: a heading is a row under the heading above it, and its part of
+///      the page a block of its own, boxed under that row.
+pub const RENDER_VERSION: u32 = 31;
 pub fn notion_url(page_id: &str) -> String {
     format!("https://www.notion.so/{}", page_id.replace('-', ""))
 }
@@ -521,6 +526,7 @@ pub fn render_notion(
             document_uuid,
             page_title,
             inputs,
+            inside,
             ..
         } = doc;
         let Some(page) = pages_by_id.get(page_uuid.as_str()) else {
@@ -551,24 +557,61 @@ pub fn render_notion(
         } else {
             blocks.extend(body);
         }
-        let mut md = markdown(&blocks);
-        if let Some(src) = src {
-            md = enhanced::with_media_keys(src, &md, &cx);
-        }
+        let headings = HeadingNodes::new(HEADING, outline(&blocks), stanza, inside, |h| {
+            datalib_etl_notion::ingest::ids::heading(stanza, h.natural_key(page_uuid))
+        });
+        let drawn = |part: &[Block]| {
+            let md = markdown(part);
+            match src {
+                Some(src) => enhanced::with_media_keys(src, &md, &cx),
+                None => md,
+            }
+        };
         let front = page_front(page_title, document_uuid, page_uuid, page);
         let mut out = title_line(page_title, document_uuid, page);
+        let first_heading = headings.outline.first().map_or(blocks.len(), |h| h.at);
+        let md = drawn(&blocks[..first_heading]);
         if !md.is_empty() {
             out.push_str(&md);
-            out.push('\n');
+            out.push_str(if first_heading < blocks.len() {
+                "\n\n"
+            } else {
+                "\n"
+            });
         }
-        let rows = doc.rows.clone();
-        // The page's text is one block, its row's: a hit on the page
-        // lands on it, and its front matter is layout around it.
+        let mut rows = doc.rows.clone();
+        let mut problems = doc.problems.clone();
+        // The page's text above its first heading is one block, its
+        // row's: a hit there lands on the page, and its front matter is
+        // layout around it. Each heading's part is a block of its own.
         let page_row = rows
             .iter()
             .find(|r| r.is_document)
-            .map_or(document_uuid.as_str(), |r| r.uuid.as_str());
-        let sections = vec![Section::keyed(page_row, out)];
+            .map_or(document_uuid.clone(), |r| r.uuid.clone());
+        let mut sections = vec![Section::keyed(&page_row, out)];
+        let class = msg_class(Provider::Notion, &[PAGE_PART]);
+        for (node, part) in headings.parts(blocks.len()) {
+            let part = &blocks[part];
+            sections.push(Section::boxed(
+                &node.uuid,
+                class.clone(),
+                &format!("{}\n", drawn(part)),
+            ));
+            let text = part
+                .iter()
+                .map(Block::text)
+                .filter(|t| !t.is_empty())
+                .collect::<Vec<_>>()
+                .join("\n");
+            rows.extend(heading_row(
+                stanza,
+                page_uuid,
+                document_uuid,
+                node,
+                text,
+                &mut problems,
+            ));
+        }
 
         on_doc_complete(RenderedDocument {
             heading: None,
@@ -585,7 +628,7 @@ pub fn render_notion(
             filings: Vec::new(),
             photos: Vec::new(),
             images: Vec::new(),
-            problems: doc.problems.clone(),
+            problems,
         })?;
         summary.render_units.push(RenderUnit {
             key: page_uuid.clone(),
@@ -946,6 +989,51 @@ mod tests {
         let shape: Vec<Option<&str>> = page.sections.iter().map(|s| s.uuid.as_deref()).collect();
         assert_eq!(shape, [Some(row.uuid.as_str())]);
         assert!(page.sections[0].md.contains("Bridge"), "the title and text");
+    }
+
+    /// A heading is a row under the heading above it, and its part of the
+    /// page, up to the next heading, is a block boxed under that row; the
+    /// text above the first heading stays the page's.
+    #[test]
+    fn a_heading_is_a_row_and_its_part_a_block_of_its_own() {
+        let body = "Intro\n# Mission\nOrders\n## Day 1\nArrival\n# Crew\nWorf";
+        let parsed = ParsedNotion {
+            pages: vec![top_page("Bridge")],
+            tree: [top_row("Bridge")].into_iter().collect(),
+            markdown_by_page: [("Bridge".to_string(), body.to_string())].into(),
+            ..Default::default()
+        };
+        let (emitted, _) = render(&parsed);
+        let [page] = &emitted[..] else {
+            panic!("the page alone: {emitted:?}")
+        };
+        let row = |name: &str| {
+            page.rows
+                .iter()
+                .find(|r| r.kind == "Heading" && r.name.as_deref() == Some(name))
+                .unwrap_or_else(|| panic!("no heading {name}: {:?}", page.rows))
+        };
+        let own = page.rows.iter().find(|r| r.is_document).expect("its row");
+        let (mission, day, crew) = (row("Mission"), row("Day 1"), row("Crew"));
+        assert_eq!(mission.parent_uuid, Some(own.uuid.clone()));
+        assert_eq!(day.parent_uuid, Some(mission.uuid.clone()));
+        assert_eq!(crew.parent_uuid, Some(own.uuid.clone()));
+        assert_eq!(day.document_uuid, Some(page.document_uuid.clone()));
+        let shape: Vec<(Option<&str>, &str)> = page
+            .sections
+            .iter()
+            .map(|s| (s.uuid.as_deref(), s.md.trim_end()))
+            .collect();
+        assert_eq!(shape[0].0, Some(own.uuid.as_str()));
+        assert!(shape[0].1.ends_with("Intro"), "{shape:?}");
+        assert_eq!(
+            shape[1..],
+            [
+                (Some(mission.uuid.as_str()), "# Mission\n\nOrders"),
+                (Some(day.uuid.as_str()), "## Day 1\n\nArrival"),
+                (Some(crew.uuid.as_str()), "# Crew\n\nWorf"),
+            ]
+        );
     }
 
     /// A run that names a page writes that page alone.

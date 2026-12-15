@@ -2,12 +2,20 @@
 source: datalib/backend/unified_grid_and_search_index/tests/unified_grid_and_search_index_tests/fixture_terms_snapshot.rs
 expression: source.render()
 ---
+00000000-0000-83a7-9ef2-a152e28df84f  Source
+  title: claude-api
+00000000-0000-83ec-96fe-414972bb2185  Source Data
+  title: claude-api
 00000000-0000-8614-94ad-3237b89d71eb  Claude Organization
   title: USS Enterprise
   upstream_id: 0aa00000-1701-4d00-8000-0000000000aa
+00000000-0000-86b7-b08d-92a7f9d49b6e  Step
+  title: claude-api/render_markdown
 00000000-0000-8de9-8a9f-1ab861dfff03  Claude Organization
   title: Starfleet Academy
   upstream_id: 0bb00000-1701-4d00-8000-0000000000bb
+00000000-0000-8dff-9b70-8fb95f943a31  Step
+  title: claude-api/ingest
 00000000-0000-8184-b70f-0aace9f02d6c  Chat
   title: Klingon Diplomatic Greeting Drafting
   participant: ai_model:claude-opus-4-7
@@ -275,6 +283,7 @@ expression: source.render()
   title: Poisoned: a message with an unreadable stamp
   participant: ai_model:claude-opus-4-7
   upstream_id: c0000006-1701-4d00-8000-00000000c006
+00000000-0000-8ca5-8d66-23a72e8fac26  Problem
 0b75c4b3-d900-8b7b-8e0c-d46db3ce97ce  User Input
   from: me:self
   author: Me

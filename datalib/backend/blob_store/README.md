@@ -41,7 +41,9 @@ that shape is written down. The download side writes through it
   `message/rfc822`, or stored with no type and reads as a message with
   headers; a row typed as anything else is never taken apart. Only the
   email's own parts are looked at, not those of an email attached to it,
-  which is itself one such part ([`part_of`](src/lib.rs)). So a step that keeps whole emails gets each
+  which is itself one such part ([`part_of`](src/lib.rs), which says
+  why it found none: the row is not a message, or no part has that
+  hash). So a step that keeps whole emails gets each
   attachment served without storing it twice. Reading MIME is knowledge
   of a format, not of a source.
 
