@@ -464,9 +464,7 @@ EXPECTED_DOWNLOAD_FILINGS = {
     ],
     # A feed the render does not draw, so its source holds it.
     "facebook": ["warning|Source Data|facebook|"],
-    "google-drive": [
-        "warning|Google Slides|Away team briefing|1RikerAwayTeamBriefing"
-    ],
+    "google-drive": ["warning|Google Slides|Away team briefing|1RikerAwayTeamBriefing"],
     "google-takeout": [
         "error|Source Data|google-takeout|",
         "warning|Google Chat Message||TNG-BRIDGE/T2/T2",
