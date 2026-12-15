@@ -499,7 +499,15 @@ when it carries an offset, and the photo says the offset came from
 `captureTime` (`offset_from: capture_time`); otherwise its clock time,
 with the offset from `exif:DateTimeOriginal`, else
 `photoshop:DateCreated`, else `xmp:CreateDate`, else
-`capture_time_zone`, else UTC. The photos read as UTC are counted in one
+`capture_time_zone`, else UTC. **A `Z` counts as an offset only on
+`xmp:CreateDate`**, where it is a video's QuickTime date, UTC by that
+format (the table above); it is the one place the test saw Lightroom
+write a `Z`. On `exif:DateTimeOriginal` or `photoshop:DateCreated` a `Z`
+is read as no offset, and the next stamp, `capture_time_zone` or UTC
+applies: a real catalog's scans whose date was typed in with no time
+carry `photoshop:DateCreated=…T00:00:00Z` beside an
+`exif:DateTimeOriginal` with no offset, and that `Z` says no clock was
+recorded, not that it was UTC. The photos read as UTC are counted in one
 `capture_time_assumed_utc` warning on the source, not one each: setting
 `capture_time_zone` fixes them all. That is right for an unedited photo whose
 camera recorded an offset, and for an unedited video whose camera wrote
