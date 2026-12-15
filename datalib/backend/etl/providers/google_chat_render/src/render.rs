@@ -33,8 +33,8 @@ use crate::formatted::{self, mentioned_user};
 use crate::ids;
 use crate::store::{text, Conversation, Member, Message, Shared, Space, Store};
 
-/// Bump when the rendered output changes in a way that must invalidate
-/// stale documents.
+/// Bump when what this crate writes for a document changes, so that the
+/// documents already stored are rendered again.
 pub const RENDER_VERSION: u32 = 7;
 
 /// Spaces read at once: a busy space is a great many messages, so far

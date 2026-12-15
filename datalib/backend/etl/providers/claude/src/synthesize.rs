@@ -452,7 +452,7 @@ mod tests {
     }
 
     /// `/api/account` is what the downloader asks when its store has no
-    /// user row yet, and without it every Claude grid row's `account`
+    /// user row yet, and without it every Claude node's `account`
     /// column stays a raw UUID. The fixture has to answer it.
     #[test]
     fn emits_the_account_endpoint_from_users_json() {

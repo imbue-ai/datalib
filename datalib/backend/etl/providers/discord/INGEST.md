@@ -196,8 +196,7 @@ refused credential ends the run. A 429 is waited out, by its
 
 ## Checked against the live API
 
-On 2026-11-24, against one account in two servers, with about 55
-requests whose keys, types and counts were looked at and nothing else:
+Against one account in two servers:
 
 - plain curl is answered, with no browser impersonation;
 - `messages` answers newest first, `before` is exclusive, `after`
@@ -208,11 +207,6 @@ requests whose keys, types and counts were looked at and nothing else:
 - 413 messages read again ten minutes later had not changed at all, and
   neither had 18 channels; a server's `features` came in another order;
 - a deleted or unknown channel answers 404, code 10003.
-
-On 2026-11-25, a sync of one day of that account (`discord_live`,
-latchkey 3.25.0): 239 conversations listed over 2 servers and 4 direct
-messages, 2 of them with anything to read, 6 messages, 2 files, 39
-requests, no problem, and both documents rendered.
 
 Not yet seen live: a 429, a webhook's or an app's message, a forward, a
 poll, a private thread, a group direct message, a channel hidden from
@@ -229,12 +223,9 @@ datalib-doltlite -readonly <root>/discord/ingest/entities.doltlite_db \
 
 ## Sample data
 
-`tests/fixtures/discord_tng/` is Picard's account in the
-[TNG corpus](/tests/fixtures/README.md): `world.json`, which says what
-the account can see and so every response a request about it can get,
-and the files its messages carry.
-`tests/fixtures/make_discord_fixtures.py` writes it, and its header lists
-the cases it covers. `src/synthesize.rs` turns it into playback tapes.
-`tests/discord_tests/world.rs` builds smaller accounts for the walk's own
-tests. A snowflake cannot say a date after 2154, so the crew chat in
-2024.
+`tests/fixtures/discord_tng/` is Picard's account in the [TNG
+corpus](/tests/fixtures/README.md): `world.json`, which says what the
+account can see and so every response a request about it can get, and
+the files its messages carry. `tests/fixtures/make_discord_fixtures.py`
+writes it, and its header lists the cases it covers. A snowflake cannot
+say a date after 2154, so the crew chat in 2024.

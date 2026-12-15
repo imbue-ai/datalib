@@ -23,25 +23,8 @@ use datalib_etl_render::inputs::{Input, RawRange};
 
 use links::Vault;
 
-/// v1: one document per note.
-/// v2: links inside a note point at the note's page or the image's key;
-/// the `file://` link is on the grid row only; each heading starts a
-/// section a link can name.
-/// v3: a note under a folder named from the library's root links its file
-/// as `datalib:file/<path>`.
-/// v4: a note carries the images its links name (`row_images`).
-/// v5: each folder a note is in is a node, and a note sits in its folder.
-/// v6: each heading's section is a row in its note, and a link names a
-/// note or a heading by its `datalib:node/…` name.
-/// v7: a heading's `date::` and `[place](geo:…)` lines give
-/// its row a date and a place.
-/// v8: a heading's row sits under the nearest heading above it of a
-/// higher level, not under its note, and keeps no `modified_at`; its
-/// `date::` line is drawn as a date chip; a `#` heading that repeats the
-/// note's title is not drawn.
-/// v9: a note's `id:`, and a heading's `{#id}` or `^id`, key its row in
-/// place of its path or its text, and a link finds them by their ids;
-/// the id is not drawn.
+/// Bump when what this crate writes for a document changes, so that the
+/// documents already stored are rendered again.
 pub const RENDER_VERSION: u32 = 9;
 
 /// The render unit every folder is emitted under. It reads the notes'

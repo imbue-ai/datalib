@@ -19,9 +19,7 @@ export type Bus = {
 
 // Commands a card can issue against the host. Each card gets its own
 // instance, pre-bound to that card. Where an opened card goes is the
-// host's call (docs/dev/cards.md § "The containers layout"): the
-// nearest container above this card that is not solidified, placed by
-// that container's layout.
+// host's call (docs/dev/cards.md § "The browser").
 export type HostCommands = {
   // Show the card `source`. Where is the host's: the tab's view, or its
   // list column for a place's contents or a search; a new tab or beside
@@ -144,8 +142,7 @@ export type ViewLibs = {
   documentPickerView: () => CardRender;
   // The new-card gallery: parameter-less components with short
   // descriptions (builtins first, then described aliases, then the
-  // create-with-an-agent entry); picking one replaces this card via
-  // host.setSource. This is what every layout's "add card" opens.
+  // create-with-an-agent entry); picking one opens it.
   galleryView: () => CardRender;
   // The in-card hand-off instructions a freshly minted, agent-bound
   // component is seeded with: `() => agentSeedView("<name>")` (see
@@ -172,7 +169,7 @@ export type ViewLibs = {
   tableView: (opts: { url: string }) => CardRender;
   // The Manage screen as a card: every source and step config.toml
   // declares, with status, actions and the panels they open.
-  sourcesView: (opts?: { add?: boolean }) => CardRender;
+  sourcesView: (opts?: { add?: boolean; packages?: boolean }) => CardRender;
   // config.toml itself, edited directly.
   configView: () => CardRender;
   // The run log: one process's lines — a step's newest attempt, the
@@ -235,5 +232,10 @@ export type ViewLibs = {
   // sidebar. See cards/LibraryCard.ce.vue.
   libraryTreeView: () => CardRender;
   // One node of that tree: the search held to it. See libs/nodeView.ts.
-  nodeView: (opts?: { node?: string; name?: string | null; doc?: string | null }) => CardRender;
+  nodeView: (opts?: {
+    node?: string;
+    name?: string | null;
+    doc?: string | null;
+    q?: string;
+  }) => CardRender;
 };

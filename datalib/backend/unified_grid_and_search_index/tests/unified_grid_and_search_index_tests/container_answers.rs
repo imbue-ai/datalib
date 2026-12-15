@@ -1,6 +1,6 @@
 //! Golden of what a reader gets of each TNG source's containers: every
-//! node's grid row, every level of the tree
-//! as the Library tree's route lists it from the source's top, and what `at:`
+//! row, every level of the tree as the Library tree's route lists it from
+//! the source's top, and what `at:`
 //! finds at each place. One snapshot per source, over `:ingested_tng` and
 //! the Lightroom fixture. Recorded before documents stopped carrying a
 //! copy of every container above them, so its diff is what that changed.

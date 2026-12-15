@@ -24,36 +24,8 @@ use sqlx::SqlitePool;
 
 use super::parse::{ChatRow, Dropped, Msgstore};
 
-/// Bump when the rendered markdown / datalib_nodes layout changes enough
-/// that we need every existing WhatsApp doc rebuilt. v6: the raw store
-/// is msgstore mirrored table for table, and the render cursor of a
-/// store written the old way (`wa_*` tables) names a commit nothing can
-/// diff against. v7: ids are minted through `datalib_id` under
-/// the configured source, every row carries its backpointer, and a message's
-/// id carries its stamp in its leading bits (`datalib_id`'s v8 layout).
-/// Every uuid moved, `chat_uuid` among them.
-/// v11: the author span carries the author's handle as `data-handle`.
-/// v12: a `+1` number without ten digits after the 1 has no handle.
-/// v13: each chat carries its authors' address-book entries as contacts.
-/// v14: a reaction follows the author's rule (the account's own names
-///      nobody; an empty sender is the chat's person), and a reactor gets
-///      their address-book account.
-/// v15: a message someone else sent is to the account (`to:me`).
-/// v16: a chat is one document, keyed on the chat's own uuid, rather
-///      than one per month.
-/// v17: WhatsApp's own account (`0@s.whatsapp.net`) is called "WhatsApp",
-///      not `+0`.
-/// v18: a media file is linked by its key, its path in the backup.
-/// v19: everyone in the address book is a card under `People`, and a
-///      chat carries no copy of who wrote in it.
-/// v20: a system notice (`message_type` 7) is a system item, not an empty
-///      message from the account.
-/// v21: a call, a deleted message and a location draw as what they are,
-///      and a type render does not know is a system line and a problem,
-///      never an empty message.
-/// v22: each chat's render unit is its raw key, not its document uuid.
-/// v23: a location is a `geo:` link, and its message's row is placed
-///      there.
+/// Bump when what this crate writes for a document changes, so that the
+/// documents already stored are rendered again.
 pub const RENDER_VERSION: u32 = 23;
 
 pub(crate) const SOURCE_LABEL: &str = "WhatsApp";

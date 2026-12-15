@@ -17,30 +17,8 @@ use crate::xmp::{self, XmpFields};
 
 pub use datalib_etl_photo_common::Built;
 
-/// Bump when what a photo's row or terms say changes.
-/// v5: keyword, pictured, rating and collection terms; every collection
-/// with members, the quick collection and publish collections included.
-/// v6: a photo sits in its folder, and keywords, collections and folders
-/// each hang under a place of their own in the catalog (tree.rs).
-/// v7: a folder is keyed by its catalog id, which a rename or a move
-///     inside Lightroom keeps, not by its path.
-/// v8: every container is emitted once from the catalog's tables, empty
-///     ones too, a person keyword under People and a smart collection
-///     among the collections; a photo is filed under each person in it.
-/// v9: a pick term, `up` for a picked photo and `down` for a rejected one.
-/// v10: a photo read as UTC answers to `time_zone:unknown`, and is counted
-///      in one warning on the source instead of carrying one of its own.
-/// v11: a photo's node is of its row's kind and named as its row is.
-/// v12: kinds in Title Case (`Lightroom Photo`).
-/// v13: a photo says whether it is a favourite (`photo-common`).
-/// v14: camera and lens terms, for `camera:` and `lens:`.
-/// v15: no caption term: the caption is in the photo's document.
-/// v16: a photo's original says how Lightroom turns and crops it, and a
-/// face is placed on the cropped picture.
-/// v17: a root folder is keyed by its own `AgLibraryFolder` row.
-/// v18: an offset from `photoshop:DateCreated`, and one already in
-///      `captureTime` named as `captureTime`'s.
-/// v19: a `Z` is an offset only on `xmp:CreateDate`, a video's UTC date.
+/// Bump when what this crate writes for a document changes, so that the
+/// documents already stored are rendered again.
 pub const RENDER_VERSION: u32 = 19;
 
 pub const ENTITY_KIND: &str = "image";
@@ -243,8 +221,8 @@ fn civil(s: &str) -> Option<NaiveDateTime> {
 
 /// The `+hh:mm` a stamp ends in. A `Z` is `+00:00` only on `xmp:CreateDate`,
 /// where Lightroom puts a video's QuickTime date, UTC by that format; on
-/// any other stamp it says the clock is unknown (INGEST.md §"What the render
-/// makes of it today").
+/// any other stamp it says the clock is unknown (TRANSLATE.md §"The time a
+/// photo was taken").
 fn offset_of(stamp: &str, from: OffsetFrom) -> Option<String> {
     if stamp.ends_with('Z') {
         return (from == OffsetFrom::CreateDate).then(|| "+00:00".to_string());

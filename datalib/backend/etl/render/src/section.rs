@@ -304,7 +304,7 @@ pub fn draw_fold_open(class: &str, summary: &str) -> String {
 /// How a fold closes, the blank line after it included.
 pub const FOLD_CLOSE: &str = "</details>\n\n";
 
-/// The grid rows an item in `sections` reads, by uuid: its own and its
+/// The nodes an item in `sections` reads, by uuid: its own and its
 /// reactions', as the item holds them.
 pub(crate) fn rows_of(sections: &[Section]) -> HashMap<String, RowFacts> {
     sections

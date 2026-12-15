@@ -35,13 +35,13 @@ use crate::types::ContactDoc;
 /// chat-common's `RenderProfile`.
 #[derive(Debug, Clone)]
 pub struct ContactRenderProfile {
-    /// The markdown's `provider:` frontmatter key, and the grid-row
-    /// `provider` column.
+    /// The markdown's `provider:` frontmatter key, and the node's
+    /// `provider`.
     pub provider: Provider,
-    /// The `source_label` column on every grid row (e.g. `"LinkedIn"`,
+    /// The `source_label` column on every node (e.g. `"LinkedIn"`,
     /// `"Apple Contacts"`).
     pub source_label: String,
-    /// Discriminator for the contact's grid row (e.g. `"Contact"`).
+    /// Discriminator for the contact's node (e.g. `"Contact"`).
     pub contact_kind: Kind,
     /// `datalib_nodes.upstream_entity_kind` for every row — the
     /// `entity_kind` component of the `datalib_id` recipe that minted
@@ -385,7 +385,7 @@ pub fn chip_handle(email: Option<&str>, phone: Option<&str>) -> Option<Handle> {
         .or_else(|| phone.and_then(Handle::tel))
 }
 
-/// The grid row's Contents: what the card says besides the name and the
+/// The node's Contents: what the card says besides the name and the
 /// first address and number, which have columns of their own. The note
 /// leads, since it is the one thing nobody but the person wrote; the
 /// groups the card is filed in come last.
@@ -414,7 +414,7 @@ fn summary(contact: &NormalizedContact) -> String {
 }
 
 /// The document's front matter. A stamp we don't have is omitted, never
-/// written empty; the grid row is `None` to match. The address book a card
+/// written empty; the node is `None` to match. The address book a card
 /// is in is the tree's to say.
 fn front(profile: &ContactRenderProfile, doc: &ContactDoc) -> Front {
     let contact = &doc.contact;
@@ -434,7 +434,7 @@ fn front(profile: &ContactRenderProfile, doc: &ContactDoc) -> Front {
 
 fn render_markdown(doc: &ContactDoc, photo: Option<&str>) -> Vec<Section> {
     // The page body — the head, the fields, a group's members — is the
-    // one section the contact's grid row names.
+    // one section the contact's node names.
     let mut says = vec![head(doc, photo)];
     says.extend(fields(&doc.contact));
     says.extend(members(doc));
@@ -950,7 +950,7 @@ mod tests {
     fn datalib_node_carries_uuid_url_and_searchtext() {
         let mut problems = Vec::new();
         let row = build_datalib_node(&mk_profile(), &mk_contact(), "linkedin", &mut problems)
-            .expect("valid contact grid row");
+            .expect("valid contact node");
         assert!(problems.is_empty(), "{problems:?}");
         assert_eq!(row.uuid, "11111111-1111-1111-1111-111111111111");
         assert_eq!(row.kind, "Contact");
@@ -1058,7 +1058,7 @@ mod tests {
         doc.contact.note = Some("Plays the trombone".into());
         doc.contact.groups = vec!["Bridge".into()];
         let row = build_datalib_node(&mk_profile(), &doc, "linkedin", &mut Vec::new())
-            .expect("valid contact grid row");
+            .expect("valid contact node");
         assert_eq!(row.email.as_deref(), Some("riker@enterprise.org"));
         assert_eq!(row.phone.as_deref(), Some("(555) 010-1234"));
         assert_eq!(
@@ -1081,7 +1081,7 @@ mod tests {
         )];
         doc.contact.details = vec![Detail::new("Friends since", "2364-01-05")];
         let row = build_datalib_node(&mk_profile(), &doc, "facebook", &mut Vec::new())
-            .expect("valid contact grid row");
+            .expect("valid contact node");
         assert_eq!(row.preview, "2364-01-05");
     }
 

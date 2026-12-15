@@ -93,8 +93,8 @@ so a stale sibling can shadow the service you just signed in to.
 ## An OAuth client of your own
 
 Google's services (`google-gmail`, `google-calendar`, `google-people`,
-`google-drive`, `google-docs`, `google-sheets`, `google-slides`) sign in through an
-OAuth client in a Google Cloud project, and latchkey ships none. Until
+`google-chat`, `google-drive`, `google-docs`, `google-sheets`,
+`google-slides`) sign in through an OAuth client in a Google Cloud project, and latchkey ships none. Until
 a service has one, `auth browser` refuses at once with "requires
 preparation first", which the wizard reads as
 `IssueKind::NoOauthClient`. latchkey keeps one client per service,
@@ -110,7 +110,7 @@ commands store one:
 - **`auth prepare <service> '{"clientId":…,"clientSecret":…}'`**
   stores a client made some other way, with no browser. Nothing ties a
   client to one service, so a single client whose project has every
-  API turned on can be given to all seven.
+  API turned on can be given to all of them.
 
 Each service is still its own sign-in, because latchkey asks for each
 one's scopes separately; only the client is shared.
@@ -158,6 +158,7 @@ command from it.
 | `google-gmail` | `gmail.readonly` | `gmail.modify`, `gmail.settings.basic` |
 | `google-calendar` | `calendar.readonly` | `calendar`, `calendar.events` |
 | `google-people` | `contacts.readonly` | `contacts` |
+| `google-chat` | `chat.spaces.readonly`, `chat.messages.readonly`, `chat.memberships.readonly`, `chat.messages.reactions.readonly` | the same four without `.readonly`, and `chat.users.readstate` |
 
 The Drive source's four services all get `drive.readonly`: the Docs,
 Sheets and Slides APIs answer every read the download makes with it, and
@@ -220,8 +221,8 @@ When no account is named, latchkey works it out from what is stored:
 Three more rules follow from that:
 
 - **A name is overwritten without asking.** Two credentials that must
-  live side by side on one service need two names. Fastmail's contacts
-  and calendar passwords are the worked case ([`fastmail.md`](fastmail.md)).
+  live side by side on one service need two names, as
+  [Fastmail's](#fastmail) contacts and calendar passwords do.
 - **A paste with no name overwrites a lone named credential**, a browser
   login say. So the wizard's paste form always stores under a name, and
   `pasteTarget` in `datalib/ui/src/config/credentialShape.ts` says what
@@ -248,6 +249,61 @@ off `detectsLoginAccount` and whether the service has a browser login):
   key is the only way in): the box takes any name, a new one included,
   and every way of signing in stores under it. Empty means the default
   account. Its help line is `NAME_IT_HELP` in the same file.
+
+## Fastmail
+
+Three sources read from Fastmail, over three hosts and two built-in
+services:
+
+| source | protocol | host | service | read-only credential |
+|---|---|---|---|---|
+| `email` (`jmap`) | JMAP | `api.fastmail.com` | `fastmail` | an API token |
+| `calendar` | CalDAV | `caldav.fastmail.com` | `fastmail-dav` | an app password for "Calendars (CalDAV)" |
+| `contacts` | CardDAV | `carddav.fastmail.com` | `fastmail-dav` | an app password for "Contacts (CardDAV)" |
+
+All three are made in Fastmail under Settings → Privacy & Security, each
+with a **Read-only access** box. The combined "DAV" app password has no
+such box. Measured against a live account:
+
+- **No one credential reaches everything.** An API token gets 401 from
+  both DAV hosts. The contacts password gets 401 from the CalDAV host,
+  and the calendar password from the CardDAV host.
+- **Fastmail enforces read-only itself**: a read-only app password's
+  `DELETE` gets 405, and a read-only token's write fails with
+  `accountReadOnly`.
+- **A browser login (`auth browser fastmail`) is never read-only**, since
+  Fastmail offers no such scope, and serves mail alone: latchkey files it
+  under `fastmail`, which does not cover the DAV hosts.
+
+**The two app passwords need two account names**, since they are on one
+service. The wizard suggests them (`credentialPaste.accountSuffix` in
+`datalib/ui/src/config/catalog.ts`); from a terminal:
+
+```sh
+latchkey --account "you@fastmail.com contacts" auth set fastmail-dav -u "you@fastmail.com:$(pbpaste)"
+latchkey --account "you@fastmail.com calendar" auth set fastmail-dav -u "you@fastmail.com:$(pbpaste)"
+```
+
+**"The … server refused the credential latchkey sent"** means every
+discovery URL answered 401 or 403. Likeliest first: an API token pasted
+where an app password belongs, an app password for the other protocol, a
+revoked one, or a lapsed subscription, under which Fastmail refuses every
+app password while JMAP keeps working.
+
+**A calendar password the wizard marks expired may be fine.** latchkey
+checks every `fastmail-dav` credential against the CardDAV host, where a
+calendar-only password gets 401
+([imbue-ai/latchkey#167](https://github.com/imbue-ai/latchkey/issues/167)).
+Ask with **Check connection** instead, or by hand, where 207 means it
+reads:
+
+```sh
+latchkey --account "you@fastmail.com calendar" curl -sS -o /dev/null -w '%{http_code}\n' \
+  -X PROPFIND -H 'Depth: 0' https://caldav.fastmail.com/dav/
+```
+
+How Fastmail's DAV servers answer is in the calendar provider's
+[`INGEST.md`](../../datalib/backend/etl/providers/calendar/INGEST.md#fastmail-caldav--measured-against-a-live-account).
 
 ## It speaks HTTP and nothing else
 

@@ -19,9 +19,9 @@ few rules Datalib keeps on top of it.
 ## The rule: keep the finest cell, search by range
 
 **A location is stored once, as its resolution-15 cell, in an indexed
-INTEGER column** (`datalib_nodes.h3`, which the row builder fills from the
-latitude and longitude a render hands it; the row keeps no other copy). A cell at any coarser resolution is then one unbroken run of
-those integers, from its first resolution-15 descendant to its last
+INTEGER column** (`datalib_nodes.h3`; a node keeps no other copy of where
+it is). A cell at any coarser resolution is then one unbroken run of those
+integers, from its first resolution-15 descendant to its last
 (`finest_range`), so "everything inside this cell" is
 
 ```sql
@@ -69,7 +69,7 @@ stored per resolution (fact 7).
 like everything else here: `box_ranges` picks the resolution at which
 about 150 cells fit in the box, locates a lattice of points spaced at
 half a cell's edge over it, widens what it found by one ring, and
-merges the cells' ranges. It holds every row in the box and some in a
+merges the cells' ranges. It holds every node in the box and some in a
 thin rim outside it. The places map reads one map tile at a time the
 same way, with `cover` over the tile
 (`datalib/backend/h3_tiles/README.md`).

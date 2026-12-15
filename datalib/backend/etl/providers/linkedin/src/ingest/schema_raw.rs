@@ -30,9 +30,6 @@ pub struct KnownFile {
 /// the walker, but enumerated in [`KNOWN_FILES`] like everything else.
 pub const ARTICLES_TABLE: &str = "articles";
 
-/// Raw table of `Connections.csv`, keyed by [`connection_key`].
-pub const CONNECTIONS_TABLE: &str = "connections";
-
 /// Every file a complete LinkedIn export can contain, as of the
 /// 06-2026 "Complete" export format. A row here gives its file a natural
 /// key (`id_cols`) and, when `message_shaped`, a chat render; an unlisted

@@ -3503,23 +3503,12 @@ async fn record_fetch_problem(
 
 /// The single chokepoint a provider calls once its own
 /// `INSERT … ON CONFLICT(id) DO UPDATE` has run inside `tx`: stamp
-/// bookkeeping, commit, then mirror the row to the wire tape.
+/// bookkeeping, commit, then mirror the rows to the wire tape.
 ///
 /// The tape append fires only after the commit succeeds, so a rolled-back tx
 /// leaves no orphan line. A tape failure logs at `error!` but does not fail
 /// the caller — the doltlite row is the source of truth, and failing here
 /// would lie about whether the data landed.
-pub async fn write_event_to_raw_storage_layer(
-    tx: sqlx::Transaction<'_, sqlx::Sqlite>,
-    tape: Option<&crate::event_tape::EventTape>,
-    table: &str,
-    id: &str,
-    payload: &serde_json::Value,
-    now: &datalib_time::IsoOffsetTimestamp,
-) -> Result<()> {
-    write_events_to_raw_storage_layer(tx, tape, &[(table, id, payload)], now).await
-}
-
 pub async fn write_events_to_raw_storage_layer(
     mut tx: sqlx::Transaction<'_, sqlx::Sqlite>,
     tape: Option<&crate::event_tape::EventTape>,
@@ -3552,7 +3541,7 @@ pub async fn write_events_to_raw_storage_layer(
 // here because providers reach for it next to the chokepoint.
 pub use crate::bulk::EventBatch;
 
-/// Bulk sibling of [`write_event_to_raw_storage_layer`], for a provider that
+/// Bulk sibling of [`write_events_to_raw_storage_layer`], for a provider that
 /// has already issued its chunked entity upserts inside `tx`: stamps one
 /// bookkeeping batch per [`EventBatch`], commits, then appends to the tape.
 ///

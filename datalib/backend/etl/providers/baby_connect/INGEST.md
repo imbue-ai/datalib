@@ -5,8 +5,8 @@ logged for each child (a feed, a sleep, a diaper, a dose of medicine, a
 weight, a milestone, a diary entry), the note typed with it, and who
 logged it. Each kind of object gets its own table of `(id, payload)`
 rows, keyed by Baby Connect's id; the payload is the object as the web
-app was sent it. The render half, `baby_connect_render`, turns each
-child into one document (`../baby_connect_render/TRANSLATE.md`).
+app was sent it. How a child's entries read is in
+[`TRANSLATE.md`](../baby_connect_render/TRANSLATE.md).
 
 Baby Connect publishes no API. The download makes the two requests the
 web page at `app.babyconnect.com` makes, as its own scripts make them
@@ -106,21 +106,20 @@ table keys them as text.
 - **Times.** An entry's `Pdt` and `Utm` are a clock reading with no
   zone, and nothing Baby Connect sends names one: not the account, not
   the people, not the entry. `ms` is not the entry's moment, and `e` is
-  when it was typed, often hours later. The render reads the reading in
-  the configured `time_zone`.
+  when it was typed, often hours later.
 - **Photos.** An entry's `photos` list is stored as sent; the pictures
   (`/GetCmd?cmd=PhotoGet&id=…`) are not downloaded.
 - **Deletions.** A day's `deleted` list is not read, so an entry deleted
   in the app after its day was read stays in the store.
-- **Comments.** An entry's `comments` are stored as sent and not
-  rendered; none turned up in the account this was built against.
+- **Comments.** An entry's `comments` are stored as sent; none turned up
+  in the account this was built against.
 - **Years.** A day is two digits of year counted from 2000, as the web
   page counts them.
 
 ## How to inspect the result
 
 Stock `sqlite3` cannot open a `.doltlite_db`; use the doltlite shell
-(AGENTS.md § "Doltlite"):
+([`doltlite.md`](/docs/dev/doltlite.md)):
 
 ```sh
 datalib-doltlite -readonly <root>/<group>/ingest/entities.doltlite_db \

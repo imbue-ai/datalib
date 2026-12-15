@@ -53,10 +53,8 @@ it so — `llvm-cov export` reads the coverage-mapping section out of the
 linked binary, and that section names every file compiled into it,
 vendored C included. The wrapper passes `--ignore-filename-regex`
 instead; override the pattern with `$IGNORE_RE`. Without it the report
-measured 8.0 MB, 81% of it code we do not own (doltlite's `sqlite3.c`
-amalgamation alone was 5.4 MB, plus oniguruma and ring's vendored
-crypto), so `genhtml`'s tree view opened on third-party sources. With
-it: 3.2 MB.
+is mostly code we do not own (doltlite's `sqlite3.c`, oniguruma, ring),
+and `genhtml`'s tree view opens on it.
 
 HTML report:
 
@@ -72,21 +70,13 @@ The most useful single coverage target is
 `//tests/fixtures:ingested_tng_test`. It's a `py_test` wrapper around
 the same `run_sync_pipeline.py` invocation as the `:ingested_tng`
 genrule, exercising the **entire ETL pipeline** end-to-end across every
-provider's TNG fixtures. Together with `render_contract_test`, it
-reached **677 first-party source files**, including:
+provider's TNG fixtures, the runner `datalib-pipeline` and the step
+binary `datalib-step` included.
 
-  - the per-provider download + render (`claude`, `chatgpt`,
-    `slack`, `notion`, `github`, `gitlab`, `beeper`, `signal`,
-    `contacts`, `perseus`, `email`, `yolink`)
-  - shared infra (`doltlite_raw`, `blob_cas`, `load`, `latchkey`,
-    `obs`, `signal-backup` crypto + writer)
-  - the DAG runner `datalib-pipeline` and the step binary `datalib-step`
-    themselves
-
-That last point is the hard part: `datalib_dag` and `datalib_step` are
-`rust_binary` targets the python script spawns as subprocesses.
-Naively, `bazelisk coverage` can't see into a subprocess. The setup
-below makes it work.
+The runner and the step are the hard part: `datalib_dag` and
+`datalib_step` are `rust_binary` targets the python script spawns as
+subprocesses. Naively, `bazelisk coverage` can't see into a subprocess.
+The setup below makes it work.
 
 ## How it works
 
@@ -144,10 +134,8 @@ profraws live in the sandbox and are gone by then.
    `$(bazelisk info bazel-testlogs)/<pkg>/<name>/_coverage/`, and the
    wrapper merges only the ones for the targets you passed. Because
    they are now outputs, a remote cache would take them too, so the
-   wrapper also passes `--noremote_upload_local_results`. For
-   `ingested_tng_test` they are about 1,100 files and 3.2 GB, and on a slow
-   link the upload held a finished test in "Testing" for over ten
-   minutes.
+   wrapper also passes `--noremote_upload_local_results`
+   (`ingested_tng_test`'s are about 3.2 GB).
 
 3. **The LLVM tools match rustc's LLVM.** A profraw's format follows
    the compiler's LLVM version. The wrapper uses the `llvm-profdata`
@@ -174,29 +162,26 @@ profraws live in the sandbox and are gone by then.
    to see library code a `rust_test` exercises in-process, list the
    test itself after `--` as well.
 
-6. **A step keeps its profile path.** `datalib-pipeline` and `datalib-http`
-   hand a step only the environment variables on an allowlist
-   (`datalib_env::inherit_only`), and `LLVM_PROFILE_FILE` is not on it.
-   Without help a step writes no profile, and the report still looks
-   complete: download code simply reads near 0%. The wrapper passes
+6. **A step keeps its profile path.** `datalib-pipeline` and
+   `datalib-http` hand a step only the environment variables on an
+   allowlist (`datalib_env::inherit_only`), and `LLVM_PROFILE_FILE` is
+   not on it. Without help a step writes no profile, and the report
+   still looks complete: download code simply reads near 0%. The wrapper
+   passes
    `--test_env=DATALIB_CHILD_ENV=LLVM_PROFILE_FILE,DATALIB_CHILD_ENV,…`,
-   which adds the variable to the list, beside the two `.bazelrc`
-   names there for every test. A test script that sets
-   `DATALIB_CHILD_ENV` for the processes it starts must add its names
-   to the value it was given, not replace it, or the steps lose
-   `LLVM_PROFILE_FILE` again (`run_sync_pipeline.py` did, and
-   `ingested_tng_test` reported 156 profiles instead of about 1,100).
-   Check any run by looking at a provider's download `processor.rs`
-   in the report: near 0% means the steps' profiles were lost.
+   which adds the variable to the list, beside the two `.bazelrc` names
+   there for every test. A test script that sets `DATALIB_CHILD_ENV` for
+   the processes it starts must add its names to the value it was given,
+   not replace it, or the steps lose `LLVM_PROFILE_FILE` again. Check
+   any run by looking at a provider's download `processor.rs` in the
+   report: near 0% means the steps' profiles were lost.
 
 ### Why `data` and not `deps`?
 
-A `py_test`'s `deps` are Python libraries — the Rust binaries can
-only be `data`. The fact that the rules_rust coverage transition
-flows through `data` is what makes this arrangement viable at all —
-we don't need to re-architect the py_test to be a `rust_test`, and we
-don't need a custom Starlark transition. A `rust_test` that spawns a
-helper takes it as `data` too (`doltlite_two_process_test`).
+A `py_test`'s `deps` are Python libraries — the Rust binaries can only
+be `data`. The fact that the rules_rust coverage transition flows
+through `data` is what makes this arrangement viable. A `rust_test` that
+spawns a helper takes it as `data` too (`doltlite_two_process_test`).
 
 ## Adding coverage for a new pipeline
 

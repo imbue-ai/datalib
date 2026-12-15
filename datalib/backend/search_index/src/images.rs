@@ -57,8 +57,8 @@ pub type PictureKey = (String, String);
 /// One picture as an `embed_images` step filed it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FiledImage {
-    /// The node the picture is of: a photo's grid row, or the row of a
-    /// message or a note that carries it.
+    /// The node the picture is of: a photo, or the message or
+    /// note that carries it.
     pub node_uuid: String,
     /// Which of the node's pictures: [`OWN_PICTURE`] for a photo, the
     /// BLAKE3 of the blob for an image a row carries.

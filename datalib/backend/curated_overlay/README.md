@@ -2,12 +2,12 @@
 
 `datalib_curated/` holds what a person made and nothing can rebuild:
 their contacts (`datalib_contacts/contacts.doltlite_db`), their labels
-and what they said about things (`datalib_annotations/annotations.doltlite_db`), the problem
-rows they muted (`datalib_problem_mutes/mutes.doltlite_db`) and their
-folders and links under *Home* (`datalib_home/home.doltlite_db`). Every sync
-rebuilds the rest of a root from upstream; these stores come through it
-as they were. After an upgrade, the new build opens files the previous
-one wrote, and has to bring them forward and fit them to the new data.
+and what they said about things
+(`datalib_annotations/annotations.doltlite_db`), the problem rows they
+muted (`datalib_problem_mutes/mutes.doltlite_db`) and their folders and
+links under *Home* (`datalib_home/home.doltlite_db`). No sync writes
+them. After an upgrade, the new build opens files the previous one
+wrote, and has to bring them forward and fit them to the new data.
 
 Two kinds of store come into a test, and each checks what the other
 cannot:
