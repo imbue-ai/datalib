@@ -718,8 +718,8 @@ fn manual_e2e_live_sync_golden() {
          bytes, so a drifting field is per-fetch bookkeeping leaking into \
          a content payload — declare it in that entity's \
          *_VOLATILE_PATHS and route the upsert through \
-         bulk_upsert_with_tape_split (see data_architecture_ingestion.md \
-         §\"Volatile-field split\").\n\n{}",
+         bulk_upsert_with_tape_split (see datalib/backend/etl/README.md \
+         §\"Volatile fields: split them out\").\n\n{}",
         drifts.join("\n")
     );
 

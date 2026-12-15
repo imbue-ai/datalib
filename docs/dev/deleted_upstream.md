@@ -11,29 +11,18 @@ when_deleted_upstream = "keep_local_copy"   # default: "delete_local_copy"
 ```
 
 With `"keep_local_copy"` the copy here stays as it was last fetched,
-like any other record, after the original is deleted upstream.
+like any other record, after the original is deleted upstream. Check the
+copy before deleting anything upstream: open a few long conversations in
+the app, with their attachments.
 
 ## Why someone wants this
 
-Deleting your data from a service is a reasonable privacy step, and
-often the only one you have. What you leave with a company outlives
-your relationship with it: the company can be sold, or go bankrupt, and
-its user data can go to whoever buys its assets. When Character.AI's
-maker filed for bankruptcy in 2026, nobody could say whether its users'
-chats were among the assets for sale, and 23andMe's customers' genetic
-data had already been sold in that company's bankruptcy
-([KQED, "Your Chatbot Just Went Bankrupt. What Happens Now to Your
-User Data?", Rachael Myrow, October 2026](https://www.kqed.org/news/12104362/your-chatbot-just-went-bankrupt-what-happens-now-to-your-user-data)).
-
-So a person may want to delete their conversations from claude.ai or
-chatgpt.com once they trust their local copy, and keep that copy. With
-the default, the next sync would delete the local copy too. With
-`"keep_local_copy"` it does not.
-
-Check the copy first: open a few long conversations in the app, with
-their attachments, before deleting anything upstream. Once a record is
-gone upstream, the local copy is the only one, and it cannot be fetched
-again.
+A person may delete their conversations from claude.ai or chatgpt.com,
+so that a company that is later sold or goes bankrupt does not hold
+them, once they trust their local copy. With the default, the next sync
+would delete that copy too. Once a record is gone upstream the local
+copy is the only one and cannot be fetched again, so a change here that
+deletes a kept record loses it for good.
 
 ## What it covers
 

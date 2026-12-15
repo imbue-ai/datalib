@@ -10,7 +10,7 @@ What we optimize for that other data pipelines (Airflow, Beam, Prefect) don't:
 
 ## Related documents
 
-- [`data_architecture_ingestion_practices.md`](data_architecture_ingestion_practices.md): testing, adding a provider, schema evolution, open questions.
+- [`data_architecture_ingestion_practices.md`](data_architecture_ingestion_practices.md): testing, adding a provider, schema evolution. Open questions are in [`plans/ingestion_open_questions.md`](plans/ingestion_open_questions.md).
 - [`etl/README.md`](/datalib/backend/etl/README.md): the shared code and its rules (keys, sidecars, the doltlite pool rules, schema changes). A source that reads local files also needs [`etl/files/README.md`](/datalib/backend/etl/files/README.md); one that reaches a web service, [`etl/web/README.md`](/datalib/backend/etl/web/README.md).
 - [`raw_stores.md`](/docs/user/raw_stores.md) and each source's page in [`docs/user/sources/`](/docs/user/getting_your_data.md#sources): what every source's tables and columns hold, for someone reading them.
 - [`data_architecture_parse_and_render.md`](data_architecture_parse_and_render.md): the next layer, which reads the raw store.
@@ -53,16 +53,40 @@ A few cases justify more schema:
 
 Doltlite stores a table's rows in primary-key order. A table keyed by an upstream id that is random, like a uuid, scatters the children of one parent (the records of one transcript, the messages of one conversation) all over the file, so reading one parent's children is one random page read per child. When a table is mostly read by parent (a whole transcript, a whole conversation), key it `(parent_id, id)` instead, and keep the id unique with an index, so writes still land by id. `#[wire_payload_row(table = "…", cluster_by = "parent_id")]` declares exactly that ([`macros/README.md`](/datalib/backend/etl/macros/README.md#wirepayloadrow)).
 
-Claude Code's `records` and Claude's `cowork_events` are keyed this way; on a real store, reading transcripts whole is about 13 times faster with that key than with the id alone. Decide it when the table is new: changing the key of a table that already holds data is a rung on the store's migration ladder that rewrites the whole table, and because the old rows stay in the store's history, the file grows by about one copy of the table until someone folds that history away (4.55 GB to 6.8 GB for that `records`).
+Claude Code's `records` and Claude's `cowork_events` are keyed this
+way, and read whole transcripts many times faster for it. Decide it
+when the table is new: changing the key of a table that holds data is a
+rung on the store's migration ladder that rewrites the whole table, and
+since the old rows stay in history, the file grows by about one copy of
+the table until someone folds that history away.
 
 ## Object identity: Ship of Theseus on UUIDs
 We lean **heavily** on upstream-provided UUIDs to establish permanent object identity.
 
-- Every raw-store entity table keys by the upstream provider's identifier — no surrogate `AUTOINCREMENT`. That's what makes `dolt diff` stable across re-fetches, what makes `ON CONFLICT(id) DO UPDATE` work, and what makes cross-table references (e.g. `messages.conversation_id`) mean something ([`etl/README.md` §"Raw stores: the primary key is the upstream id"](/datalib/backend/etl/README.md)).
+- Every raw-store entity table keys by the upstream provider's
+  identifier, never a surrogate `AUTOINCREMENT`
+  ([why](/datalib/backend/etl/README.md#raw-stores-the-primary-key-is-the-upstream-id)).
 - When an upstream doesn't expose a stable UUID, we **synthesize one via UUIDv5** from a per-provider namespace and the most stable available fields, in a recipe function in the data source's `schema_raw.rs`.
 - We do **not** use row autoincrement or hashes-of-content as identity for objects. Both break the Ship-of-Theseus property: autoincrement isn't deterministic across re-ingest; content hashes change every time the content does.
-- **Sanctioned divergence: a content-hash id when the export carries no stable field at all.** Facebook's export gives most records — posts, comments, the profile — no `fbid` or any other id, so `facebook` mints `uuidv5(table, canonical JSON)` for those. The cost is named and accepted: an edit to such a record is a delete plus an add in `dolt_diff`, never a modification. Reach for this only after confirming there is no stable field; a synthesized UUIDv5 over stable fields is always preferred.
-- **A raw key is a function of the download, never of the config.** Nothing under `<group>/ingest/` may embed the source's group id, its display name, or anything else from `config.toml` that says *which configured source* fetched the row: two roots that download the same account under different group ids must produce byte-identical raw stores. The raw store is the backup; the config is how we asked for it. What a raw key may embed is what the upstream gave: its own ids (a Matrix event id, a profile URL), a join of them (`{team}#{channel}#{ts}`), the bytes' hash. A node's uuid, which does name the source, is minted later from the raw key ([`entity_ids.md`](entity_ids.md)) and is never stored here. (yolink's `yolink_devices.id` is the device's config *name*, because the ids YoLink issues are secrets; that is config in a raw key, though not the source's identity, and its config doc says renaming re-keys history.)
+- **Sanctioned divergence: a content-hash id when the export carries no
+  stable field at all.** Facebook's export gives most records (posts,
+  comments, the profile) no `fbid` or other id, so `facebook` mints
+  `uuidv5(table, canonical JSON)` for those, and an edit to one is a
+  delete plus an add in `dolt_diff`, never a modification. Reach for
+  this only after confirming there is no stable field.
+- **A raw key is a function of the download, never of the config.**
+  Nothing under `<group>/ingest/` may embed the source's group id, its
+  display name, or anything else from `config.toml` that says *which
+  configured source* fetched the row: two roots that download the same
+  account under different group ids must produce byte-identical raw
+  stores. A raw key may embed what the upstream gave: its own ids (a
+  Matrix event id, a profile URL), a join of them
+  (`{team}#{channel}#{ts}`), the bytes' hash. A node's uuid, which does
+  name the source, is minted later from the raw key
+  ([`entity_ids.md`](entity_ids.md)) and is never stored here. (yolink's
+  `yolink_devices.id` is the device's config *name*, because the ids
+  YoLink issues are secrets; its config doc says renaming re-keys
+  history.)
 
 ### `schema_raw.rs`: Per-provider schema layout
 Within each provider crate the bytes-at-rest schema is its own file, deliberately declarations-only: **`providers/<name>/src/ingest/schema_raw.rs`** holds the raw-store schema — the row structs and their table derives ([`etl/macros/README.md`](/datalib/backend/etl/macros/README.md)) or DDL constants, one per table / index / bookkeeping sidecar; any migration ladder; any synthesized-PK recipe functions; and a small `full_ddl()` composer that splices in `dr::bookkeeping_ddl_for(table)` for each entity. **No manipulation code** — `RawDb`, UPSERTs, SELECTs, and parameter binding stay in `ingest/db.rs` and import from `schema_raw`.
@@ -74,17 +98,28 @@ Each entity table has a JSONB `payload` column holding the raw upstream wire pay
 **Fields derivable from the payload** (`updated_at`, `state`, `name`, `html_url`, `display_name`) — even when we want to query or index them — should **not** be duplicated as stored columns. Use either a `CREATE INDEX … ON t(payload->>'$.path')` expression index or a `VIRTUAL` generated column plus an index over it. Neither scans the table ([query plans](/docs/dev/doltlite.md#query-plans-and-indexes)); the VIRTUAL+index variant also restores `SELECT col FROM t`. Either way, `ALTER TABLE ADD COLUMN … VIRTUAL` (or a new expression index) is a no-refetch additive change against existing user data. See [Schema evolution](/docs/dev/data_architecture_ingestion_practices.md#schema-evolution).
 
 ### Events vs bookkeeping: where each column lives
-Every entity table `<t>` is paired with a sidecar `<t>_bookkeeping`. Three kinds of column, and where each goes:
+Every entity table `<t>` is paired with a sidecar `<t>_bookkeeping`. A
+column goes in one of three places:
 
-1. **Upstream payload data** (a Slack `text`, a GitHub `state`, a Notion `last_edited_time`) → lives inside `payload`. If we need to query or index it, use a VIRTUAL generated column + index or an expression index over `payload->>'$.path'`. Do **not** copy it into a stored column.
-2. **Writer-supplied identity / joins** (synthesized-PK components, FK references to parent entities the walker knows but the payload doesn't, namespace discriminators) → stored typed columns on `<t>`.
-3. **Writer-supplied per-fetch state** (`fetched_at_utc`, `attempt_count`, `last_attempt_at_utc`, `last_error`, `volatile_payload`) → the `<t>_bookkeeping` sidecar.
+1. **Upstream payload data** (a Slack `text`, a GitHub `state`, a Notion
+   `last_edited_time`) stays inside `payload`, indexed as above if it
+   must be queried, and is never copied into a stored column.
+2. **Writer-supplied identity and joins** (synthesized-PK components, a
+   parent the walker knows and the payload does not, namespace
+   discriminators) are stored typed columns on `<t>`.
+3. **Writer-supplied per-fetch state** goes in the sidecar. Its columns,
+   and why the split keeps a diff over `<t>` meaning "upstream
+   changed", are [`etl/README.md` §"Bookkeeping lives in a sidecar table"](/datalib/backend/etl/README.md#bookkeeping-lives-in-a-sidecar-table).
 
 A per-row resume cursor is the one kind of writer state that lives on the entity table: AirVisual's `<device>.last_ts_ms`, an address book's `ctag` / `sync_token`, a contact's `etag`. Each is a typed column advanced by its own `UPDATE` once the work it vouches for is stored, and left out of the upsert's column list so a re-fetch of the row cannot clobber it.
 
-Why the split matters (`<t>` then changes only when upstream did, so a diff over it means something) is [`etl/README.md` §"Bookkeeping lives in a sidecar table"](/datalib/backend/etl/README.md#bookkeeping-lives-in-a-sidecar-table).
-
-**Sanctioned divergence: no sidecar for a snapshot input read whole every run.** `facebook`, `claude_code`, `codex` and `airvisual` read a local export or tree from the start every run; there is no per-row fetch to record, so a sidecar would only churn `last_attempt_at_utc` on every row for nothing. Those tables have no `<t>_bookkeeping`. A provider that fetches records one at a time from a service keeps the sidecar — it is what makes a partial run resumable and a failed row visible.
+**Sanctioned divergence: no sidecar for a snapshot input read whole
+every run.** `facebook`, `claude_code`, `codex` and `airvisual` read a
+local export or tree from the start every run, so a sidecar would
+record no per-row fetch and only churn `last_attempt_at_utc`; their
+record tables have none. A provider that fetches records one at a time
+from a service keeps the sidecar: it makes a partial run resumable and
+a failed row visible.
 
 ### Blobs and the CAS split
 
@@ -94,9 +129,20 @@ Attachment bytes are kept out of the entity database, in a sibling content-addre
 - A row of the CAS never changes, so the CAS needs no history.
 - A doltlite store is (purposefully) difficult to erase from: a deleted row stays reachable from the commits before it, so even `dolt_gc()` keeps it ([disk space](/docs/dev/doltlite.md#disk-space-and-dolt_gc)).
 
-A source with attachments has `<group>/ingest/entities.doltlite_db` (entities, and an edge table of the provider's own mapping `(owner_id, name) → blake3`, e.g. `slack_attachments`) and `<group>/ingest/blobs.sqlite` (`cas_objects`, keyed by blake3). The edge table is per provider so that two sources using the same upstream id format don't collide. Its columns are the same everywhere: `id` (`{owner_id}#{name}`), `owner_id` (the row or folder that owns the file), `name` (the owner's name for it) and a nullable `blake3`, declared with `#[derive(CasEdgeRow)]` ([`etl/macros/README.md`](/datalib/backend/etl/macros/README.md)).
+A source with attachments has `<group>/ingest/entities.doltlite_db`,
+its entities and an edge table of its own from each file's owner and
+name to a blake3 (`slack_attachments`), and `<group>/ingest/blobs.sqlite`,
+the CAS ([`blob_store/README.md`](/datalib/backend/blob_store/README.md)).
+The edge table is per provider so that two sources using the same
+upstream id format don't collide. Its columns, and why the bytes always
+commit before the rows naming them:
+[`etl/README.md` §"Blob CAS and per-provider edge tables"](/datalib/backend/etl/README.md#blob-cas-and-per-provider-edge-tables).
 
-Whether we already have a file is asked by its **upstream identifier**, which is known before the fetch, not by its hash, which is known only after. A source that reads files loads that map once at the start of a run (`blob_cas::load_blake3_index`), gathers a batch's files and edges in a `CasEdgeAccumulator`, and calls its `flush`. Why the bytes always commit before the rows naming them: [`etl/README.md` §"Blob CAS and per-provider edge tables"](/datalib/backend/etl/README.md#blob-cas-and-per-provider-edge-tables).
+Whether we already have a file is asked by its **upstream
+identifier**, known before the fetch, not by its hash, known only
+after. A source that reads files loads that map once a run
+(`blob_cas::load_blake3_index`), gathers a batch's files and edges in a
+`CasEdgeAccumulator`, and calls its `flush`.
 
 ## [Doltlite](https://github.com/dolthub/doltlite) is our primary raw store
 
@@ -146,9 +192,17 @@ The store *is* the resume point:
 
 ## Efficiently incremental
 
-A later sync picks up as close as possible to where the last one left off: it walks what the upstream API forces it to walk, and a bit of overlap is safe, since an unchanged row upserted again is a no-op and the run's commit finds no content to commit. Different upstreams expose different surfaces for "what changed since X": a delta token, an enumeration, a search over a range. Each becomes a listing, and what is owed is the same query over it ([What is left to fetch](#what-is-left-to-fetch-listed-minus-held)).
+A later sync walks only what the upstream API forces it to walk, and
+overlap is safe: an unchanged row upserted again is a no-op, and the
+run's commit finds nothing to commit. Whatever an upstream offers for
+"what changed since X" (a delta token, an enumeration, a search over a
+range) becomes a listing, and what is owed is the same query over it
+([What is left to fetch](#what-is-left-to-fetch-listed-minus-held)).
 
-**This rests on a record that is unchanged upstream serializing identically to itself, byte for byte, on every fetch.** A write that touches every row produces a diff the size of the table, and every reader then does all its work again for nothing. The symptom is not an error but a pipeline that quietly stops being incremental. So:
+**This rests on a record unchanged upstream serializing identically,
+byte for byte, on every fetch.** Otherwise each run's diff is the size
+of the table and every reader does all its work again: not an error,
+but a pipeline that quietly stops being incremental. So:
 
 - **Give a set an order before storing it.** An API that returns capabilities, permissions or tags in a different order each time would manufacture a diff out of nothing. Sort by the rendered string.
 - **Move a stamp that carries no information into the sidecar** (`VolatilePath`, [`etl/README.md` §"Volatile fields"](/datalib/backend/etl/README.md#volatile-fields-split-them-out-dont-diff-them)).
@@ -167,58 +221,66 @@ The recipe, for anything that derives from a raw store: read it pinned at a comm
 What it costs is that a commit keeps every row it ever reached. On a raw store that is the point ([below](#noticing-when-the-upstream-loses-data)).
 
 ## Wire-fidelity of the raw store
-The raw store preserves the **semantic content** of upstream responses verbatim — every field, every value, with no loss and no pre-shaping into our internal model. The on-disk *encoding* of that content is a separate question; we pick whichever encoding is human-readable and inspectable. Concretely:
+The raw store keeps the **semantic content** of what upstream sent
+verbatim: every field and every value, nothing pre-shaped into our
+model. Its encoding is ours to choose, and we choose one a person can
+read with `grep` or `jq`, with no decoder in the loop:
 
-- **JSON-shaped sources** (HTTP API responses from Slack, Claude, Notion, GitHub, etc.) store the response JSON verbatim, as JSONB.
-- **Binary-protocol sources** (Signal's encrypted protobuf backup, future binary feeds) are **decoded** at download time into JSON of equal semantic content. Encryption layers, compression, binary wire encodings, and other transport-level packaging are artifacts of how the data got to us, not part of the wire data itself. Storing them raw on disk would be "too raw" — the point of the raw store is that a human can `grep`/`jq` it without a decoder in the loop.
-- **File-imported sources** (mbox `.eml` bytes, vCard `.vcf` files) promote the *semantic* content (typed columns, JSONB payloads) into the entity tables. **File-tree imports go through download** just like API-backed sources: a directory of `.vcf` files lands in the same raw-store row shape CardDAV produces, an mbox lands in the same shape JMAP produces. One provider has one raw-store shape, whether the data came over the wire or off disk. An application's own SQLite file (WhatsApp's `msgstore.db`, Beeper's `index.db`, Apple Messages' `chat.db`) is the exception: it is already queryable, so it is mirrored table for table (`datalib/backend/etl/sqlite_mirror/`).
-
-The rationale: **if all we wanted was a copy of the upstream bytes, we'd just use `cp`.** The raw store earns its keep by being *queryable and human-inspectable* in a way the original bytes aren't — JSONB rows, typed columns, predictable structure across providers. That's the criterion for "is this decoding step OK at download time?" If the alternative to decoding is asking the user to install a special tool to see their own data, the decoding belongs in download.
+- **JSON-shaped sources** (Slack, Claude, Notion, GitHub and the other
+  HTTP APIs) store the response JSON as sent, as JSONB.
+- **Binary-protocol sources** (Signal's encrypted protobuf backup) are
+  decoded at download time into JSON of the same content. Encryption,
+  compression and binary wire encodings are how the data travelled, not
+  the data, and decoding them is not normalization: every field upstream
+  sent is still there, with its value.
+- **File imports go through download** as an API does, and land in the
+  same row shape: a folder of `.vcf` files in CardDAV's, an mbox in
+  JMAP's. One provider has one raw-store shape. An application's own
+  SQLite file (WhatsApp's `msgstore.db`, Beeper's `index.db`, Apple
+  Messages' `chat.db`) is the exception: already queryable, it is
+  mirrored table for table (`datalib/backend/etl/sqlite_mirror/`).
 
 Two rules follow:
 
-- **Don't normalize at download time.** Decoding a binary wire encoding to JSON of the **same** semantic content is **not normalization** — every field upstream sent us is still present, with the same values. Normalization means pre-shaping into our internal model (renaming fields, collapsing shapes, dropping subtrees), which is for whoever reads the store.
-- **Don't pollute payloads with downloader-synthesized keys.** `_fetched_at`, `_listing_update_time` etc. are bookkeeping, not upstream data; promote them to real columns on the entity table (or its `_bookkeeping` sidecar), not into the JSON.
+- **Don't normalize at download time.** Renaming fields, collapsing
+  shapes and dropping subtrees are for whoever reads the store.
+- **Don't put downloader-made keys in a payload.** `_fetched_at`,
+  `_listing_update_time` and the like are bookkeeping: a column on the
+  entity table or its sidecar.
 
-One upstream field moves out of the payload rather than staying in it: whether the person has read something, and on mail whether its thread is muted. It changes often and on its own, so it lives in the store's narrow `read_marks` table (`datalib_etl::read_marks`), still in the same store, and the payload leaves it out (SMS's `read`, Signal's `IncomingMessageDetails.read`). A mark is on a whole conversation or thread (`read_through`, the last item read: Slack) or on one item (`read`: email, SMS, Signal), never both, which the table's CHECK holds. A chat source marks only what someone else sent (SMS, Signal); email keeps the server's flag on every message it holds, since a mailbox flags sent mail too.
+One upstream field moves out of the payload: whether the person has
+read something, and on mail whether its thread is muted. It changes
+often and on its own, so it lives in the store's `read_marks` table
+(`datalib_etl::read_marks`) and the payload leaves it out (SMS's
+`read`, Signal's `IncomingMessageDetails.read`). A mark is on a whole
+conversation or thread (`read_through`, the last item read: Slack) or
+on one item (`read`: email, SMS, Signal), never both, which the
+table's CHECK holds. A chat source marks only what someone else sent;
+email keeps the server's flag on every message, since a mailbox flags
+sent mail too.
 
 Corollary: **the raw store is the source of truth.** Anything made from it can be made again without touching the network.
 
 ## Verifiable via a reset
-A long chain of incremental syncs can in principle silently drop data (an upstream that doesn't surface a deletion, a cursor that skipped a page on a 5xx, a bug in our delta logic). One check is to empty the store, refetch from scratch, and **let dolt's diff tell you what was missing**.
+A long chain of incremental syncs can silently drop data (an upstream
+that doesn't surface a deletion, a page skipped on a 5xx, a bug in our
+delta logic). The check is to empty the store, fetch from scratch, and
+**let dolt's diff say what was missing**.
 
 Reset and sync are two operations, and no provider knows about the first: `datalib-pipeline reset <data_root> <source>/ingest` empties every table of the raw store and commits, so the rows (the run log included) stay in history; the loop replaces the step's row in `system/supervisor.sqlite` with one that has never succeeded; the next sync finds empty tables with no cursor and walks from the start, exactly as a new source does. The CAS edge table goes with the rest, so every attachment is fetched again, but its bytes hash to what the CAS already holds and no disk grows. Nothing resets the CAS itself ([`etl/README.md` §"Blob CAS and per-provider edge tables"](/datalib/backend/etl/README.md#blob-cas-and-per-provider-edge-tables) says how to reclaim its space). `datalib_etl::doltlite_raw::reset_store` is the whole of it.
 
 ### A 200 can be wrong, and nothing in the store says so
 
-The quieter way to hold bad data is not a dropped row but a **degraded
-read**: the upstream answers `200` with a well-formed record that is
-missing something. A manual e2e bake caught one — ChatGPT's
-`/backend-api/me` returned `first_name: null` on one fetch and the
-account's real first name five minutes later, with every other field
-byte-identical. Not a profile change; a bad read on their side. To the
-pipeline the first response was a success: the row was written, the
-commit recorded it, and no error, no `problems` row, no sidecar field
-marks it as suspect, because there is nothing to detect it on. A
-partial record is indistinguishable from a record that really looks
-like that. It is not a one-off: another bake had claude.ai return a
-conversation with `files[].size_bytes` null on one fetch and populated
-on the fetches either side of it.
-
-Incrementality then preserves the mistake. A [listed-minus-held
-provider](#what-is-left-to-fetch-listed-minus-held) re-fetches a record
-only when its listing stamp moves, and a degraded detail fetch does not move the
-stamp, so the stale field sits until the upstream edits that record for
-some other reason — possibly never. The `me` row was corrected on the next run
-only because it is one of the few fetched unconditionally every time.
-
-There is no signal to gate on, so the only check is to fetch again and
-let the diff say what changed: **a reset and a resync, run now and
-then rather than only when something looks wrong**. A field that
-"changes" across a reset on a record the upstream did not touch is the
-signature; the run-3 stability check in the manual e2e bake
-([`testing.md`](testing.md) §"Manual e2e live-sync golden") is the same
-test applied deliberately.
+An upstream can answer `200` with a well-formed record that is missing
+something (ChatGPT and claude.ai have both done it). Nothing in the
+store flags it: no error, no `problems` row, nothing to detect it on.
+A [listed-minus-held provider](#what-is-left-to-fetch-listed-minus-held)
+fetches the record again only when its listing stamp moves, which may
+be never. So **run a reset and a resync now and then**, not only when
+something looks wrong: a field that changes across a reset on a record
+upstream did not touch is the signature. The run-3 stability check
+([`testing.md`](testing.md) §"Manual e2e live-sync golden") applies the
+same test on purpose.
 
 ## Noticing when the *upstream* loses data
 
@@ -237,42 +299,38 @@ provider's copy is not under your control.
 The commits are the durable record: `dolt_diff` between any two refs
 answers this for any window, for every provider.
 
-There is also a precomputed per-run summary, and it is narrower than it
-looks. Every download runs inside a problem collector
-(`run_problems::collecting`), and the collector opens the run's
-`sync_runs` row before the download starts
+The per-run summary is narrower than it looks. Every download runs
+inside a problem collector (`run_problems::collecting`), which opens
+the run's `sync_runs` row before the download starts
 ([`download_run.rs`](/datalib/backend/etl/src/download_run.rs)). Its
 `config` is the step's params, which the step driver hands every
 collector inside it (`download_run::scope`); a download may add its own
-counts to the `summary` with `RunProblems::summarize_run`. The
-collector closes the row once it has written the run's problems: it
-counts `dolt_diff_<table>` by
-`diff_type` for every table in the store, `problems` included, and
-writes `{table: {added, modified, removed}}` to
-`sync_runs.summary.deltas`, with the status the download's own result
-decides. It comes last because the rest of a run's problems are
-written only when the run ends.
+counts to the `summary` with `RunProblems::summarize_run`. Once the
+run's problems are written (last, since most are written only when the
+run ends), the collector counts `dolt_diff_<table>` by `diff_type` for
+every table, `problems` included, writes `{table: {added, modified,
+removed}}` to `sync_runs.summary.deltas`, and closes the row with the
+status the download's own result decides.
 
-The diff runs from the HEAD the run *started* at, which the collector
-captures before the provider writes anything. That has to be the
-anchor, and it is the one thing to preserve if you touch this code:
-a provider that seals part-way through leaves those earlier batches
-clean and gone from `dolt_status`. Measured from the store's last commit instead,
-the summary reports only the final batch — silently, since a smaller
-number looks like a smaller run. `deltas_span_a_mid_run_commit` in
-`download_run.rs` is the guard.
+**The diff runs from the HEAD the run started at**, captured before the
+provider writes anything. Keep that anchor if you touch this code: a
+provider that seals part-way leaves its earlier batches clean and gone
+from `dolt_status`, so measured from the last commit the summary would
+report only the final batch, silently, since a smaller number looks
+like a smaller run. `deltas_span_a_mid_run_commit` in `download_run.rs`
+is the guard.
 
 **Every download writes its row**, so every run that succeeds makes a
 commit, one that found nothing included. The store's version, the
-`datalib_content` branch, moves only when content did, so a run that
-found nothing wakes no consumer. The one collector that opens no row is
+`datalib_content` branch, moves only when content did, so such a run
+wakes no consumer. The one collector that opens no row is
 `run_problems::collecting_after_the_run`: `datalib_etl_web::remote_media`
-fetches the files a download listed with it, after the download's row
-has closed, so what that fetch writes is in no run's `deltas`.
+fetches with it after the download's row has closed, so what that
+fetch writes is in no run's `deltas`.
 
-One thing `removed` does *not* mean: it counts rows **our downloader
-deleted**, not rows the provider stopped serving. Those coincide only
-for a provider that deletes on absence.
+`removed` counts rows **our downloader deleted**, not rows the provider
+stopped serving; the two coincide only for a provider that deletes on
+absence.
 
 ### Local inputs: what a complete input licenses
 
@@ -295,111 +353,77 @@ well-formed input that lists nothing empties its unit. The old rows
 stay in history, so `dolt_diff` still says what went. The person is
 never asked: there is no setting for it.
 
-A Takeout feed read from one file (Maps reviews and saved places,
-YouTube, Gemini) treats that file as its whole table: re-read, it
-replaces the table and deletes what it no longer lists
-(`file_checkpoint::ingest_snapshot`).
-
-Every Takeout feed draws the line at what the request form lets a person
-leave out. A product missing from the export entirely (no `Google Chat/`,
-no `Voice/`, no `Maps/Photos and videos/`, or a single-file feed's file)
-deletes nothing and keeps its cursor, because an export requested without
-it looks the same as one whose product was emptied. Inside a product that
-is there, what is missing was deleted. A single-file feed's product is
-its file, not its folder: YouTube's `history/` can hold search history
-without watch history when only one was ticked. What this cannot see is
-a product split across the zips of a large Takeout and unpacked from
-only some of them; a source pointed at the zips themselves reads every
-part in the folder.
+A Takeout feed draws the unit at what the request form lets a person
+leave out. A product missing from the export entirely (no `Google
+Chat/`, no `Voice/`, no `Maps/Photos and videos/`) deletes nothing and
+keeps its cursor, because an export requested without it looks the
+same as one whose product was emptied; inside a product that is there,
+what is missing was deleted. A feed read from one file (Maps reviews
+and saved places, YouTube, Gemini) has that file as its unit, not its
+folder, since YouTube's `history/` can hold search history without
+watch history when only one was ticked: re-read, the file replaces the
+table (`file_checkpoint::ingest_snapshot`), and a missing file deletes
+nothing. What this cannot see is a product split across the zips of a
+large Takeout and unpacked from only some of them; a source pointed at
+the zips themselves reads every part in the folder.
 
 ### What limits it
 
-**Detection needs a re-enumeration.** What each source re-enumerates, and
-therefore what it can see:
+**Detection needs a re-enumeration**: a deletion is seen only by a
+listing or a read that covers where the record was. Each source's page
+in [`docs/user/sources/`](/docs/user/getting_your_data.md#sources) says
+under Limitations what a deletion upstream does to its copy, and its
+`INGEST.md` what it lists again and what holds a prune back.
 
-| source | re-enumeration | prunes |
-| --- | --- | --- |
-| `email` (JMAP) | `Email/changes` / `Mailbox/changes` tombstones | emails, mailboxes, and the label joins |
-| `email` (Gmail) | `history.list` deletions; a whole-account walk whenever the account is not listed whole | emails, via the same cascade |
-| `contacts` (CardDAV), `calendar` (CalDAV) | RFC 6578 sync-collection `404`/`410`; a whole listing on a first sync or after the server calls the token invalid, and every run for a windowed calendar; the home listing of address books or calendars, whole by nature | contacts or events a whole listing does not name, once it reaches its end: a listing the server cut short (a 507 it would not page past, or 50 pages) deletes nothing until a later run carries it to the end (`dav_unconfirmed`); an address book or calendar the home listing no longer names, with everything stored for it. A home listing that names nothing, not even the home itself (a 200 with an empty body), fails the run and deletes nothing (`dav::list_members`); `datalib_etl_web::dav` |
-| `contacts` (Google) | `metadata.deleted` and `previousResourceNames` in a sync-token listing; a whole listing on a first sync or after the token expired; the label listing, whole every run | contacts a whole listing does not name, once it reaches its end, each with its photo; labels the label listing does not name; another account's contacts, when the login changes. A listing with an entry it could not identify deletes nothing it did not name |
-| `contacts` (`.vcf` folder), `calendar` (`.ics` folder) | the folder's scan, and each re-read file | a gone file's address book or calendar; cards or events a re-read file dropped. Nothing is deleted when the walk reported an error. A file that is nothing deletes nothing and is a `listing:` problem: a `.vcf` with no card or cut off inside one, an `.ics` with no `VCALENDAR`, cut off before `END:VCALENDAR`, or whose events all lack a `UID`. Only a whole `VCALENDAR` with no events empties its calendar; a book is emptied by deleting its file |
-| `google_takeout` Chat, Maps photos | the export's scan, and each re-read `messages.json` | a gone file's user, group, messages or photo; messages a re-read file dropped. A missing `Google Chat/` or photos folder deletes nothing, nor does a `messages.json` listing entries none of which has a `message_id`. Deletions land in the transaction that stamps the files |
-| `google_takeout` Maps reviews and saved places, YouTube, Gemini | each re-read file, which is the feed's whole table | records the file no longer lists, and a Gemini activity's attachment edges. A missing file deletes nothing, and so does one in a layout the reader does not know (no list, or entries none of which it could read): that fails the feed as a `phase:` problem. A Gemini log really emptied upstream cannot prune: no empty layout has been seen to tell it from one the reader does not know |
-| `email` (mbox), `sms_backup_restore`, `google_takeout` Voice | a read of every file: every run for mbox, and for the others whenever one was removed or rewritten | records no file holds any more, in the transaction that writes what was read. Nothing is deleted when the walk or any file's read failed (an mbox with no message, an SMS backup with no XML element or cut off before its root closes, a Voice thread with no message, a call with no time, a `Bills.html` with no table each count as a failed read), or when Takeout's `Voice/` is missing. After a clean read of the mbox folder, everything under an account other than the configured one is deleted |
-| `slack` | the trailing `refresh_window_days` re-walk, and each `conversations.replies` thread | top-level messages inside the walked range, each with its thread's replies; replies on a re-fetched thread |
-| `discord` | the trailing `refresh_window_days` re-read of each conversation that holds a message that new | messages inside the stretch read that it did not return, with their files' edges. A conversation that leaves its listing keeps what it holds |
-| `google_chat` | each space's change feed (`spaceEvents`, 28 days back); where it cannot be read, a re-read of the space's messages from a week before where its changes were last read; each space's member listing | a message the feed names deleted, with its files' edges; messages inside a re-read stretch that it did not return, with theirs; members a whole listing does not name. A space that leaves its listing keeps what it holds |
-| `github` / `gitlab` | every PR's / MR's whole child list, per fetch | deleted comments, reviews, discussions |
-| `claude` (`api`) | `/chat_conversations`, one org at a time | that org's conversations |
-| `chatgpt` | `/conversations`, when the walk reached `total` | conversations |
-| `calendar` (Google) | `events.list` `cancelled` items; a whole listing on a first sync, after a `410`, and every run for a window; the account's calendar list | events a whole listing does not name. Nothing when that listing held an event with no `id`, which could be any stored one. A calendar the list no longer names, with its events; nothing when the list held a calendar with no `id`, and a list reply with no `items` fails the run |
-| `media` | the scan; a file evicted to the cloud, over `max_bytes` or that will not open is present (`Scan::present_unread`) | path rows of files the scan did not find; then the items no path names, with their audio and visual rows. Nothing after a walk that reported errors |
-| `file_inventory` | every run's walk | rows the walk did not write. An entry it found and could not read (a folder that will not list, a file that will not hash) keeps its rows and its subtree's |
-| `pdf` | the scan; a file over `max_bytes` is present | path rows of files the scan did not find, then documents no path names. Nothing after a walk that reported errors |
-| `markdown` | the scan; a file over `max_bytes` is present | the note of each path the scan did not find, and a moved note's old path once its new one is stored. Nothing after a walk that reported errors, or while a file that changed could not be read |
-| `facebook` | each table's chunk files, read whole | rows a table no longer holds, only when every chunk file it was last read from is there and read, with the deleted records' media edges and edges to a `uri` a record of that table stopped naming. A missing chunk (a partial unpack), a file that will not parse, or a walk error deletes nothing in that table, edges included; a table none of whose files is present was left out |
-| `claude` (`export`) | `users.json`, `conversations.json` and `projects/`, each read whole | rows a present file no longer lists. A missing `users.json` or `projects/` deletes nothing, nor does a file whose entries are there but none has a uuid (a `phase:<file>` problem) |
-| `signal` | each snapshot read, when every frame decodes | recipients, chats, messages and attachment edges it no longer holds, in that snapshot's commit. A frame that would not decode, a snapshot that will not open, a missing snapshot folder or an unset passphrase deletes nothing |
-| `linkedin` | each CSV, read whole | rows its table no longer lists. A CSV left out of the export, one that will not read, or one with no header row (0 bytes, or only the Notes preamble) deletes nothing; articles prune only after a clean walk |
-| `lightroom`, `apple_photos`, `whatsapp` (msgstore) | the database file, dropped and refilled | structurally. A source with no table to mirror (0 bytes, no tables, filters matching none) drops nothing: a `phase:source` problem, or for lightroom a backup problem or a failed step |
-| `apple_messages` | — | nothing: append-only, since `chat.db` evicts |
-| `google_drive` | — | nothing: a backup, so a file that leaves the listing keeps its rows and captures |
-| `yolink` | — | nothing; append-only telemetry |
-| `linear` | — | nothing: an archived record is listed with its `archivedAt`, and one Linear deletes outright stays as last fetched |
-| `todoist` | — | nothing: `/sync` sends a deleted record with `is_deleted: true`, which is stored as sent |
-| `notion`, `beeper` | — | not wired (rework; poorly supported) |
+**Prefer the full re-read.** A provider that syncs forward from a
+cursor (`conversations.history` bounded by `oldest`) never sees a
+deletion until something walks the range again; one that reads a whole
+export or file each time sees deletions on every sync.
 
-**Prefer the full re-read.** A provider that syncs forward from a cursor
-(an API `conversations.history` bounded by `oldest`) brings in what is
-newer and never sees a deletion until something re-walks the range. One
-that reads a whole export or file each time sees deletions on every
-sync.
-
-**The hard part is not the deletion, it is establishing the
-enumeration was complete.** Every gate above exists because some
-ordinary condition makes absence meaningless: a `since` cutoff or page
-cap that stopped the walk early, a label filter narrowing it
-server-side, an org whose listing `403`'d, a request that simply
-failed. That last one is the sharpest — a failed list request yields an
-empty list, which is byte-identical to "everything was deleted", so
-`unwrap_or_default` on a listing is a correctness bug, not a
-convenience.
+**The hard part is establishing that the enumeration was complete.**
+Every gate exists because some ordinary condition makes absence
+meaningless: a `since` cutoff or page cap that stopped the walk early,
+a label filter narrowing it server-side, an org whose listing `403`'d,
+a request that failed. A failed list request yields an empty list,
+byte-identical to "everything was deleted", so `unwrap_or_default` on a
+listing is a correctness bug.
 
 **The gate is the whole safety story; nothing second-guesses how much a
-prune deletes.** A prune is a commit, so the previous commit still has
-the rows: `dolt_diff_<table>` names them and
-`dolt_at_<table>('HEAD^1')` reads them back
-([`doltlite.md`](doltlite.md)). Nothing is lost, so a veto on a large
-prune would protect nothing — and it would leave the store holding rows
-upstream no longer has, with nothing recording the divergence and a full
-re-download as the only remedy.
-`prune::record` WARNs on an unusually large prune — a signal to
-investigate, not a veto.
+prune deletes.** A prune is a commit, so `dolt_diff_<table>` names the
+rows and `dolt_at_<table>('HEAD^1')` reads them back
+([`doltlite.md`](doltlite.md)). A veto on a large prune would protect
+nothing, and would leave the store holding rows upstream no longer has,
+with nothing recording the divergence. `prune::record` WARNs on an
+unusually large prune: a signal to investigate, not a veto.
 
 **False positives track canonicalization.** An unchanged record that
-serializes differently from itself manufactures a `modified` (see
-[Efficiently incremental](#efficiently-incremental)); claude.ai
-returning a project's `permissions` in a different order on different
-fetches is the worked example.
+serializes differently from itself manufactures a `modified`
+([Efficiently incremental](#efficiently-incremental)), as claude.ai's
+project `permissions` in a different order on each fetch did.
 
 `sync_runs` records no commit hashes, so to diff a past run find its
 commits in `dolt_log`.
 
 ## Timestamps: one clock, no fabrication
 
-A stamp we mint goes in an `<x>_at_utc` column in UTC, with one `tz_offset` column per table for the offset the clock was in. A stamp that belongs to the record stays as the source wrote it.
+A stamp we mint is an `<x>_at_utc` column in UTC beside the table's
+`tz_offset`; a stamp that belongs to the record stays as the source
+wrote it ([`AGENTS.md` §"Timestamp convention"](/AGENTS.md#timestamp-convention)).
 
 ### Single source of truth: `datalib-time`
-Mint every `now` and parse every inbound RFC 3339 string through the `datalib-time` crate (`datalib/backend/time/`). The instant inside is a jiff `Timestamp`, and arithmetic on instants, days and durations uses jiff's types (`Timestamp`, `civil::Date`, `SignedDuration`). The crate exposes:
 
-- `IsoOffsetTimestamp::now_local()` — the wall clock with the **generating system's local-tz offset** (e.g. `2026-06-10T14:23:00-07:00`). An offset-bearing timestamp is strictly more information than the same instant in UTC: you can recover UTC from `-07:00`, but you can't recover the originating offset once it's been normalized away. `to_utc_and_offset()` splits a value into the stored pair, `split_stamp` does the same for one that arrived as a string, and `bulk_upsert_bookkeeping` does it for the sidecar.
-- **Every stamp a download writes is the run's now**, not `now_local()`: `RunCtx::run_now()` reads `DATALIB_DAG_NOW`, which the runner sets for every invocation of a step, the processor puts it in its `FetchOptions`, and `run_problems::collecting` hands it to the run's `RunProblems`, whose `now()` every write below takes as its `now` argument (`bulk_upsert_in_tx`, `record_object_*`, `owed::hold`, `record_file`, `flush_cas_edges`). One run's stamps are then one instant, and a library synced with a pinned now (the TNG one) has the same stamps every build. The wall clock stays where an order inside one run matters (Signal's `ingested_backups`), in a migration rung, in `_datalib_meta`, and in the event tape.
-- `parse_strict(s)` — accepts only strings that already carry an explicit offset. Most parse callsites should use this.
-- `parse_with_assumed_utc(s)` — **the single function in the whole repo** where "the upstream string lacked an offset, assume UTC" is allowed. Reach for it only after auditing an upstream feed and confirming naive-means-UTC. Any other fallback (local time, midnight, run start, epoch) is fabrication.
-- `IsoOffsetTimestamp::bump_micros(n)` — the canonical sub-item synthesized-stamp recipe.
-- `IsoOffsetTimestamp::known_offset_secs()` — the clock the stamp was written on, `None` for one in `Z` or `-00:00` and for one made from Unix millis. The type holds instants up to 9999-12-30T22:00Z (jiff's range, which it is built on): a stamp past that does not parse, and `checked_add` past it gives `None`.
-- `parse_day(s)` — a `YYYY-MM-DD` day read, the one place that is done. A day is written by jiff's own `Date` display (`d.to_string()`), which spells it the same way.
+Every mint and every parse goes through `datalib-time`
+(`datalib/backend/time/`), whose header and functions are the contract:
+`parse_strict` for a stamp with an offset, `parse_with_assumed_utc` the
+one place a stamp with none may be read as UTC, `parse_day` for a day.
+**Every stamp a download writes is the run's now**, `RunCtx::run_now()`
+(`DATALIB_DAG_NOW`), passed as the `now` of every write
+(`bulk_upsert_in_tx`, `record_object_*`, `owed::hold`, `record_file`,
+`flush_cas_edges`), so one run's stamps are one instant and a library
+synced with a pinned now (the TNG one) has the same stamps every build.
+The wall clock stays only where an order inside one run matters
+(Signal's `ingested_backups`), in a migration rung, in `_datalib_meta`
+and in the event tape.
 
 ## Commit lifecycle
 **Providers do not call `dolt_commit` or `commit_run` themselves.** `RawStoreSession` ([`raw_store.rs`](/datalib/backend/etl/src/raw_store.rs)) commits for them: a `checkpoint <name>: entities` seal on the `Checkpointer`'s cadence, and `finish` at the end (`download <name>: <stats>`). The blob CAS is plain SQLite and has no seal: each `put_many` commits itself before the edge rows naming its bytes are written. A run that touches N upstream pages / windows / items produces one `download` entry in `dolt_log()`, plus its checkpoints, not N. A `finish` whose commit fails fails the step: the next `open` discards what was never committed, so "logged and returned Ok" would have been work done for nothing.
@@ -420,7 +444,12 @@ The other commits a raw store carries are the store's own: `open`'s schema commi
 
 ## Bulk-upsert as the standard write path
 
-**Every provider's download uses the shared chunked multi-row helpers for the entity-table UPSERT, its `<t>_bookkeeping` upsert and the CAS write**, one entity transaction and one CAS transaction per batch. Per-row UPSERTs are an anti-pattern outside ad-hoc maintenance code: 25k emails dropped from many minutes to about 75 seconds when the mbox reader moved to batches of 2,000.
+**Every provider's download uses the shared chunked multi-row helpers
+for the entity-table UPSERT, its `<t>_bookkeeping` upsert and the CAS
+write**, one entity transaction and one CAS transaction per batch.
+Per-row UPSERTs are an anti-pattern outside ad-hoc maintenance code:
+moving the mbox reader to batches made a large import many times
+faster.
 
 The generic write is `bulk::bulk_upsert_in_tx(tx, rows, now)`, for any row the table derives made. The variant for a source that reads its whole input every run (`bulk_upsert_first_seen_in_tx`), and why a transaction is the unit of cost, are in [`etl/README.md`](/datalib/backend/etl/README.md#writes-one-upsert-shape-everywhere).
 
@@ -482,25 +511,8 @@ written in the transaction that stores the page it covers, and a
 **sweep marker** (`datalib_etl::sweep`) that only schedules when to list again (Slack's
 user list, claude's orgs and project docs).
 
-| Source | Listed | Held at | Range in `coverage` |
-|---|---|---|---|
-| slack | channels, threads (by `latest_reply`), file edges, the authors of stored messages | `messages`, `threads`, `slack_attachments`, `users` sidecars | each channel's history; each conversation's searched reply time |
-| discord | channels, threads and direct messages, each with its newest message; file edges | `discord_attachments` sidecar | each conversation's message ids; each channel's thread listing, by newest message |
-| google_chat | spaces, each with its `lastActiveTime`; file edges | `google_chat_attachments` sidecar | each space's message times; each space's change feed, by time |
-| github, gitlab | `listed_change_requests`, from each scope's search | the PR / MR sidecar, at `updated_at` | each scope's `updated_at` |
-| email (JMAP, Gmail) | `listed_messages`, from the delta or an enumeration; under a label filter, also the rest of each kept thread, from `thread_members` | `emails` sidecar, then the `.eml` edge | — |
-| notion | search results are the `pages` rows; in roots mode, `listed_pages` (written by the walk down from the roots on a first sync, by the search after), and the pages `tree` puts under a root | `pages` (roots mode), `page_markdown`, `page_comments_listings`, attachment edges | the page's `last_edited_time`, as the search or the walk lists it |
-| linear | each walked connection's pages are the rows | the sidecar of each of the five tables walked page by page, at `updatedAt` | each connection's `updatedAt`, per selection |
-| todoist | `/sync` sends only what changed since its token, which is kept in `sync_state`; completed tasks, each page | `completed_items` sidecar, at `updated_at` | completion time, from `since`, else the account's `joined_at` |
-| garmin | days, activities, files | each table's sidecar | activity dates |
-| baby_connect | the home page's children and each day's answer are the content | — | the days read whole, less the last two, which every run reads again |
-| contacts, calendar (DAV) | `listed_dav_resources`, at each href's etag | `listed_dav_resources` sidecar | — |
-| calendar (Google) | the events page is the content | — | — |
-| contacts (Google) | the connections page is the content; each contact's photo link | `google_photos` sidecar, at its link | — |
-| calendar (Calendly) | the scheduled-events listing, at each event's `listing_hash` | `calendly_invitees` sidecar | — |
-| google_drive | the file listing, at each file's Drive `version`; each stored revision's export links. The folder and shared-drive listings, and each listed file's `parents`, are the content (`folders`, `drives`, `file_parents`) | `files` sidecar, written with the whole capture; `revision_exports` sidecar, at no version | — |
-| chatgpt, claude | the conversation enumeration, at `update_time` / `updated_at` | `conversations` sidecar, its attachment edges, claude's `projects` and `project_docs_listings` | — |
-| yolink | — | — | each device's readings |
+Each network source's `INGEST.md` says what it lists, where it holds
+each version, and which ranges it keeps in `coverage`.
 
 Local sources (files on disk) are read whole each run in one seal and
 need none of this.
@@ -523,16 +535,14 @@ is the mirror?"). It is its own narrow table because it moves every run: in
 Two things a download writes are not data but **claims about how far
 it got**: a state token ("everything up to here is mirrored") and the
 authority a prune needs ("this enumeration was complete, so absence
-means deletion"). Each is read by the *next*
-run as permission to skip work. A claim written by a walk that did
-not finish is therefore a silent data loss: the next run believes it,
-does less, and nothing anywhere reports the gap. `sync_runs.status = 'ok'`
-and `coverage_checked` are claims of the same kind, made to whoever reads
-the store rather than to the next run.
+means deletion"). The *next* run reads each as permission to skip
+work, so a claim written by a walk that did not finish is a silent
+data loss. `sync_runs.status = 'ok'` and `coverage_checked` are claims
+of the same kind, made to whoever reads the store.
 
-The trap is that a walk ends early far more often than it fails.
-Every one of these is an `Ok` return with the marker's write still
-ahead of it, or already behind it:
+A walk ends early far more often than it fails. Each of these is an
+`Ok` return with the marker's write still ahead of it, or already
+behind it:
 
 - an error on one unit that the loop tolerated and moved past;
 - a budget (`message_budget`, `limit`, a page cap) reached;
@@ -556,17 +566,16 @@ So the rule has two halves:
    covers", which is the claim.
 
 **The test that catches it** is the same for every marker: end the run
-early on purpose — the stop flag, raised from the progress sink after
-the first unit, is the deterministic way — and assert the marker was
-*not* written. A test that only checks the happy path checks the
-write, not the gate. Every source on listed minus held is tested the
-other way round as well: cut the run off at every request, from an
-empty store and from one an earlier run wrote against a moved
+early on purpose (the stop flag, raised from the progress sink after
+the first unit) and assert the marker was *not* written; a happy-path
+test checks the write, not the gate. Every source on listed minus held
+is also tested the other way round: cut the run off at every request,
+from an empty store and from one an earlier run wrote against a moved
 upstream, and require that running it again ends where an
 uninterrupted run does
 ([`interrupt.rs`](/datalib/backend/etl/web/src/interrupt.rs); each
 provider's `tests/*/interrupt.rs`). Nothing mechanical catches a claim
-written too early, which is why the rule is written here.
+written too early.
 
 ### When a config change widens what is wanted
 
@@ -579,19 +588,8 @@ held; a new label or mailbox is a listing that names more; a raised
 size cap makes a held record with no bytes owed. A narrowed config
 leaves an on-disk superset, and nothing deletes it.
 
-| Provider | Widening a knob |
-|---|---|
-| slack | An earlier `since` is a gap below the spans held; `media` turned on makes every stored file edge without bytes owed |
-| discord | An earlier `since` is a gap below the spans held; a server or channel newly named has no spans; `media` turned on makes every stored file edge without bytes owed |
-| google_chat | An earlier `since` is a gap below the spans held; a space newly named has no spans; `media` turned on makes every stored file edge without bytes owed |
-| github, gitlab | A wider `refresh_window_days` is a gap below each scope's `coverage` |
-| email (JMAP, Gmail) | An admitted mailbox or label with no `messages_listings` row is enumerated until an enumeration of it finishes, and so, on Gmail, is one whose last walk began after the `since` now set; a raised `blob_size_limit_bytes` makes a held message with no `.eml` owed; `whole_threads` turned on lists the rest of every kept thread |
-| garmin | An earlier `since` leaves days with no row and dates with no `coverage`, and the next run fetches exactly those |
-| notion | A wider `refresh_window_days` lowers where the search stops |
-| yolink | An earlier `devices[].start` is a gap below the spans the device holds |
-| contacts, calendar | A newly selected collection has no token and is listed whole; Calendly's meetings are listed whole every run, so an earlier `since` is read on the next |
-| chatgpt, claude | The enumeration is re-read every run, so a moved `since` admits what it now covers |
-| google_drive | A new kind, a wider `file_ids` or `owned_only` turned off is a listing that names more, and what it names that is not held is owed. A new `revision_exports` format makes every stored revision's export in it owed. A new `exports` format does not reach the versions already captured: that export is only of the current version |
+Each source's page says what widening one of its settings fetches
+at the next sync.
 
 No source records the config it ran under: a local source reads its
 whole input every run under the config it has now (email's mbox
@@ -600,16 +598,54 @@ needs nothing remembered.
 
 ## Auth and credentials
 
-A provider's request goes out as `latchkey curl`, and the provider never sees the token; latchkey picks a service by the request's URL and an account within it ([`latchkey.md`](latchkey.md)). A URL that carries its own authority, such as YoLink's signed CSV links, goes out as a plain request ([`etl/web/README.md`](/datalib/backend/etl/web/README.md#a-plain-request)). A provider with a new auth shape should extend latchkey upstream before adding a third way.
+A request goes out as `latchkey curl` and the provider never sees the
+token ([`latchkey.md`](latchkey.md)); a URL that carries its own
+authority goes out as a plain request
+([`etl/web/README.md`](/datalib/backend/etl/web/README.md#a-plain-request)).
+A new auth shape extends latchkey upstream rather than adding a third
+way.
 
 ## Error handling
 
 Two goals: the process makes progress within a certain amount of time or it stops, and a run whose last requests have all failed stops.
 
-- **Per-item failures are tolerated.** A transient failure on one window / page / blob — 5xx, network blip, timeout, parse error, transient permission denied, rate-limit response — should not kill the run. Log a `warn!`, increment an error counter, **leave durable evidence in the row** (next bullet), advance the cursor, keep going. The run's `FetchSummary` reports the count.
+- **Per-item failures are tolerated.** A transient failure on one
+  window, page or blob (a 5xx, a timeout, a parse error, a transient
+  permission denied, a rate limit) does not kill the run: leave
+  durable evidence in the row (next bullet), count it in the run's
+  `FetchSummary`, and go on.
 - **A failure about a record is a `problems` row, not only a `warn!`.** Record a per-record fetch failure through `record_object_error` / `record_object_attempt` in [`doltlite_raw.rs`](/datalib/backend/etl/src/doltlite_raw.rs): besides the sidecar's `last_error`, it writes the entity's `problems` row (`Reason::FetchFailed`), in the transaction that writes the record. Where the rows live and how they clear: [`etl/README.md` §"Problems stay in the step that found them"](/datalib/backend/etl/README.md#problems-stay-in-the-step-that-found-them).
-- **Everything else a run could not do goes into its collector.** A download's `fetch` runs inside [`run_problems::collecting`](/datalib/backend/etl/src/run_problems.rs), which hands it one `RunProblems` and writes it when `fetch` returns, whichever way it returns. Nothing else writes these rows, so there is no report call to forget, to make twice, or to make after a stop. A listing, a phase, or one container's walk (a channel, a mailbox) that fails while the rest can still be fetched is `.listing(..)` / `.phase(..)`, and the run goes on; `.run_phase(name, fut)` runs one phase so that its error or panic costs only that phase. A local file's parse goes through `run_problems::catching_panics(|| ..)`, so a parser that panics on one malformed file fails that file, through its usual error arm, and not the step; the file is tried again next run. A configured entry upstream does not have (a label, a channel, a conversation id) is `.config(..)`. A record that failed before there was a row to pin it to is `.record_failed(..)`. When the failed part is one record's (a thread, a file), record it on that record (above) instead.
-- **A web source that could not read a listing or a phase is not done, whatever its provider does about it.** `collecting` tells the step every `.listing(..)` and `.phase(..)` row of a run that returned `Ok`, and the step driver ends a source that reaches a service `incomplete` once the store is committed, naming them. There is nothing for a provider to remember to call. A listing that *was* answered and still is not the whole (the service cuts it off however it is asked, or the config limits it) is `.listing_cut_off(..)`, a warning, and the step succeeds: asking again gets the same. So are a refusal (`RunProblem::forbidden`) and a call not made (`not_asked`). A source that reads local files keeps its error rows and succeeds, since a file that will not parse fails the same way until someone changes it.
+- **Everything else a run could not do goes into its collector.** A
+  download's `fetch` runs inside
+  [`run_problems::collecting`](/datalib/backend/etl/src/run_problems.rs),
+  which hands it one `RunProblems` and writes it when `fetch` returns,
+  whichever way. Nothing else writes these rows, so there is no report
+  call to forget, make twice, or make after a stop.
+  - A listing, a phase, or one container's walk (a channel, a mailbox)
+    that fails while the rest can still be fetched is `.listing(..)` /
+    `.phase(..)`, and the run goes on; `.run_phase(name, fut)` runs one
+    phase so that its error or panic costs only that phase.
+  - A local file's parse goes through `run_problems::catching_panics(|| ..)`,
+    so a parser that panics on one malformed file fails that file
+    through its usual error arm, not the step, and the file is tried
+    again next run.
+  - A configured entry upstream does not have (a label, a channel, a
+    conversation id) is `.config(..)`.
+  - A record that failed before there was a row to pin it to is
+    `.record_failed(..)`; a failed part of one record (a thread, a
+    file) is recorded on that record (above).
+- **A web source that could not read a listing or a phase is not
+  done, whatever its provider does about it.** `collecting` tells the
+  step every `.listing(..)` and `.phase(..)` row of a run that returned
+  `Ok`, and the step driver ends a source that reaches a service
+  `incomplete` once the store is committed, naming them. A listing
+  that *was* answered and still is not the whole (the service cuts it
+  off however it is asked, or the config limits it) is
+  `.listing_cut_off(..)`, a warning, and the step succeeds, since
+  asking again gets the same; so are a refusal (`RunProblem::forbidden`)
+  and a call not made (`not_asked`). A source that reads local files
+  keeps its error rows and succeeds: a file that will not parse fails
+  the same way until someone changes it.
 - **A row clears only when the same thing was tried again and worked, so every report says what the run covered.** Adding a row needs no coverage; clearing one does, and the collector clears exactly what the run vouches for:
 
   | Kind | Key | Cleared when |
@@ -626,11 +662,21 @@ Two goals: the process makes progress within a certain amount of time or it stop
 - **Part of a walk that failed deletes nothing.** A walk or listing with errors cannot tell "gone" from "not seen": hold back the prune for what it could not read, and say so (`file_changes_scan::Scan::deletions_held_back`). How a local scan reports a file it could not open or would not read: [`files/README.md`](/datalib/backend/etl/files/README.md) §"Answering "did it change?" for a file-backed source".
 - **A store that will not take a write fails the step.** Swallowing it (`warn!`, `.ok()`, `unwrap_or_default()`) commits a run that says it wrote what it did not.
 - **Fail the step only when the run can do nothing useful.** A workspace-wide 401 / 403 from the auth provider before anything was fetched, or a listing with nothing stored from an earlier run to fall back on, should return `Err` from `fetch(...)`, which fails the step. The final commit does not happen ([`RawStoreSession::run`](/datalib/backend/etl/src/raw_store.rs) closes the store uncommitted): what the run sealed at its last checkpoint, a point it called consistent, stands, and the rest is discarded at the next `open`. Sealing at the error instead would make durable a state nothing vouched for, such as a conversation stamped current before its attachments were stored, which the next run would skip.
-- **A give-up keeps what the run fetched.** When the shared retry loop gives up, a rate limit holds, or N back-to-back per-item failures trip a budget, stop asking, record one `phase:` row, call `.gave_up(said)`, hold the cursor, and return `Ok`, so the commit at the end of the run keeps what landed and the next run resumes. `owed::drain` does all of this when it gives up. `.gave_up` cuts the run short and tells the step, which ends `incomplete` once the store is committed, and its dependents still read what it got. A run that covers less on purpose (one page, one conversation) calls only `.cut_short()`, and succeeds. Returning `Err` instead discards everything since the last seal — for a provider that never seals mid-run, the whole run. A test's helper must commit only when `fetch` returns `Ok`, as the processor does, or it cannot see the loss.
+- **A give-up keeps what the run fetched.** When the shared retry loop
+  gives up, a rate limit holds, or N back-to-back per-item failures
+  trip a budget, stop asking, record one `phase:` row, call
+  `.gave_up(said)`, hold the cursor, and return `Ok`: the commit at the
+  end keeps what landed and the next run resumes (`owed::drain` does
+  all of this). `.gave_up` cuts the run short, and the step ends
+  `incomplete` once the store is committed; its dependents still read
+  what it got. A run that covers less on purpose (one page, one
+  conversation) calls only `.cut_short()`, and succeeds. Returning
+  `Err` instead discards everything since the last seal, for a
+  provider that never seals mid-run the whole run. A test's helper must
+  commit only when `fetch` returns `Ok`, as the processor does, or it
+  cannot see the loss.
 
 The yolink provider's `CONSECUTIVE_FAILURE_BUDGET = 30` is a template for a failure budget.
-
-The shared HTTP layer enforces some of these rules, but not all can be generically enforced (Slack's HTTP-200 `error:"ratelimited"` body; GitHub's `403 + x-ratelimit-remaining:0`).
 
 ### What the shared HTTP layer does about it
 
