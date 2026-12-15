@@ -465,7 +465,7 @@ the provider allows (and never more than the source's
 request through `latchkey_curl` waits on), a flush per transaction by
 count or by bytes, a
 stop that writes what was answered, and one outcome per record (got;
-got but partly unusable, held with a warning; gone; failed, owed with
+got but partly or wholly unusable, held with a warning for each loss; gone; failed, owed with
 an error; skipped by our rule, owed with a warning). A provider says
 how it lists, how it fetches a batch and how it stores one; how a stop,
 a failure, a skip or a give-up is handled is in `owed.rs`, once. A

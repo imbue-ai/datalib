@@ -337,17 +337,27 @@ impl Bodies<'_> {
                 .fetch_add(1, Ordering::Relaxed);
             return Ok(Outcome::Unusable(
                 fetched,
-                datalib_problems::Reason::DeliberateLoss,
-                format!(
-                    "the body has {wanted} holes and one run follows \
-                     {MAX_HOLE_FOLLOWUPS}, so the rest is missing"
-                ),
+                datalib_problems::Outcome::Nulled,
+                vec![datalib_problems::Problem::explained(
+                    datalib_problems::Reason::DeliberateLoss,
+                    None,
+                    &format!(
+                        "the body has {wanted} holes and one run follows \
+                         {MAX_HOLE_FOLLOWUPS}, so the rest is missing"
+                    ),
+                )],
             ));
         }
         Ok(match body.what_is_lost() {
-            Some(said) => {
-                Outcome::Unusable(fetched, datalib_problems::Reason::DeliberateLoss, said)
-            }
+            Some(said) => Outcome::Unusable(
+                fetched,
+                datalib_problems::Outcome::Nulled,
+                vec![datalib_problems::Problem::explained(
+                    datalib_problems::Reason::DeliberateLoss,
+                    None,
+                    &said,
+                )],
+            ),
             None => Outcome::Got(fetched),
         })
     }

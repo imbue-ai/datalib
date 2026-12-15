@@ -126,7 +126,7 @@ function statusCell(s: StatusView | null, row: Row | undefined): HTMLElement {
     when.title = formatStamp(s.at);
     wrap.appendChild(when);
   }
-  if (row && quantityText(row.queue)) {
+  if (row && row.queue?.value !== 0 && quantityText(row.queue)) {
     wrap.appendChild(quantityPart("sx-queue", row.queue, "to go"));
   }
   if (row && quantityText(row.eta)) wrap.appendChild(quantityPart("sx-eta", row.eta, "left"));

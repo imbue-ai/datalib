@@ -344,6 +344,11 @@ const DRAWN: &[(u32, &str)] = &[
         10,
         "24cac9bbd66ea2018cdbbeaf63f10344faf751a1cfbddcb83beff0f8f9c45593",
     ),
+    // The same drawing, of a piece that comes with its structure marked.
+    (
+        11,
+        "24cac9bbd66ea2018cdbbeaf63f10344faf751a1cfbddcb83beff0f8f9c45593",
+    ),
 ];
 
 /// The guard on [`INDEX_TEXT_VERSION`]: a drawing that changes while the

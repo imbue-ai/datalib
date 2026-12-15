@@ -216,15 +216,12 @@ async fn a_first_sync_captures_every_file_in_its_native_form() {
     assert!(deck
         .iter()
         .any(|(p, b)| *p == format!("native:{DECK}") && b.is_some()));
-    let (severity, detail): (String, String) =
-        test_sql!("SELECT severity, sample FROM problems WHERE scope_key = ?")
-            .query_as()
-            .bind(format!("files:{DECK}"))
-            .fetch_one(db.pool())
-            .await
-            .unwrap();
-    assert_eq!(severity, "warning");
-    assert!(detail.contains("odp"), "{detail}");
+    let [lost] = left_out(&db, &format!("files:{DECK}"))
+        .await
+        .try_into()
+        .unwrap();
+    assert_eq!(lost.what(), "over_size_limit nulled warning - -");
+    assert!(lost.sample.contains("odp"), "{lost:?}");
 
     let held: Vec<(String, Option<String>)> =
         test_sql!("SELECT id, held_version FROM files_bookkeeping ORDER BY id")
@@ -654,30 +651,28 @@ async fn a_download_past_the_size_cap_is_left_out_with_a_warning() {
     assert_eq!((s.captured, s.failed, s.images), (3, 0, 0), "{s:?}");
 
     let db = open(&store).await;
-    let warning = |key: String| {
-        let db = &db;
-        async move {
-            test_sql!("SELECT severity, sample FROM problems WHERE scope_key = ?")
-                .query_as::<(String, String)>()
-                .bind(key)
-                .fetch_one(db.pool())
-                .await
-                .unwrap()
-        }
-    };
     let doc = parts_of(&db, &format!("{DOC}#12")).await;
     let image = doc.iter().find(|(p, _)| p.starts_with("image:")).unwrap();
     assert_eq!(image.1, None, "{doc:?}");
     assert!(doc
         .iter()
         .any(|(p, b)| *p == format!("native:{DOC}") && b.is_some()));
-    let (severity, detail) = warning(format!("files:{DOC}")).await;
-    assert_eq!(severity, "warning");
-    assert!(detail.contains("image"), "{detail}");
+    let [lost] = left_out(&db, &format!("files:{DOC}"))
+        .await
+        .try_into()
+        .unwrap();
+    assert_eq!(
+        lost.what(),
+        "over_size_limit nulled warning - /tabs/0/documentTab/inlineObjects/kix.enterprise/inlineObjectProperties/embeddedObject/imageProperties/contentUri"
+    );
+    assert!(lost.sample.contains("image"), "{lost:?}");
 
-    let (severity, detail) = warning(format!("revision_exports:{DOC}#1#export:{DOC}:1.odt")).await;
-    assert_eq!(severity, "warning");
-    assert!(detail.contains("MiB"), "{detail}");
+    let [lost] = left_out(&db, &format!("revision_exports:{DOC}#1#export:{DOC}:1.odt"))
+        .await
+        .try_into()
+        .unwrap();
+    assert_eq!(lost.what(), "over_size_limit dropped warning - -");
+    assert!(lost.sample.contains("MiB"), "{lost:?}");
     db.close().await;
 }
 
@@ -715,15 +710,15 @@ async fn an_image_link_off_googles_hosts_is_not_fetched() {
     let doc = parts_of(&db, &format!("{DOC}#12")).await;
     let image = doc.iter().find(|(p, _)| p.starts_with("image:")).unwrap();
     assert_eq!(image.1, None, "{doc:?}");
-    let (severity, detail): (String, String) =
-        test_sql!("SELECT severity, sample FROM problems WHERE scope_key = ?")
-            .query_as()
-            .bind(format!("files:{DOC}"))
-            .fetch_one(db.pool())
-            .await
-            .unwrap();
-    assert_eq!(severity, "warning");
-    assert!(detail.contains("holodeck.example"), "{detail}");
+    let [lost] = left_out(&db, &format!("files:{DOC}"))
+        .await
+        .try_into()
+        .unwrap();
+    assert_eq!(
+        lost.what(),
+        "deliberate_loss nulled warning google_hosts_only /tabs/0/documentTab/inlineObjects/kix.enterprise/inlineObjectProperties/embeddedObject/imageProperties/contentUri"
+    );
+    assert!(lost.sample.ends_with(elsewhere), "{lost:?}");
     db.close().await;
 }
 
@@ -778,17 +773,14 @@ async fn a_doc_the_account_may_not_download_is_kept_without_its_export() {
     assert_eq!(parts[0], (format!("export:{VIEW_ONLY_DOC}.odt"), None));
     assert_eq!(parts[1].0, format!("native:{VIEW_ONLY_DOC}"));
     assert!(parts[1].1.is_some());
-    let (severity, detail): (String, String) =
-        test_sql!("SELECT severity, sample FROM problems WHERE scope_key = ?")
-            .query_as()
-            .bind(format!("files:{VIEW_ONLY_DOC}"))
-            .fetch_one(db.pool())
-            .await
-            .unwrap();
-    assert_eq!(severity, "warning");
+    let [lost] = left_out(&db, &format!("files:{VIEW_ONLY_DOC}"))
+        .await
+        .try_into()
+        .unwrap();
+    assert_eq!(lost.what(), "forbidden nulled warning - -");
     assert!(
-        detail.contains("odt") && detail.contains("download"),
-        "{detail}"
+        lost.sample.contains("odt") && lost.sample.contains("download"),
+        "{lost:?}"
     );
     db.close().await;
 }
@@ -1229,4 +1221,58 @@ async fn each_parts_key_answers_its_own_files_bytes() {
         wrong.is_empty(),
         "these revisions' keys answer another: {wrong:?}"
     );
+}
+
+/// One problem row about a record, as these tests read it.
+#[derive(Debug)]
+struct LeftOut {
+    reason: String,
+    outcome: String,
+    severity: String,
+    rule: Option<String>,
+    path: Option<String>,
+    sample: String,
+}
+
+impl LeftOut {
+    fn what(&self) -> String {
+        format!(
+            "{} {} {} {} {}",
+            self.reason,
+            self.outcome,
+            self.severity,
+            self.rule.as_deref().unwrap_or("-"),
+            self.path.as_deref().unwrap_or("-")
+        )
+    }
+}
+
+/// Every problem row keyed `key`.
+async fn left_out(db: &RawDb, key: &str) -> Vec<LeftOut> {
+    test_sql!(
+        "SELECT reason, outcome, severity, rule, path, sample FROM problems \
+         WHERE scope_key = ? ORDER BY reason"
+    )
+    .query_as::<(
+        String,
+        String,
+        String,
+        Option<String>,
+        Option<String>,
+        String,
+    )>()
+    .bind(key)
+    .fetch_all(db.pool())
+    .await
+    .unwrap()
+    .into_iter()
+    .map(|(reason, outcome, severity, rule, path, sample)| LeftOut {
+        reason,
+        outcome,
+        severity,
+        rule,
+        path,
+        sample,
+    })
+    .collect()
 }

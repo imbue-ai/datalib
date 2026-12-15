@@ -362,16 +362,16 @@ impl std::fmt::Display for ProblemKey {
     }
 }
 
-/// Delete the fetch problem keyed `key`, returning it so the row that
-/// replaces it can keep its stamps ([`write_fetch_problem`]).
-pub async fn take_fetch_problem(
+/// Delete the fetch problems keyed `key`, returning them so the rows that
+/// replace them can keep their stamps ([`write_fetch_problems`]).
+pub async fn take_fetch_problems(
     tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
     key: &ProblemKey,
-) -> anyhow::Result<Option<datalib_problems::ProblemRow>> {
+) -> anyhow::Result<Vec<datalib_problems::ProblemRow>> {
     use anyhow::Context as _;
     use datalib_problems::{ProblemRow, ScopeKind, Stage};
     let earlier = sql!(
-        "etl.download_problems.find_fetch_problem",
+        "etl.download_problems.find_fetch_problems",
         "SELECT * FROM problems INDEXED BY problems_by_scope \
          WHERE scope_kind = ? AND scope_key = ? AND stage = ?"
     )
@@ -379,13 +379,14 @@ pub async fn take_fetch_problem(
     .bind(ScopeKind::Entity.as_str())
     .bind(key.as_str())
     .bind(Stage::Fetch.as_str())
-    .fetch_optional(&mut **tx)
+    .fetch_all(&mut **tx)
     .await
-    .with_context(|| format!("read the fetch problem of {key}"))?
-    .map(|r| ProblemRow::from_row(&r))
-    .transpose()?;
+    .with_context(|| format!("read the fetch problems of {key}"))?
+    .iter()
+    .map(ProblemRow::from_row)
+    .collect::<anyhow::Result<Vec<_>>>()?;
     sql!(
-        "etl.download_problems.delete_fetch_problem",
+        "etl.download_problems.delete_fetch_problems",
         "DELETE FROM problems INDEXED BY problems_by_scope \
          WHERE scope_kind = ? AND scope_key = ? AND stage = ?"
     )
@@ -395,45 +396,52 @@ pub async fn take_fetch_problem(
     .bind(Stage::Fetch.as_str())
     .execute(&mut **tx)
     .await
-    .with_context(|| format!("clear the fetch problem of {key}"))?;
+    .with_context(|| format!("clear the fetch problems of {key}"))?;
     Ok(earlier)
 }
 
-/// Write the fetch problem keyed `key`, stamped against the row
-/// [`take_fetch_problem`] took from under it.
-pub async fn write_fetch_problem(
+/// Write the fetch problems keyed `key`, those sharing an id folded into
+/// one ([`datalib_problems::one_per_id`]), each stamped against the row
+/// with its id that [`take_fetch_problems`] took from under it.
+pub async fn write_fetch_problems(
     tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
     key: &ProblemKey,
-    (outcome, problem): (datalib_problems::Outcome, datalib_problems::Problem),
-    earlier: Option<&datalib_problems::ProblemRow>,
+    outcome: datalib_problems::Outcome,
+    problems: impl IntoIterator<Item = datalib_problems::Problem>,
+    earlier: &[datalib_problems::ProblemRow],
     now: &datalib_time::IsoOffsetTimestamp,
 ) -> anyhow::Result<()> {
     use anyhow::Context as _;
-    use datalib_problems::{ProblemRow, Scope, Stage};
+    use datalib_problems::{one_per_id, ProblemRow, Scope, Stage};
     use datalib_table::BulkUpsertable as _;
     let (now, tz_offset) = now.to_utc_and_offset();
-    let row = ProblemRow::new(
-        datalib_problems::step_source(),
-        Stage::Fetch,
-        Scope::Entity(key.as_str()),
-        None,
-        outcome,
-        problem,
-        None,
-    )
-    .stamped(earlier, &now, Some(&tz_offset));
+    let rows = one_per_id(problems.into_iter().map(|problem| {
+        ProblemRow::new(
+            datalib_problems::step_source(),
+            Stage::Fetch,
+            Scope::Entity(key.as_str()),
+            None,
+            outcome,
+            problem,
+            None,
+        )
+    }));
     let sql = Sql::dynamic(
         sql_id!("etl.download_problems.insert_fetch_problem"),
         crate::bulk::insert_sql::<ProblemRow>(),
     );
-    // Audited: `sql` is built from `ProblemRow`'s associated consts,
-    // never from row data; all values bound.
-    row.bind_into(sql.query())
-        .execute(&mut **tx)
-        .await
-        .with_context(|| format!("record the fetch problem of {key}"))?;
-    if row.is_news(earlier) {
-        datalib_problems::note_recorded([&row]);
+    for row in rows {
+        let before = earlier.iter().find(|e| e.problem_uuid == row.problem_uuid);
+        let row = row.stamped(before, &now, Some(&tz_offset));
+        // Audited: `sql` is built from `ProblemRow`'s associated consts,
+        // never from row data; all values bound.
+        row.bind_into(sql.query())
+            .execute(&mut **tx)
+            .await
+            .with_context(|| format!("record the fetch problem of {key}"))?;
+        if row.is_news(before) {
+            datalib_problems::note_recorded([&row]);
+        }
     }
     Ok(())
 }
@@ -662,6 +670,8 @@ pub enum Subject<'a> {
     Silent(&'a str),
     /// An entry of this part of the download, read and not stored.
     Skipped(&'a str),
+    /// A program the step ran.
+    Process(&'a str),
     /// The raw record `id` of `table`.
     Record {
         table: &'a str,
@@ -682,6 +692,7 @@ impl<'a> Subject<'a> {
                 Subject::Setting { setting, value }
             }
             (None, SILENT_PREFIX) => Subject::Silent(rest),
+            (None, datalib_problems::PROCESS_PREFIX) => Subject::Process(rest),
             (None, SKIPPED_PREFIX) => Subject::Skipped(rest.split_once(':')?.0),
             (None, _) => Subject::Record {
                 table: first,
@@ -698,6 +709,7 @@ impl std::fmt::Display for Subject<'_> {
             Subject::Phase(name) => write!(f, "the {name} phase"),
             Subject::Setting { setting, value } => write!(f, "config {setting}: {value}"),
             Subject::Silent(name) => write!(f, "config entry {name}"),
+            Subject::Process(program) => write!(f, "the program {program}"),
             Subject::Skipped(part) => write!(f, "an entry in {part}, skipped"),
             Subject::Record { table, id } => write!(f, "{table} record {id}"),
         }

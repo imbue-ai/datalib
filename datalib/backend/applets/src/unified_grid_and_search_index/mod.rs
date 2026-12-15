@@ -223,6 +223,14 @@ pub fn serve(socket: PathBuf, params: &serde_json::Value) -> Result<()> {
         let models = models::ModelGate::new(&root, datalib_embedding_models::models_dir());
         models.warm();
         let state = Index::open(root, models.clone(), EMBED_DEADLINE).await?;
+        // Here and not in `Index::open`, which `search_once` and
+        // `tree_once` share: they must not take the store's writer lock
+        // from the app serving the same root. A failure costs the problems
+        // grid and the Manage counts, not search, and each read of the
+        // mutes tries the open again and reports it.
+        if let Err(e) = state.mutes.open_at_start().await {
+            tracing::error!(error = %format!("{e:#}"), "could not open the mutes store");
+        }
         tokio::spawn(warm::keep_warm(state.clone(), models, params));
         let listener = crate::listen(&socket)?;
         // Outermost, so every route is behind it, `/health` included.
@@ -352,6 +360,9 @@ pub struct SearchResponse {
     /// these as toasts.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub errors: Vec<String>,
+    /// The grid index is in another shape until an upgrade has rebuilt it,
+    /// which is what `errors` says.
+    pub not_now: bool,
     /// Why the query cannot be read as typed — an unknown key, a word a
     /// closed key does not take. Often a filter not finished yet, so the
     /// UI keeps what it showed and says why beside the bar.
@@ -423,6 +434,7 @@ impl SearchResponse {
             now_at: None,
             at: None,
             errors,
+            not_now: false,
             refused: Vec::new(),
             among: None,
             rankings: None,
@@ -560,6 +572,7 @@ async fn answer_search(s: &Index, p: SearchParams) -> SearchResponse {
     };
     let answered = search_page(s, &q, &parsed, spec).await;
     let read = answered.is_ok();
+    let not_now = matches!(answered, Err(SearchFailure::OtherShape(_)));
     let page = match answered {
         Ok(page) => page,
         Err(SearchFailure::NoIndex) => {
@@ -633,6 +646,7 @@ async fn answer_search(s: &Index, p: SearchParams) -> SearchResponse {
         now_at,
         at: page.at,
         errors,
+        not_now,
         refused: Vec::new(),
         among: page.among,
         rankings,
@@ -708,6 +722,8 @@ pub struct GroupsResponse {
     /// Free text before the first sync has built a search index: no groups.
     pub search_index_missing: bool,
     pub errors: Vec<String>,
+    /// As on `/search`.
+    pub not_now: bool,
     /// As on `/search`: why the query cannot be read as typed.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub refused: Vec<String>,
@@ -751,7 +767,9 @@ async fn groups_handler(
             return Json(out);
         }
     };
-    match group_list(&s, &q, &parsed, &by).await {
+    let answered = group_list(&s, &q, &parsed, &by).await;
+    out.not_now = matches!(answered, Err(SearchFailure::OtherShape(_)));
+    match answered {
         Ok(grouping) => {
             let sources = columns::Sources::read(&s.root);
             out.truncated = grouping.truncated;
@@ -3431,6 +3449,7 @@ mod tests {
             "{:?}",
             r.errors
         );
+        assert!(r.not_now && groups(&s, "", "kind").await.not_now);
         assert_eq!(worst(&levels), Some(tracing::Level::INFO));
     }
 

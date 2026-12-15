@@ -1,31 +1,36 @@
-//! Read a mirrored library at one commit: every asset, with everything
-//! render shows of it, and the albums, keywords and people it is filed
-//! under. Photos keeps one asset's facts in several Core Data tables keyed
-//! by `Z_PK`; each is read once and joined here. The two join tables'
-//! names carry Core Data's entity numbers, which differ between macOS
-//! versions, so they are found by their shape ([`JoinTables`]).
+//! Read a mirrored library at one commit: the albums, keywords and people
+//! a photo is filed under, read whole once a pass, then a page of assets
+//! at a time with everything render shows of each. Photos keeps one
+//! asset's facts in several Core Data tables that name it by `Z_PK`; a
+//! page reads each by the index the raw store keeps on that column
+//! (`apple_photos/src/schema_raw.rs`). The two join tables' names carry
+//! Core Data's entity numbers, which differ between macOS versions, so
+//! they are found by their shape ([`JoinTables`]) and read whole.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use anyhow::{bail, Context, Result};
 use regex::Regex;
 use sqlx::sqlite::SqlitePool;
 use sqlx::Row;
 
+use datalib_etl::doltlite_raw::{changed_column, key_text_sql, keys_by, quote_ident};
+use datalib_etl_photo_common::pass::changed_owners;
+use datalib_etl_render::inputs::Input;
+use datalib_etl_render::pages::KeyColumn;
 use datalib_sql::{sql, sql_id, Sql};
 
-/// The tables render reads whole, besides the two join tables: a change
-/// to any one renders the library again.
-pub const TABLES: &[&str] = &[
-    "ZASSET",
-    "ZADDITIONALASSETATTRIBUTES",
-    "ZASSETDESCRIPTION",
-    "ZEXTENDEDATTRIBUTES",
-    "ZKEYWORD",
-    "ZGENERICALBUM",
-    "ZPERSON",
-    "ZDETECTEDFACE",
-];
+/// The tables the containers are read from, whole: a change to any one
+/// emits every container again.
+const CONTAINER_TABLES: &[&str] = &["ZGENERICALBUM", "ZKEYWORD", "ZPERSON"];
+
+/// A photo's render unit key, and the index a pass that renders every
+/// photo walks it by.
+pub const ASSET_KEY: KeyColumn = KeyColumn {
+    table: "ZASSET",
+    column: "ZUUID",
+    index: "zasset_by_uuid",
+};
 
 /// `ZGENERICALBUM.ZKIND` values Photos lists in its sidebar. Every other
 /// kind (an import, a system album such as Recently Deleted) is Photos'
@@ -42,12 +47,14 @@ pub mod album_kind {
 /// `ZASSET.ZKIND` for a video; every other kind is a photo.
 const VIDEO_KIND: i64 = 1;
 
+/// What a pass reads once, whole, and the page of assets it is on.
 #[derive(Debug, Clone, Default)]
 pub struct Library {
-    /// By `Z_PK`, every asset not in Recently Deleted.
+    /// By `Z_PK`, the page's assets not in Recently Deleted.
     pub assets: BTreeMap<i64, AssetRow>,
-    /// Assets in Recently Deleted, which Photos no longer shows.
-    pub in_trash: usize,
+    /// The uuids of the page's assets in Recently Deleted, which Photos no
+    /// longer shows.
+    pub in_trash: Vec<String>,
     /// By `Z_PK`: the folders and albums Photos lists, empty ones too.
     pub albums: BTreeMap<i64, Album>,
     /// By `Z_PK`.
@@ -55,6 +62,19 @@ pub struct Library {
     /// By `Z_PK`: the people someone has named.
     pub people: BTreeMap<i64, Person>,
     pub joins: JoinTables,
+    /// The tables the mirror holds.
+    pub(crate) tables: HashSet<String>,
+    /// Each attributes row's keyword `Z_PK`s, from the keyword join.
+    pub(crate) keywords_of: HashMap<i64, Vec<i64>>,
+    /// Each asset's album `Z_PK`s, from the album join.
+    pub(crate) albums_of: HashMap<i64, Vec<i64>>,
+    /// What a row of `ZKEYWORD`, `ZGENERICALBUM` and `ZPERSON` is declared
+    /// by, by its `Z_PK`, every row whether render shows it or not.
+    pub(crate) keyword_keys: HashMap<i64, String>,
+    pub(crate) album_keys: HashMap<i64, String>,
+    pub(crate) person_keys: HashMap<i64, String>,
+    /// `ZASSET`'s key as SQL over the alias `t`.
+    pub(crate) asset_key: String,
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -95,6 +115,11 @@ pub struct AssetRow {
     pub albums: Vec<i64>,
     /// Named person `Z_PK`s whose face is in it, sorted, each once.
     pub people: Vec<i64>,
+    /// The rows it was built from that it declares: its own `ZASSET` row
+    /// and each keyword, album and person row it names, shown or not. Its
+    /// other rows are found through the column naming it
+    /// ([`changed_assets`]).
+    pub inputs: Vec<Input>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -204,44 +229,123 @@ impl JoinTables {
     }
 }
 
-pub async fn load(pool: &SqlitePool) -> Result<Library> {
+/// What every page reads: the albums, keywords and people, the two join
+/// tables, and what each of their rows is declared by.
+pub async fn load_library(pool: &SqlitePool) -> Result<Library> {
     let schema = table_columns(pool).await?;
-    let has = |t: &str| schema.contains_key(t);
     for table in ["ZASSET", "ZADDITIONALASSETATTRIBUTES"] {
-        if !has(table) {
+        if !schema.contains_key(table) {
             bail!("the mirror holds no {table}, which every Photos library has");
         }
     }
-    let joins = JoinTables::find(&schema)?;
-    let (mut assets, in_trash) = load_assets(pool).await?;
-    let attributes = load_attributes(pool, &mut assets).await?;
-    if has("ZASSETDESCRIPTION") {
-        load_captions(pool, &mut assets, &attributes).await?;
-    }
-    if has("ZEXTENDEDATTRIBUTES") {
-        load_exif(pool, &mut assets).await?;
-    }
-    let mut library = Library {
-        in_trash,
-        joins,
+    let mut lib = Library {
+        joins: JoinTables::find(&schema)?,
+        asset_key: key_text_sql(pool, "ZASSET", "t").await?,
+        tables: schema.into_keys().collect(),
         ..Library::default()
     };
-    if has("ZKEYWORD") {
-        library.keywords = load_keywords(pool).await?;
-        if let Some(join) = &library.joins.keywords {
-            load_asset_keywords(pool, join, &mut assets, &attributes, &library.keywords).await?;
+    if lib.has("ZKEYWORD") {
+        lib.keywords = load_keywords(pool).await?;
+        lib.keyword_keys = keys_by(pool, "ZKEYWORD", "Z_PK").await?;
+        if let Some(join) = &lib.joins.keywords {
+            for (attributes, keyword) in join_pairs(pool, join).await? {
+                lib.keywords_of.entry(attributes).or_default().push(keyword);
+            }
         }
     }
-    if has("ZGENERICALBUM") {
-        library.albums = load_albums(pool).await?;
-        if let Some(join) = &library.joins.albums {
-            load_asset_albums(pool, join, &mut assets, &library.albums).await?;
+    if lib.has("ZGENERICALBUM") {
+        lib.albums = load_albums(pool).await?;
+        lib.album_keys = keys_by(pool, "ZGENERICALBUM", "Z_PK").await?;
+        if let Some(join) = &lib.joins.albums {
+            for (album, asset) in join_pairs(pool, join).await? {
+                lib.albums_of.entry(asset).or_default().push(album);
+            }
         }
     }
-    if has("ZPERSON") {
-        library.people = load_people(pool).await?;
-        if has("ZDETECTEDFACE") {
-            load_faces(pool, &mut assets, &library.people).await?;
+    if lib.has("ZPERSON") {
+        lib.people = load_people(pool).await?;
+        lib.person_keys = keys_by(pool, "ZPERSON", "Z_PK").await?;
+    }
+    Ok(lib)
+}
+
+impl Library {
+    /// The container tables this library holds. The driver cannot diff a
+    /// table the store lacks, so declaring one makes every render a full
+    /// one.
+    pub fn container_tables(&self) -> Vec<&'static str> {
+        CONTAINER_TABLES
+            .iter()
+            .copied()
+            .filter(|t| self.tables.contains(*t))
+            .collect()
+    }
+
+    fn has(&self, table: &str) -> bool {
+        self.tables.contains(table)
+    }
+
+    /// An album Photos lists as one, not a folder: what a photo is in.
+    fn lists(&self, album: i64) -> bool {
+        self.albums
+            .get(&album)
+            .is_some_and(|a| a.kind != album_kind::TOP && a.kind != album_kind::FOLDER)
+    }
+
+    /// The albums and folders from `album` up, by `Z_PK`, as far as each
+    /// is listed: the rows a photo in it shows.
+    fn album_and_folders(&self, album: i64) -> Vec<i64> {
+        let mut out = vec![album];
+        let mut at = self.albums.get(&album).and_then(|a| a.parent);
+        while let Some(pk) = at.filter(|pk| !out.contains(pk)) {
+            out.push(pk);
+            at = self.albums.get(&pk).and_then(|a| a.parent);
+        }
+        out
+    }
+}
+
+/// The assets `uuids` names, each with everything render shows of it,
+/// in place of the page before. A uuid no row holds is left out.
+pub async fn load_page(pool: &SqlitePool, lib: &mut Library, uuids: &[String]) -> Result<()> {
+    let (mut assets, in_trash) = load_assets(pool, &lib.asset_key, uuids).await?;
+    let attributes = load_attributes(pool, &mut assets).await?;
+    if lib.has("ZASSETDESCRIPTION") {
+        load_captions(pool, &mut assets, &attributes).await?;
+    }
+    if lib.has("ZEXTENDEDATTRIBUTES") {
+        load_exif(pool, &mut assets).await?;
+    }
+    for (attributes, asset) in &attributes {
+        let Some(asset) = assets.get_mut(asset) else {
+            continue;
+        };
+        for &keyword in lib.keywords_of.get(attributes).into_iter().flatten() {
+            declare(asset, "ZKEYWORD", lib.keyword_keys.get(&keyword));
+            if lib.keywords.contains_key(&keyword) {
+                asset.keywords.push(keyword);
+            }
+        }
+    }
+    for asset in assets.values_mut() {
+        for &album in lib.albums_of.get(&asset.z_pk).into_iter().flatten() {
+            for pk in lib.album_and_folders(album) {
+                declare(asset, "ZGENERICALBUM", lib.album_keys.get(&pk));
+            }
+            if lib.lists(album) {
+                asset.albums.push(album);
+            }
+        }
+    }
+    if lib.has("ZPERSON") && lib.has("ZDETECTEDFACE") {
+        for (asset, person) in load_faces(pool, &assets).await? {
+            let Some(asset) = assets.get_mut(&asset) else {
+                continue;
+            };
+            declare(asset, "ZPERSON", lib.person_keys.get(&person));
+            if lib.people.contains_key(&person) {
+                asset.people.push(person);
+            }
         }
     }
     for asset in assets.values_mut() {
@@ -249,12 +353,108 @@ pub async fn load(pool: &SqlitePool) -> Result<Library> {
             ids.sort();
             ids.dedup();
         }
+        asset
+            .inputs
+            .sort_by(|a, b| (&a.table, &a.id).cmp(&(&b.table, &b.id)));
+        asset.inputs.dedup();
     }
-    library.assets = assets;
-    Ok(library)
+    lib.assets = assets;
+    lib.in_trash = in_trash;
+    Ok(())
 }
 
-/// Each table's `CREATE TABLE`, by name.
+/// `asset` was built from the row of `table` whose key is `key`, when the
+/// table has one by that `Z_PK`.
+fn declare(asset: &mut AssetRow, table: &str, key: Option<&String>) {
+    if let Some(key) = key {
+        asset.inputs.push(Input::new(table, key.as_str()));
+    }
+}
+
+/// The uuids of the assets a row that moved between `from` and `to`
+/// belongs to: their own `ZASSET` rows, and the rows that name them by
+/// `Z_PK`, directly or through their attributes row. An asset `to` no
+/// longer holds is named by its own row's diff. `None` when a table
+/// cannot be diffed: the pass renders every photo.
+pub async fn changed_assets(
+    pool: &SqlitePool,
+    lib: &Library,
+    from: Option<&str>,
+    to: &str,
+) -> Result<Option<HashSet<String>>> {
+    let Some(from) = from else {
+        return Ok(None);
+    };
+    let mut owners: Vec<(&str, &str)> = vec![
+        ("ZADDITIONALASSETATTRIBUTES", "ZASSET"),
+        ("ZEXTENDEDATTRIBUTES", "ZASSET"),
+        ("ZDETECTEDFACE", "ZASSETFORFACE"),
+    ];
+    if let Some(join) = &lib.joins.albums {
+        owners.push((&join.table, &join.right));
+    }
+    let mut attributes: Vec<(&str, &str)> = vec![("ZASSETDESCRIPTION", "ZASSETATTRIBUTES")];
+    if let Some(join) = &lib.joins.keywords {
+        attributes.push((&join.table, &join.left));
+    }
+    let (Some(mut assets), Some(attributes)) = (
+        changed_owners(pool, Some(from), to, &owners).await?,
+        changed_owners(pool, Some(from), to, &attributes).await?,
+    ) else {
+        return Ok(None);
+    };
+    assets.extend(
+        by_ids::<i64>(
+            pool,
+            sql!(
+                "apple_photos_render.list_assets_of_attributes",
+                "SELECT CAST(ZASSET AS INTEGER) FROM ZADDITIONALASSETATTRIBUTES \
+                   INDEXED BY zadditionalassetattributes_by_pk \
+                  WHERE Z_PK IN (SELECT value FROM json_each(?1)) AND ZASSET IS NOT NULL"
+            ),
+            &attributes,
+        )
+        .await?,
+    );
+    let mut uuids: HashSet<String> = by_ids::<String>(
+        pool,
+        sql!(
+            "apple_photos_render.list_uuids_of_assets",
+            "SELECT CAST(ZUUID AS TEXT) FROM ZASSET INDEXED BY zasset_by_pk \
+              WHERE Z_PK IN (SELECT value FROM json_each(?1)) AND ZUUID IS NOT NULL"
+        ),
+        &assets,
+    )
+    .await?
+    .into_iter()
+    .collect();
+    match changed_column::<String>(pool, "ZASSET", "ZUUID", from, to).await {
+        Ok(own) => uuids.extend(own),
+        Err(e) => {
+            tracing::warn!(from, error = %format!("{e:#}"), "ZASSET cannot be diffed; rendering every photo");
+            return Ok(None);
+        }
+    }
+    Ok(Some(uuids))
+}
+
+/// `query` with `ids` bound as one JSON array.
+async fn by_ids<T>(pool: &SqlitePool, query: Sql, ids: &HashSet<i64>) -> Result<Vec<T>>
+where
+    T: for<'r> sqlx::Decode<'r, sqlx::Sqlite> + sqlx::Type<sqlx::Sqlite> + Send + Unpin,
+{
+    if ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    let ids: Vec<i64> = ids.iter().copied().collect();
+    query
+        .query_scalar::<T>()
+        .bind(serde_json::to_string(&ids)?)
+        .fetch_all(pool)
+        .await
+        .context("map changed rows to their assets")
+}
+
 /// Every table the mirror holds, with its columns in order.
 async fn table_columns(pool: &SqlitePool) -> Result<HashMap<String, Vec<String>>> {
     let rows = sql!(
@@ -275,33 +475,50 @@ async fn table_columns(pool: &SqlitePool) -> Result<HashMap<String, Vec<String>>
     Ok(tables)
 }
 
-async fn load_assets(pool: &SqlitePool) -> Result<(BTreeMap<i64, AssetRow>, usize)> {
-    let rows = sql!(
-        "apple_photos_render.list_assets",
-        "SELECT CAST(Z_PK AS INTEGER) AS pk, CAST(ZUUID AS TEXT) AS uuid, \
-                CAST(ZKIND AS INTEGER) AS kind, CAST(ZFAVORITE AS INTEGER) AS favorite, \
-                CAST(ZTRASHEDSTATE AS INTEGER) AS trashed, \
-                CAST(ZDATECREATED AS REAL) AS created, \
-                CAST(ZMODIFICATIONDATE AS REAL) AS modified, \
-                CAST(ZDURATION AS REAL) AS duration, \
-                CAST(ZLATITUDE AS REAL) AS lat, CAST(ZLONGITUDE AS REAL) AS lng, \
-                CAST(ZDIRECTORY AS TEXT) AS directory, CAST(ZFILENAME AS TEXT) AS file_name \
-           FROM ZASSET"
+/// The assets `uuids` names, by `Z_PK`, and the uuids of those in the
+/// trash.
+async fn load_assets(
+    pool: &SqlitePool,
+    asset_key: &str,
+    uuids: &[String],
+) -> Result<(BTreeMap<i64, AssetRow>, Vec<String>)> {
+    // Audited: `asset_key` is built from ZASSET's own column names,
+    // quoted (`key_text_sql`); the uuids are bound.
+    let rows = Sql::dynamic(
+        sql_id!("apple_photos_render.list_assets_of_page"),
+        format!(
+            "SELECT {asset_key} AS input_id, \
+                    CAST(Z_PK AS INTEGER) AS pk, CAST(ZUUID AS TEXT) AS uuid, \
+                    CAST(ZKIND AS INTEGER) AS kind, CAST(ZFAVORITE AS INTEGER) AS favorite, \
+                    CAST(ZTRASHEDSTATE AS INTEGER) AS trashed, \
+                    CAST(ZDATECREATED AS REAL) AS created, \
+                    CAST(ZMODIFICATIONDATE AS REAL) AS modified, \
+                    CAST(ZDURATION AS REAL) AS duration, \
+                    CAST(ZLATITUDE AS REAL) AS lat, CAST(ZLONGITUDE AS REAL) AS lng, \
+                    CAST(ZDIRECTORY AS TEXT) AS directory, CAST(ZFILENAME AS TEXT) AS file_name \
+               FROM ZASSET t INDEXED BY zasset_by_uuid \
+              WHERE ZUUID IN (SELECT value FROM json_each(?1))"
+        ),
     )
     .query()
+    .bind(serde_json::to_string(uuids)?)
     .fetch_all(pool)
     .await
     .context("read ZASSET")?;
     let mut assets = BTreeMap::new();
-    let mut in_trash = 0;
+    let mut in_trash = Vec::new();
     for r in rows {
-        let (Some(uuid), Some(file_name)) =
-            (non_empty(r.get("uuid")), non_empty(r.get("file_name")))
-        else {
+        // The uuid as the walk hands it out, untrimmed: it is the render
+        // unit's key.
+        let uuid: Option<String> = r.get("uuid");
+        let (Some(uuid), Some(file_name)) = (
+            uuid.filter(|u| !u.trim().is_empty()),
+            non_empty(r.get("file_name")),
+        ) else {
             continue;
         };
         if r.get::<Option<i64>, _>("trashed").unwrap_or(0) != 0 {
-            in_trash += 1;
+            in_trash.push(uuid);
             continue;
         }
         let z_pk: i64 = r.get("pk");
@@ -322,11 +539,17 @@ async fn load_assets(pool: &SqlitePool) -> Result<(BTreeMap<i64, AssetRow>, usiz
                 longitude: r.get("lng"),
                 directory: r.get::<Option<String>, _>("directory").unwrap_or_default(),
                 file_name,
+                inputs: vec![Input::new("ZASSET", r.get::<String, _>("input_id"))],
                 ..AssetRow::default()
             },
         );
     }
     Ok((assets, in_trash))
+}
+
+/// The `Z_PK`s of `assets`, as one JSON array to bind.
+fn asset_pks(assets: &BTreeMap<i64, AssetRow>) -> Result<String> {
+    Ok(serde_json::to_string(&assets.keys().collect::<Vec<_>>())?)
 }
 
 /// Each asset's attributes row: its name, title, zone and size. Returns
@@ -344,9 +567,11 @@ async fn load_attributes(
                 CAST(ZTIMEZONEOFFSET AS INTEGER) AS offset, \
                 CAST(ZORIGINALWIDTH AS INTEGER) AS width, \
                 CAST(ZORIGINALHEIGHT AS INTEGER) AS height \
-           FROM ZADDITIONALASSETATTRIBUTES"
+           FROM ZADDITIONALASSETATTRIBUTES INDEXED BY zadditionalassetattributes_by_asset \
+          WHERE ZASSET IN (SELECT value FROM json_each(?1))"
     )
     .query()
+    .bind(asset_pks(assets)?)
     .fetch_all(pool)
     .await
     .context("read ZADDITIONALASSETATTRIBUTES")?;
@@ -385,9 +610,13 @@ async fn load_captions(
         "apple_photos_render.list_captions",
         "SELECT CAST(ZASSETATTRIBUTES AS INTEGER) AS attributes, \
                 CAST(ZLONGDESCRIPTION AS TEXT) AS caption \
-           FROM ZASSETDESCRIPTION"
+           FROM ZASSETDESCRIPTION INDEXED BY zassetdescription_by_attributes \
+          WHERE ZASSETATTRIBUTES IN (SELECT value FROM json_each(?1))"
     )
     .query()
+    .bind(serde_json::to_string(
+        &attributes.keys().collect::<Vec<_>>(),
+    )?)
     .fetch_all(pool)
     .await
     .context("read ZASSETDESCRIPTION")?;
@@ -412,9 +641,11 @@ async fn load_exif(pool: &SqlitePool, assets: &mut BTreeMap<i64, AssetRow>) -> R
                 CAST(ZFOCALLENGTH AS REAL) AS focal, \
                 CAST(ZCAMERAMAKE AS TEXT) AS make, CAST(ZCAMERAMODEL AS TEXT) AS model, \
                 CAST(ZLENSMODEL AS TEXT) AS lens \
-           FROM ZEXTENDEDATTRIBUTES"
+           FROM ZEXTENDEDATTRIBUTES INDEXED BY zextendedattributes_by_asset \
+          WHERE ZASSET IN (SELECT value FROM json_each(?1))"
     )
     .query()
+    .bind(asset_pks(assets)?)
     .fetch_all(pool)
     .await
     .context("read ZEXTENDEDATTRIBUTES")?;
@@ -466,9 +697,9 @@ async fn load_keywords(pool: &SqlitePool) -> Result<BTreeMap<i64, Keyword>> {
 async fn join_pairs(pool: &SqlitePool, join: &Join) -> Result<Vec<(i64, i64)>> {
     let text = format!(
         "SELECT CAST({} AS INTEGER) AS l, CAST({} AS INTEGER) AS r FROM {}",
-        datalib_etl::doltlite_raw::quote_ident(&join.left),
-        datalib_etl::doltlite_raw::quote_ident(&join.right),
-        datalib_etl::doltlite_raw::quote_ident(&join.table),
+        quote_ident(&join.left),
+        quote_ident(&join.right),
+        quote_ident(&join.table),
     );
     // The names are the mirror's own, matched against `Z_<digits><WORD>`
     // by `JoinTables::find`, and quoted.
@@ -481,24 +712,6 @@ async fn join_pairs(pool: &SqlitePool, join: &Join) -> Result<Vec<(i64, i64)>> {
         .into_iter()
         .filter_map(|r| Some((r.get::<Option<i64>, _>("l")?, r.get::<Option<i64>, _>("r")?)))
         .collect())
-}
-
-async fn load_asset_keywords(
-    pool: &SqlitePool,
-    join: &Join,
-    assets: &mut BTreeMap<i64, AssetRow>,
-    attributes: &HashMap<i64, i64>,
-    keywords: &BTreeMap<i64, Keyword>,
-) -> Result<()> {
-    for (attrs, keyword) in join_pairs(pool, join).await? {
-        if !keywords.contains_key(&keyword) {
-            continue;
-        }
-        if let Some(asset) = attributes.get(&attrs).and_then(|pk| assets.get_mut(pk)) {
-            asset.keywords.push(keyword);
-        }
-    }
-    Ok(())
 }
 
 async fn load_albums(pool: &SqlitePool) -> Result<BTreeMap<i64, Album>> {
@@ -536,23 +749,6 @@ async fn load_albums(pool: &SqlitePool) -> Result<BTreeMap<i64, Album>> {
         .collect())
 }
 
-async fn load_asset_albums(
-    pool: &SqlitePool,
-    join: &Join,
-    assets: &mut BTreeMap<i64, AssetRow>,
-    albums: &BTreeMap<i64, Album>,
-) -> Result<()> {
-    for (album, asset) in join_pairs(pool, join).await? {
-        let listed = albums
-            .get(&album)
-            .is_some_and(|a| a.kind != album_kind::TOP && a.kind != album_kind::FOLDER);
-        if let (true, Some(asset)) = (listed, assets.get_mut(&asset)) {
-            asset.albums.push(album);
-        }
-    }
-    Ok(())
-}
-
 /// The people someone named: by their full name, else the name Photos
 /// shows. A person Photos grouped faces into but nobody named is not
 /// here, and their faces name no one.
@@ -584,33 +780,32 @@ async fn load_people(pool: &SqlitePool) -> Result<BTreeMap<i64, Person>> {
         .collect())
 }
 
+/// Each face in `assets` that is someone's, as (asset, person) `Z_PK`s.
 async fn load_faces(
     pool: &SqlitePool,
-    assets: &mut BTreeMap<i64, AssetRow>,
-    people: &BTreeMap<i64, Person>,
-) -> Result<()> {
+    assets: &BTreeMap<i64, AssetRow>,
+) -> Result<Vec<(i64, i64)>> {
     let rows = sql!(
         "apple_photos_render.list_faces",
         "SELECT CAST(ZASSETFORFACE AS INTEGER) AS asset, \
                 CAST(ZPERSONFORFACE AS INTEGER) AS person \
-           FROM ZDETECTEDFACE"
+           FROM ZDETECTEDFACE INDEXED BY zdetectedface_by_asset \
+          WHERE ZASSETFORFACE IN (SELECT value FROM json_each(?1))"
     )
     .query()
+    .bind(asset_pks(assets)?)
     .fetch_all(pool)
     .await
     .context("read ZDETECTEDFACE")?;
-    for r in rows {
-        let (Some(asset), Some(person)) = (
-            r.get::<Option<i64>, _>("asset"),
-            r.get::<Option<i64>, _>("person"),
-        ) else {
-            continue;
-        };
-        if let (true, Some(asset)) = (people.contains_key(&person), assets.get_mut(&asset)) {
-            asset.people.push(person);
-        }
-    }
-    Ok(())
+    Ok(rows
+        .into_iter()
+        .filter_map(|r| {
+            Some((
+                r.get::<Option<i64>, _>("asset")?,
+                r.get::<Option<i64>, _>("person")?,
+            ))
+        })
+        .collect())
 }
 
 fn non_empty(s: Option<String>) -> Option<String> {

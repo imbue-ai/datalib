@@ -28,12 +28,13 @@ pub fn mirror_options(config: &ApplePhotosConfig) -> Result<MirrorOptions> {
         stable_key_columns: config.stable_key_columns.clone(),
         primary_keys: config.primary_keys.clone(),
         gc: config.gc,
+        indexes: crate::schema_raw::PHOTOS_INDEXES,
         ..MirrorOptions::new(photos_sqlite_path(&library))
     })
 }
 
 pub async fn migrate(raw_dir: &std::path::Path) -> anyhow::Result<()> {
-    let pool = ingest::mirror::open_mirror(&datalib_etl::raw_layout::entities_db(raw_dir)).await?;
+    let pool = crate::schema_raw::open(&datalib_etl::raw_layout::entities_db(raw_dir)).await?;
     pool.close().await;
     Ok(())
 }
@@ -66,7 +67,7 @@ impl DataProcessor for ApplePhotosIngest {
 
     async fn run(&self, ctx: &RunCtx<'_>) -> Result<String> {
         let entity_db = raw_layout::entities_db(&self.raw_path);
-        let pool = ingest::mirror::open_mirror(&entity_db).await?;
+        let pool = crate::schema_raw::open(&entity_db).await?;
         let pool = &pool;
         ctx.run_store(pool.clone(), None, |_| async move {
             run_problems::collecting(

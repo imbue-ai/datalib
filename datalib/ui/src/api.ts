@@ -196,6 +196,8 @@ export type RowsResponse<Row> = RowsSpec & {
   // surface a 500. `api.ts` raises each as a toast so the user sees
   // them; the field is omitted when empty (serde `skip_serializing_if`).
   errors?: string[];
+  // The errors are a refusal, until an upgrade has rebuilt the index.
+  not_now?: boolean;
   // Why the query cannot be read as typed (the search's alone). Not an
   // error: mid-keystroke it is usually a filter not finished yet.
   refused?: string[];
@@ -797,7 +799,7 @@ async function getJson<T>(
 }
 
 function toastFailure(err: ApiError): void {
-  pushToast(err.message, "error", null, isNotNow(err) ? "info" : "error");
+  pushToast(err.message, "error", null, isNotNow(err));
 }
 
 // Only a body that says it is JSON is read as JSON: some same-origin
@@ -908,7 +910,7 @@ export async function fetchRows<Row>(
   // as its own toast — the dedupe window in `pushToast` keeps repeated
   // keystroke-driven searches from spamming the tray.
   if (r.errors && r.errors.length > 0) {
-    for (const e of r.errors) pushToast(e);
+    for (const e of r.errors) pushToast(e, "error", null, r.not_now);
   }
   return r;
 }
@@ -938,6 +940,7 @@ export type GroupsResponse<Row = SearchRow> = {
   search_error?: string | null;
   search_index_missing?: boolean;
   errors: string[];
+  not_now?: boolean;
   refused?: string[];
 };
 
@@ -954,7 +957,7 @@ export async function fetchGroups<Row = SearchRow>(
   const r = await getJson<GroupsResponse<Row>>(`${url}/groups?${params.toString()}`, signal, {
     toast: false,
   });
-  for (const e of r.errors) pushToast(e);
+  for (const e of r.errors) pushToast(e, "error", null, r.not_now);
   if (r.truncated)
     pushToast("There are more groups than the grid can show; the rest are left out.");
   return r;

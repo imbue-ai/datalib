@@ -3407,22 +3407,33 @@ pub async fn record_object_skipped(
     record_fetch_problem(tx, table, id, Some(skipped), now).await
 }
 
-/// A record that was fetched and stored with part of it lost — a file
-/// that will not decode, a body cut short by a rule. The bookkeeping
-/// carries what was lost in `last_error`; the `problems` row is a
-/// warning with the reason, since the mirror holds the record. The
-/// caller has already stamped the fetch.
+/// A record that was fetched and held at its version with something
+/// lost: a body cut short by a rule or an image left out (`outcome`
+/// `nulled`), or all of it, as a file that will not decode (`dropped`).
+/// The bookkeeping carries what was lost in `last_error`, and each loss
+/// is a warning of its own. The caller has already stamped the fetch.
 pub async fn record_object_unusable(
     tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
     table: &str,
     id: &str,
-    reason: datalib_problems::Reason,
-    detail: &str,
+    outcome: datalib_problems::Outcome,
+    lost: &[datalib_problems::Problem],
     now: &datalib_time::IsoOffsetTimestamp,
 ) -> Result<()> {
-    record_object_bookkeeping(tx, table, id, Some(detail), OnRepeat::Count, now).await?;
-    let skipped = NotFetched::Skipped { reason, detail };
-    record_fetch_problem(tx, table, id, Some(skipped), now).await
+    use crate::download_problems::{take_fetch_problems, write_fetch_problems, ProblemKey};
+    anyhow::ensure!(
+        !lost.is_empty(),
+        "{table}:{id} is unusable and names no loss"
+    );
+    let said: Vec<&str> = lost.iter().map(|p| p.sample.as_str()).collect();
+    record_object_bookkeeping(tx, table, id, Some(&said.join("; ")), OnRepeat::Count, now).await?;
+    let key = ProblemKey::record(table, id);
+    let earlier = take_fetch_problems(tx, &key).await?;
+    let warnings = lost.iter().cloned().map(|p| datalib_problems::Problem {
+        severity: p.severity.or(Some(datalib_problems::Severity::Warning)),
+        ..p
+    });
+    write_fetch_problems(tx, &key, outcome, warnings, &earlier, now).await
 }
 
 /// Why a record has no payload after this run touched it. A failure is
@@ -3461,10 +3472,10 @@ async fn record_fetch_problem(
     result: Option<NotFetched<'_>>,
     now: &datalib_time::IsoOffsetTimestamp,
 ) -> Result<()> {
-    use crate::download_problems::{not_fetched_outcome, take_fetch_problem, ProblemKey};
+    use crate::download_problems::{not_fetched_outcome, take_fetch_problems, ProblemKey};
     use datalib_problems::{Problem, Reason, Severity};
     let key = ProblemKey::record(table, id);
-    let earlier = take_fetch_problem(tx, &key).await?;
+    let earlier = take_fetch_problems(tx, &key).await?;
     let Some(not_fetched) = result else {
         return Ok(());
     };
@@ -3491,11 +3502,12 @@ async fn record_fetch_problem(
         NotFetched::Failed(_) => (Severity::Error, Reason::FetchFailed),
     };
     let problem = Problem::explained(reason, None, not_fetched.detail()).severity(severity);
-    crate::download_problems::write_fetch_problem(
+    crate::download_problems::write_fetch_problems(
         tx,
         &key,
-        (not_fetched_outcome(fetched_before), problem),
-        earlier.as_ref(),
+        not_fetched_outcome(fetched_before),
+        [problem],
+        &earlier,
         now,
     )
     .await
@@ -3977,6 +3989,90 @@ pub async fn changed_keys(
             Ok(ChangedKey { key, change })
         })
         .collect()
+}
+
+/// The text `table`'s primary key renders as, for a row of it under
+/// `alias`: the spelling [`changed_keys`] names a row by, so a render
+/// can declare the rows it read (`Input`) as the diff will name them.
+/// The key is the mirror's choice for a mirrored table, which can differ
+/// between stores, so it is asked of the table rather than assumed.
+pub async fn key_text_sql(pool: &SqlitePool, table: &str, alias: &str) -> Result<String> {
+    let pk = primary_key_columns(pool, table).await?;
+    if pk.is_empty() {
+        anyhow::bail!("{table} has no primary key, so no row of it can be declared");
+    }
+    let alias = quote_ident(alias);
+    Ok(pk
+        .iter()
+        .map(|c| format!("CAST({alias}.{} AS TEXT)", quote_ident(c)))
+        .collect::<Vec<_>>()
+        .join(" || '|' || "))
+}
+
+/// Every row of `table` by its integer `column`, as the text its key
+/// renders as ([`key_text_sql`]): how a render declares a row of a small
+/// table it read whole and finds rows of by another id (a keyword by the
+/// `id_local` a photo names it by). A row with no `column` is left out.
+pub async fn keys_by(pool: &SqlitePool, table: &str, column: &str) -> Result<HashMap<i64, String>> {
+    let key = key_text_sql(pool, table, "t").await?;
+    let column = quote_ident(column);
+    // Audited: the key is built from the table's own column names, quoted,
+    // and so are `table` and `column`.
+    let rows: Vec<(Option<i64>, String)> = Sql::dynamic(
+        sql_id!("etl.doltlite_raw.list_keys_by_column"),
+        format!(
+            "SELECT CAST(t.{column} AS INTEGER), {key} FROM {} t",
+            quote_ident(table)
+        ),
+    )
+    .query_as()
+    .fetch_all(pool)
+    .await
+    .with_context(|| format!("the keys of {table} by {column}"))?;
+    Ok(rows
+        .into_iter()
+        .filter_map(|(id, key)| Some((id?, key)))
+        .collect())
+}
+
+/// The `column` of every row of `table` that is not `unchanged` between
+/// `from_ref` and `to_ref`, from whichever side of the diff carries it,
+/// so a row that left names what it pointed at too; a row whose
+/// `column` is null on both sides names nothing. What a render maps a
+/// changed row to its render unit by, through the column naming the row
+/// it belongs to (a message's chat, a photo's facts' photo).
+pub async fn changed_column<T>(
+    pool: &SqlitePool,
+    table: &str,
+    column: &str,
+    from_ref: &str,
+    to_ref: &str,
+) -> Result<Vec<T>>
+where
+    T: for<'r> sqlx::Decode<'r, sqlx::Sqlite> + sqlx::Type<sqlx::Sqlite> + Send + Unpin,
+{
+    let value = format!(
+        "coalesce({}, {})",
+        quote_ident(&format!("to_{column}")),
+        quote_ident(&format!("from_{column}"))
+    );
+    // Audited: every name is quoted, since a mirrored table's come from
+    // the source file; both refs are bound.
+    Sql::dynamic(
+        sql_id!("etl.doltlite_raw.list_changed_column_values"),
+        format!(
+            "SELECT {value} FROM {} \
+              WHERE from_ref = ?1 AND to_ref = ?2 AND diff_type != 'unchanged' \
+                AND {value} IS NOT NULL",
+            quote_ident(&format!("dolt_diff_{table}"))
+        ),
+    )
+    .query_scalar::<T>()
+    .bind(from_ref)
+    .bind(to_ref)
+    .fetch_all(pool)
+    .await
+    .with_context(|| format!("dolt_diff_{table}.{column} from {from_ref} to {to_ref}"))
 }
 
 /// Whether `table` held a row at `from` and holds none at `to`: every
@@ -7209,16 +7305,15 @@ mod tests {
             record_object_attempt(&mut tx, "widgets", "w1", None, &at)
                 .await
                 .unwrap();
-            record_object_unusable(
-                &mut tx,
-                "widgets",
-                "w1",
+            use datalib_problems::Outcome;
+            let cut = datalib_problems::Problem::explained(
                 datalib_problems::Reason::OverSizeLimit,
+                None,
                 "cut short",
-                &at,
-            )
-            .await
-            .unwrap();
+            );
+            record_object_unusable(&mut tx, "widgets", "w1", Outcome::Nulled, &[cut], &at)
+                .await
+                .unwrap();
             tx.commit().await.unwrap();
             let attempts: i64 =
                 test_sql!("SELECT attempt_count FROM widgets_bookkeeping WHERE id = 'w1'")
@@ -7228,6 +7323,54 @@ mod tests {
                     .unwrap();
             assert_eq!(attempts, expected, "after the sync at {at:?}");
         }
+    }
+
+    /// A record held with parts left out for two causes has a `nulled`
+    /// row for each, not one `ok` row naming the first; the same cause
+    /// twice is one row, and a cause the next fetch no longer has goes.
+    #[tokio::test]
+    async fn each_cause_of_a_loss_is_a_nulled_row_of_its_own() {
+        use datalib_problems::{Outcome, Problem, Reason};
+        let d = tempdir().unwrap();
+        let pool = open_test(&d.path().join("a.doltlite_db")).await;
+        let too_big = |at: &str| {
+            Problem::explained(Reason::OverSizeLimit, None, "an image over the cap").at(at)
+        };
+        let off_host = Problem::lossy_explained("only_these_hosts", None, "https://x.example/a");
+        let rows = |pool: sqlx::SqlitePool| async move {
+            test_sql!(
+                "SELECT reason || ' ' || outcome || ' ' || severity || ' ' || \
+                 coalesce(rule, '-') FROM problems ORDER BY reason"
+            )
+            .query_scalar::<String>()
+            .fetch_all(&pool)
+            .await
+            .unwrap()
+        };
+        for lost in [
+            vec![too_big("/a"), too_big("/b"), off_host.clone()],
+            vec![off_host],
+        ] {
+            let mut tx = pool.begin().await.unwrap();
+            ensure_object_row(&mut tx, "widgets", "w1").await.unwrap();
+            record_object_unusable(&mut tx, "widgets", "w1", Outcome::Nulled, &lost, &now())
+                .await
+                .unwrap();
+            tx.commit().await.unwrap();
+            if lost.len() == 3 {
+                assert_eq!(
+                    rows(pool.clone()).await,
+                    [
+                        "deliberate_loss nulled warning only_these_hosts",
+                        "over_size_limit nulled warning -",
+                    ]
+                );
+            }
+        }
+        assert_eq!(
+            rows(pool.clone()).await,
+            ["deliberate_loss nulled warning only_these_hosts"]
+        );
     }
 
     /// Regression guard for "pool size 1 against doltlite" (see the README).

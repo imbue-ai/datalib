@@ -136,7 +136,7 @@ impl KeptSection {
         if let Some(summary) = self.summary {
             says.insert(0, blocks::Block::Plain(summary));
         }
-        let words = blocks::words(&says);
+        let words = blocks::structured_words(&says);
         Ok(datalib_search_index::text::Piece {
             uuid: self.uuid,
             words: words.text,
@@ -659,7 +659,19 @@ pub const LADDER: &[datalib_store_meta::Migration] = &[
             })
         },
     },
+    datalib_store_meta::Migration {
+        version: 3,
+        name: "the render files its download's problems",
+        // The raw store has them, so the step's next run files them
+        // ([`RERUN_BELOW`]).
+        apply: |_conn| Box::pin(async { Ok(()) }),
+    },
 ];
+
+/// A store climbing from below this rung of its [`LADDER`] holds less than
+/// its step's next run writes, so `--prepare` asks for that run: where the
+/// download has nothing new, no other run would come.
+pub const RERUN_BELOW: u32 = 3;
 
 /// Which node a raw record a download's problem names belongs to,
 /// where this store holds that row: `<table>:<id>` as the problem spells
@@ -4366,7 +4378,7 @@ mod tests {
                 )"
             )
         );
-        assert_eq!(datalib_store_meta::ladder::top(LADDER), 2);
+        assert_eq!(datalib_store_meta::ladder::top(LADDER), 3);
         assert_ne!(schema_hash(), shape().tables);
     }
 

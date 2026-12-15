@@ -8,6 +8,7 @@
 pub mod document;
 pub mod geo;
 pub mod kinds;
+pub mod pass;
 pub mod places;
 pub mod problems;
 pub mod time;

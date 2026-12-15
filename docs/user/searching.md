@@ -176,11 +176,12 @@ thing and with everything under it, and `-kind:Problem` leaves problems
 out of a search. What a download could not fetch is under the message,
 page or file it belongs to, or under the nearest thing that would hold
 it; what went wrong with the download as a whole, such as a channel your
-config names that is not there, is under its step. A download's problems
-show once the source's `render_markdown` has run after it. The problems
-of a source that is only downloaded (Linear, `media`, `file_inventory`),
-and of steps other than these two, are in the Manage screen's list of
-problems and not among the nodes yet.
+config names that is not there, is under its step. So is what any other
+step could not do: a picture that could not be embedded is under its
+message, and a program that tried to reach the network under the step
+that ran it. A download's problems show once the source's
+`render_markdown` has run after it; those of a source that is only
+downloaded (Linear, `media`, `file_inventory`) once the index has.
 
 `under:` and `at:` also take a uuid at the end of a slug or a link,
 such as the one a chip copies. A link to a Notion page carries Notion's

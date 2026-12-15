@@ -60,9 +60,8 @@ then mirrors the catalog on top.
   and a problem says so until a newer backup arrives.
 - **A photo whose camera recorded no time zone is shown as if taken in
   UTC.** Cause: the file format: most older cameras record none, and the
-  offset Lightroom keeps lives only in each photo's XMP. The source
-  carries one warning saying how many photos were read as UTC, and
-  `time_zone:unknown` finds them. `capture_time_zone` on the render step
+  offset Lightroom keeps lives only in each photo's XMP. Each such photo
+  carries a warning saying so, and `time_zone:unknown` finds them. `capture_time_zone` on the render step
   (unset unless given) names the zone to use instead.
 - **A capture time edited in Lightroom keeps the offset from before the
   edit, and a time with no seconds or a bare date gives the photo no
@@ -276,6 +275,6 @@ record of which backups are held.
    (`SELECT last_status, last_success_at_utc, last_error FROM steps WHERE step = '<source id>/ingest'`).
 
 4. **What render left out** is in the render step's own store: a
-   `capture_time_assumed_utc` warning counting the photos read as UTC
+   `capture_time_assumed_utc` warning on each photo read as UTC
    (`time_zone:unknown` lists them), and one `skip_xmp` problem when the
    XMP is not mirrored.

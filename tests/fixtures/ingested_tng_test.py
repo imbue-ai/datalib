@@ -214,7 +214,7 @@ FACEBOOK_TABLES_NOT_READ = (
 # `unified_grid_and_search_index` copies into the index under the step's own stage.
 GARMIN_RIDE_WITH_NO_FIT = (
     "5692ad7c-fce5-54e6-96af-eb91974cbf89|warning|time_series|entity|17010414002"
-    "|||render_failed|no .FIT signature"
+    "|0b75b6c5-de60-825f-9377-d4c871ea50f0||render_failed|no .FIT signature"
 )
 PDFS_WITH_NO_TEXT = (
     "367437b3-10b1-5533-b0b8-4e053e6b1f50|warning|fetch|entity|"
@@ -417,14 +417,14 @@ NOTE_NOT_UTF8 = (
     "|not UTF-8 from byte 132: each byte that is not is stored as U+FFFD"
 )
 # Riker's away-team deck shows two images linked from a host that is not
-# Google's: the download leaves them out, and the deck lacks both.
+# Google's: the download leaves them out by its `google_hosts_only` rule,
+# one row for the two, and the deck lacks both.
 DRIVE_DECK = "00000000-0000-82ba-9f1d-9e3d360751f4"
 DRIVE_IMAGES_LEFT_OUT = (
-    "b23dac23-863a-51d9-8c97-e08c480a4eac"
+    "411dd45a-21a1-57c8-b325-e2cff6a35f85"
     "|warning|fetch|entity|files:1RikerAwayTeamBriefing"
-    "|||fetch_failed|2 image(s) were left out, their links not on "
-    "docs.google.com or googleusercontent.com: "
-    "https://holodeck.example/p2_bandi.png, https://holodeck.example/p2_tunnels.png"
+    "|||deliberate_loss|2 times: "
+    "https://holodeck.example/p2_bandi.png; https://holodeck.example/p2_tunnels.png"
 )
 # Each is a problem of its own, on the slide it is missing from.
 DRIVE_SECOND_SLIDE = "00000000-0000-88fd-b596-80c647a4bac4"
@@ -473,6 +473,14 @@ EXPECTED_DOWNLOAD_FILINGS = {
     ],
     "tng_notes": ["warning|Note|Medical log|Sickbay/Medical log.md"],
     "tng_pdfs": ["error|Folder|holodeck|holodeck", "warning|Source Data|tng_pdfs|"],
+}
+# The same of what the steps that render no document found.
+EXPECTED_STEP_FILINGS = {
+    "render_time_series": {
+        "garmin": [
+            "warning|Garmin Activity|Cycling: Deck 12 to Engineering|17010414002"
+        ]
+    },
 }
 EXPECTED_PROBLEMS = {
     "claude-api": [POISONED_PROBLEM, CLAUDE_ATTACHMENT_WITHOUT_BYTES],
@@ -1388,6 +1396,25 @@ class IngestedTngPipelineTest(unittest.TestCase):
             source, under = line.split("|", 1)
             out.setdefault(source, []).append(under)
         return out
+
+    def _problems_with_no_node(self) -> list[str]:
+        """What a step's row says and no node of the tree does, and the
+        other way about."""
+        rows = (
+            "SELECT step_id, scope_key, severity, COALESCE(rule, reason) AS code, "
+            "count(*) AS n FROM step_problems WHERE severity <> 'info' "
+            "GROUP BY 1, 2, 3, 4"
+        )
+        nodes = (
+            "SELECT p.step_id, p.scope_key, p.severity, p.code, count(*) AS n "
+            "FROM problem_nodes p JOIN datalib_nodes n ON n.uuid = p.uuid "
+            "GROUP BY 1, 2, 3, 4"
+        )
+        return self._query(
+            self._index_db,
+            f"SELECT * FROM ({rows} EXCEPT {nodes}) "
+            f"UNION ALL SELECT * FROM ({nodes} EXCEPT {rows});",
+        )
 
     def _index_problems(self) -> list[str]:
         """The index's own problems, same columns: none of a source's."""
@@ -2368,14 +2395,15 @@ class IngestedTngPipelineTest(unittest.TestCase):
         )
         # A data node no document holds a row for has a row of its own
         # (`document_uuid` null) in its render store as in the index. The
-        # index's rows made from the config (provider `datalib`) are in
-        # no store.
+        # index's rows made from the config (provider `datalib`), and the
+        # problems it filed itself, are in no store.
         self.assertEqual(
             sum(stores.values()),
             int(
                 self._scalar(
                     self._index_db,
-                    "SELECT COUNT(*) FROM datalib_nodes WHERE provider <> 'datalib';",
+                    "SELECT COUNT(*) FROM datalib_nodes WHERE provider <> 'datalib' "
+                    "AND uuid NOT IN (SELECT uuid FROM problems_filed_here);",
                 )
             ),
             "the stores and the index must hold the same number of rows — "
@@ -2525,6 +2553,14 @@ class IngestedTngPipelineTest(unittest.TestCase):
             "a download's problem is in the index or it is not",
         )
         self.assertEqual(filed, EXPECTED_DOWNLOAD_FILINGS)
+        # So is each any other step found, under the record it names.
+        self.assertEqual(
+            {step: self._problem_nodes(step) for step in EXPECTED_STEP_FILINGS},
+            EXPECTED_STEP_FILINGS,
+        )
+        self.assertEqual(
+            self._problems_with_no_node(), [], "each problem is one node of the tree"
+        )
         self._assert_problems_reach_the_log(EXPECTED_PROBLEMS)
 
         # ── id-space guardrails ─────────────────────────────────

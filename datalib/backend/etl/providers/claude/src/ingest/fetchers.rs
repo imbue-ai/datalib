@@ -424,7 +424,15 @@ pub(crate) fn file_url(file: &Value, org: Option<&str>, file_uuid: &str) -> Opti
 /// Nothing to fetch: the edge is held, with a warning, and asked for
 /// again only when its conversation changes.
 fn gone(why: String) -> Outcome<Blob> {
-    Outcome::Unusable(Blob::Missing, Reason::NotFound, why)
+    Outcome::Unusable(
+        Blob::Missing,
+        datalib_problems::Outcome::Dropped,
+        vec![datalib_problems::Problem::explained(
+            Reason::NotFound,
+            None,
+            &why,
+        )],
+    )
 }
 
 /// The file object with `file_uuid` among `files`.

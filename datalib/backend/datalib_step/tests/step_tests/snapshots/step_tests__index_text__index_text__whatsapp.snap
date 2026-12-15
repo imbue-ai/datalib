@@ -7,24 +7,20 @@ expression: text
 title: William Riker | text: Source: WhatsApp
 In: People
 
-William Riker <+17015550101>
+# William Riker <+17015550101>
 
-Phone
-
-+17015550101
+Phone: +17015550101
 
 === whatsapp 00000000-0000-84b6-89f5-797c4490cbc1 Data
 --- chunk 0
 title: Data | text: Source: WhatsApp
 In: People
 
-Data <+17015550102>
+# Data <+17015550102>
 
 Second Officer · Starfleet
 
-Phone
-
-+17015550102
+Phone: +17015550102
 
 === whatsapp 00000000-0000-84f0-8faa-a404dacb63b6 WhatsApp user …0108
 --- chunk 0
@@ -38,11 +34,9 @@ Is this the Enterprise? Wrong number, sorry.
 title: Geordi La Forge | text: Source: WhatsApp
 In: People
 
-Geordi La Forge <+17015550103>
+# Geordi La Forge <+17015550103>
 
-Phone
-
-+17015550103
+Phone: +17015550103
 
 === whatsapp 00000000-0000-8891-ab80-dd17e867538b Bridge Crew
 --- chunk 0
@@ -196,13 +190,11 @@ GIF, not in this backup
 title: Deanna Troi | text: Source: WhatsApp
 In: People
 
-Deanna Troi <+17015550105>
+# Deanna Troi <+17015550105>
 
 Counselor · Starfleet
 
-Phone
-
-+17015550105
+Phone: +17015550105
 
 === whatsapp 00000000-0000-8d08-85b0-d2533cc3a460 William Riker
 --- chunk 0
@@ -252,8 +244,6 @@ William Riker sent an album
 title: Worf | text: Source: WhatsApp
 In: People
 
-Worf <+17015550104>
+# Worf <+17015550104>
 
-Phone
-
-+17015550104
+Phone: +17015550104

@@ -3,9 +3,11 @@
 The search index is what a search reads to rank documents: a keyword
 index of every searched document's messages, and each document's
 embedded chunks with their vectors. It holds no document text. A
-document comes in as a value (`IndexDoc`, drawn by `text.rs` from the
-plain words the source's render store makes of each piece), so nothing
-here reads a file or any markup. Everything here is
+document comes in as a value (`IndexDoc`, drawn by `text.rs` from what
+the source's render store says each piece says), so nothing here reads a
+file or any markup. The text keeps the marks that say what a line or a
+run is, such as a heading's `#` and a code's language, for the embedding
+model; the keyword index's tokenizer reads past them. Everything here is
 derived: lost or in an old shape, it is rebuilt from the render stores,
 never migrated, with one exception: the vectors cost hours of embedding,
 so each change of their shape, into the vectors file and then into a

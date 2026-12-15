@@ -63,6 +63,17 @@ pub struct Unlisted {
     pub reason: String,
 }
 
+impl Unlisted {
+    /// The node the render makes of the event.
+    fn node_uuid(&self, source_id: &str) -> Option<String> {
+        let event = self
+            .event_row
+            .strip_prefix(&self.calendar_id)?
+            .strip_prefix('#')?;
+        Some(crate::render::ids::event(source_id, event).uuid)
+    }
+}
+
 #[derive(Debug, Default)]
 pub struct Listed {
     pub rows: Vec<OccurrenceRow>,
@@ -80,8 +91,10 @@ impl Listed {
         };
         self.unlisted
             .iter()
-            .map(|u| {
-                ProblemRow::new(
+            .map(|u| ProblemRow {
+                // Set after the id is minted: a person's mute is on the id.
+                item_uuid: u.node_uuid(source_id),
+                ..ProblemRow::new(
                     source_id,
                     Stage::Occurrences,
                     Scope::Entity(&u.event_row),
