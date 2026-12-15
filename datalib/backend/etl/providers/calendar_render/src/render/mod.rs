@@ -1,4 +1,4 @@
-//! Raw calendar objects → normalized events → markdown + grid rows.
+//! Raw calendar objects → normalized events → markdown + nodes.
 
 pub mod calendly;
 pub mod google;

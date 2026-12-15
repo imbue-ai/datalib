@@ -71,10 +71,10 @@ macro_rules! app_csp_directives {
 pub const APP_CSP: &str = concat!(app_csp_directives!(), "; frame-ancestors 'none'");
 
 /// Env naming who may frame the app page, as the source list of a CSP
-/// `frame-ancestors` directive. Unset or empty, nobody may. Imbue
-/// Studio's launcher sets the origins its desktop app and its share
-/// chrome frame the app from. A proxy in front may append a
-/// `frame-ancestors` of its own; the browser enforces both.
+/// `frame-ancestors` directive. Unset or empty, nobody may. A proxy in
+/// front may append a `frame-ancestors` of its own, and the browser
+/// enforces both; so behind one that always does, as Imbue Studio's do,
+/// this may be as wide as `https:` and the proxy's list decides.
 pub const FRAME_ANCESTORS_ENV: &str = "DATALIB_FRAME_ANCESTORS";
 
 /// Who may frame the app page, and the page's whole policy built from
@@ -232,12 +232,18 @@ fn charset(content_type: &str) -> Option<&str> {
         .filter(|v| is_token(v))
 }
 
-/// Files the token gate lets through unauthenticated: the DACTAL page
-/// and its scripts. They are static and identical on every install,
-/// and the page runs sandboxed (see `serve_ui`), so it needs no
+/// Files the token gate and the host check let through unauthenticated:
+/// the DACTAL page and its scripts. They are static and identical on
+/// every install, and the page runs sandboxed (see `serve_ui`), so it needs no
 /// session — and, being sandboxed, could not use one: an opaque origin
 /// sends no cookie with a module load.
-pub const PUBLIC_PREFIX: &str = "dactal/";
+const PUBLIC_PREFIX: &str = "dactal/";
+
+/// Whether a request's path names one of them.
+pub(crate) fn is_dactal_file(path: &str) -> bool {
+    path.strip_prefix('/')
+        .is_some_and(|p| p.starts_with(PUBLIC_PREFIX))
+}
 
 pub async fn serve_ui(State(state): State<AppState>, uri: Uri) -> Response {
     let frame_ancestors = &state.frame_ancestors;
@@ -330,7 +336,7 @@ mod tests {
     #[test]
     fn frame_ancestors_takes_csp_sources_and_nothing_else() {
         let studio = "http://localhost:* http://127.0.0.1:* https://*.localhost:* \
-                      https://*.personal-imbue.com https://studio.imbue.com";
+                      https: https://*.share.example https://chrome.example";
         let parsed = FrameAncestors::parse(studio).unwrap();
         assert_eq!(
             parsed.sources(),

@@ -11,12 +11,11 @@ whichever way it arrived.
 
 An event booked through a form (Calendly) also carries what each guest
 answered on it, `GuestAnswers`: a "Booking answers" section on the
-page, one heading per guest, and the answers in the grid's search
-text. Every other event has none and renders without the section.
+page, one heading per guest, and the answers in the row's body.
 
 ## One document per what, exactly
 
-| What upstream has | Documents | Grid `kind` |
+| What upstream has | Documents | `kind` |
 |---|---|---|
 | A one-off event | one | `Event` |
 | A recurring series (`RRULE`, Google's `recurrence`) | one, saying how it repeats | `Recurring Event` |
@@ -35,54 +34,42 @@ the `render_occurrences` step's job, in a store of its own that does depend on t
 runs a series forward and `recur.rs` follows its `RRULE`, refusing by
 name a part it does not follow (`BYWEEKNO`, a sub-daily `FREQ`).
 
-**The rule arithmetic is ours, not a library's.** Stalwart's `calcard`
-was tried and dropped: the last permissively licensed release (0.3.14,
-its repository since archived) cannot be built without `chrono-tz`,
-whose stale zone data `deny.toml` bans, and its successor lives in
-Stalwart's server under the AGPL. Whether it will be published
-permissively again is asked
-[on Stalwart's support portal](https://support.stalw.art/t/calcard-will-it-be-published-to-crates-io-under-a-permissive-license-again/2054);
-swapping the engine is a change to `recur.rs` alone.
+**The rule arithmetic is ours, not a library's.** Stalwart's `calcard` does
+it, but its last permissively licensed release (0.3.14) cannot be built
+without `chrono-tz`, whose stale zone data `deny.toml` bans, and its
+successor is under the AGPL. Swapping the engine is a change to `recur.rs`
+alone.
 
 **A changed occurrence is a document** because it carries information
 the rule does not: a new time, a new room, a different agenda, different
 attendees. It links to its series (`Series: <title>`) and the series to
-it (`Changed: <date>`) through `edges`, so the preview pane walks either
-way. An occurrence of a series the store does not hold — an invitation
+it (`Changed: <date>`) through `edges`. An occurrence of a series the store does not hold — an invitation
 to one date of someone else's meeting — stands alone and says so.
 
 **Where a row sits** (`docs/dev/datalib_nodes.md` §"`parent_uuid`…"). The
-calendar is a place, keyed by upstream's id for it (a CalDAV collection,
-a Google calendar id), which a rename keeps; each event is read together
-inside it. The calendar is emitted once (`calendar_node`, which owns
-itself), every one the account lists, empty or not; an event carries
-its own node alone. A changed occurrence sits in the calendar beside its series:
-the links between the two are `Link` edges, not parents.
+calendar is a place, keyed by upstream's id for it (a CalDAV collection, a
+Google calendar id), which a rename keeps, and each event is a document
+under it. Every calendar the account lists is emitted once
+(`calendar_node`), empty or not. A changed occurrence sits in the calendar
+beside its series: the links between the two are `Link` edges, not parents.
 
-## Dates in the grid
+## An event's dates
 
-`created_at` is **when the event happens**: the start's instant, so
-the grid sorts a calendar the way a calendar reads. For a series that is its first
-occurrence; for a changed occurrence, its new start.
+`created_at` is **when the event happens**: the start's instant, for a
+series its first occurrence's, for a changed occurrence its new start.
+`touched_at` is the same, so a search sorts and filters events by when they
+happen. The edit stamp would be a poor stand-in, since Google re-stamps
+every changed occurrence of a series when the series is edited.
 
-`modified_at` is **null**. Every other provider's document is created
-and then edited, and the index holds them to that order
-(`ingested_tng_test` checks `created_at_utc <= modified_at_utc` on every
-document row); an event is nearly always last edited *before* it
-happens, so its edit stamp in that column would break the order for
-almost every future meeting. When the event was added (`CREATED`) and
-last changed are on the page and in its frontmatter instead.
-
-`touched_at`, what newest-first sorts by and `before:`/`after:` filter
-on, is the start as well: an event is active when it happens. The edit
-stamp would be a poor stand-in, since Google re-stamps every changed
-occurrence of a series when the series is edited, and most were edited
-long after they happened. A meeting to come sits ahead of now; the grid
-opens at now, so it is above the first screen rather than on it.
+`modified_at` is **null**. The index holds every document to
+`created_at_utc <= modified_at_utc` (`ingested_tng_test` checks it), and an
+event is nearly always last edited *before* it happens. When it was added
+(`CREATED`) and last changed are on the page and in its front matter
+instead.
 
 The id is deliberately **not** stamped with that start (`datalib_id`'s
-leading bits): rescheduling a meeting must not re-key it and orphan its
-feedback and links. A one-off event that later gains an `RRULE` keeps its
+leading bits): rescheduling a meeting must not re-key it and orphan the
+links to it. A one-off event that later gains an `RRULE` keeps its
 id too — both are the upstream kind `event`.
 
 ## Time zones
@@ -112,8 +99,7 @@ instant only when asked (`when.rs`):
 
 ## Repeat rules in words
 
-`rrule::describe` writes the sentence the page and the grid's search
-text carry: `FREQ=WEEKLY;BYDAY=MO,TH;UNTIL=…` is "Weekly on Monday and
+`rrule::describe` writes the sentence the page and the row's body carry: `FREQ=WEEKLY;BYDAY=MO,TH;UNTIL=…` is "Weekly on Monday and
 Thursday, until Thu 31 Dec 2026", with `UNTIL` shown as the date it
 falls on in the series' own zone. The shapes it reads are the ones a
 real Fastmail account held (see the test); anything it cannot phrase is

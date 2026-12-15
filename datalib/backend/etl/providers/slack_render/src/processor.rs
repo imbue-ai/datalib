@@ -155,7 +155,7 @@ mod tests {
     use datalib_etl::blob_cas::CasEdgeRow;
     use datalib_etl_slack::ingest::schema_raw::{slack_message_key, SlackAttachmentRow};
 
-    /// A download's problem about an attachment reaches the grid row of
+    /// A download's problem about an attachment reaches the node of
     /// its message: the key the download wrote, taken apart, mints the id
     /// the render gives that message.
     #[test]

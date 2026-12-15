@@ -15,7 +15,7 @@ use datalib_schema::search_terms::{
 use datalib_sql::{sql, sql_id, Sql};
 use sqlx::SqliteConnection;
 
-/// Rewrite the terms of the grid rows `uuids` names, as `datalib_nodes` holds
+/// Rewrite the terms of the nodes `uuids` names, as `datalib_nodes` holds
 /// them on `conn` now: a row it no longer holds only loses its terms.
 /// Says after each part how many of the rows are done, of how many: a
 /// source that changed every row takes minutes here. Returns the terms
@@ -234,7 +234,7 @@ fn people_of(row: &SearchTermSource) -> Result<Vec<RowPerson>> {
     match row.people.as_deref() {
         Some(json) => decode_people(json)
             .map_err(anyhow::Error::msg)
-            .with_context(|| format!("grid row {}", row.uuid)),
+            .with_context(|| format!("node {}", row.uuid)),
         None => Ok(Vec::new()),
     }
 }
@@ -440,7 +440,7 @@ fn every_term(rows: &[SearchTermSource]) -> Result<Vec<(&SearchTermSource, Searc
         let supplied = match row.supplied_terms.as_deref() {
             Some(json) => decode_supplied(json)
                 .map_err(anyhow::Error::msg)
-                .with_context(|| format!("grid row {}", row.uuid))?,
+                .with_context(|| format!("node {}", row.uuid))?,
             None => Vec::new(),
         };
         let people = people_of(row)?;

@@ -1,7 +1,6 @@
-//! Prototype DAG runner for the pipeline architecture described in
-//! `dag-runner.md` (+ addendum). An in-process (optionally
-//! local-subprocess) scheduler over disk artifacts — no cluster, no
-//! scheduler service.
+//! The runner behind `datalib-pipeline`: it runs a config's steps as
+//! subprocesses, in the order their `inputs` ask for, and reruns a step
+//! when something it reads moved. It names no step program (README.md).
 
 pub mod check;
 pub mod events;

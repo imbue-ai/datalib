@@ -3,7 +3,7 @@
 //! and their comments, reviews and discussion notes one stream of
 //! [`Comment`]s. A provider's parse fills in [`Parsed`] from its raw
 //! store; [`render_all`] writes one document per change request and its
-//! grid rows. What differs between forges is a [`ForgeProfile`].
+//! nodes. What differs between forges is a [`ForgeProfile`].
 
 mod datalib_nodes;
 mod markdown;

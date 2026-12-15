@@ -1,9 +1,8 @@
 # Garmin render
 
 The render step of a `garmin` group turns the raw store into these
-markdown documents, each kept by its id in the group's render store. A
-chart on a page is a `data-time-series` element naming time series from
-§"Time series", which the document view draws
+markdown documents. A chart on a page is a `data-time-series` element
+naming time series from §"Time series"
 (`docs/dev/time_series.md` §"Charts in documents"):
 
 | document | what it shows | nodes |
@@ -28,13 +27,11 @@ one. A personal record whose `typeId` is not in the table in
 `src/render/records.rs` is shown as `Record type N` with its raw value
 rather than guessed at.
 
-Each document is a container at the top of the source, marked read
-together ([`datalib_nodes.md`](/docs/dev/datalib_nodes.md)), and every other
-row it holds (a device, a day, a listing) is a child of it.
+Each document is a node at the top of the source, and every other node
+it holds (a device, a day, a listing) is a child of it.
 
 The minute-by-minute series (heart rate, stress, Body Battery,
-respiration, steps) are mirrored but not drawn. The activities' FIT
-files are read into time series (§"Time series"), not into the pages.
+respiration, steps) and the wellness bundles are in the raw store only.
 
 ## Time series
 
@@ -66,9 +63,8 @@ The `render_time_series` step writes the same data as time series into
   keeps its decimals. `speed` and `altitude` are left out when the
   file has `enhanced_speed` and `enhanced_altitude`, which carry the
   same readings. A file that is held but cannot be read costs that
-  activity's time series and is a warning row, stage `time_series`, in
-  the `problems` table of the step's own store, which the step's Manage
-  row counts.
+  activity's time series and is a warning, stage `time_series`, in
+  the `problems` table of the step's own store.
 
 A time series with no points is not written. Its id is minted from the
 source id, the word `account` and the field's key, or for an

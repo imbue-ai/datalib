@@ -28,16 +28,14 @@ There is no fourth: nothing runs latchkey through `npx` or takes a
 
 ## Why the tarballs fetch
 
-The runtime is the same for every user of a platform. Shipping it inside each binaries tarball took v0.34.1's
-x86_64 tarball from 59 MB to 507 MB (the pnpm tree carried
-node-llama-cpp's CUDA and Vulkan backends and the foreign-arch packages
-along with everything else), made the release's upload take over an
-hour, and still left the musl tarballs — what Minds installs — with no
-runtime at all, because the Node in it is a glibc build. A first-use
-fetch is as safe as a bundle when the bytes are pinned before they are
-fetched, nothing executes during the install, a miss fails loudly, and
-the bytes come from our own release. The embedding models work the same
-way (`datalib_embedding_models`).
+The runtime is the same for every user of a platform, so shipping it
+inside each tarball makes every download and release upload carry it
+again, and leaves the musl tarballs (what Minds installs) without one,
+since its Node is a glibc build. A first-use fetch is as safe as a
+bundle when the bytes are pinned before they are fetched, nothing
+executes during the install, a miss fails loudly, and the bytes come
+from our own release. The embedding models work the same way
+(`datalib_embedding_models`).
 
 ## The assets
 

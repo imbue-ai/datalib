@@ -160,8 +160,6 @@ Slack workspace, a Discord server), and the id of any
 other column the grid shows (`created_at:`, …) but a contact card's name, email
 and phone: `with:` finds a card by any of those (below). These match the
 whole value as stored, case and all: `kind:Email`, not `kind:email`. A
-kind Datalib has since written in other capitals still finds it by the
-old ones: `kind:"Address book"` finds what is now `Address Book`. A
 uuid is the one exception: 32 hex digits, with or without the four
 dashes, match the same uuid however it is written and however its
 source stored it, dashed or not, in capitals or not.
@@ -219,24 +217,23 @@ API writes `1701d000-abcd-4e00-a000-0000000000ef`. Any id that is not a
 uuid matches only as written, case and all, since some sources' ids
 differ only in case (two comments on one Google Doc can). Where one id
 is not enough to name a record, the value joins several with `#`: a
-Slack message is `<channel>#<ts>`, a GitHub comment
-`<owner>/<repo>#<id>`. Two sources can use the same id, so add
+Slack message is `<channel>#<ts>`, a ChatGPT message
+`<conversation>#<message>`. Two sources can use the same id, so add
 `source:` when that matters.
 
 `id:` is the exact match, unlike an id pasted as free text (above):
 the rows whose source id is that value, and nothing else.
 
-`under:` takes the id Datalib gave anything in the Library (a
-source's data, a channel, a thread, a conversation, a page, a folder, an
-album) and keeps it and everything under it, however deep, over every
-month of a chat; Keep only on a Name cell writes it. `under:` a source's
-data keeps what `source:` does. What is filed in a place is under
-it, and under every place above it: `under:` a folder of albums keeps
-the photos in each album, and `under:` a keyword the photos of the
-keywords inside it, as Lightroom shows a collection set or a parent
-keyword. Every row is such a node, a message and a reaction too: a
-message's own id keeps that message and the reactions to it, and a
-Google Doc comment's id keeps the comment and its replies.
+`under:` takes the id Datalib gave anything in the Library (a source's data,
+a channel, a thread, a conversation, a page, a folder, an album) and keeps
+it and everything under it, however deep; Keep only on a Name cell writes
+it. `under:` a source's data keeps what `source:` does. What is filed in a
+place is under it, and under every place above it: `under:` a folder of
+albums keeps the photos in each album, and `under:` a keyword the photos of
+the keywords inside it, as Lightroom shows a collection set or a parent
+keyword. A message and a reaction are in the Library too: a message's own id
+keeps that message and the reactions to it, and a Google Doc comment's id
+keeps the comment and its replies.
 
 `at:` takes a **place** (a channel, a label, a folder, a page with pages
 in it) by its id, or the link its chip copies, and keeps what is

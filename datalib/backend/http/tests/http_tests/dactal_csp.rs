@@ -155,7 +155,7 @@ async fn the_app_page_carries_its_csp() {
 async fn named_frame_ancestors_replace_none_and_nothing_else() {
     let (status, alone, _) = fetch_with_headers("/").await;
     assert_eq!(status, StatusCode::OK);
-    let studio = "http://localhost:* https://*.localhost:* https://studio.imbue.com";
+    let studio = "http://localhost:* https://*.localhost:* https://chrome.example";
     let (status, framed, html) = fetch_framed_by("/", FrameAncestors::parse(studio).unwrap()).await;
     assert_eq!(status, StatusCode::OK);
     assert!(html.contains("<div id=\"app\">"), "not the app shell");

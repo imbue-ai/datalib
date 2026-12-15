@@ -179,7 +179,7 @@ fn squash(s: &str) -> String {
 
 /// One thread, collapsed, its quote first: an opener and a closer around
 /// one keyed section per message, so each message is its own anchor and
-/// grid row.
+/// node.
 pub fn sections(t: &Thread) -> Vec<Section> {
     let n = t.messages.len();
     let mut summary = format!("💬 {n} comment{}", if n == 1 { "" } else { "s" });

@@ -27,7 +27,7 @@ use super::{
 
 /// Write `page`, replacing what the store held for each of its documents.
 /// A document named twice is written twice, the later over the earlier.
-/// Returns how many grid rows the page holds.
+/// Returns how many nodes the page holds.
 pub(super) async fn apply_page<D: Borrow<RenderedDocument>>(
     write_lock: &WriteLock,
     page: &[D],
@@ -77,7 +77,7 @@ pub(super) async fn apply_nodes<N: Borrow<RenderedNode>>(
         .iter()
         .map(|n| {
             let row = super::nodes::node_row(&n.node, n.provider, n.source_label.clone())
-                .with_context(|| format!("node {} makes no grid row", n.uuid()))?;
+                .with_context(|| format!("node {} makes no row", n.uuid()))?;
             let row = super::nodes::under_its_source(row, store);
             Ok(super::nodes::differing(row, n.diff_status))
         })
@@ -211,9 +211,8 @@ fn rows_written(md: &RenderedDocument, store: Store) -> Vec<DatalibNode> {
 /// Each document's rows: only the rows it no longer has are deleted, the
 /// rest are written where they differ, and one that did not change is not
 /// written at all. A uuid another document holds is decided by who wrote
-/// that document: one an earlier run wrote means the row moved (a message
-/// re-bucketed into another period, a chat whose document id is minted
-/// from a name that changed), and this document takes it over; one this
+/// that document: one an earlier run wrote means the row moved (a chat
+/// whose document id is minted from a name that changed), and this document takes it over; one this
 /// run wrote means two documents minted one id, which fails.
 async fn put_datalib_nodes(
     conn: &mut SqliteConnection,
@@ -273,7 +272,7 @@ pub(super) async fn write_datalib_nodes(
         |q, r| r.bind_into(q),
     )
     .await
-    .context("write grid rows")?
+    .context("write nodes")?
     .iter()
     .map(|r| r.try_get::<String, _>(0))
     .collect::<Result<_, _>>()?;
@@ -350,7 +349,7 @@ pub(super) async fn write_datalib_nodes(
     .bind(serde_json::to_string(&moved_uuids)?)
     .execute(&mut *conn)
     .await
-    .context("release the moved grid rows")?;
+    .context("release the moved nodes")?;
     values(
         conn,
         sql_id!("etl.render.grid.insert_moved_datalib_nodes"),
@@ -361,7 +360,7 @@ pub(super) async fn write_datalib_nodes(
         |q, r| r.bind_into(q),
     )
     .await
-    .context("insert the moved grid rows")?;
+    .context("insert the moved nodes")?;
     write_lock.note_gone(moved_uuids);
     Ok(())
 }

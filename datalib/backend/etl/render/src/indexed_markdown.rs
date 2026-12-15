@@ -505,7 +505,7 @@ async fn outline_of(
 }
 
 /// A page of a document drawn: the pieces it names read from the store,
-/// with the grid rows their items draw from (each item's own and each of
+/// with the nodes their items draw from (each item's own and each of
 /// its reactions').
 async fn draw_page(
     pool: &SqlitePool,
@@ -661,7 +661,7 @@ pub const LADDER: &[datalib_store_meta::Migration] = &[
     },
 ];
 
-/// Which grid row a raw record a download's problem names belongs to,
+/// Which node a raw record a download's problem names belongs to,
 /// where this store holds that row: `<table>:<id>` as the problem spells
 /// it, and the row's uuid. A reader joins a download's problems to it,
 /// since the download never sees the ids rows are minted under.
@@ -1669,13 +1669,13 @@ impl IndexedMarkdownStore {
             .bind(serde_json::to_string(uuids)?)
             .fetch_all(&mut **guard.conn())
             .await
-            .context("look up grid rows by uuid")?
+            .context("look up nodes by uuid")?
             .into_iter()
             .collect())
         })
     }
 
-    /// The grid row minted from each `(upstream_entity_kind, upstream_id)`
+    /// The node minted from each `(upstream_entity_kind, upstream_id)`
     /// key, for the keys the store holds a row for.
     pub fn nodes_by_upstream(
         &self,
@@ -1691,30 +1691,12 @@ impl IndexedMarkdownStore {
                     .bind(id)
                     .fetch_optional(&mut **guard.conn())
                     .await
-                    .context("look up a grid row by its upstream key")?;
+                    .context("look up a node by its upstream key")?;
                 if let Some(uuid) = uuid {
                     out.insert((kind.to_string(), id.clone()), uuid);
                 }
             }
             Ok(out)
-        })
-    }
-
-    /// The renderer version a stored document carries, if it is there.
-    pub fn document_version(&self, document_uuid: &str) -> Result<Option<u32>> {
-        blocking(async {
-            let mut guard = self.write_lock.acquire().await?;
-            let v: Option<Option<String>> = sql!(
-                "etl.render.store.read_document_version",
-                "SELECT renderer_version FROM node_renders WHERE uuid = ?"
-            )
-            .query_scalar()
-            .bind(document_uuid)
-            .fetch_optional(&mut **guard.conn())
-            .await
-            .context("read a document's version")?;
-            Ok(v.flatten()
-                .and_then(|v| v.rsplit('.').next().and_then(|s| s.parse::<u32>().ok())))
         })
     }
 
@@ -2535,28 +2517,54 @@ impl IndexedMarkdownStore {
 
     /// Make [`ENTITY_ITEMS_DDL`]'s table hold `items` and nothing else.
     pub fn replace_entity_items(&self, items: &[(String, String)]) -> Result<()> {
+        let wanted: BTreeMap<&str, &str> = items
+            .iter()
+            .map(|(key, uuid)| (key.as_str(), uuid.as_str()))
+            .collect();
         blocking(async {
             let mut guard = self.write_lock.acquire().await?;
             let conn = guard.conn();
-            sql!(
-                "etl.render.store.clear_entity_items",
-                "DELETE FROM entity_items"
+            let held: BTreeMap<String, String> = sql!(
+                "etl.render.store.read_entity_items",
+                "SELECT entity_key, item_uuid FROM entity_items"
             )
-            .query()
-            .execute(&mut **conn)
+            .query_as::<(String, String)>()
+            .fetch_all(&mut **conn)
             .await
-            .context("clear the entity items")?;
-            for (entity_key, item_uuid) in items {
+            .context("read the entity items")?
+            .into_iter()
+            .collect();
+            let gone: Vec<&str> = held
+                .iter()
+                .filter(|(key, uuid)| wanted.get(key.as_str()) != Some(&uuid.as_str()))
+                .map(|(key, _)| key.as_str())
+                .collect();
+            let new: Vec<(&str, &str)> = wanted
+                .into_iter()
+                .filter(|(key, uuid)| held.get(*key).map(String::as_str) != Some(*uuid))
+                .collect();
+            if !gone.is_empty() {
                 sql!(
-                    "etl.render.store.insert_entity_item",
-                    "INSERT INTO entity_items (entity_key, item_uuid) VALUES (?, ?)"
+                    "etl.render.store.delete_entity_items",
+                    "DELETE FROM entity_items WHERE entity_key IN (SELECT value FROM json_each(?))"
                 )
                 .query()
-                .bind(entity_key)
-                .bind(item_uuid)
+                .bind(serde_json::to_string(&gone)?)
                 .execute(&mut **conn)
                 .await
-                .with_context(|| format!("record {entity_key}'s item"))?;
+                .context("drop the entity items that moved or went")?;
+            }
+            if !new.is_empty() {
+                sql!(
+                    "etl.render.store.insert_entity_items",
+                    "INSERT INTO entity_items (entity_key, item_uuid) \
+                     SELECT value ->> 0, value ->> 1 FROM json_each(?)"
+                )
+                .query()
+                .bind(serde_json::to_string(&new)?)
+                .execute(&mut **conn)
+                .await
+                .context("record the entity items")?;
             }
             Ok(())
         })
@@ -2852,7 +2860,7 @@ impl IndexedMarkdownStore {
                 &wanted,
             )
             .await
-            .context("read grid rows")?;
+            .context("read nodes")?;
             let mut edges_by_doc = group_by_document::<datalib_schema::edges::EdgeRow>(
                 &self.pool,
                 sql!(
@@ -3313,9 +3321,9 @@ mod tests {
         st.close();
     }
 
-    /// A render pass looks up the grid row of each of the download's
+    /// A render pass looks up the node of each of the download's
     /// problems by its upstream key. With no index on the key, each lookup
-    /// walked every grid row of the source.
+    /// walked every node of the source.
     #[test]
     fn the_upstream_key_lookup_searches_its_index() {
         let td = tempfile::tempdir().unwrap();
@@ -3855,7 +3863,7 @@ mod tests {
         st.close();
     }
 
-    /// A document of the paging tests: one grid row, `pieces` as its
+    /// A document of the paging tests: one node, `pieces` as its
     /// sections and `problems` about it.
     fn paged_doc(document_uuid: &str, pieces: &[&str], problems: &[&str]) -> RenderedDocument {
         use crate::section::Section;
@@ -5097,11 +5105,15 @@ mod tests {
     }
 
     fn missed(key: &str) -> ProblemRow {
+        missed_field(key, None)
+    }
+
+    fn missed_field(key: &str, field: Option<&str>) -> ProblemRow {
         ProblemRow::new(
             "src",
             Stage::Fetch,
             Scope::Entity(key),
-            None,
+            field,
             Outcome::Dropped,
             Problem::record(Reason::FetchFailed, "HTTP 503"),
             None,
@@ -5125,8 +5137,10 @@ mod tests {
             ]
         };
         let file = |found: &[ProblemRow]| {
-            s.file_download_problems("src/ingest", found, names)
+            let filed = s
+                .file_download_problems("src/ingest", found, names)
                 .unwrap();
+            s.replace_entity_items(&filed).unwrap();
             s.commit("filed").unwrap()
         };
         let parents = || -> Vec<String> { filed(&s).into_iter().map(|f| f.1).collect() };
@@ -5136,9 +5150,13 @@ mod tests {
         };
         s.put_document(&doc("")).unwrap();
         s.commit("rendered").unwrap();
-        let found = [missed("things:md-1"), missed("listing:things")];
+        let found = [
+            missed("things:md-1"),
+            missed_field("things:md-1", Some("a second one, on the same record")),
+            missed("listing:things"),
+        ];
         assert!(file(&found).is_some());
-        let mut all = vec!["md-1".to_string(), "md-1".to_string(), step.clone()];
+        let mut all = [vec!["md-1".to_string(); 3], vec![step.clone()]].concat();
         all.sort();
         let sorted = || {
             let mut p = parents();

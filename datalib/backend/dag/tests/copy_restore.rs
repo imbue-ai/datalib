@@ -278,7 +278,7 @@ fn models_dir() -> PathBuf {
     .to_path_buf()
 }
 
-/// What a person sees of the library: every grid row as search returns
+/// What a person sees of the library: every node as search returns
 /// it, the rows a few searches find, and the curated stores' rows.
 fn answers(library: &Path) -> Value {
     let applet = bin_dir().join("datalib-applet");

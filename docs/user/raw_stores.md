@@ -8,11 +8,10 @@ source's id. This guide is for a person or a program building on those
 stores: how to open one, how to read it at one moment and follow what
 changes, and, source by source, what each table and column holds.
 
-Most questions are better answered from the rendered side first: the
-grid, the documents, the search
+Most questions are better answered by search and the documents first
 ([`agent_user.md`](../agent_user.md) § "Reading the mirrored data").
-Come here when you need a field the render dropped, an upstream id to
-call the service with, or the original bytes.
+Come here when you need a field only the service's record has, an
+upstream id to call the service with, or the original bytes.
 
 Each source has a section here, named for it and its `type`: what its
 tables and columns hold, which upstream id is which, how to tell the
@@ -261,7 +260,7 @@ document.
 | `reason` | why: `fetch_failed`, `over_size_limit`, `not_found`, `forbidden`, … |
 | `scope_kind` | `entity` in a raw store |
 | `scope_key` | what it is about: `<table>:<id>` for a record (`emails:018f…`); `ingested_files:<scope>:<path>` for a file read with a problem; `<scan>:<path>` for a file a scan found and could not read (`files:Bridge.md`); `listing:…` for a listing, `phase:…` for a part of the run, `config:<setting>:<value>` for a configured entry. Each source's section says which of its rows mean something is missing |
-| `item_uuid` | empty here; the grid index's copy of the row (table `step_problems`, which the app's problems list reads) fills it with the record's node, from what render recorded |
+| `item_uuid` | empty in a raw store: a download does not know which node a record becomes |
 | `field` | the field it is about, when it is one field |
 | `path` | where in the payload, as a JSON pointer, when known |
 | `rule` | the rule that fired, when the loss was deliberate |
@@ -269,7 +268,7 @@ document.
 | `first_seen_at_utc` | when it was first recorded, in UTC |
 | `changed_at_utc` | when it last changed, in UTC |
 | `tz_offset` | the offset for the two stamps |
-| `render_version` | empty here; set on rows a render records |
+| `render_version` | empty in a raw store |
 | `upstream_entity_kind` | the kind of upstream record the problem is about, as a node names it, where the download said; empty otherwise |
 | `upstream_id` | that record's upstream id, likewise |
 | `upstream_account` | the upstream account it is in, likewise |
@@ -408,9 +407,9 @@ anything not ASCII, RFC 2047-encoded (`=?UTF-8?B?…?=`). Hand the bytes
 to a mail parser rather than reading headers by hand. For Gmail and
 JMAP, an `.eml` larger than the source's `blob_size_limit_bytes` is not
 stored; its `email_blobs.blake3` stays NULL and a warning in `problems`
-says so. The mbox and Apple Mail methods store every message whole. A
-message whose `.eml` is not stored renders with no sender and no body,
-because render reads both from the `.eml`.
+says so. The mbox and Apple Mail methods store every message whole. The
+sender and the body are only in the `.eml`, so a message without one has
+neither here.
 
 **Who "me" is.** The account's own address is `accounts.email_address`.
 It is set for Gmail, and for JMAP when the sign-in name is an address;
@@ -1561,7 +1560,7 @@ SELECT m.guid,
 ```
 
 `text` is NULL for most messages written since macOS Ventura; the body
-is in `attributedBody`, which only the rendered document decodes. The
+is in `attributedBody`, an encoded blob SQL cannot read. The
 `sent_utc` arithmetic assumes nanoseconds; a database from before about
 2011 stores seconds.
 
@@ -2538,8 +2537,8 @@ wrote it instead: `conversations.json`, `users.json` and
 `projects/*.json`, a project's nested `docs` split out into
 `project_docs`.
 
-A conversation from the API differs from an exported one in three ways
-render smooths over: it has no `account`, a message's `text` is empty
+A conversation from the API differs from an exported one in three ways:
+it has no `account`, a message's `text` is empty
 (the words are in `content[]`), and its org columns are set. An exported
 conversation has `org_uuid` and `org_name` NULL, since an export names
 no organization.
@@ -3461,7 +3460,7 @@ single array an object wraps (`{"comments_v2": […]}`); a file that is
 one object (an album, the profile) is one row. Where one `fbid` names
 two records that differ, both are kept, each keyed by its content.
 
-The tables render reads:
+The tables most people want:
 
 | table | what one row is |
 |---|---|
@@ -3534,9 +3533,7 @@ SELECT t.id, json_extract(t.payload, '$.folder') AS folder,
 ```
 
 Every table the export produced and how many rows each has is
-`.tables` followed by `SELECT count(*) FROM <table>`; a table with
-rows that render does not read is named in the render step's
-`unrendered_tables:all` info row.
+`.tables` followed by `SELECT count(*) FROM <table>`.
 
 The media bytes are in the store's sibling `blobs.sqlite`, addressed by
 `media_blobs.blake3`.
@@ -3766,7 +3763,7 @@ SELECT display_name, json_extract(payload, '$.fullName') AS full_name
   FROM garmin_account WHERE id = 'social_profile';
 ```
 
-**A metric over days.** The field paths the render uses are in
+**A metric over days.** The field paths of the usual metrics are in
 `garmin_render/src/render/daily.rs` (`FIELDS`); for example the sleep
 score and the resting heart rate:
 
@@ -4745,10 +4742,12 @@ says which files Drive still has.
 opened it) and every `photoLink` (of `owners`, `permissions`,
 `lastModifyingUser`, `sharingUser`); a revision's
 `lastModifyingUser.photoLink`; a comment's `author.photoLink` and its
-replies'; and on `captures_bookkeeping`, the image links taken out of
-the native JSON, `{"image_links": {"<JSON pointer>": "<url>"}}`, which
-Google signs afresh on every read and which expire in about 30
-minutes. `files_bookkeeping.held_version` is the Drive `version` the
+replies'; and on `captures_bookkeeping`, what was taken out of the
+native JSON, `{"image_links": {"<JSON pointer>": "<url>"},
+"revision_id": "<token>"}`: the image links, which Google signs afresh
+on every read and which expire in about 30 minutes, and the JSON's own
+`revisionId` (Docs and decks; Sheets have none), which Google can give
+two ways for a file nobody edited. `files_bookkeeping.held_version` is the Drive `version` the
 stored copy is of.
 
 ### Is the copy complete?
@@ -4845,7 +4844,6 @@ One row per version of a file a sync stored. Rows are only ever added: a file's 
 | `file_id` | the Drive file id |
 | `version` | Drive's `version` for the file when it was listed, as text; compare as `CAST(version AS INTEGER)` |
 | `modified_time` | the listing's `modifiedTime` |
-| `native_revision_id` | the `revisionId` the native JSON itself names (Docs and decks; NULL for Sheets) |
 | `head_revision_id` | the newest revision Drive listed for the file at that capture; NULL when it listed none |
 
 ### `capture_parts`
@@ -4861,7 +4859,7 @@ upgrade makes over every key may point it at either.
 |---|---|
 | `id` | `<capture id>#<part>` |
 | `owner_id` | the `captures.id` it belongs to |
-| `name` | `native:<file id>` (Google's own JSON for the file, gzipped, its image links taken out), `export:<file id>.<ext>` (`odt`, `ods`, `odp`, `docx`, `xlsx`, `pptx`, `pdf`), or `image:<file id><JSON pointer>` (an image, by its file and where its link was in the native JSON) |
+| `name` | `native:<file id>` (Google's own JSON for the file, gzipped, its image links and `revisionId` taken out; a version stored by an older build keeps its `revisionId`), `export:<file id>.<ext>` (`odt`, `ods`, `odp`, `docx`, `xlsx`, `pptx`, `pdf`), or `image:<file id><JSON pointer>` (an image, by its file and where its link was in the native JSON) |
 | `blake3` | the bytes' hash in `blobs.sqlite`; NULL for an export Google declined (over 10 MB, or download turned off) or an image over 1 GiB |
 
 ### `revisions`
@@ -5391,9 +5389,9 @@ SELECT device_id, datetime(wall_ms / 1000, 'unixepoch') AS local_time, co2_ppm, 
 
 The real time is `wall_ms` minus the monitor's UTC offset at the time.
 For a monitor that has stayed in one time zone with no clock change
-recorded, that is the zone's offset (`airvisual_devices.timezone`). The
-render works it out per stretch between clock changes; the time series
-hold the result.
+recorded, that is the zone's offset (`airvisual_devices.timezone`).
+Otherwise it has to be worked out per stretch between clock changes, as
+the source's time series already are.
 
 **Daily means, by the monitor's local day:**
 
@@ -6133,9 +6131,7 @@ The tables a complete export makes, and what one row of each is:
 | `whatsapp_phone_numbers` | a WhatsApp number linked to your account |
 
 A CSV not in this list (LinkedIn adds files) still gets a table, named
-the same way and keyed by the hash. Of all these, render reads only the
-message tables, `shares`, `comments`, `connections`, `skills`,
-`email_addresses` and `profile`.
+the same way and keyed by the hash.
 
 ### Is the copy complete?
 
@@ -6185,8 +6181,7 @@ in the render step's store, not here.
 
 The download stores each note's text as it read it, not a service's
 JSON, so its tables have no `payload` column, and each image's bytes in
-`blobs.sqlite` beside the store. Nothing is read from disk at render
-time.
+`blobs.sqlite` beside the store.
 
 **Which id is which:**
 
@@ -6279,8 +6274,8 @@ table. Its bytes are in `blobs.sqlite`, in `cas_objects`, under
 
 ### `markdown_scan_meta`
 
-One row, keyed by the source's id: where the scan ran. Render builds the
-link to each note's file from it.
+One row, keyed by the source's id: where the scan ran. A note's path is
+relative to it.
 
 | column | what it holds |
 |---|---|
@@ -6936,7 +6931,7 @@ One row per `.pdf` file in the tree whose document is in `pdf_documents`, as of 
 
 ### `pdf_scan_meta`
 
-One row: where this source scans. The render step reads the root from here.
+One row: where this source scans.
 
 | column | what it holds |
 |---|---|
@@ -7139,8 +7134,7 @@ One row per chat: a one-to-one chat, a group chat, or Note to Self.
 
 One row per item in a chat: a message, and also each call, chat update,
 sticker, deleted message and the rest. A message's reactions are inside
-its payload, not rows of their own. Only items with text or an
-attachment are rendered.
+its payload, not rows of their own.
 
 | column | what it holds |
 |---|---|

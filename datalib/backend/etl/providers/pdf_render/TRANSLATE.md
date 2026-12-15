@@ -1,0 +1,68 @@
+# PDF: what becomes what
+
+The raw store names each PDF, says where it is and how much of it can be
+read ([`../pdf/INGEST.md`](../pdf/INGEST.md)); the bytes stay in the
+person's folder. Render reads each file again, converts it with
+`pdf-inspector` (`src/render/convert.rs`), and converts only bytes that
+hash to the document.
+
+## Nodes
+
+A `PDF Document` holds one `PDF Page` for each page with text. It sits in
+the folder of its first path (the least, as text) and is filed under the
+folder of each other path that holds its bytes; one at the root sits at
+the top. The folders are those a PDF is in, at any depth, worked out from
+`pdf_paths`, each emitted once (`src/render/datalib_nodes.rs`,
+`folder_nodes`) under a `folders` render unit that reads `pdf_paths`
+whole. A folder is keyed by its path, so a rename on disk is a new
+folder.
+
+A list of authors collapses to `First Author et al.` in the node's
+`author`; the whole list is in the page's front matter. The column is
+often noise: two of ten real values were routing codes. Nothing filters
+it, since a heuristic that drops a code will one day drop a name.
+
+**`source_url` names the file** (`datalib_uri::file_link`): an absolute
+`file://` URL for a folder the config names by its absolute path, and
+`datalib:file/<path>` for one it names relative to the library
+([`config_model.md`](/docs/dev/config_model.md) §"Paths: relative to the
+library"). So with an absolute folder the nodes are particular to one
+machine, and moving the folder rewrites every one of them.
+
+## What renders
+
+A document renders when no font in it fails to decode and at least one
+page carries text:
+
+```sql
+WHERE has_encoding_issues = 0 AND page_count > ocr_page_count
+```
+
+- **A page with no text** (a scan) is a `*Page N — no extractable text
+  …*` note in its place, and no node.
+- **A garbled page suppresses the whole document.** Undecodable fonts
+  give mojibake, which looks like text; an absent page is an honest gap.
+  The flag is for the document, so one such page in a long report costs
+  all of it.
+- **A file that changed since the download** renders as a stand-in: its
+  document node, a page saying its pages are missing, and a problem,
+  until the next sync reads it
+  (`a_document_whose_file_changed_since_the_download_is_a_stand_in`).
+- **A document missing part of itself** (an object stream left out, an
+  object no parser can read) carries one warning saying how many parts
+  could not be read (`a_document_missing_part_of_itself_says_so`).
+
+## Known limitations
+
+- **Browser print chrome is only partly removed.** Running heads and feet
+  that repeat on their own line are stripped, but the extractor fuses
+  most of them into a body line. Those stay: removing them means editing
+  inside a line on a timestamp-shaped pattern, which would eventually
+  delete a real date from real prose.
+- **Floated layout scrambles reading order.** An infobox or a
+  right-floated caption can interleave into the adjacent paragraph,
+  because the extractor groups by Y-coordinate.
+- **Dense forms convert poorly.** A tax form has no prose reading order
+  to recover; the output is a scramble of field labels.
+
+`RENDER_VERSION` is in `src/render/convert.rs`.

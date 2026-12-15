@@ -188,7 +188,7 @@ inputs = ["unified_grid_and_search_index/unified_grid_and_search_index"]
 
 # ── a diff group ───────────────────────────────────────────────────
 # What changed in a source between two of its raw store's commits, as
-# documents with the changes highlighted and grid rows with a
+# documents with the changes highlighted and nodes with a
 # `diff_status`. `type = "diff"` makes it one, and each of its commands
 # names the source's type after `--source-type`; its one render step is
 # `render_markdown`, reading the source's ingest tree, with the two
@@ -324,7 +324,7 @@ workspace = "Slack"
 # The app's own surface: `unified_grid_and_search_index` serves the grid, the document
 # view and the document picker. Without it the UI has no search — it is
 # an applet rather than a built-in so the backend does not have to know
-# what a grid row is.
+# what a node is.
 [[applets]]
 group = "unified_grid_and_search_index"
 id = "unified_grid_and_search_index"

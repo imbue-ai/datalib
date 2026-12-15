@@ -125,7 +125,7 @@ MAX_STAMP_MS = (1 << 48) - 1
 # account's Chat membership says of a space.
 #
 # A fetch row names only the raw record its download held, in the
-# download's own store; render says which grid row that record belongs
+# download's own store; render says which node that record belongs
 # to (`entity_items`), and the reader links the two when it reads them.
 POISONED_PROBLEM = (
     "6df47df9-b6ad-5372-942e-5db5e4d068bb"  # problem_uuid
@@ -154,7 +154,7 @@ FACEBOOK_VIDEO_NOT_IN_EXPORT = (
 )
 # Facebook's render reports every field it leaves unread, by its shape
 # alone, on the document and at the item's section, so a run over a real
-# export says what it left out (INGEST.md §"What render reports").
+# export says what it left out (facebook_render/TRANSLATE.md §"Problems").
 FACEBOOK_CALL_DURATION_UNREAD = (
     "7bda7474-935d-53d5-8ee0-9202b4093c5c"
     "|warning|parse|markdown"
@@ -1346,7 +1346,7 @@ class IngestedTngPipelineTest(unittest.TestCase):
 
     def _linked_fetch_problems(self) -> dict[str, str]:
         """`problem_uuid -> item_uuid` for each download problem its
-        source's render links to a grid row: the raw store's fetch rows
+        source's render links to a node: the raw store's fetch rows
         joined, by the record they name, to the render store's
         `entity_items`, as the problems reader joins them."""
         out: dict[str, str] = {}
@@ -1525,7 +1525,7 @@ class IngestedTngPipelineTest(unittest.TestCase):
         shape1 = self._index_shape()
         ids1 = self._index_ids()
         self.assertGreater(
-            shape1["datalib_nodes"], 0, "run 1 must load grid rows into the index"
+            shape1["datalib_nodes"], 0, "run 1 must load nodes into the index"
         )
         self.assertGreater(
             shape1["documents"], 0, "run 1 must load documents into the index"
@@ -2324,7 +2324,7 @@ class IngestedTngPipelineTest(unittest.TestCase):
         self.assertEqual(
             self._misfiled_rows(),
             [],
-            "every grid row's source_id must be its document's source",
+            "every node's source_id must be its document's source",
         )
         # ...and the join must actually have matched something, or the
         # emptiness above would prove nothing.
@@ -2476,7 +2476,7 @@ class IngestedTngPipelineTest(unittest.TestCase):
             [],
             "the index step copies no source's problems; each is read in its own store",
         )
-        # A download names only its raw record; render says which grid row
+        # A download names only its raw record; render says which node
         # that record belongs to, and the reader links the two. These are
         # the rows a person opens from the problem: the claude
         # conversation (its uuid minted from the raw key), Riker's and
@@ -2944,7 +2944,7 @@ class IngestedTngPipelineTest(unittest.TestCase):
                 f"WHERE document_uuid IN ({_sql_in(doomed_docs)});",
             ),
             [],
-            "every grid row of a conversation the raw store lost must go",
+            "every node of a conversation the raw store lost must go",
         )
         self.assertEqual(
             self._query(

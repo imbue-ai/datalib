@@ -1,6 +1,6 @@
 //! One document per child: the days in order, every entry logged for the
 //! child under its day, with who logged it and the note typed with it. A
-//! grid row for the child and for each entry. Months are a grouping a
+//! node for the child and for each entry. Months are a grouping a
 //! search chooses, not a document.
 //! TRANSLATE.md says what becomes what.
 
@@ -28,9 +28,8 @@ use crate::categories;
 use crate::ids;
 use crate::store::{id_of, str_of, Store};
 
-/// v2: one document per child, where v1 had one per child per month.
-/// v3: an entry of a category this build does not know is an `Entry`, not
-///     `Entry (<code>)`.
+/// Bump when what this crate writes for a document changes, so that the
+/// documents already stored are rendered again.
 pub const RENDER_VERSION: u32 = 3;
 
 const SOURCE_LABEL: &str = "Baby Connect";

@@ -2,14 +2,13 @@
 
 Everything a provider needs but should not re-invent: the doltlite-backed
 raw store (`doltlite_raw.rs`, `bulk.rs`), the blob CAS (`blob_cas.rs`), the
-diff scan a render cursor drives (`doltlite_raw::scan_render_units`), the
 content-line grammar iCalendar and vCard share (`content_line.rs`:
 unfolding, quoted parameters, TEXT unescaping, splitting a structured
-value on its unescaped `;`). The render side's shared code is `render/`.
-A source that reads local files also takes `files/` (`datalib_etl_files`),
+value on its unescaped `;`). A source that reads local files also takes `files/` (`datalib_etl_files`),
 which learns what changed on disk; one that reaches a web service takes
 `web/` (`datalib_etl_web`): every request through `latchkey curl`, HTTP
-playback, DAV, and the "listed minus held" bookkeeping.
+playback, DAV, and the "listed minus held" bookkeeping
+([`web/README.md`](web/README.md)).
 
 Provider-specific code does **not** belong here. A provider crate lives in
 `providers/<name>/` and describes only its own tables and its own upserts.
@@ -78,19 +77,17 @@ fetched and a warning when an earlier fetch left a copy; a successful
 attempt — through `record_object_attempt` or the bulk path — clears
 it. **Report a per-record failure through `record_object_error`**, not
 only through `warn!`: a log line is about a run, a problem row is about
-the record, stays until the record fetches, and reaches the screen.
+the record, stays until the record fetches, and is shown to a person.
 The two stamps are UTC and `tz_offset` is the offset the writer's clock
 was in — the pair every stamp we mint is stored as (AGENTS.md,
 "Timestamp convention").
 
 The split keeps `dolt diff` over the data tables reflecting upstream change
 only, not re-fetch churn — which is what makes the reset-then-resync
-"did anything actually change?" assertion mean anything, and what
-keeps a render from re-doing every document on every run: render
-diffs the tables a document declared as inputs, and a `last_seen_at_utc`
-on one of them is a change every time. That includes a scan's
-`*_scan_meta` row, which every document of a file-backed source reads
-its root from. A provider that opts out of the sidecar for scale
+"did anything actually change?" assertion mean anything, and what keeps
+a reader from re-doing everything on every run: a `last_seen_at_utc` on
+a content table is a change every time. That includes a scan's
+`*_scan_meta` row. A provider that opts out of the sidecar for scale
 (`bulk_upsert_entity_in_tx`, file_inventory's entry tables) keeps no stamp
 at all on those rows. `content_tables_changed` is the check: ingest
 the same input twice under two nows and it must name no table — each
@@ -104,35 +101,27 @@ per-file tables (`datalib_etl_files::export_files`).
 
 ## Problems stay in the step that found them
 
-Render's own are nodes too: its store files each as a row of
-`datalib_nodes` under what it is about, which the grid index copies with
-the rest (`docs/dev/data_architecture_parse_and_render.md` §4). The table
-below is what the Manage counts, the problems list and a document's
-banner still read, for every step; `docs/dev/plans/problems_as_nodes.md`
-is the way from one to the other.
-
 Every store a step owns holds a `problems` table (`datalib_problems`,
 in every raw store's `SHARED_DDL`): one row per thing the step could
 not fully do to one record, with a severity, a deterministic id and a
-sweep key. The owner sweeps it — per document in a render store, per
-entity in a raw store — and only the grid index copies it (reader 2
-below). Raw and render stores
-index it as `problems_by_scope` (`scope_kind, scope_key`), and a lookup
-for one record's rows names that index. A problem's
+sweep key. The step that found a problem clears it, per record in a raw
+store. The table's index is `problems_by_scope` (`scope_kind,
+scope_key`), and a lookup for one record's rows names it. A problem's
 id names the record, the field and the reason but not where in the
 record, which moves when the record is edited. Where a record can hold
 several things that each go wrong, name the one by upstream's id for it
-(`Problem::about`), and each is a problem of its own: every image a deck
-lacks. Problems that still share an id are folded into one as the store
-writes them (`datalib_problems::one_per_id`): the row says how many times
-and quotes the first few. A reader finds a step's
-problems in the stores directly in its folder, each read as its `main`
+(`Problem::about`), and each is a problem of its own. Problems that
+still share an id are folded into one as the store writes them
+(`datalib_problems::one_per_id`): the row says how many times and quotes
+the first few.
+
+A reader finds a step's problems in the stores directly in its folder, each read as its `main`
 commit has it, which is what the step last sealed
 (`datalib_step_problems::of_step`); a step with no store of its own
 keeps a `problems.sqlite` there instead (`docs/dev/step_protocol.md`
 §"Problems: what you could not do"). So a download's problem is seen at
-its next seal, whether or not the source's render runs. Stamps are the
-row's own.
+its next seal. The Manage counts read it there
+([`problem_mutes/README.md`](../problem_mutes/README.md)).
 
 A download mints its rows under its source's id, which `datalib-step`
 names once from its group (`datalib_problems::step_source`); a run first
@@ -148,75 +137,39 @@ package that writes a store's `problems` table
 table needs a reason"). A download's problem names
 only its raw entity (`<table>:<id>`, `ProblemKey::record`) and, where it knows them, the
 upstream record (`upstream_entity_kind`, `upstream_id`,
-`upstream_account`); the node it is about is not stored on it.
+`upstream_account`). The node it is about is not stored on it, since a
+download knows no node's uuid.
 
-Render files each as a node (`IndexedMarkdownStore::file_download_problems`),
-at the raw commit it rendered from. What the key is about
-(`download_problems::Subject`) says where:
+Render files each as a node (`IndexedMarkdownStore::file_download_problems`).
+What its key is about (`download_problems::Subject`) says where:
 
 - **A record** goes under the first node its processors name for it that
   the store holds. `RenderProcessor::nodes_of_record` names them nearest
-  first: the node the record is, then what holds it or would, such as a
-  message, its channel, its workspace. None held, and it goes under the
-  source's data.
+  first: the node the record is, then what would hold it. None held, and
+  it goes under the source's data.
 - **A listing, a phase, a config entry upstream lacks, a source gone
-  silent** go under the download's step: they are about a run.
-- **Something skipped for having no identity** goes under the source's
-  data.
+  silent** are about a run, and go under the download's step.
+- **An entry skipped for having no identity** goes under the source's data.
 
-The whole set is compared with what was filed before and only what
-differs is written, so a library with thousands of files over a size
-limit pays for them once. An `info` row makes no node. Where a record was
-filed under a node, the pair is also in the store's `entity_items`, from
-which the grid index's copy of the `problems` rows fills in `item_uuid`
-(`datalib_step_problems::link`): the problem opens that node's document,
-and its banner lists it. Until render has run, a download's problem is no
-node and its row shows unlinked.
+An `info` row makes no node. Only what differs from the last filing is
+written. A record filed under a node is also in the source's
+`entity_items`, by which a reader of the `problems` rows finds that node
+(`datalib_step_problems::link`).
 
-Two steps besides the render keep problems of their own, each under a
-stage no other step writes (`datalib_problems::OWN_STORE_STAGES`):
-`render_time_series`, a file whose time series could not be read
-(`time_series`), and `render_occurrences`, an event whose occurrences
-could not be listed (`occurrences`). Each finds every one of them again
-on each run, so its rows replace the store's whole
-(`datalib_step_problems::replace`), keeping the stamps of the
-unchanged. `unified_grid_and_search_index` keeps only its own rows, about a render store
-it could not read, and drops a source's when it reads that store again.
+Two steps keep problems under a stage no other step writes:
+`render_time_series`
+(`time_series`) and `render_occurrences` (`occurrences`). Each finds
+every one of them again on each run, so its rows replace the store's
+whole (`datalib_step_problems::replace`), keeping the stamps of the
+unchanged.
 
-Two readers read problems:
+The `unified_grid_and_search_index` step copies every step's rows into
+its `step_problems` table at the end of each run
+(`render/src/grid_index/step_problems.rs`), so a problem found since is
+not in that copy yet.
 
-1. **The Manage counts** (`datalib_step_problems::counts_of_steps_but_writing`)
-   count each store's error and warning rows with one `COUNT … GROUP BY`,
-   less the ones a person muted; no row is read. Which step a row
-   counts toward, and why a count opens exactly the rows it counted, is
-   [`problem_mutes/README.md`](../problem_mutes/README.md). A count
-   keeps what it read of each file until the file changes, so a refresh
-   reopens only what moved. It opens no `.doltlite_db` whose step is
-   running (`steps.state` in `system/supervisor.sqlite`): such a store
-   changes at every seal, so each refresh would reopen it, and reopening
-   a large store during a sync has taken seconds
-   ([`doltlite.md`](/docs/dev/doltlite.md#not-yet-measured)). A step
-   reports whole-store counts of the rows it found itself as
-   `problems{severity=…}` metrics — a download at each seal, a render at
-   each checkpoint, every step at its end — and those are what a running
-   step's count is, and what a step that writes no rows (a package's own
-   program) is drawn from, in grey.
-2. **The grid index** copies every step's rows into its `step_problems`
-   table, each with the group it came from, at the end of each
-   `unified_grid_and_search_index` run
-   (`datalib_etl_render::grid_index::step_problems::copy`). It opens a
-   group's stores again only when one of them has moved since the copy
-   last read them (their modification times and sizes, kept in
-   `step_problem_reads`), and replaces that group's rows with what it
-   read, linked. The problems grid and a document's banner read this
-   copy, by index, and open no store. So they show every step's problems
-   as of the index's last run: a step the index does not read as an
-   input (a source's `render_time_series`, `render_occurrences` or
-   `embed`, a package's step) shows a new problem in them only after the
-   index next runs, while its Manage count shows it at once.
-
-A test of any of these reads seeds problems the request has no business
-with and checks the request's statements against a
+A test of any read of problems seeds problems the request has no
+business with and checks the request's statements against a
 `datalib_sql_work::Budget`: the rows they walked and how often each ran
 (`unified_grid_and_search_index_tests/problems_work.rs`).
 
@@ -225,7 +178,7 @@ with and checks the request's statements against a
 Some payloads carry per-fetch fields that describe the fetch rather than the
 object — Slack bumps a channel's `updated` millis spuriously. Left in the
 content payload they make `dolt_diff_<table>` report a change on every
-re-download, which defeats incremental render.
+re-download, and every reader does its work again.
 
 Declare them per-provider as `VolatilePath`s next to the table definition;
 `split_volatile` moves them into the sidecar's `volatile_payload`, and
@@ -266,9 +219,7 @@ get wrong:
 
 Dropping the `jsonb()` wrapper falls back to text storage with no other
 visible difference, so a provider's tests assert the encoding:
-`SELECT typeof(payload)` must be `blob`. Six providers' tests do
-(email, github, gitlab, google_drive, notion, slack); a new one should
-too.
+`SELECT typeof(payload)` must be `blob`. A new provider's should too.
 
 ## Naming the file to open
 
@@ -480,7 +431,7 @@ download outside a sync, run `datalib-step` by hand
 ### A reader opens read-only and pinned
 
 `open_reader(path, commit)` is the read path. It resolves the commit —
-the one the caller names (the render driver's) or HEAD — and opens
+the one the caller names or HEAD — and opens
 `<store>@<hash>` read-only: a detached connection on which every plain
 table name reads that commit and nothing a writer has in flight, the
 schema is that commit's, and "a reader must not write" is the engine's
@@ -532,7 +483,6 @@ checked-out connection from a task spawned at drop, and a per-call
 next open a second handle on the same file (`indexed_markdown::blocking`
 keeps one process-wide runtime for the no-runtime case).
 
-
 ## What a write costs: the transaction is the unit, and the key decides the size
 
 A write rewrites every page its keys fall in, a SQL transaction writes
@@ -557,9 +507,8 @@ What that means here:
   the batch commits without sealing (Slack's is 32 MB).
 - **Key for adjacency where the key is ours.** Rows a run writes
   together should sort together: `(device_id, ts_ms)`,
-  `"{metric}#{date}"`, and the time-prefixed ids `datalib_id` mints (a
-  message's `datalib_nodes.uuid` starts with its `created_at`, so a sync's
-  new rows land at the tree's right edge). Random keys — uuidv4s,
+  `"{metric}#{date}"`, and the time-prefixed ids `datalib_id` mints.
+  Random keys — uuidv4s,
   uuidv5s, content hashes — touch one page per row, and every run's
   commit keeps those pages. See
   `docs/dev/data_architecture_ingestion_practices.md` § "Key a table
@@ -578,9 +527,8 @@ What that means here:
   falls back to a full pass, and a reader pinned at one loses it. Squash
   only commits older than every consumer's cursor, with the writer lock
   held. The one exception is a render store's `--compact`, which folds
-  its whole history: the grid index records each cursor's tree beside
-  its commit, and it and every reader of what it read (the document
-  viewer) find the folded commit by that tree
+  its whole history: a reader that recorded its cursor's tree beside its
+  commit finds the folded commit by that tree
   (`doltlite_raw::open_reader_at_cursor`).
 
 ## Rules every store keeps, and what enforces each
@@ -649,8 +597,7 @@ generated — not on its column names.
   another store. The render store also keeps a ladder
   (`open_derived_laddered`, `indexed_markdown::LADDER`) for a table it
   can fill from what it already holds, which a store then climbs to in
-  its step's `--prepare` rather than rendering again; a table on the
-  ladder is left out of what the render step folds into its params.
+  its step's `--prepare` rather than rendering again.
 
 ### The migration ladder
 
@@ -787,12 +734,7 @@ one is titled `schema: apply DDL (Datalib <version>)`. The table is in
 whole recorded shape before it reads a row, and refuses a store in any
 other shape, or in none** (`datalib_store_meta::require`;
 `datalib/backend/store_meta/README.md` lists each store's shape and the
-reader-open that checks it). Nothing probes for a table or a column:
-`unified_grid_and_search_index` opens a render store through
-`IndexedMarkdownStore::open_for_reading`, which refuses one in another
-shape, and leaves that source as the index had it, with a warning
-naming the step to run; a render refuses a raw store the launch's
-prepare pass could not migrate.
+reader-open that checks it). Nothing probes for a table or a column.
 
 ## Writes: one UPSERT shape, everywhere
 
@@ -821,11 +763,9 @@ its stamps everywhere (`ProblemRow::stamped`). Each such source has a
 test that reads an unchanged input twice and asserts the second
 `commit_run` returns `None`.
 
-`insert_sql` exists for the one path where upserting would be wrong. In
-`unified_grid_and_search_index`, a primary-key collision is a *finding* — two sources minting
-the same `datalib_nodes.uuid` is a correctness emergency — so that path wants the
-generated column list and binds without the `ON CONFLICT` clause, and lets
-the error surface so it can name the other document.
+`insert_sql` is the one exception, for a table where two rows with one
+key are a bug to report (`datalib_nodes`): the same columns and binds
+without the `ON CONFLICT` clause, so the collision is an error.
 
 `BulkUpsertable` itself is defined in `datalib_table` (`backend/table/`, a
 crate of its own with only `sqlx` beneath it) and re-exported as
@@ -838,7 +778,7 @@ SQLite refuses a statement that binds more than 32,766 values
 (`bulk::SQLITE_MAX_VARIABLES`; doltlite keeps the default). A query that
 writes one `?` per id of a whole load set (`WHERE thread_id IN (?,?,…)`)
 passes every test, because test sets are small, and fails for the person
-with the big mailbox: email render did, on a full render (#1156).
+with the big mailbox (#1156).
 
 So a set to match is bound as **one JSON array**:
 
@@ -864,13 +804,10 @@ SQLite has two more limits that only a long list reaches, each a test in
 `unified_grid_and_search_index_tests/planner_facts.rs`:
 
 - **One statement joins at most 500 `SELECT`s** by `UNION ALL`; the
-  501st is refused ("too many terms in compound SELECT"). The places
-  map's tiles once counted their rows with one `SELECT` per range of
-  cells, and a tile at a fine resolution needed more than 500.
+  501st is refused ("too many terms in compound SELECT").
 - **One expression nests at most 1,000 deep**, so a filter of 999 `OR`ed
   conditions runs and one of 1,000 is refused ("Expression tree is too
-  large"). The `place:`, `near:` and `bbox:` terms write their ranges
-  that way, and each stays in the low hundreds.
+  large").
 
 So a set of ranges, any number of them, is bound as one JSON array of
 `[first, last]` pairs, read as a table of its own and joined first, so
@@ -914,19 +851,12 @@ under any plan. A real store is not:
   per email: over an hour, unfinished, on 276k emails. Written as a set,
   `e.id IN (SELECT email_id FROM email_keywords WHERE keyword = '$seen')`,
   the same statement takes a few seconds.
-- **A source's data nodes.** The grid index asked, once per source on
-  every pass, for that source's nodes that have no row. `data_nodes` had
-  no index on `source_id`, so the planner started from every document
-  row in the index (`nodes_by_is_document`, an index on a column
-  with two values) and filtered to the source last: 11–20 s per source
-  on a 1.2M-row index, whether one document had changed or none. The
-  plan held no `SCAN`, so a test that refuses one would have passed it.
-  The index now keeps no `data_nodes`: it writes a node's row with the
-  document or the node it comes from, and asks a source for nothing.
-- **The vector sweep.** Deleting the vectors no chunk names read the
-  whole `vectors` table when every page of it held a 3 KB vector: 150 s
-  cold on a 2.7 GB cache. The vectors have since moved into a file of
-  their own, and the table holds only keys and slots.
+- **An unselective index is no better than a scan.** The grid index asked,
+  once per source, for that source's rows of a table with no index on
+  `source_id`, so the planner started from an index on a column with two
+  values and filtered to the source last: 11–20 s per source on a 1.2M-row
+  index. The plan held no `SCAN`, so a test that refuses one would have
+  passed it.
 
 So:
 
@@ -948,8 +878,7 @@ So:
   is walked whole, without an error, so the plan test below still
   applies. A named index has to exist wherever the statement runs: make
   it on every open, outside the store's shape hash when it changes no
-  row (`grid_index::AUTHORS_INDEX`, `data_nodes::NODE_ROWS_INDEX`,
-  `datalib_problems::BY_SCOPE_INDEX`). A statement shared by many
+  row (`grid_index::AUTHORS_INDEX`). A statement shared by many
   tables takes the index from its caller: a prune's
   `prune::Scope::By` and `prune::OwnedBy` (an edge table's is its
   `CasEdgeRow::OWNED_BY`), the projection a source hands
@@ -969,16 +898,14 @@ So:
 - **Don't reach for `ANALYZE`.** Its statistics are a guess drawn from
   whatever rows a store held when it ran, so two libraries can plan one
   statement two ways, and a plan can change as the rows do. Which index
-  a statement needs is known when it is written; say so in the SQL. What
-  it did to the grid's searches, measured, is in
-  [`search.md`](/docs/dev/search.md) §"Why not `ANALYZE`", and what the grid
-  index tells the planner instead is there too.
+  a statement needs is known when it is written; say so in the SQL
+  (measured on the grid index: [`search.md`](/docs/dev/search.md) §"Why
+  not `ANALYZE`").
 - **Test the plan, not the time.** Run `EXPLAIN QUERY PLAN` on the
   statement over the table's real DDL and assert the index it must
   start from, not only what it must not do: a plan with no `SCAN` can
   still walk most of the table through an unselective index. Templates:
-  `search_index`'s `the_sweep_reads_the_keys_not_the_vectors` names the
-  index it expects; in `providers/email/src/ingest/schema_raw.rs`,
+  in `providers/email/src/ingest/schema_raw.rs`,
   `the_email_id_lookups_are_searched_by_index` refuses a `SCAN` of the
   table, and `the_read_mark_rungs_never_search_a_table_per_email`
   refuses a table searched under a `CORRELATED` subquery. Keep the
@@ -1019,40 +946,14 @@ the type the bytes' leading signature names instead (`sniff.rs`: JPEG,
 PNG, GIF, WebP, PDF, HEIC, AVIF), and logs the disagreement at debug.
 Bytes it does not recognize keep the declared type; TIFF, ZIP and RIFF
 are left out on purpose, because a camera raw file, a `.docx` and a WAV
-are built on them. A CAS filled before this is corrected once, by the
-next download's open: the store's recorded shape counts the one-time
-passes it has had, and pass 1 re-derives every stored type from its
-blob's first bytes. A page already rendered keeps its old file name
-until it is rendered again, and at render a type the provider's edge
-projection names still comes before the CAS's (`BlobBundle::load_many`).
+are built on them.
 
-The bundle is the common vocabulary at both ends. Download adds bytes as they
-arrive and drains the bundle at end of render unit; parse loads the documents'
-bundles with `BlobBundle::load_many`; render then consumes an
-already-loaded bundle — no SQL, no `block_in_place`, no dyn blob reader.
-Parse reads the edge table in one query for every document it loads,
-not one per document. Every render that has attachments loads them a
-batch of documents at a time, cut by bytes, just before the batch
-renders (`datalib_etl_chat_common::blobs` for the chat-shaped ones;
-`docs/dev/data_architecture_parse_and_render.md` §"Memory: a page at a
-time").
-
-**A page links an attachment where the CAS holds it, and render never
-copies it.** The CAS's shape is a contract `datalib-http` reads
-(`datalib/backend/blob_store/README.md`): a page links a file by its
-key, `/data/<group>/<function>/ref/<edge table>/<name>`, held or not, or,
-for a source not on keys yet, at `/data/<group>/<function>/blob/<hash>`
-(`BlobBundle::href_for`), and the server answers either from the file.
-So `load_many` reads each blob's hash, size and type and leaves its
-bytes where they are; a blob remembers which step's CAS holds it
-(`Blob::held`, from where the file sits). Email alone reads the bytes
-(`load_many_with_bytes`), to render each message from its `.eml`. An
-attachment or inline image is a MIME part of that `.eml`, and the page
-links it inside the stored message by the message's key,
-`/data/<group>/<function>/ref/email_blobs/<blob id>/part/<part hash>`
-(`BlobBundle::add_part`), where the part hash is the blake3 of the part's
-decoded bytes. A bundle holds only what a CAS holds, so render writes no
-file beside a page.
+**A reader takes a file's address, never a copy of it.** The CAS's shape
+and its addresses are a contract of their own
+([`blob_store/README.md`](../blob_store/README.md)). `BlobBundle::load_many`
+reads the edges of a batch of owners in one query, with each blob's hash,
+size and type but not its bytes; email alone takes the bytes
+(`load_many_with_bytes`), to read each message from its `.eml`.
 
 **The CAS is plain SQLite, not doltlite**, created through the
 `doltlite_engine=sqlite` URI parameter like the run store. A
@@ -1085,22 +986,19 @@ the CAS was given stays, named or not.
 
 **Nothing resets the CAS.** Delete `blobs.sqlite` and reset the ingest
 step together; deleting the file alone leaves edge rows naming bytes
-that are gone, and the download will not refetch them. A render reports
-each such attachment as a `blob_missing` problem on its message rather
-than calling it unfetched. For the same reason `BlobCas::open` converts
+that are gone, and the download will not refetch them. For the same reason `BlobCas::open` converts
 a `blobs.doltlite_db` an older build left: it copies every blob into a
 temporary plain file, checks the row count and byte total, renames it
 into place and deletes the old store. A crash part-way leaves the old
 store whole and the next open starts over.
 
-**A render opens the CAS through `open_cas_for_render`**, never by
+**A reader of the CAS opens it through `open_cas_for_render`**, never by
 testing for `blobs.sqlite` itself. Each start of the loop brings every
-source's CAS to this build's shape before any render runs, since an
+source's CAS to this build's shape first, since an
 ingest's `--prepare` opens its raw store and its CAS with it when the
 store is older than this build, a `blobs.doltlite_db` is beside it, or
-the CAS records another shape than this build's; a render that still
-finds one refuses it, naming the step to run, rather than reading rows
-in an older shape (`datalib/backend/blob_store/README.md`). The same
+the CAS records another shape than this build's; the reader refuses one
+still in another shape, naming the step to run. The same
 open runs the CAS's one-time passes and records its shape in the same
 transaction, `_datalib_meta`'s `schema_version` counting the passes
 (`datalib_blob_store::SHAPE_VERSION`): pass 1 re-derived each blob's
@@ -1108,24 +1006,11 @@ type from its bytes, pass 2 renamed `byte_len` to `size_bytes`. A CAS
 an older build left counted them in its `user_version`, which the open
 reads when the store records no shape.
 
-**A page names one payload one way, chosen by its content hash**
-(`BlobBundle::filename_for`). A blob's name has a content-addressed stem
-and an extension derived from *this ref's* metadata, so one payload
-reaching the bundle under two refs with different metadata derives two
-names — a Google Calendar invite arrives once as an inline
-`text/calendar` part and once as a named `.ics` attachment. Collapsing
-on `blake3` generalizes where collapsing on the derived name does not:
-an `application/octet-stream` ref paired with a `report.pdf` ref
-collapses too. The winner is picked by a total order over the candidate
-names (prefer one with an extension, then lexicographically smallest),
-never by `HashMap` iteration order, which would make the rendered page
-nondeterministic.
-
 ## A document's remote media
 
-An image a document loads from another host is fetched into its
-source's own blob store only once a person lets it load, and the page
-names it by its key either way. A source takes part with four pieces,
+An image a record loads from another host is listed when the record is
+stored, and fetched into its source's own blob store only once a person
+lets it load. A source takes part with four pieces,
 all shared:
 
 1. **An edge table**, `<source>_remote_media (id, owner_id, name,
@@ -1138,8 +1023,9 @@ all shared:
    text, or `list_json` for an owner stored as JSON records, whose
    every string is read. Where a body's path from the root names a
    file on the source's own site (GitLab's `/uploads/…`),
-   `Text::MarkdownUnder(base)` reads it as an address under `base`. `whole` says the list is everything the owner loads, so an
-   edge it no longer names goes; a body Notion cut short passes false.
+   `Text::MarkdownUnder(base)` reads it as an address under `base`.
+   `whole` says the list is everything the owner loads, so an edge it no
+   longer names goes; a body Notion cut short passes false.
 3. **A rung** that adds the table to a store that has data and lists
    what it already holds: `remote_media::add_tables::<Edge>`, then the
    listing, or `add_and_list_stored::<Edge>(conn, sql)` over `(owner,
@@ -1153,13 +1039,8 @@ all shared:
    (`RunCtx::kept`, read by `datalib_core::asked_for::kept`) is taken from
    that copy rather than from its host.
 
-The render points each reference at
-`ref_address(blob_step, Edge::TABLE, url)` with
-`remote_media::rewrite`. It may only name what the download listed, or
-the page shows a key nothing will fetch: Notion's render rewrites only
-the URLs `remote_urls` finds in the same stored body, and a chat
-source's sets `RenderProfile::remote_media`, which rewrites a message's
-markdown, every string of which the download read.
+A reader of the record may only name a URL the download listed, or it
+names a key nothing will fetch.
 
 An image the source's own service holds, uploaded to a body (GitHub's
 and GitLab's), is read the same way but is the source's own file: it
@@ -1169,26 +1050,3 @@ download fetches every one it does not hold with
 `files` is the source's `OwnFiles`, which says how one is fetched as
 the source's account; the listing's split between the two edges is
 `datalib_etl_forge_ingest_common::media::Hosts`.
-
-## Event store: order is part of the contract
-
-`load_latest_by_key` returns a `Vec` in **first-seen order** — the order
-records appear in `created/`, with an `updated/` record replacing its
-predecessor in place rather than moving it to the end. For an append-only
-stream that is document order, which is what a synthesizer replaying a
-listing endpoint has to reproduce: notion's replayed `/children` listing
-decides `blocks.page_order`, and so the order of the rendered page.
-
-Not a `HashMap`: its order is Rust's per-process hash seed, so a replay
-comes back shuffled — and invisibly, because the seed is fixed within one
-process and a "render twice and compare" test passes against it. Not a
-`BTreeMap` either: sorting by key is not document order and would silently
-reshape the page.
-
-**An unkeyable record is an error, not a skip.** Every `key_of` in this tree
-is built from `unwrap_or_default()` over a few field lookups, so a record
-whose fields don't match yields `""`. Tolerating that loses data twice — every
-unkeyable record collapses onto one entry, and callers then skip the empty
-key, so a whole entity stream reads as "no records". A fixture that spells a
-field the old way (`project_path` for gitlab's `project_full_path`) would
-otherwise contribute zero rows with no failing test.

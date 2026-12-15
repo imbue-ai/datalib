@@ -23,7 +23,7 @@ differs is below.
 
 GitLab discussions are natively threaded — each discussion record
 already carries its full `notes[]` array — so the store keeps one row
-per discussion and render unrolls it into per-note rows. Before a
+per discussion. Before a
 payload is stored, a numeric `v=` parameter is stripped from every
 `avatar_url` (`src/ingest/canonicalize.rs`), so an avatar bump alone
 is not a change.
@@ -33,14 +33,13 @@ millisecond, and the listing is bounded by whole stamps
 (`updated_after`, `updated_before`); GitLab's listing has no cap the
 way GitHub's search has. An MR is held with its whole discussion list
 in one transaction, so one whose discussions would not list stores
-nothing and stays owed, and a seal holds each MR whole or not at all:
-render starts on the first seal and runs again on each later one
+nothing and stays owed, and a seal holds each MR whole or not at all
 (`tests/gitlab_tests/streaming.rs`). `max_mrs` is GitHub's `max_prs`: it counts the
 MRs fetched, not the ones listed at a stamp the store already holds.
 
 An image an MR's description or notes load is listed as GitHub's are
 (`../github/INGEST.md` §"Images in a pull request's bodies"), owned by
-the MR, rung 2 listing them for a store that holds MRs already. A body
+the MR. A body
 names an upload by a path from the root, `/uploads/<secret>/<file>`,
 which GitLab reads under the MR's project, so it is keyed as
 `https://gitlab.com/<project>/uploads/<secret>/<file>` and goes on

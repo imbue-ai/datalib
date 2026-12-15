@@ -45,7 +45,7 @@ pub(crate) fn invocation_env(
 ) -> BTreeMap<String, String> {
     let mut env = base.clone();
     // The folder the runner puts a `needs_file` in, so the step finds it
-    // there (docs/dev/step_protocol.md §"Files a step needs").
+    // there (docs/dev/step_protocol.md §"Files your runs read").
     if let Ok(dir) = &models.dir {
         env.insert(
             datalib_runtime::models::MODELS_DIR_ENV.into(),
@@ -2478,7 +2478,7 @@ mod tests {
             slow,
             quick("slow/keyword", &["slow/render"]),
             quick(
-                "unified_grid_and_search_index/qmd",
+                "unified_grid_and_search_index/index",
                 &["fast/keyword", "slow/keyword"],
             ),
         ])
@@ -2505,7 +2505,7 @@ mod tests {
             .collect();
         assert_eq!(
             finishes.last().map(String::as_str),
-            Some("unified_grid_and_search_index/qmd"),
+            Some("unified_grid_and_search_index/index"),
             "{finishes:?}"
         );
     }

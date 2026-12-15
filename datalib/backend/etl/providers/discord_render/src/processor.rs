@@ -131,7 +131,7 @@ mod tests {
     use super::*;
     use datalib_etl_discord::ingest::schema_raw::message_key;
 
-    /// A download's problem about a file reaches the grid row of its
+    /// A download's problem about a file reaches the node of its
     /// message.
     #[test]
     fn a_file_is_its_messages_row() {

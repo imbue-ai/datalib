@@ -42,8 +42,8 @@ pub trait RenderProcessor: Send + Sync {
         None
     }
 
-    /// The knobs that shape this processor's output — a period, a label
-    /// filter. The driver stores them beside the cursor and, when they
+    /// The knobs that shape this processor's output — a label filter, a
+    /// size cap. The driver stores them beside the cursor and, when they
     /// differ from the stored ones, renders every render unit again rather
     /// than only the changed ones. A processor with no knobs returns the
     /// empty object, which never differs from itself. Every key of a

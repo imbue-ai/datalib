@@ -27,8 +27,7 @@ is `{channel_id}#{thread_ts}` and its link is the thread's permalink.
 
 A thread is in its channel or DM. A channel is in its workspace; a DM
 or group DM is in the workspace's `DMs` (kind `Slack DMs`, which Slack
-has no record of), so the DMs do not bury the channels in the Library
-tree. `DMs` is emitted only for a workspace with a DM that holds a
+has no record of), so the DMs do not bury the channels. `DMs` is emitted only for a workspace with a DM that holds a
 stored message. The login's workspace has the name `auth.test` gave
 it; any other has its team id, which is all the store holds of it.
 Each workspace, `DMs` and channel is emitted once,
@@ -39,9 +38,8 @@ which reads `workspaces`, `channels`, `users` (a DM is named after its
 people) and `messages` whole. The login's workspace is always emitted;
 a channel only when a stored message is in it, found by a seek per
 channel on `messages_by_channel_ts`. The `channels` listing names every
-channel of the workspace, archived and unjoined ones too (850 on one
-real workspace), and the download walks only the ones its config asks
-for. A thread's own row names its channel as its parent.
+channel of the workspace, archived and unjoined ones too, and the
+download walks only the ones its config asks for.
 
 ## People
 
@@ -52,8 +50,7 @@ scope served it, their title and their avatar's address. A person from
 another organization, such as a Slack Connect partner, is listed with
 their own team's id; their card keeps it in its handle and its id, and
 sits in the same `People`, since the render writes no workspace for
-their team. The account's own card is marked as the account, so `me`
-finds its Slack user and email.
+their team. The account's own card is marked as the account.
 `People` and every card are one render unit, `people`, which reads
 `users` and `workspaces` whole (`contact_common::emit_directory`): a
 changed profile renders every card again, and a user Slack stops
@@ -86,11 +83,10 @@ not mirrored yet`. A first sync reads the newest of the whole
 workspace first, and a stopped run leaves threads owed, so a root can
 sit in the store for hours before its replies do
 ([`../slack/INGEST.md`](../slack/INGEST.md) §"What a run still owes").
-Without the line it reads like a message nobody answered.
 
 The count is the root payload's `reply_count`. What is held is the
 replies stored under the thread, counted, a broadcast reply among
-them: what the page shows. The thread's `held_version` would say only
+them. The thread's `held_version` would say only
 whether the last read of it was whole, not how many replies are
 missing, and lives in a sidecar every attempt rewrites. A
 `reply_count` that is not a number is a problem on the root, and the
@@ -99,8 +95,7 @@ root shows no line.
 The line needs nothing extra to stay true. A reply's row carries its
 root's key, which is the thread's render unit key, so a reply that arrives
 renders its thread again, and the root's own row changes when Slack's
-count does. `slack_tests`'s `reply_count` module holds a thread whose
-read failed, then reads it, and checks the incremental render.
+count does (`slack_tests`'s `reply_count` module).
 
 ## Blocks and attachments
 
@@ -137,8 +132,7 @@ What is still not drawn (a `call`, `table`, `input` or `file` block, an
 attachment with nothing to show) gets one `info` row on the document,
 on the first message holding it, naming the kinds:
 `2 messages here hold what is not shown: call block, table block`. Not a
-warning: it is no fault of the sync, and it shows on the document's
-banner.
+warning: it is no fault of the sync.
 
 ## mrkdwn
 
