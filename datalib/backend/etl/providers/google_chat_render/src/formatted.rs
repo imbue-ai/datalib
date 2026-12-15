@@ -1,18 +1,26 @@
-//! A message's `formattedText`, Google's text with its formatting, in
-//! the markup chat-common turns into markdown
-//! (`datalib_etl_chat_common::mrkdwn`): Slack's, which Google's is but
-//! for its backslash escapes and the three things [`as_mrkdwn`] rewrites.
+//! A message's `formattedText`, Google's text with its formatting, as
+//! markdown. Google writes it in one of two syntaxes and the message's
+//! `markupSyntax` says which: markdown, with a few tags of Google's own,
+//! or Chat's markup, which is Slack's but for what [`as_mrkdwn`] rewrites
+//! (`datalib_etl_chat_common::mrkdwn`).
 
 use std::sync::LazyLock;
 
 use datalib_etl_chat_common::mrkdwn::{
     encode, is_link, replace_constructs, to_commonmark, Dialect,
 };
+use datalib_etl_render::html::escape_md_inline;
+use pulldown_cmark::{Event, Options, Parser};
 use regex::{Captures, Regex};
 
-static MD_LINK: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"\[([^\[\]<>|\n]*)\]\(((?:https?|mailto):[^\s()<>|]+)\)").unwrap()
-});
+/// The `markupSyntax` of a message in markdown.
+const MARKDOWN: &str = "MARKUP_SYNTAX_MARKDOWN";
+
+/// Each tag in HTML, and each `<` that opens none.
+static TAG: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"<(?:(/?[a-z-]+)((?:\s[^<>]*)?)>)?").unwrap());
+static ATTR: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r#"\s(data-[a-z-]+)="([^"]*)""#).unwrap());
 
 /// The user the `<…>` whose inside is `inner` names: `<users/{id}>`,
 /// or `<users/all>` for everyone in the space.
@@ -25,79 +33,61 @@ pub fn mentioned_user(inner: &str) -> Option<&str> {
     plain.then_some(inner)
 }
 
-/// The first of the private-use characters that hold an escaped ASCII
-/// character, one each, through the translation.
-const HELD_BASE: u32 = 0xE100;
-
-/// `formatted` as markdown. Google escapes a character it shows as typed
-/// the way CommonMark does, `\*` outside code; Slack's markup has no
-/// escapes, so each is held aside through the translation and written
-/// back as markdown's own.
-pub fn to_markdown(formatted: &str, plain: &str, dialect: &dyn Dialect) -> String {
-    let translated = to_commonmark(&as_mrkdwn(&hold_escapes(formatted), plain), dialect);
-    translated
-        .chars()
-        .flat_map(|c| match held(c) {
-            Some(typed) => vec!['\\', typed],
-            None => vec![c],
-        })
-        .collect()
+/// `formatted`, in the syntax its message's `markupSyntax` names, as
+/// markdown.
+pub fn to_markdown(formatted: &str, syntax: Option<&str>, dialect: &dyn Dialect) -> String {
+    match syntax {
+        Some(MARKDOWN) => with_tags_drawn(formatted, dialect),
+        _ => to_commonmark(&as_mrkdwn(formatted), dialect),
+    }
 }
 
-fn held(c: char) -> Option<char> {
-    let typed = char::from_u32((c as u32).checked_sub(HELD_BASE)?)?;
-    typed.is_ascii_punctuation().then_some(typed)
-}
-
-/// Each `\` and the ASCII punctuation after it, outside code, as the one
-/// character that holds it; a holding character already there is dropped.
-fn hold_escapes(formatted: &str) -> String {
-    let mut out = String::with_capacity(formatted.len());
-    let mut chars = formatted.chars().peekable();
-    let (mut in_block, mut in_span) = (false, false);
-    while let Some(c) = chars.next() {
-        match c {
-            '\\' if !in_block && !in_span => match chars.next_if(char::is_ascii_punctuation) {
-                Some(typed) => out.extend(char::from_u32(HELD_BASE + typed as u32)),
-                None => out.push(c),
-            },
-            '`' => {
-                let mut run = 1;
-                while chars.next_if_eq(&'`').is_some() {
-                    run += 1;
-                }
-                match run {
-                    1 if !in_block => in_span = !in_span,
-                    3.. if !in_span => in_block = !in_block,
-                    _ => {}
-                }
-                out.extend(std::iter::repeat_n('`', run));
-            }
-            c if held(c).is_some() => {}
-            c => out.push(c),
+/// Google's markdown as it wrote it, its own tags drawn and any other
+/// tag as text.
+fn with_tags_drawn(markdown: &str, dialect: &dyn Dialect) -> String {
+    let extensions = Options::ENABLE_TABLES | Options::ENABLE_STRIKETHROUGH;
+    let mut out = String::with_capacity(markdown.len());
+    let mut copied = 0;
+    for (event, at) in Parser::new_ext(markdown, extensions).into_offset_iter() {
+        if matches!(event, Event::Html(_) | Event::InlineHtml(_)) {
+            out.push_str(&markdown[copied..at.start]);
+            out.push_str(
+                &TAG.replace_all(&markdown[at.clone()], |tag: &Captures<'_>| {
+                    drawn(tag, dialect).unwrap_or_else(|| tag[0].replace('<', "&lt;"))
+                }),
+            );
+            copied = at.end;
         }
     }
+    out.push_str(&markdown[copied..]);
     out
 }
 
-/// `formatted` as Slack's markup:
+/// What one of the tags Google documents shows as; `None` for any other.
+/// A citation's sources are not in the text, so it is its text alone.
+fn drawn(tag: &Captures<'_>, dialect: &dyn Dialect) -> Option<String> {
+    let attrs = tag.get(2).map_or("", |m| m.as_str());
+    let attr = |name: &str| {
+        let found = ATTR.captures_iter(attrs).find(|a| &a[1] == name)?;
+        Some(found[2].to_string())
+    };
+    match tag.get(1)?.as_str() {
+        "u" if attrs.is_empty() => Some("<u>".to_string()),
+        "/u" => Some("</u>".to_string()),
+        "chat-user" => Some(dialect.named(&attr("data-user")?)?.markdown),
+        "chat-emoji" => Some(escape_md_inline(&attr("data-emoji-name")?)),
+        "chat-citation" | "/chat-user" | "/chat-emoji" | "/chat-citation" => Some(String::new()),
+        _ => None,
+    }
+}
+
+/// Chat's markup as Slack's:
 ///
-/// 1. An app's link is written `[label](url)`, which Google draws as a
-///    link; it becomes `<url|label>`. Where `plain`, the message's
-///    `text`, holds the same characters, someone typed them, and they
-///    stay as typed.
-/// 2. A `* ` that opens a line outside code is a bullet Google draws.
-/// 3. A `<…>` that names no one and is no link is text someone typed,
+/// 1. A `* ` that opens a line outside code is a bullet Google draws.
+/// 2. A `<…>` that names no one and is no link is text someone typed,
 ///    and is written as text.
-pub fn as_mrkdwn(formatted: &str, plain: &str) -> String {
-    let linked = MD_LINK.replace_all(formatted, |caps: &Captures<'_>| {
-        match plain.contains(&caps[0]) {
-            true => caps[0].to_string(),
-            false => format!("<{}|{}>", &caps[2], &caps[1]),
-        }
-    });
-    let bulleted = bullets(&linked);
-    replace_constructs(&bulleted, |inner| {
+fn as_mrkdwn(formatted: &str) -> String {
+    replace_constructs(&bullets(formatted), |inner| {
         let known = mentioned_user(inner).is_some() || is_link(inner);
         (!known).then(|| encode(&format!("<{inner}>")))
     })
@@ -121,35 +111,17 @@ fn bullets(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use datalib_etl_chat_common::mrkdwn::Named;
 
-    /// An app's `[label](url)` showed as typed, brackets and address and
-    /// all, where Google draws a link.
-    #[test]
-    fn an_apps_link_is_a_link_and_a_typed_one_is_text() {
-        assert_eq!(
-            as_mrkdwn("See [the log](https://e.test/log?a=1&b=2).", "See the log."),
-            "See <https://e.test/log?a=1&b=2|the log>."
-        );
-        assert_eq!(
-            as_mrkdwn("[x](https://e.test)", "[x](https://e.test)"),
-            "[x](https://e.test)",
-            "typed, it is in the plain text too"
-        );
-    }
+    /// Knows one person, Riker.
+    struct Riker;
 
-    #[test]
-    fn a_bullet_is_drawn_and_code_is_left_alone() {
-        assert_eq!(
-            as_mrkdwn("Duty:\n* Bridge\n* Sickbay\n```\n* not\n```", ""),
-            "Duty:\n• Bridge\n• Sickbay\n```\n* not\n```"
-        );
-    }
-
-    struct NoOne;
-
-    impl Dialect for NoOne {
-        fn named(&self, _: &str) -> Option<datalib_etl_chat_common::mrkdwn::Named> {
-            None
+    impl Dialect for Riker {
+        fn named(&self, inner: &str) -> Option<Named> {
+            (mentioned_user(inner)? == "users/1702").then(|| Named {
+                markdown: "[@William Riker](chip)".to_string(),
+                text: "@William Riker".to_string(),
+            })
         }
         fn emojize(&self, text: &str) -> String {
             text.to_string()
@@ -157,37 +129,105 @@ mod tests {
     }
 
     fn md(formatted: &str) -> String {
-        to_markdown(formatted, "", &NoOne)
+        to_markdown(formatted, Some(MARKDOWN), &Riker)
     }
 
-    /// Google escapes a `!` it shows as typed, `\!`, and the backslash
-    /// was kept as typed too, so every such message read "Engage\!".
-    #[test]
-    fn googles_escape_shows_the_character_alone() {
-        assert_eq!(md(r"Engage\! Make it so\!\!"), r"Engage\! Make it so\!\!");
-        assert_eq!(md(r"a typed backslash: \\"), r"a typed backslash: \\");
+    fn chat(formatted: &str) -> String {
+        to_markdown(formatted, Some("MARKUP_SYNTAX_CHAT"), &Riker)
     }
 
-    /// An escaped character is the character typed, never the markup it
-    /// would otherwise open: no bold, no bullet, no link, no mention.
+    /// The same characters mean different things in the two: `*x*` is
+    /// bold in one and italic in the other. A message that names no
+    /// syntax is in Chat's.
     #[test]
-    fn an_escaped_character_opens_no_markup() {
-        assert_eq!(md(r"\*not bold\* but *bold*"), r"\*not bold\* but **bold**");
-        assert_eq!(md("\\* not a bullet"), r"\* not a bullet");
-        assert_eq!(md(r"\<users/1701\>"), r"\<users/1701\>");
-        assert_eq!(md(r"\[x\](https://e.test)"), r"\[x\](https://e.test)");
+    fn a_message_is_read_in_the_syntax_it_names() {
+        assert_eq!(chat("*a* _b_ ~c~"), "**a** _b_ ~~c~~");
+        assert_eq!(to_markdown("*a*", None, &Riker), "**a**");
+        assert_eq!(md("*a* **b** ~~c~~"), "*a* **b** ~~c~~");
     }
 
-    /// In code a backslash is the character typed.
+    /// Google wraps markdown at 80 columns, inside a link's label too. A
+    /// label so wrapped was not seen as a link, and showed its brackets
+    /// and its address.
     #[test]
-    fn a_backslash_in_code_is_kept() {
-        assert_eq!(md(r"run `ls \*` now"), r"run `ls \*` now");
+    fn a_link_google_wrapped_is_still_a_link() {
+        let wrapped = "Riker shared [Away team\nrotations](https://e.test/d?a=1&b=2).";
+        assert_eq!(md(wrapped), wrapped);
+    }
+
+    /// What someone typed arrives escaped, and opens nothing.
+    #[test]
+    fn what_google_escaped_stays_as_typed() {
+        for typed in [
+            r"Engage\!",
+            r"\*not bold\*",
+            r"\[x\](https://e.test)",
+            r"\<users/1702>",
+            r"\<chat-user data-user=x>",
+        ] {
+            assert_eq!(md(typed), typed);
+        }
+    }
+
+    #[test]
+    fn googles_own_tags_are_drawn() {
+        assert_eq!(
+            md("(<chat-user data-user=\"users/1702\"></chat-user>) engage"),
+            "([@William Riker](chip)) engage"
+        );
+        assert_eq!(
+            md("<chat-emoji data-emoji-name=\":red_alert:\"></chat-emoji> <u>now</u>"),
+            r":red_alert: <u>now</u>"
+        );
+        assert_eq!(
+            md("Shields <chat-citation data-id=\"1\">hold</chat-citation>."),
+            "Shields hold."
+        );
+    }
+
+    /// Any other tag is text, a block of them too: only Google's own are
+    /// markup here.
+    #[test]
+    fn a_tag_google_does_not_document_is_text() {
+        assert_eq!(md("a <b onclick=x>b</b>"), "a &lt;b onclick=x>b&lt;/b>");
+        assert_eq!(
+            md("<details>\n<chat-user data-user=\"users/9\">"),
+            "&lt;details>\n&lt;chat-user data-user=\"users/9\">"
+        );
+        assert_eq!(md("<!-- x"), "&lt;!-- x");
+    }
+
+    #[test]
+    fn code_is_left_alone() {
+        for code in [
+            "`<chat-user data-user=\"users/1702\">`",
+            "```\n<u>\n\\!\n```",
+        ] {
+            assert_eq!(md(code), code);
+        }
+    }
+
+    /// Chat's own markup has no escapes: a backslash is one typed, and
+    /// markdown typed there is text.
+    #[test]
+    fn chat_markup_has_no_escapes_and_no_markdown() {
+        assert_eq!(chat(r"a typed \!"), r"a typed \\!");
+        assert_eq!(chat("[x](https://e.test)"), r"\[x\](https://e.test)");
+        assert_eq!(chat("<https://e.test|log>"), "[log](https://e.test)");
+    }
+
+    #[test]
+    fn a_bullet_is_drawn_and_code_is_left_alone() {
+        assert_eq!(
+            as_mrkdwn("Duty:\n* Bridge\n* Sickbay\n```\n* not\n```"),
+            "Duty:\n• Bridge\n• Sickbay\n```\n* not\n```"
+        );
     }
 
     #[test]
     fn a_construct_naming_no_one_is_text() {
         assert_eq!(
-            as_mrkdwn("<users/1701> <https://e.test|log> <b>", ""),
+            as_mrkdwn("<users/1701> <https://e.test|log> <b>"),
             "<users/1701> <https://e.test|log> &lt;b&gt;"
         );
     }
