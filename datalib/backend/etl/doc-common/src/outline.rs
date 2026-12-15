@@ -3,9 +3,9 @@
 
 use std::ops::Range;
 
-use datalib_etl_render::kinds::HEADING;
 use datalib_id::{composite_key, Identity};
 use datalib_schema::data_nodes::{DataNodeRow, Lineage};
+use datalib_schema::kinds::Kind;
 
 use crate::Block;
 
@@ -51,8 +51,10 @@ pub struct HeadingNodes {
 }
 
 impl HeadingNodes {
-    /// `mint` gives a heading its id.
+    /// `kind` is what each is to a person, a `Heading` or a deck's
+    /// `Slide`, and `mint` gives each its id.
     pub fn new(
+        kind: Kind,
         outline: Vec<Heading>,
         source_id: &str,
         in_document: &Lineage,
@@ -63,7 +65,7 @@ impl HeadingNodes {
         for (i, heading) in outline.iter().enumerate() {
             let id = mint(heading);
             let parent = heading.parent.map_or(in_document, |p| &inside[p]);
-            let node = DataNodeRow::new(&id.uuid, source_id, HEADING)
+            let node = DataNodeRow::new(&id.uuid, source_id, kind)
                 .named(heading.name.clone())
                 .upstream(id.entity_kind, id.natural_key, None)
                 .sort_key(format!("{:010}", i + 1))
@@ -160,6 +162,7 @@ pub fn key(name: &str) -> String {
 mod tests {
     use super::*;
     use crate::Inline;
+    use datalib_etl_render::kinds::HEADING;
 
     fn h(level: u8, s: &str) -> Block {
         Block::Heading {
@@ -254,7 +257,7 @@ mod tests {
             entity_kind: "heading",
             at: None,
         };
-        let nodes = HeadingNodes::new(outline(&blocks), "src", &in_doc, mint);
+        let nodes = HeadingNodes::new(HEADING, outline(&blocks), "src", &in_doc, mint);
         let parent = |i: usize| nodes.nodes[i].parent_uuid.as_deref();
         assert_eq!(
             (parent(0), parent(1), parent(2)),

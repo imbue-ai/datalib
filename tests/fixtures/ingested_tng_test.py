@@ -419,21 +419,31 @@ DRIVE_IMAGES_LEFT_OUT = (
     "docs.google.com or googleusercontent.com: "
     "https://holodeck.example/p2_bandi.png, https://holodeck.example/p2_tunnels.png"
 )
-DRIVE_IMAGES_MISSING = (
-    "a36eab1d-28d3-5650-b24b-c7828143c393"
-    f"|warning|render|markdown|{DRIVE_DECK}|{DRIVE_DECK}"
-    "|image|blob_missing|2 times: /slides/1/pageElements/1/image/contentUrl; "
-    "/slides/1/pageElements/2/image/contentUrl"
-)
+# Each is a problem of its own, on the slide it is missing from.
+DRIVE_SECOND_SLIDE = "00000000-0000-88fd-b596-80c647a4bac4"
+DRIVE_IMAGES_MISSING = [
+    (
+        "97d0f089-3893-5acd-b984-7e9aea359c20"
+        f"|warning|render|markdown|{DRIVE_DECK}|{DRIVE_SECOND_SLIDE}"
+        "|image|blob_missing|The Bandi city, simulated"
+    ),
+    (
+        "341ff42a-457e-5b05-8a31-1afa4bd87fc0"
+        f"|warning|render|markdown|{DRIVE_DECK}|{DRIVE_SECOND_SLIDE}"
+        "|image|blob_missing|The tunnels below it, simulated"
+    ),
+]
 # The Klingon reception is on three calendars, and the second and third
-# copies each say something else.
-CALENDAR_COPIES_DIFFER = (
-    "e1b8532a-e588-5ab1-90ed-38d335176f61"
-    "|info|parse|markdown|00000000-0000-8809-b2d8-95faeb21f0ec"
-    "|||deliberate_loss|2 times: Engineering holds this event too, and its "
-    "copy says something else; that copy is not shown; Ten Forward holds this "
-    "event too, and its copy says something else; that copy is not shown"
-)
+# copies each say something else: a problem for each.
+CALENDAR_COPIES_DIFFER = [
+    f"{problem}|info|parse|markdown|00000000-0000-8809-b2d8-95faeb21f0ec"
+    f"|||deliberate_loss|{calendar} holds this event too, and its copy says "
+    "something else; that copy is not shown"
+    for problem, calendar in [
+        ("9656b856-c7a3-5052-9b35-b2cd9b39b59c", "Engineering"),
+        ("4a80dff0-88a3-5fd7-9ee9-eeb36f3d7080", "Ten Forward"),
+    ]
+]
 EXPECTED_PROBLEMS = {
     "claude-api": [POISONED_PROBLEM, CLAUDE_ATTACHMENT_WITHOUT_BYTES],
     "garmin": [GARMIN_RIDE_WITH_NO_FIT],
@@ -452,8 +462,8 @@ EXPECTED_PROBLEMS = {
             FACEBOOK_GROUP_LEFT_SINCE,
         ]
     ),
-    "google-drive": sorted([DRIVE_IMAGES_LEFT_OUT, DRIVE_IMAGES_MISSING]),
-    "tng_calendar": [CALENDAR_COPIES_DIFFER],
+    "google-drive": sorted([DRIVE_IMAGES_LEFT_OUT, *DRIVE_IMAGES_MISSING]),
+    "tng_calendar": sorted(CALENDAR_COPIES_DIFFER),
     "tng_notes": [NOTE_NOT_UTF8],
     "tng_pdfs": [PDFS_WITH_NO_TEXT, PDF_THAT_WILL_NOT_IDENTIFY],
     "whatsapp": [

@@ -18,11 +18,23 @@ use crate::unsupported::Unsupported;
 pub struct DocBody {
     pub blocks: Vec<Block>,
     pub unsupported: Vec<Unsupported>,
-    /// Images the JSON names whose bytes the store does not hold.
-    pub images_missing: Vec<String>,
-    /// Headings with no `headingId` (or in a tab with no `tabId`), which
-    /// nothing can key a row on.
+    pub images_missing: Vec<MissingImage>,
+    /// Headings with no `headingId` (or in a tab with no `tabId`), or
+    /// slides with no `objectId`, which nothing can key a row on.
     pub headings_unkeyed: Vec<String>,
+}
+
+/// An image the JSON names whose bytes the store does not hold.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MissingImage {
+    /// Where its link was.
+    pub pointer: String,
+    /// What it is called, as the page shows it.
+    pub name: String,
+    /// Its id within the file.
+    pub id: Option<String>,
+    /// The `objectId` of the slide it is on, in a deck.
+    pub slide: Option<String>,
 }
 
 /// Families Docs offers that are monospace. A run in one is code.
@@ -513,7 +525,12 @@ impl Cx<'_> {
         );
         let src = self.images.get(&pointer).cloned();
         if src.is_none() {
-            self.out.images_missing.push(pointer);
+            self.out.images_missing.push(MissingImage {
+                pointer,
+                name: alt.to_string(),
+                id: Some(composite_key(&[tab.id.unwrap_or_default(), id])),
+                slide: None,
+            });
         }
         Ok(Inline::Image {
             alt: alt.to_string(),
@@ -1047,7 +1064,12 @@ mod tests {
             markdown(&body.blocks),
             "*(image not downloaded: NCC-1701-D)*"
         );
-        assert_eq!(body.images_missing, vec![pointer.to_string()]);
+        let missing: Vec<&str> = body
+            .images_missing
+            .iter()
+            .map(|m| m.pointer.as_str())
+            .collect();
+        assert_eq!(missing, [pointer]);
     }
 
     #[test]
