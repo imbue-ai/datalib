@@ -15,7 +15,7 @@ latchkey signs in through, then sign in:
 
 ```sh
 latchkey auth browser-prepare google-chat
-latchkey auth browser google-chat
+latchkey auth browser google-chat --scopes https://www.googleapis.com/auth/chat.spaces.readonly,https://www.googleapis.com/auth/chat.messages.readonly,https://www.googleapis.com/auth/chat.memberships.readonly,https://www.googleapis.com/auth/chat.messages.reactions.readonly
 ```
 
 The prepare step also sets up the Chat app Google requires before it
