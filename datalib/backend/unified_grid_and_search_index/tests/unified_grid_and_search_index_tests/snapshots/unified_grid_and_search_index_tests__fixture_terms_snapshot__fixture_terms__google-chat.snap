@@ -95,6 +95,13 @@ expression: source.render()
   about: Data
   about: email:data@enterprise.starfleet
   about: google:id/110000000000000001704
+00000000-0000-8421-8b3a-c47c3c5c0ad7  Google Chat
+  title: Ship's Computer
+  participant: google:id/110000000000000001709
+  subject: google:id/110000000000000001709
+0b758bd6-f6fb-81c0-97ed-5fc2b7694159  Google Chat Message
+  from: google:id/110000000000000001709
+  author: Ship's Computer
 00000000-0000-843c-9287-1bd388089c4f  Google Chat
   title: Deleted User
   participant: email:picard@enterprise.starfleet
@@ -145,3 +152,7 @@ expression: source.render()
   about: Deanna Troi
   about: email:troi@enterprise.starfleet
   about: google:id/110000000000000001703
+00000000-0000-8ea6-b3d2-8c8b83da1bbe  Contact
+  title: Ship's Computer
+  about: Ship's Computer
+  about: google:id/110000000000000001709
