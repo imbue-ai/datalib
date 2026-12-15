@@ -185,6 +185,11 @@ WORKDIR /workspaces/datalib
 # base under /root/.cache/bazel, which `devcontainer.json` puts on a
 # named volume; only the CI publish passes `PREFETCH_OUTPUT_BASE=true`.
 ARG PREFETCH_OUTPUT_BASE=false
+# rules_python keeps its interpreter's bytecode in this directory, or, when
+# it is unset, in one under $HOME. Bazel fetches a repository again when a
+# variable its rule read has changed, and a CI runner's HOME is not this
+# one, so unset it costs every run a download of Python.
+ENV RULES_PYTHON_PYCACHE_DIR=/opt/bazel/python-pycache
 RUN --mount=type=bind,source=.,target=/workspaces/datalib,rw \
     if [ "${PREFETCH_OUTPUT_BASE}" = "true" ]; then \
         bazelisk --batch --host_jvm_args=-Xmx2048m \
