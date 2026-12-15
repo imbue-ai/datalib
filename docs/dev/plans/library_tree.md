@@ -560,8 +560,6 @@ Each step is one PR and is useful alone.
      *Manage* cannot be made; step 6 mints them.
    - **A link to a contact or a contact label**: Home takes them as
      soon as each has a `datalib:` name the store's `Target` reads.
-   - **`docs/dev/plans/datalib_uris.md`'s §"One name for a node"** is
-     not in its Claude Doc yet.
 6. **Pin a node** (§4): `libraryTreeView` takes a `root`. Built: `root`
    is any node's `datalib:` name, a source's, an applet's or a node's;
    each area Datalib makes is named `datalib:node/<uuid>` like any
@@ -776,11 +774,6 @@ Each step is one PR and is useful alone.
    the groups, each on its steps; a source's group and steps answer
    their place under *Manage* at `GET /library/path`, and its places
    theirs under its data node.
-
-`docs/dev/plans/datalib_uris.md`, whose Claude Doc is the source of
-truth, gets §"One name for a node" (a person's folder, a link and each
-area as a `node`, and an applet's node) before step 5, and
-`datalib/backend/uri/README.md` when step 5 lands.
 
 ## Questions
 
