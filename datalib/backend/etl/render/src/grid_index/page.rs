@@ -749,15 +749,17 @@ pub(super) enum ProblemsRead {
 }
 
 /// Put `rows`, which the source's render store holds, in place of what the
-/// index holds of them. `true` when there was anything to change.
+/// index holds of them, leaving the ones it filed itself. `true` when there was anything to change.
 pub(super) async fn copy_problem_nodes(
     conn: &mut SqliteConnection,
     source: &str,
     read: &ProblemsRead,
     rows: &[ProblemNodeRow],
 ) -> Result<bool> {
+    if matches!(read, ProblemsRead::Of(uuids) if uuids.is_empty()) {
+        return Ok(false);
+    }
     let deleted = match read {
-        ProblemsRead::Of(uuids) if uuids.is_empty() => return Ok(false),
         ProblemsRead::Of(uuids) => sql!(
             "etl.render.grid.delete_changed_problem_nodes",
             "DELETE FROM problem_nodes WHERE uuid IN (SELECT value FROM json_each(?))"
@@ -766,7 +768,8 @@ pub(super) async fn copy_problem_nodes(
         .bind(serde_json::to_string(uuids)?),
         ProblemsRead::Whole => sql!(
             "etl.render.grid.delete_problem_nodes_of_source",
-            "DELETE FROM problem_nodes INDEXED BY problem_nodes_by_source WHERE source_id = ?"
+            "DELETE FROM problem_nodes INDEXED BY problem_nodes_by_source WHERE source_id = ? \
+                AND uuid NOT IN (SELECT uuid FROM problems_filed_here)"
         )
         .query()
         .bind(source),
@@ -779,7 +782,10 @@ pub(super) async fn copy_problem_nodes(
     Ok(deleted > 0 || !rows.is_empty())
 }
 
-async fn insert_problem_nodes(conn: &mut SqliteConnection, rows: &[ProblemNodeRow]) -> Result<()> {
+pub(super) async fn insert_problem_nodes(
+    conn: &mut SqliteConnection,
+    rows: &[ProblemNodeRow],
+) -> Result<()> {
     let (head, columns) = datalib_etl::bulk::insert_head::<ProblemNodeRow>();
     values(
         conn,

@@ -1,6 +1,6 @@
 # A problem is a node
 
-*Proposal (2026-12-10); steps 1 to 6 of §"Order of work" built, the
+*Proposal (2026-12-10); steps 1 to 7 of §"Order of work" built, the
 rest not. Decided 2026-12-14: everything is a `datalib_node`, the
 config's groups and steps included, indexed and kept current in the
 grid index (§"The config's entries are rows"); Manage keeps reading the
@@ -259,12 +259,12 @@ running step's `problems{severity=…}` metric go.
 **Steps that write no source's nodes**: `embed`, `embed_images`,
 `render_time_series`, `render_occurrences`, the grid index itself, a
 package's step, and the runner's own (restarts, sandbox refusals). Each
-sends `problem` lines naming a node (its own step's when it knows no
-better), a severity, a code and a message, and the runner keeps them in
-one plain SQLite file, `system/problems.sqlite`. A run that succeeds
-replaces that step's rows; a run that fails only adds and updates. The
-grid index copies the file's rows into `data_nodes` and
-`problem_nodes` with the rest.
+keeps its `problems` rows where it does today, its own store or the
+`problems.sqlite` in its folder, and the grid index, which already reads
+those each run, files each as a node. (This said the steps would send a
+new kind of `problem` line, and the runner keep them all in one
+`system/problems.sqlite`. Neither was needed: the rows name what they are
+about, and `covered` already says which of them a run replaces.)
 
 ## Mutes are annotations
 
@@ -343,10 +343,13 @@ changes.
    so dropping it here would have emptied them. A library upgraded to
    this sees a source's download problems as nodes the next time that
    source syncs.
-7. **The other steps and the runner** send the new `problem` line, kept
-   in `system/problems.sqlite`. So does the download of a source that
-   renders nothing (`linear`, `media`, `file_inventory`), whose problems
-   no render files.
+7. **The index files the problems no render does.** Built
+   (`grid_index::problem_filing`): those of the other steps, the runner's,
+   and a download's while the index has read no render of its source, so
+   `linear`, `media` and `file_inventory` too. `step_problems` says which
+   step and which kind of store each came from, which is what decides.
+   A time-series or occurrences problem names its record's node
+   (`item_uuid`).
 8. **The Manage counts, "Needs you", the banner and the grid** read the
    nodes; mutes become annotations.
 9. **Delete** what §"What goes" lists, with the rung that takes
@@ -358,11 +361,7 @@ changes.
 
 ## Open questions
 
-1. **Replacing on success** (§"Who writes a problem") needs a step like
-   `embed`, which only looks at what is new, to send its standing
-   problems again on every run. Whether it can do that cheaply, or needs
-   a narrower rule, is open.
-2. **How many problem nodes one run may make.** A broken credential can
+1. **How many problem nodes one run may make.** A broken credential can
    fail every record. Today's rule (N failures in a row give up, as one
    run-level row) stays; whether that is enough once each problem is a
    node in the grid has not been measured.

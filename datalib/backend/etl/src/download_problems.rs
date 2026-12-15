@@ -662,6 +662,8 @@ pub enum Subject<'a> {
     Silent(&'a str),
     /// An entry of this part of the download, read and not stored.
     Skipped(&'a str),
+    /// A program the step ran.
+    Process(&'a str),
     /// The raw record `id` of `table`.
     Record {
         table: &'a str,
@@ -682,6 +684,7 @@ impl<'a> Subject<'a> {
                 Subject::Setting { setting, value }
             }
             (None, SILENT_PREFIX) => Subject::Silent(rest),
+            (None, datalib_problems::PROCESS_PREFIX) => Subject::Process(rest),
             (None, SKIPPED_PREFIX) => Subject::Skipped(rest.split_once(':')?.0),
             (None, _) => Subject::Record {
                 table: first,
@@ -698,6 +701,7 @@ impl std::fmt::Display for Subject<'_> {
             Subject::Phase(name) => write!(f, "the {name} phase"),
             Subject::Setting { setting, value } => write!(f, "config {setting}: {value}"),
             Subject::Silent(name) => write!(f, "config entry {name}"),
+            Subject::Process(program) => write!(f, "the program {program}"),
             Subject::Skipped(part) => write!(f, "an entry in {part}, skipped"),
             Subject::Record { table, id } => write!(f, "{table} record {id}"),
         }

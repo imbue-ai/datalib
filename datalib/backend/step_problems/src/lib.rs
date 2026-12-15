@@ -12,6 +12,7 @@ use anyhow::{Context, Result};
 use datalib_problems::{Problem, ProblemRow, Scope, ScopeKind, Stage};
 use datalib_sql::{sql, sql_id, Sql};
 use datalib_step_protocol::Covered;
+use datalib_store_meta::StoreKind;
 use datalib_table::BulkUpsertable as _;
 use datalib_time::StoredStamp;
 use sqlx::sqlite::{SqliteConnectOptions, SqlitePool, SqlitePoolOptions};
@@ -308,7 +309,7 @@ async fn set_up(pool: &SqlitePool) -> Result<()> {
             .execute(pool)
             .await?;
     }
-    datalib_store_meta::write(pool, datalib_store_meta::StoreKind::StepProblems, &want).await?;
+    datalib_store_meta::write(pool, StoreKind::StepProblems, &want).await?;
     Ok(())
 }
 
@@ -327,6 +328,8 @@ pub async fn read(path: &Path) -> Result<Vec<ProblemRow>> {
 /// holding problems gives none.
 #[derive(Debug, Clone, Default)]
 struct Held {
+    /// `None` for a store that holds no problems.
+    kind: Option<StoreKind>,
     rows: Vec<ProblemRow>,
     items: Vec<(String, String)>,
     /// What it holds of these is in another shape than this build reads:
@@ -337,7 +340,7 @@ struct Held {
 /// What a store says, in its `_datalib_meta`, about the problems it holds.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Holds {
-    Problems(datalib_store_meta::StoreKind),
+    Problems(StoreKind),
     Nothing,
     /// In another shape than this build reads: its step writes it in
     /// this shape when it runs again.
@@ -392,9 +395,7 @@ async fn holds(pool: &SqlitePool, path: &Path) -> Result<Holds> {
     }
     // The render store's own tables have no version of their own to read
     // here, and this crate sits below the one that knows their shape.
-    if kind == datalib_store_meta::StoreKind::Render
-        && !has_schema_object(pool, "table", "entity_items").await?
-    {
+    if kind == StoreKind::Render && !has_schema_object(pool, "table", "entity_items").await? {
         return Ok(Holds::OtherShape);
     }
     Ok(Holds::Problems(kind))
@@ -412,6 +413,7 @@ async fn read_with(path: &Path, plain: bool) -> Result<Held> {
                 return anyhow::Ok(held);
             }
         };
+        held.kind = Some(kind);
         held.rows = sql!(
             "step_problems.list_problems",
             "SELECT * FROM problems ORDER BY scope_key, problem_uuid"
@@ -422,7 +424,7 @@ async fn read_with(path: &Path, plain: bool) -> Result<Held> {
         .iter()
         .map(ProblemRow::from_row)
         .collect::<Result<_>>()?;
-        if kind == datalib_store_meta::StoreKind::Render {
+        if kind == StoreKind::Render {
             held.items = sql!(
                 "step_problems.list_entity_items",
                 "SELECT entity_key, item_uuid FROM entity_items ORDER BY entity_key"
@@ -484,11 +486,18 @@ pub fn times_opened(file: &Path) -> usize {
         .unwrap_or(0)
 }
 
+/// A problem, and what kind of store its step keeps it in.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Kept {
+    pub store: StoreKind,
+    pub row: ProblemRow,
+}
+
 /// One step's problems, or why they could not be read.
 #[derive(Debug)]
 pub struct OfStep {
     pub step_id: String,
-    pub rows: Vec<ProblemRow>,
+    pub rows: Vec<Kept>,
     /// `(entity_key, item_uuid)`: render's map from a raw record a
     /// download's problem names to the node it belongs to.
     pub items: Vec<(String, String)>,
@@ -516,7 +525,10 @@ pub async fn of_step(data_root: &Path, step_id: &str) -> OfStep {
                 if held.other_shape {
                     out.other_shape.push(file.clone());
                 }
-                out.rows.extend(held.rows);
+                if let Some(store) = held.kind {
+                    out.rows
+                        .extend(held.rows.into_iter().map(|row| Kept { store, row }));
+                }
                 out.items.extend(held.items);
             }
             Err(e) => out.unread.push(format!("{e:#}")),
@@ -698,7 +710,10 @@ pub fn link(steps: &mut [OfStep]) {
                 .map(move |(entity, item)| ((g.clone(), entity.clone()), item.clone()))
         })
         .collect();
-    for row in steps.iter_mut().flat_map(|s| s.rows.iter_mut()) {
+    for row in steps
+        .iter_mut()
+        .flat_map(|s| s.rows.iter_mut().map(|k| &mut k.row))
+    {
         if row.item_uuid.is_some()
             || row.stage != Stage::Fetch
             || row.scope_kind != ScopeKind::Entity

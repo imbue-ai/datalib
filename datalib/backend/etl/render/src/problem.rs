@@ -156,7 +156,7 @@ pub struct Filing {
 }
 
 impl Filing {
-    fn under(node: &HeldNode) -> Self {
+    pub(crate) fn under(node: &HeldNode) -> Self {
         Self {
             parent_uuid: node.uuid.clone(),
             place_uuid: if node.is_place {
@@ -209,15 +209,47 @@ impl From<datalib_id::Identity> for NodeName {
 /// the first of `named` the store holds, else in its source; what is no
 /// record under the step.
 pub fn filing_of_download(row: &ProblemRow, step_id: &str, named: &[&HeldNode]) -> Filing {
+    if is_about_the_run(row) {
+        return Filing::under_the_step(step_id);
+    }
+    named.first().map_or_else(
+        || Filing::in_the_source(&row.source_id),
+        |n| Filing::under(n),
+    )
+}
+
+/// Where the index files a problem of the step `step_id`: as
+/// [`filing_of_download`] does, but `data` is the node of its source's
+/// data where the index holds one, and a problem of a group that has none
+/// (an index's) is under its step.
+pub fn filing_of_step(
+    row: &ProblemRow,
+    step_id: &str,
+    named: &[&HeldNode],
+    data: Option<&HeldNode>,
+) -> Filing {
+    match named.first().copied().or(data) {
+        Some(node) if !is_about_the_run(row) => Filing::under(node),
+        _ => Filing::under_the_step(step_id),
+    }
+}
+
+/// Whether a problem is about a part of the run, or of its config, and so
+/// about no record.
+fn is_about_the_run(row: &ProblemRow) -> bool {
     use datalib_etl::download_problems::Subject;
+    if row.scope_kind == ScopeKind::Markdown {
+        return false;
+    }
     match Subject::parse(&row.scope_key) {
         Some(
-            Subject::Listing(_) | Subject::Phase(_) | Subject::Setting { .. } | Subject::Silent(_),
-        ) => Filing::under_the_step(step_id),
-        Some(Subject::Record { .. } | Subject::Skipped(_)) | None => named.first().map_or_else(
-            || Filing::in_the_source(&row.source_id),
-            |n| Filing::under(n),
-        ),
+            Subject::Listing(_)
+            | Subject::Phase(_)
+            | Subject::Setting { .. }
+            | Subject::Silent(_)
+            | Subject::Process(_),
+        ) => true,
+        Some(Subject::Record { .. } | Subject::Skipped(_)) | None => false,
     }
 }
 
@@ -303,11 +335,12 @@ fn message(row: &ProblemRow) -> String {
         Some(Subject::Phase(name)) => format!("The {name} phase"),
         Some(Subject::Setting { setting, value }) => format!("The setting {setting}: {value}"),
         Some(Subject::Silent(name)) => name.to_string(),
+        Some(Subject::Process(program)) => format!("The program {program}"),
         Some(Subject::Skipped(part)) => format!("An entry in {part}"),
         Some(Subject::Record { table, .. }) => format!("A record of {table}"),
     };
     let what = match (&row.field, &subject) {
-        (None, _) | (_, Some(Subject::Setting { .. })) => record,
+        (None, _) | (_, Some(Subject::Setting { .. } | Subject::Process(_))) => record,
         (Some(field), None) => field.clone(),
         (Some(field), Some(_)) => format!("{field} of {}", lower_first(&record)),
     };

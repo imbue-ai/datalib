@@ -173,7 +173,7 @@ files = ["*/unified_grid_and_search_index/db.sqlite"]
 why = "Once per index pass: `search_sources` holds one row per source."
 
 [[scan]]
-statement = "/* sql:etl.render.counts.count_own */ INSERT INTO temp.counts_own (uuid, was, now) SELECT k.uuid, coalesce(c.own, 0), CASE WHEN n.uuid IS NULL THEN 0 WHEN n.document_uuid IS NULL THEN 1 ELSE (SELECT count(*) FROM datalib_nodes d INDEXED BY nodes_by_document WHERE d.document_uuid = n.uuid) END FROM temp.counts_candidates k LEFT JOIN datalib_nodes n INDEXED BY sqlite_autoindex_datalib_nodes_1 ON n.uuid = k.uuid LEFT JOIN node_counts c ON c.node_uuid = k.uuid WHERE n.uuid IS NULL OR n.document_uuid IS NULL OR n.document_uuid = n.uuid"
+statement = "/* sql:etl.render.counts.count_own */ INSERT INTO temp.counts_own (uuid, was, now) SELECT k.uuid, coalesce(c.own, 0), CASE WHEN n.uuid IS NULL THEN 0 WHEN n.document_uuid IS NULL THEN 1 WHEN n.document_uuid <> n.uuid THEN 0 ELSE (SELECT count(*) FROM datalib_nodes d INDEXED BY nodes_by_document WHERE d.document_uuid = n.uuid) END FROM temp.counts_candidates k LEFT JOIN datalib_nodes n INDEXED BY sqlite_autoindex_datalib_nodes_1 ON n.uuid = k.uuid LEFT JOIN node_counts c ON c.node_uuid = k.uuid WHERE n.uuid IS NULL OR n.document_uuid IS NULL OR n.document_uuid = n.uuid OR c.own > 0"
 files = ["*/unified_grid_and_search_index/db.sqlite"]
 why = "Reads this follow's own staging table, `temp.counts_candidates`, whole by design; each row's node and count are seeks."
 
@@ -1110,7 +1110,7 @@ files = ["*/render_markdown/indexed_markdown.doltlite_db"]
 why = "Once per render pass: the render store's own problems by severity, a few rows beside the documents."
 
 [[scan]]
-statement = "/* sql:etl.render.grid.list_documents_by_source */ SELECT source_id, uuid AS document_uuid FROM datalib_nodes INDEXED BY documents_by_source WHERE is_document = 1 UNION ALL SELECT n.source_id, n.uuid AS document_uuid FROM datalib_nodes n INDEXED BY nodes_by_document WHERE n.document_uuid IS NULL AND n.provider <> ?1"
+statement = "/* sql:etl.render.grid.list_documents_by_source */ SELECT source_id, uuid AS document_uuid FROM datalib_nodes INDEXED BY documents_by_source WHERE is_document = 1 UNION ALL SELECT n.source_id, n.uuid AS document_uuid FROM datalib_nodes n INDEXED BY nodes_by_document WHERE n.document_uuid IS NULL AND n.provider <> ?1 AND n.uuid NOT IN (SELECT uuid FROM problems_filed_here)"
 files = ["*/unified_grid_and_search_index/db.sqlite"]
 why = "Reads every row by design: the statement has no WHERE that an index answers. Once a pass, every document and every node in no document the index holds, by source: all of `documents_by_source`, one entry a document, and the rows `nodes_by_document` holds under a null `document_uuid`."
 
@@ -1873,3 +1873,23 @@ why = "A render reads this lookup table whole on every pass to name what it draw
 statement = "/* sql:google_chat_render.list_payloads */ SELECT id, json(payload) FROM users WHERE payload IS NOT NULL ORDER BY id"
 files = ["*/ingest/entities.doltlite_db"]
 why = "A render reads this lookup table whole on every pass to name what it draws: one row per person a message names, few beside the messages."
+
+[[scan]]
+statement = "/* sql:etl.render.grid.list_groups_with_problems */ SELECT r.group_id, c.source_id IS NOT NULL FROM step_problem_reads r LEFT JOIN source_cursors c ON c.source_id = r.group_id"
+files = ["*/unified_grid_and_search_index/db.sqlite"]
+why = "Once per index pass: a row a group, with whether the index has read a render of it, which says which of its stores' problems the index files."
+
+[[scan]]
+statement = "/* sql:etl.render.grid.list_problems_filed_here */ SELECT uuid FROM problems_filed_here"
+files = ["*/unified_grid_and_search_index/db.sqlite"]
+why = "Once per index pass: the problems the index filed itself, those no render store files, compared whole with what the steps say now. A render's own are not in the table."
+
+[[scan]]
+statement = "/* sql:etl.render.grid.read_nodes_of_problems_filed_here */ SELECT n.* FROM problems_filed_here f CROSS JOIN datalib_nodes n INDEXED BY sqlite_autoindex_datalib_nodes_1 ON n.uuid = f.uuid"
+files = ["*/unified_grid_and_search_index/db.sqlite"]
+why = "Once per index pass, as list_problems_filed_here: the node of each, found by its id."
+
+[[scan]]
+statement = "/* sql:etl.render.grid.read_problem_nodes_filed_here */ SELECT p.* FROM problems_filed_here f CROSS JOIN problem_nodes p INDEXED BY sqlite_autoindex_problem_nodes_1 ON p.uuid = f.uuid"
+files = ["*/unified_grid_and_search_index/db.sqlite"]
+why = "Once per index pass, as list_problems_filed_here: what only a problem has, found by its id."
