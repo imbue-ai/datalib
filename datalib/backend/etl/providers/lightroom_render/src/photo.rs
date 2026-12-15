@@ -2,7 +2,6 @@
 //! document from, and when it was taken. Pure; the processor reads the
 //! rows and emits what this returns.
 
-use chrono::{NaiveDateTime, TimeZone, Utc};
 use datalib_etl_photo_common::{PhotoDoc, PhotoSource};
 use datalib_id::{IdNamespace, Identity};
 use datalib_photo_schema::{
@@ -11,6 +10,8 @@ use datalib_photo_schema::{
 };
 use datalib_schema::providers::Provider;
 use datalib_time::{parse_strict, NamedZone};
+use jiff::civil::DateTime;
+use jiff::tz::{AmbiguousOffset, Offset};
 
 use crate::read::ImageRow;
 use crate::xmp::{self, XmpFields};
@@ -213,9 +214,9 @@ pub fn capture_time(capture: &str, xmp: &XmpFields, zone: Option<&NamedZone>) ->
     parse_strict(&at).is_ok().then_some(Capture { at, from })
 }
 
-fn civil(s: &str) -> Option<NaiveDateTime> {
-    NaiveDateTime::parse_from_str(s, "%Y-%m-%dT%H:%M:%S%.f")
-        .or_else(|_| NaiveDateTime::parse_from_str(s, "%Y-%m-%dT%H:%M:%S"))
+fn civil(s: &str) -> Option<DateTime> {
+    DateTime::strptime("%Y-%m-%dT%H:%M:%S%.f", s)
+        .or_else(|_| DateTime::strptime("%Y-%m-%dT%H:%M:%S", s))
         .ok()
 }
 
@@ -238,13 +239,16 @@ fn offset_of(stamp: &str, from: OffsetFrom) -> Option<String> {
 /// The zone's offset at a wall-clock time: the earlier one in the hour
 /// the clocks go back, and in the hour they skip, the one in force just
 /// before it.
-fn zone_offset(zone: &NamedZone, wall: &NaiveDateTime) -> String {
-    use chrono::LocalResult;
-    let at = match zone.from_local(wall) {
-        LocalResult::Single(t) | LocalResult::Ambiguous(t, _) => t,
-        LocalResult::None => zone.at(&Utc.from_utc_datetime(wall)),
+fn zone_offset(zone: &NamedZone, wall: &DateTime) -> String {
+    let offset = match zone.from_local(*wall).offset() {
+        AmbiguousOffset::Unambiguous { offset } | AmbiguousOffset::Fold { before: offset, .. } => {
+            offset
+        }
+        AmbiguousOffset::Gap { .. } => Offset::UTC
+            .to_timestamp(*wall)
+            .map_or(Offset::UTC, |at| zone.offset_at(at)),
     };
-    at.format("%:z").to_string()
+    datalib_time::offset_rfc3339(offset)
 }
 
 fn round(v: f64, places: i32) -> f64 {
@@ -465,6 +469,17 @@ mod tests {
                 "Risa",
                 "Shore leave › Risa"
             ]
+        );
+    }
+
+    /// A zone's offset before 1900 has seconds (Berlin's `+00:53:28`),
+    /// which an RFC 3339 stamp cannot carry; it is written to the minute.
+    #[test]
+    fn a_configured_zone_s_old_offset_is_written_to_the_minute() {
+        let berlin = NamedZone::get("Europe/Berlin").unwrap();
+        assert_eq!(
+            capture_time("1880-06-01T12:00:00", &XmpFields::default(), Some(&berlin)).map(|c| c.at),
+            Some("1880-06-01T12:00:00+00:53".to_string())
         );
     }
 

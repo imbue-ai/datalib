@@ -34,8 +34,8 @@ fn labels() -> Value {
 fn secs(since: &str) -> i64 {
     datalib_time::parse_strict(since)
         .unwrap()
-        .inner()
-        .timestamp()
+        .to_unix_millis()
+        .div_euclid(1000)
 }
 
 fn message(id: &str, thread: &str, label_ids: &[&str]) -> Value {

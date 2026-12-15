@@ -60,8 +60,7 @@ impl DataProcessor for YolinkIngest {
         ctx.run_store(pool, None, |sealer| async {
             let now_ms = datalib_time::parse_strict(ctx.now)
                 .with_context(|| format!("yolink: run stamp {:?}", ctx.now))?
-                .inner()
-                .timestamp_millis();
+                .to_unix_millis();
             let s = ingest::fetch(ingest::FetchOptions {
                 db,
                 sync: self.sync.clone(),

@@ -6,11 +6,13 @@
 
 use std::collections::BTreeMap;
 
-use chrono::{DateTime, Duration, FixedOffset, NaiveDate, NaiveDateTime, TimeZone, Utc};
-use datalib_time::NamedZone;
+use datalib_time::{IsoOffsetTimestamp, NamedZone};
+use jiff::civil::{Date, DateTime, Time};
+use jiff::tz::Offset;
+use jiff::{SignedDuration, Timestamp};
 
-use crate::recur::{Rule, Until};
-use crate::when::{EventTime, Zone};
+use crate::recur::{add_days, Rule, Until};
+use crate::when::{fixed_offset, in_zone, EventTime, Unresolved, Zone};
 
 /// `[from, until)`: an occurrence is in it when any of it is, as
 /// Google's `timeMin` and `timeMax` read. A window with no `from`
@@ -18,12 +20,12 @@ use crate::when::{EventTime, Zone};
 /// series may never end.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Window {
-    pub from: Option<DateTime<Utc>>,
-    pub until: DateTime<Utc>,
+    pub from: Option<Timestamp>,
+    pub until: Timestamp,
 }
 
 impl Window {
-    fn holds(&self, start: DateTime<Utc>, end: DateTime<Utc>) -> bool {
+    fn holds(&self, start: Timestamp, end: Timestamp) -> bool {
         let not_over_before = |from| end > from || (end == start && start >= from);
         start < self.until && self.from.is_none_or(not_over_before)
     }
@@ -57,6 +59,8 @@ pub enum Unexpandable {
     Rule(String),
     /// A `TZID` the zone database does not know.
     Zone(String),
+    /// A time past the years a timestamp holds (-9999 to 9999).
+    OutOfRange,
 }
 
 impl std::fmt::Display for Unexpandable {
@@ -64,6 +68,7 @@ impl std::fmt::Display for Unexpandable {
         match self {
             Unexpandable::Rule(why) => write!(f, "repeat rule: {why}"),
             Unexpandable::Zone(z) => write!(f, "unknown time zone {z:?}"),
+            Unexpandable::OutOfRange => write!(f, "a time past the year 9999"),
         }
     }
 }
@@ -125,48 +130,50 @@ pub fn span(
     start: &EventTime,
     end: Option<&EventTime>,
     calendar_zone: Option<&str>,
-) -> Result<(DateTime<Utc>, DateTime<Utc>), Unexpandable> {
+) -> Result<(Timestamp, Timestamp), Unexpandable> {
     let s = instant_of(start, calendar_zone)?;
     let e = match end {
         Some(end) => instant_of(end, calendar_zone)?.max(s),
         // RFC 5545: an all-day event with no end lasts the day.
-        None if start.is_all_day() => instant_of(&next_day(start), calendar_zone)?,
+        None if start.is_all_day() => instant_of(&next_day(start)?, calendar_zone)?,
         None => s,
     };
     Ok((s, e))
 }
 
 /// The instant `t` begins at, all-day dates where the calendar is.
-pub fn instant_of(
-    t: &EventTime,
-    calendar_zone: Option<&str>,
-) -> Result<DateTime<Utc>, Unexpandable> {
+pub fn instant_of(t: &EventTime, calendar_zone: Option<&str>) -> Result<Timestamp, Unexpandable> {
     let t = match t {
         EventTime::Date(d) => EventTime::At {
-            local: d.and_hms_opt(0, 0, 0).expect("midnight exists"),
+            local: d.to_datetime(Time::midnight()),
             zone: Zone::Floating,
         },
         other => other.clone(),
     };
     t.instant(calendar_zone)
-        .map(|i| i.at.with_timezone(&Utc))
+        .map(|i| i.at.timestamp())
         .map_err(|e| match e {
-            crate::when::Unresolved::UnknownZone(z) => Unexpandable::Zone(z),
-            crate::when::Unresolved::BadOffset(o) => Unexpandable::Zone(format!("UTC{o:+}s")),
+            Unresolved::UnknownZone(z) => Unexpandable::Zone(z),
+            Unresolved::BadOffset(o) => Unexpandable::Zone(format!("UTC{o:+}s")),
+            Unresolved::OutOfRange => Unexpandable::OutOfRange,
         })
 }
 
-fn next_day(t: &EventTime) -> EventTime {
-    match t {
-        EventTime::Date(d) => EventTime::Date(*d + Duration::days(1)),
+fn next_day(t: &EventTime) -> Result<EventTime, Unexpandable> {
+    Ok(match t {
+        EventTime::Date(d) => EventTime::Date(d.tomorrow().map_err(|_| Unexpandable::OutOfRange)?),
         other => other.clone(),
-    }
+    })
 }
 
 /// Orders occurrences by when they begin; the key breaks a tie between
 /// two that begin together, so neither is lost.
-fn sort_key(at: DateTime<Utc>, start: &EventTime) -> String {
-    format!("{}|{}", at.to_rfc3339(), start.key(None))
+fn sort_key(at: Timestamp, start: &EventTime) -> String {
+    format!(
+        "{}|{}",
+        IsoOffsetTimestamp::utc(at).to_rfc3339(),
+        start.key(None)
+    )
 }
 
 /// The clock a series runs on: the zone its first start is written in.
@@ -205,25 +212,28 @@ impl Clock {
         })
     }
 
-    fn local_of(&self, t: &EventTime) -> NaiveDateTime {
+    fn local_of(&self, t: &EventTime) -> DateTime {
         match t {
-            EventTime::Date(d) => d.and_hms_opt(0, 0, 0).expect("midnight exists"),
+            EventTime::Date(d) => d.to_datetime(Time::midnight()),
             EventTime::At { local, .. } => *local,
         }
     }
 
     /// The time this clock reads `local` as, written the way the
     /// series' first start is.
-    fn time_at(&self, local: NaiveDateTime) -> EventTime {
+    fn time_at(&self, local: DateTime) -> EventTime {
         let zone = match self {
             Clock::Date => return EventTime::Date(local.date()),
             Clock::Named(_, n) => Zone::Named(n.clone()),
             Clock::GoogleNamed(tz, n) => {
-                let at = resolve(tz, local);
+                let (local, offset_seconds) = match in_zone(tz, local) {
+                    Some(at) => (at.wall(), at.offset_secs()),
+                    None => (local, 0),
+                };
                 return EventTime::At {
-                    local: at.naive_local(),
+                    local,
                     zone: Zone::Fixed {
-                        offset_seconds: at.offset().local_minus_utc(),
+                        offset_seconds,
                         name: Some(n.clone()),
                     },
                 };
@@ -241,35 +251,27 @@ impl Clock {
     /// Whether `local` is on or before `UNTIL`. A UTC `UNTIL` is an
     /// instant, so `local` is read in the series' zone first; a date
     /// takes in the whole of its day there.
-    fn within_until(&self, local: NaiveDateTime, until: Option<&Until>) -> bool {
+    fn within_until(&self, local: DateTime, until: Option<&Until>) -> bool {
         match until {
             None => true,
             Some(Until::Date(d)) => local.date() <= *d,
             Some(Until::Local(u)) => local <= *u,
-            Some(Until::Utc(u)) => self.utc_of(local) <= u.and_utc(),
+            Some(Until::Utc(u)) => self.utc_wall_of(local) <= *u,
         }
     }
 
-    fn utc_of(&self, local: NaiveDateTime) -> DateTime<Utc> {
-        match self {
+    /// What UTC's clock reads when this one reads `local`; `local` itself
+    /// where this clock cannot place it.
+    fn utc_wall_of(&self, local: DateTime) -> DateTime {
+        let at = match self {
             Clock::Named(tz, _) | Clock::GoogleNamed(tz, _) | Clock::Floating(Some(tz)) => {
-                resolve(tz, local).with_timezone(&Utc)
+                in_zone(tz, local).map(|t| t.timestamp())
             }
-            Clock::Fixed(o) => FixedOffset::east_opt(*o)
-                .and_then(|z| z.from_local_datetime(&local).single())
-                .map_or_else(|| local.and_utc(), |t| t.with_timezone(&Utc)),
-            Clock::Date | Clock::Utc | Clock::Floating(None) => local.and_utc(),
-        }
+            Clock::Fixed(o) => fixed_offset(*o).and_then(|z| z.to_timestamp(local).ok()),
+            Clock::Date | Clock::Utc | Clock::Floating(None) => None,
+        };
+        at.map_or(local, |at| Offset::UTC.to_datetime(at))
     }
-}
-
-/// A local time in `tz`; one in the spring-forward gap moves past it,
-/// as `EventTime::instant` reads it (RFC 5545 §3.3.5).
-fn resolve(tz: &NamedZone, local: NaiveDateTime) -> DateTime<FixedOffset> {
-    tz.from_local(&local)
-        .earliest()
-        .or_else(|| tz.from_local(&(local + Duration::hours(1))).earliest())
-        .unwrap_or_else(|| local.and_utc().fixed_offset())
 }
 
 /// How long each occurrence lasts. On the series' own clock when the
@@ -280,8 +282,8 @@ fn resolve(tz: &NamedZone, local: NaiveDateTime) -> DateTime<FixedOffset> {
 enum Length {
     None,
     Days(i64),
-    Wall(Duration),
-    Exact(Duration, Clock),
+    Wall(SignedDuration),
+    Exact(SignedDuration, Clock),
 }
 
 impl Length {
@@ -294,14 +296,16 @@ impl Length {
             return Ok(Length::None);
         };
         Ok(match (start, end) {
-            (EventTime::Date(s), EventTime::Date(e)) => Length::Days((*e - *s).num_days()),
+            (EventTime::Date(s), EventTime::Date(e)) => {
+                Length::Days(i64::from((*e - *s).get_days()))
+            }
             (EventTime::At { local: s, .. }, EventTime::At { local: e, .. })
                 if start.zone_name() == end.zone_name() && same_kind(start, end) =>
             {
-                Length::Wall(*e - *s)
+                Length::Wall(e.duration_since(*s))
             }
             _ => Length::Exact(
-                instant_of(end, calendar_zone)? - instant_of(start, calendar_zone)?,
+                instant_of(end, calendar_zone)?.duration_since(instant_of(start, calendar_zone)?),
                 Clock::of(end, calendar_zone)?,
             ),
         })
@@ -314,9 +318,13 @@ impl Length {
     ) -> Result<Option<EventTime>, Unexpandable> {
         Ok(match (self, start) {
             (Length::None, _) => None,
-            (Length::Days(n), EventTime::Date(d)) => Some(EventTime::Date(*d + Duration::days(*n))),
+            (Length::Days(n), EventTime::Date(d)) => Some(EventTime::Date(
+                add_days(*d, *n).ok_or(Unexpandable::OutOfRange)?,
+            )),
             (Length::Wall(d), EventTime::At { local, zone }) => {
-                let local = *local + *d;
+                let local = local
+                    .checked_add(*d)
+                    .map_err(|_| Unexpandable::OutOfRange)?;
                 Some(match zone {
                     Zone::Fixed {
                         name: Some(n),
@@ -332,7 +340,9 @@ impl Length {
                 })
             }
             (Length::Exact(d, clock), _) => {
-                let at = instant_of(start, calendar_zone)? + *d;
+                let at = instant_of(start, calendar_zone)?
+                    .checked_add(*d)
+                    .map_err(|_| Unexpandable::OutOfRange)?;
                 Some(clock.time_at_instant(at))
             }
             // A start whose shape differs from the first one's is an
@@ -356,19 +366,18 @@ fn same_kind(a: &EventTime, b: &EventTime) -> bool {
 }
 
 impl Clock {
-    fn time_at_instant(&self, at: DateTime<Utc>) -> EventTime {
+    fn time_at_instant(&self, at: Timestamp) -> EventTime {
         self.time_at(self.local_at(at))
     }
 
     /// What this clock reads at `at`.
-    fn local_at(&self, at: DateTime<Utc>) -> NaiveDateTime {
+    fn local_at(&self, at: Timestamp) -> DateTime {
         match self {
             Clock::Named(tz, _) | Clock::GoogleNamed(tz, _) | Clock::Floating(Some(tz)) => {
-                tz.at(&at).naive_local()
+                tz.at(at).wall()
             }
-            Clock::Fixed(o) => FixedOffset::east_opt(*o)
-                .map_or_else(|| at.naive_utc(), |z| at.with_timezone(&z).naive_local()),
-            Clock::Date | Clock::Utc | Clock::Floating(None) => at.naive_utc(),
+            Clock::Fixed(o) => fixed_offset(*o).unwrap_or(Offset::UTC).to_datetime(at),
+            Clock::Date | Clock::Utc | Clock::Floating(None) => Offset::UTC.to_datetime(at),
         }
     }
 }
@@ -378,7 +387,7 @@ impl Clock {
 /// date against a timed series takes out that day's occurrence.
 struct Removed<'a> {
     keys: Vec<String>,
-    days: Vec<NaiveDate>,
+    days: Vec<Date>,
     calendar_zone: Option<&'a str>,
 }
 
@@ -423,7 +432,7 @@ mod tests {
     }
 
     fn window(from: &str, until: &str) -> Window {
-        let p = |s: &str| DateTime::parse_from_rfc3339(s).unwrap().with_timezone(&Utc);
+        let p = |s: &str| s.parse::<Timestamp>().unwrap();
         Window {
             from: Some(p(from)),
             until: p(until),
@@ -436,7 +445,7 @@ mod tests {
                 let at = instant_of(&o.start, zone).unwrap();
                 NamedZone::get(zone.unwrap_or("UTC"))
                     .unwrap()
-                    .at(&at)
+                    .at(at)
                     .to_rfc3339()
             })
             .collect()
@@ -533,12 +542,10 @@ mod tests {
 
     #[test]
     fn an_all_day_series_runs_on_dates_and_its_window_is_the_calendars_day() {
-        let start = EventTime::Date(NaiveDate::from_ymd_opt(2026, 12, 24).unwrap());
-        let end = EventTime::Date(NaiveDate::from_ymd_opt(2026, 12, 26).unwrap());
+        let start = EventTime::Date(jiff::civil::date(2026, 12, 24));
+        let end = EventTime::Date(jiff::civil::date(2026, 12, 26));
         let rules = ["FREQ=YEARLY".to_string()];
-        let removed = [EventTime::Date(
-            NaiveDate::from_ymd_opt(2027, 12, 24).unwrap(),
-        )];
+        let removed = [EventTime::Date(jiff::civil::date(2027, 12, 24))];
         let s = Series {
             start: &start,
             end: Some(&end),
@@ -556,14 +563,18 @@ mod tests {
         assert_eq!(days, ["Thu 24 Dec 2026", "Sun 24 Dec 2028"]);
         assert_eq!(
             occ[1].end,
-            Some(EventTime::Date(
-                NaiveDate::from_ymd_opt(2028, 12, 26).unwrap()
-            ))
+            Some(EventTime::Date(jiff::civil::date(2028, 12, 26)))
         );
         // The 24th in Los Angeles begins at 08:00 UTC.
         let (s, e) = span(&occ[0].start, occ[0].end.as_ref(), Some(LA)).unwrap();
-        assert_eq!(s.to_rfc3339(), "2026-12-24T08:00:00+00:00");
-        assert_eq!(e.to_rfc3339(), "2026-12-26T08:00:00+00:00");
+        assert_eq!(
+            IsoOffsetTimestamp::utc(s).to_rfc3339(),
+            "2026-12-24T08:00:00+00:00"
+        );
+        assert_eq!(
+            IsoOffsetTimestamp::utc(e).to_rfc3339(),
+            "2026-12-26T08:00:00+00:00"
+        );
     }
 
     /// Google writes a series' start with the calendar's offset; each

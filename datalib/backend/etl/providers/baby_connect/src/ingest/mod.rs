@@ -17,7 +17,6 @@ pub mod home;
 pub mod schema_raw;
 
 use anyhow::Result;
-use chrono::NaiveDate;
 use datalib_etl::raw_store::{Batch, Sealer};
 use datalib_etl::run_problems::{self, RunProblems};
 use datalib_etl::upstream::Upstream;
@@ -26,6 +25,7 @@ use datalib_etl_web::coverage::{self, Span};
 use datalib_etl_web::http::LatchkeySettings;
 use datalib_etl_web::run_ended::{self, RunEnded};
 use datalib_time::{IsoOffsetTimestamp, TimeBound};
+use jiff::civil::Date;
 use serde::Serialize;
 use serde_json::Value;
 
@@ -87,7 +87,7 @@ impl FetchSummary {
 struct Ctx<'a> {
     opts: &'a FetchOptions,
     found: &'a RunProblems,
-    today: NaiveDate,
+    today: Date,
     requests: u64,
     /// Every read and write of the store goes through this until the run
     /// ends: it holds the store's one connection between seals.
@@ -135,9 +135,9 @@ impl Ctx<'_> {
 
     /// The first and last day to read: the configured window, else the
     /// eldest child's birthday and today.
-    fn window(&self, kids: &[Value]) -> Result<Option<(NaiveDate, NaiveDate)>> {
+    fn window(&self, kids: &[Value]) -> Result<Option<(Date, Date)>> {
         let now = self.found.now().clone();
-        let bound = |s: &Option<String>| -> Result<Option<NaiveDate>> {
+        let bound = |s: &Option<String>| -> Result<Option<Date>> {
             let Some(s) = s else { return Ok(None) };
             let at = TimeBound::absolute(s, &now)?;
             Ok(days::day(&at))
@@ -217,7 +217,7 @@ impl Ctx<'_> {
     /// its day, in one transaction. Returns the span recorded.
     async fn store_day(
         &mut self,
-        d: NaiveDate,
+        d: Date,
         day: &days::DayEntries,
         answer: &Value,
         held: &[Span],

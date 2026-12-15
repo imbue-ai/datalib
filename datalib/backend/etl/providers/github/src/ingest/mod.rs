@@ -15,7 +15,6 @@ use std::time::Duration;
 
 use anyhow::{Context, Result};
 use async_trait::async_trait;
-use chrono::Utc;
 use datalib_etl::bulk::BulkUpsertable;
 use datalib_etl::raw_store::Sealer;
 use datalib_etl_forge_ingest_common::{
@@ -144,7 +143,7 @@ fn github_retryability(resp: &HttpResponse) -> Retryability {
     if resp.header("x-ratelimit-remaining") == Some("0") {
         let retry_after = resp.header("x-ratelimit-reset").and_then(|reset| {
             reset.parse::<i64>().ok().map(|ts| {
-                let now = chrono::Utc::now().timestamp();
+                let now = jiff::Timestamp::now().as_second();
                 Duration::from_secs(((ts - now).max(0) as u64).saturating_add(1))
             })
         });
@@ -386,10 +385,7 @@ pub fn since_param(stamp: &str) -> String {
 
 /// `at` as GitHub spells `updated_at`: UTC, to the second, `Z`.
 pub fn stamp(at: &IsoOffsetTimestamp) -> String {
-    at.inner()
-        .with_timezone(&Utc)
-        .format("%Y-%m-%dT%H:%M:%SZ")
-        .to_string()
+    IsoOffsetTimestamp::from_timestamp(at.timestamp()).to_rfc9557_secs()
 }
 
 pub async fn fetch(opts: FetchOptions) -> Result<FetchSummary> {
@@ -520,7 +516,7 @@ mod tests {
                 Some(7),
                 "{status}: retry-after comes first"
             );
-            let reset = (chrono::Utc::now().timestamp() + 1000).to_string();
+            let reset = (jiff::Timestamp::now().as_second() + 1000).to_string();
             let until_reset = waits(&answer(
                 status,
                 &[

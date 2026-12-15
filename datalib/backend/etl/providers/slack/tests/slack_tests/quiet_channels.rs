@@ -122,7 +122,7 @@ async fn a_sync_with_nothing_new_changes_no_content() {
             .expect("a head")
     };
 
-    let at = |s: &str| s.parse::<chrono::DateTime<chrono::Utc>>().unwrap();
+    let at = |s: &str| s.parse::<jiff::Timestamp>().unwrap();
     let (then, later) = (at("2026-10-27T12:00:00Z"), at("2026-10-27T12:05:00Z"));
     sync(&api, &out, |o| FetchOptions { now: then, ..o }).await;
     let first = head().await;

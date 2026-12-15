@@ -69,7 +69,7 @@ impl DataProcessor for SlackIngest {
     async fn run(&self, ctx: &RunCtx<'_>) -> Result<String> {
         let run_at = datalib_time::parse_strict(ctx.now)
             .with_context(|| format!("slack: run stamp {:?}", ctx.now))?;
-        let now = run_at.inner().with_timezone(&chrono::Utc);
+        let now = run_at.timestamp();
         let since = match &self.sync.since {
             Some(s) => datalib_time::TimeBound::absolute(s, &run_at)?,
             None => ingest::DEFAULT_SINCE.into(),

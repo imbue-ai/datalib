@@ -58,7 +58,7 @@ rust_binary(
         "@datalib_crates//:anyhow",
         "@datalib_crates//:axum",
         "@datalib_crates//:base64",
-        "@datalib_crates//:chrono",
+        "@datalib_crates//:jiff",
         "//datalib/backend/cli_help:datalib_cli_help",
         "@datalib_crates//:clap",
         "@datalib_crates//:futures",

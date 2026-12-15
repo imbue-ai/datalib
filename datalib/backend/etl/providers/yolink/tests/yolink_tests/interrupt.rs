@@ -8,7 +8,6 @@ use std::path::{Path, PathBuf};
 
 use anyhow::Result;
 use async_trait::async_trait;
-use chrono::{TimeZone, Utc};
 use datalib_etl::control::DownloadControl;
 use datalib_etl::progress::Progress;
 use datalib_etl::stop::StopFlag;
@@ -28,10 +27,7 @@ const FIVE_MIN: i64 = 300_000;
 const STRIDE_DAYS: i64 = 7;
 
 fn day(n: i64) -> i64 {
-    Utc.with_ymd_and_hms(2369, 4, 1, 0, 0, 0)
-        .unwrap()
-        .timestamp_millis()
-        + n * DAY
+    datalib_etl_yolink::ingest::start_of_day_ms("2369-04-01").unwrap() + n * DAY
 }
 
 /// The tables the download fills. The `_bookkeeping` sidecars and
@@ -79,10 +75,10 @@ fn readings(until: i64, late: &[i64]) -> Vec<i64> {
 fn csv(readings: &[i64], from: i64, to: i64) -> String {
     let mut body = String::from("Device Id,Time,Water Meter(GAL),Water Consumption(GAL)\n");
     for ts in readings.iter().filter(|ts| (from..to).contains(ts)) {
-        let t = Utc.timestamp_millis_opt(*ts).unwrap();
+        let t = jiff::Timestamp::from_millisecond(*ts).unwrap();
         body.push_str(&format!(
             "d88b,{},{}.0,1.0\n",
-            t.format("%Y/%m/%d %H:%M:%S+0000"),
+            t.strftime("%Y/%m/%d %H:%M:%S+0000"),
             (ts - day(0)) / SIX_HOURS
         ));
     }

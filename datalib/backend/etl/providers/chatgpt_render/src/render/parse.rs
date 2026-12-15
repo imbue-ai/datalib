@@ -6,7 +6,6 @@ use std::path::Path;
 use std::time::Duration;
 
 use anyhow::{Context, Result};
-use chrono::{DateTime, Utc};
 use datalib_etl::blob_cas::CasEdgeRow;
 use datalib_etl_chat_common::BlobsAt;
 use datalib_etl_render::inputs::{Inputs, RawRange};
@@ -183,8 +182,8 @@ fn epoch_to_iso(v: &Value) -> Option<String> {
         Value::Number(n) => {
             let secs = n.as_f64()?;
             let micros = (secs * 1_000_000.0).round() as i64;
-            let dt: DateTime<Utc> = DateTime::from_timestamp_micros(micros)?;
-            Some(dt.format("%Y-%m-%dT%H:%M:%S%.6f+00:00").to_string())
+            let at = jiff::Timestamp::from_microsecond(micros).ok()?;
+            Some(at.strftime("%Y-%m-%dT%H:%M:%S%.6f+00:00").to_string())
         }
         _ => None,
     }

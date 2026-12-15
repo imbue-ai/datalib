@@ -9,7 +9,7 @@
 //! - `AgHarvestedExifMetadata.dateYear/Month/Day`: the day the Library
 //!   filter files the photo under.
 
-use chrono::{DateTime, Datelike, FixedOffset, Timelike};
+use datalib_time::IsoOffsetTimestamp;
 
 use crate::edits::Edit;
 use crate::xmp;
@@ -49,15 +49,15 @@ pub enum Outcome {
 const XMP_DATES: [xmp::Prop; 2] = [xmp::DATE_TIME_ORIGINAL, xmp::DATE_CREATED];
 
 /// `captureTime` as Lightroom writes it: the clock time to the millisecond.
-pub fn catalog_clock(t: &DateTime<FixedOffset>) -> String {
-    t.format("%Y-%m-%dT%H:%M:%S%.3f").to_string()
+pub fn catalog_clock(t: &IsoOffsetTimestamp) -> String {
+    t.wall().strftime("%Y-%m-%dT%H:%M:%S%.3f").to_string()
 }
 
-pub fn xmp_time(t: &DateTime<FixedOffset>) -> String {
-    if t.nanosecond() == 0 {
-        t.format("%Y-%m-%dT%H:%M:%S%:z").to_string()
+pub fn xmp_time(t: &IsoOffsetTimestamp) -> String {
+    if t.wall().subsec_nanosecond() == 0 {
+        t.to_rfc3339_secs()
     } else {
-        t.format("%Y-%m-%dT%H:%M:%S%.3f%:z").to_string()
+        t.to_rfc3339_millis()
     }
 }
 
@@ -76,7 +76,7 @@ pub fn plan(edit: &Edit, rows: &[Photo]) -> Outcome {
         Ok(t) => t,
         Err(e) => return Outcome::Refused(e),
     };
-    let date = edit.target.date_naive();
+    let date = edit.target.wall().date();
     let days = (
         f64::from(date.year()),
         f64::from(date.month()),
@@ -149,7 +149,7 @@ mod tests {
             line: 1,
             id_global: "ID".into(),
             expected: "2024-08-01T21:00:00.000".into(),
-            target: DateTime::parse_from_rfc3339(capture_time).unwrap(),
+            target: datalib_time::parse_strict(capture_time).unwrap(),
             why: None,
         }
     }

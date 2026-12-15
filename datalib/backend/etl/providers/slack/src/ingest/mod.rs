@@ -19,8 +19,8 @@ use std::sync::Mutex;
 use std::time::Instant;
 
 use anyhow::{Context, Result};
-use chrono::{DateTime, Duration as ChronoDuration, Utc};
 use futures::stream::{FuturesOrdered, StreamExt};
+use jiff::{SignedDuration, Timestamp};
 use serde_json::Value;
 use sqlx::{Sqlite, Transaction};
 use tracing::{debug, info, info_span, instrument, warn, Instrument};
@@ -92,18 +92,19 @@ const TRANSACTION_BYTES: usize = 32 << 20;
 
 const EPOCH_TS: &str = "0.000000";
 
-fn datetime_to_slack_ts(dt: &DateTime<Utc>) -> String {
+fn datetime_to_slack_ts(dt: &Timestamp) -> String {
     // Slack answers a negative `oldest` with an empty page, and a
     // negative `ts` does not sort as a `coverage` bound. No message is
     // older than the epoch, so an earlier instant asks for the same.
-    let dt = (*dt).max(DateTime::UNIX_EPOCH);
-    format!("{}.{:06}", dt.timestamp(), dt.timestamp_subsec_micros())
+    let dt = (*dt).max(Timestamp::UNIX_EPOCH);
+    format!("{}.{:06}", dt.as_second(), dt.subsec_microsecond())
 }
 
-fn days_before(now: DateTime<Utc>, days: i64) -> DateTime<Utc> {
-    ChronoDuration::try_days(days)
-        .and_then(|window| now.checked_sub_signed(window))
-        .unwrap_or(DateTime::<Utc>::MIN_UTC)
+fn days_before(now: Timestamp, days: i64) -> Timestamp {
+    days.checked_mul(24)
+        .and_then(SignedDuration::try_from_hours)
+        .and_then(|window| now.checked_sub(window).ok())
+        .unwrap_or(Timestamp::MIN)
 }
 
 fn empty_params() -> BTreeMap<String, String> {
@@ -223,25 +224,25 @@ async fn fetch_channels(
 #[instrument(skip_all)]
 async fn fetch_users(
     db: &RawDb,
-    now: &DateTime<Utc>,
-    list_every: chrono::Duration,
+    now: &Timestamp,
+    list_every: SignedDuration,
     progress: &datalib_etl::progress::Progress,
     latchkey: &LatchkeySettings,
 ) -> Result<usize> {
     let sweep_key = "users";
     if let Some(age) = db.manifest_sweep_age(sweep_key, now).await? {
         if age < list_every {
-            let age_s = age.num_seconds().max(0);
+            let age_s = age.as_secs().max(0);
             info!(
                 event = "slack_fetch_users_skipped",
                 reason = "ttl",
                 age_s = age_s,
-                ttl_s = list_every.num_seconds(),
+                ttl_s = list_every.as_secs(),
                 "the user listing is fresh enough; not re-listing"
             );
             progress.set_message(&format!(
                 "users.list cached ({age_s}s old, TTL {}s)",
-                list_every.num_seconds()
+                list_every.as_secs()
             ));
             return Ok(0);
         }
@@ -261,7 +262,7 @@ async fn fetch_users(
         }
         let resp = call(M_USERS, &p, latchkey).await?;
         if let Some(arr) = resp.get("members").and_then(|v| v.as_array()) {
-            db.upsert_users(arr, &db::stamp(now)?).await?;
+            db.upsert_users(arr, &db::stamp(now)).await?;
             count += arr.len();
         }
         pages += 1;
@@ -320,7 +321,7 @@ fn interrupted(e: &anyhow::Error) -> bool {
 /// the token is (its kind, its scopes), which changes only when someone
 /// issues a new one, so asking every sync is only refused again. A week
 /// bounds how long a token since granted the call goes without it.
-pub const REFUSAL_REMEMBERED_FOR: chrono::Duration = chrono::Duration::days(7);
+pub const REFUSAL_REMEMBERED_FOR: SignedDuration = SignedDuration::from_hours(7 * 24);
 
 /// Whether `e` says this credential may not make the call at all, so
 /// asking again will be refused again until the token changes: Slack's
@@ -341,7 +342,7 @@ enum Optional<T> {
     /// Refused at `since`, this run or one within
     /// [`REFUSAL_REMEMBERED_FOR`], and not asked again this run.
     Refused {
-        since: DateTime<Utc>,
+        since: Timestamp,
     },
 }
 
@@ -352,7 +353,7 @@ enum Optional<T> {
 async fn ask_unless_refused<T>(
     db: &RawDb,
     method: &str,
-    now: &DateTime<Utc>,
+    now: &Timestamp,
     ask: impl Future<Output = Result<T>>,
 ) -> Result<Optional<T>> {
     let key = refusal_key(method);
@@ -361,7 +362,7 @@ async fn ask_unless_refused<T>(
         info!(
             event = "slack_refused_call_skipped",
             method,
-            age_s = age.num_seconds().max(0),
+            age_s = age.as_secs().max(0),
             "Slack refused this call recently; not asking again yet"
         );
         return Ok(Optional::Refused { since: *now - age });
@@ -390,15 +391,15 @@ async fn ask_unless_refused<T>(
 /// The one `info` row a remembered refusal of `method` is, saying what
 /// the mirror goes without. Worded from the stored refusal alone, so a
 /// run that skips the call writes the row the refusing run wrote.
-fn refusal_problem(method: &str, since: DateTime<Utc>, without: &str) -> RunProblem {
+fn refusal_problem(method: &str, since: Timestamp, without: &str) -> RunProblem {
     let again = since + REFUSAL_REMEMBERED_FOR;
     RunProblem::not_asked(
         method,
         format!(
             "Slack refused {method} to this credential on {}, so it is not asked again until {}; \
              {without}. Nothing else is affected.",
-            since.format("%Y-%m-%d"),
-            again.format("%Y-%m-%d"),
+            since.strftime("%Y-%m-%d"),
+            again.strftime("%Y-%m-%d"),
         ),
     )
 }
@@ -432,7 +433,7 @@ pub struct AccountTotals {
 /// `client.counts`, unless a refusal of it is remembered.
 async fn ask_counts(
     db: &RawDb,
-    now: &DateTime<Utc>,
+    now: &Timestamp,
     latchkey: &LatchkeySettings,
 ) -> Result<Optional<Value>> {
     let no_params = empty_params();
@@ -529,8 +530,8 @@ fn saved_items_in_scope(items: Vec<Value>, in_scope: &HashSet<String>) -> Vec<Va
 /// When a run is, and how long a whole listing it made stays fresh.
 #[derive(Clone, Copy)]
 struct Listing<'a> {
-    now: &'a DateTime<Utc>,
-    every: chrono::Duration,
+    now: &'a Timestamp,
+    every: SignedDuration,
 }
 
 /// `bookmarks.list` for each mirrored conversation whose header has a
@@ -554,7 +555,7 @@ async fn fetch_bookmarks(
             info!(
                 event = "slack_fetch_bookmarks_skipped",
                 reason = "ttl",
-                age_s = age.num_seconds().max(0),
+                age_s = age.as_secs().max(0),
                 "the bookmarks are fresh enough; not re-listing"
             );
             return Ok((0, 0));
@@ -583,7 +584,7 @@ async fn fetch_bookmarks(
             Ok(bookmarks) => {
                 stored += bookmarks.len();
                 pruned += db
-                    .replace_bookmarks(cid, &bookmarks, &db::stamp(listing.now)?)
+                    .replace_bookmarks(cid, &bookmarks, &db::stamp(listing.now))
                     .await?;
             }
             Err(e) => {
@@ -642,7 +643,7 @@ async fn fetch_account_state(
             };
             anyhow::Ok(match counts {
                 Optional::Answered(resp) => {
-                    match store_read_states(db, &in_scope, &resp, &db::stamp(listing.now)?).await {
+                    match store_read_states(db, &in_scope, &resp, &db::stamp(listing.now)).await {
                         Ok(entries) => Optional::Answered(entries),
                         Err(e) => Optional::Failed(e),
                     }
@@ -683,7 +684,7 @@ async fn fetch_account_state(
             let kept = saved_items_in_scope(items, &in_scope);
             totals.saved_items = kept.len();
             totals.pruned += db
-                .replace_saved_items(&kept, &in_scope, &db::stamp(listing.now)?)
+                .replace_saved_items(&kept, &in_scope, &db::stamp(listing.now))
                 .await?;
             info!(
                 event = "slack_saved_items_listed",
@@ -991,7 +992,7 @@ enum Newest<'a> {
 /// what is held. Slack reopens a DM when a message arrives, which
 /// `client.counts` shows; this catches one closed again before a run saw
 /// it open.
-const CLOSED_DM_CHECK_EVERY: chrono::Duration = chrono::Duration::days(1);
+const CLOSED_DM_CHECK_EVERY: SignedDuration = SignedDuration::from_hours(24);
 
 fn closed_dm_check_key(channel_id: &str) -> String {
     format!("closed_dm:{channel_id}")
@@ -1045,8 +1046,8 @@ fn to_walk(
 
 /// Whether a conversation's refresh window is due a re-read, `age`
 /// after the last one finished (`None`: never).
-fn refresh_due(age: Option<chrono::Duration>, every: chrono::Duration) -> bool {
-    every <= chrono::Duration::zero() || age.is_none_or(|age| age >= every)
+fn refresh_due(age: Option<SignedDuration>, every: SignedDuration) -> bool {
+    every <= SignedDuration::ZERO || age.is_none_or(|age| age >= every)
 }
 
 fn refresh_sweep_key(channel_id: &str) -> String {
@@ -1754,7 +1755,7 @@ pub struct FetchOptions {
     pub involves_me: Option<InvolvesMeOptions>,
     /// The run's one "now": the refresh window and the age of a listing
     /// sweep are measured from it.
-    pub now: DateTime<Utc>,
+    pub now: Timestamp,
     pub progress: datalib_etl::progress::Progress,
     pub control: datalib_etl::control::DownloadControl,
 }
@@ -1781,7 +1782,7 @@ impl FetchOptions {
             size_limit: SizeLimit::default(),
             search_replies: false,
             involves_me: None,
-            now: Utc::now(),
+            now: Timestamp::now(),
             progress: datalib_etl::progress::Progress::noop(),
             control: datalib_etl::control::DownloadControl::default(),
         }
@@ -1794,9 +1795,9 @@ impl FetchOptions {
 pub struct InvolvesMeOptions {
     pub kinds: Vec<datalib_etl_slack_config::InvolvesMe>,
     /// At most zero.
-    pub before: ChronoDuration,
+    pub before: SignedDuration,
     /// `None` walks up to now.
-    pub after: Option<ChronoDuration>,
+    pub after: Option<SignedDuration>,
 }
 
 #[derive(serde::Serialize)]
@@ -1817,7 +1818,7 @@ pub struct FetchSummary {
 pub async fn fetch(opts: FetchOptions) -> Result<FetchSummary> {
     let (pool, stop) = (opts.db.pool().clone(), opts.control.stop.clone());
     let sealer = opts.sealer.clone();
-    let run_now = db::stamp(&opts.now)?;
+    let run_now = db::stamp(&opts.now);
     run_problems::collecting_sealed(&pool, &stop, sealer.as_ref(), &run_now, |found| {
         download(opts, found)
     })
@@ -1860,7 +1861,7 @@ async fn download(opts: FetchOptions, found: RunProblems) -> Result<FetchSummary
         // which needs the user directory, is worked out once both are in.
         // A listing that fails leaves the stored one.
         let include_archived = opts.archived || opts.channels.is_some();
-        let list_every = chrono::Duration::hours(opts.list_every_hours);
+        let list_every = SignedDuration::from_hours(opts.list_every_hours);
         let (users, emoji, listed) = tokio::join!(
             fetch_users(&db, &now, list_every, &setup, &opts.latchkey),
             async {
@@ -2103,7 +2104,7 @@ async fn download(opts: FetchOptions, found: RunProblems) -> Result<FetchSummary
         // carried over from it. A conversation `client.counts` shows
         // quiet walks no history but still gets the threads and files
         // it owes.
-        let refresh_every = chrono::Duration::minutes(opts.refresh_every_minutes);
+        let refresh_every = SignedDuration::from_mins(opts.refresh_every_minutes);
         let first_dm = targets.len() - plan.dm_targets;
         let mut frontier = Frontier::default();
         let mut owed_before: u64 = 0;
@@ -2230,7 +2231,7 @@ async fn download(opts: FetchOptions, found: RunProblems) -> Result<FetchSummary
         // Authors an earlier run named and did not look up, as a stopped
         // run does not: until they are, their messages show no one.
         mirror.look_up_authors(&mut writes).await?;
-        let checked_at = datalib_time::IsoOffsetTimestamp::try_from(now)?;
+        let checked_at = datalib_time::IsoOffsetTimestamp::utc(now);
         let known: Vec<String> = targets
             .iter()
             .zip(&presents)
@@ -2545,11 +2546,11 @@ async fn read_roots_outside(
     Ok(())
 }
 
-fn parse_iso_or_utc_date(s: &str) -> Result<DateTime<Utc>> {
+fn parse_iso_or_utc_date(s: &str) -> Result<Timestamp> {
     let t = datalib_time::parse_strict(s)
         .or_else(|_| datalib_time::parse_yyyy_mm_dd_assumed_utc(s))
         .with_context(|| format!("expected RFC 3339 or YYYY-MM-DD, got {s:?}"))?;
-    Ok(t.inner().with_timezone(&Utc))
+    Ok(t.timestamp())
 }
 
 /// Why a configured channel name matched nothing, for its `problems` row.
@@ -3005,19 +3006,19 @@ mod tests {
 
     #[test]
     fn a_refresh_is_due_once_the_last_one_is_old_enough() {
-        let hour = chrono::Duration::hours(1);
+        let hour = SignedDuration::from_hours(1);
         assert!(refresh_due(None, hour));
-        assert!(!refresh_due(Some(chrono::Duration::minutes(59)), hour));
+        assert!(!refresh_due(Some(SignedDuration::from_mins(59)), hour));
         assert!(refresh_due(Some(hour), hour));
         // `0` re-reads every run, and a clock set back reads as recent.
         assert!(refresh_due(
-            Some(chrono::Duration::zero()),
-            chrono::Duration::zero()
+            Some(SignedDuration::ZERO),
+            SignedDuration::ZERO
         ));
-        assert!(!refresh_due(Some(chrono::Duration::minutes(-5)), hour));
+        assert!(!refresh_due(Some(SignedDuration::from_mins(-5)), hour));
         assert!(refresh_due(
-            Some(chrono::Duration::minutes(-5)),
-            chrono::Duration::zero()
+            Some(SignedDuration::from_mins(-5)),
+            SignedDuration::ZERO
         ));
     }
 

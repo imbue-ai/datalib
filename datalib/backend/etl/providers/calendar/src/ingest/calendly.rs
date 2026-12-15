@@ -522,8 +522,8 @@ mod tests {
     #[test]
     fn the_listing_asks_for_one_user_soonest_first_in_the_window() {
         let window = Window {
-            start: chrono::NaiveDate::from_ymd_opt(2026, 3, 1),
-            end: chrono::NaiveDate::from_ymd_opt(2026, 4, 1),
+            start: Some(jiff::civil::date(2026, 3, 1)),
+            end: Some(jiff::civil::date(2026, 4, 1)),
         };
         let url = events_url(
             "https://api.calendly.com/users/PICARD",

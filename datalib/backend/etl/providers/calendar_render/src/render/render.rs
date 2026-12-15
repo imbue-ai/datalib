@@ -325,7 +325,7 @@ mod tests {
     use super::*;
     use datalib_etl_calendar::ical;
     use datalib_etl_calendar::ingest::db::{LoadedCalendar, LoadedIcsObject};
-    use datalib_etl_calendar_common::EventShape;
+    use datalib_etl_calendar_common::{EventShape, EventTime};
     use datalib_etl_render::processor::Unparsed;
 
     /// The checked-in TNG `.ics` files, split the way the `ics` method
@@ -385,9 +385,11 @@ mod tests {
         assert_eq!(got, want);
     }
 
-    /// Nine events in the fixture become ten documents: the briefing's
-    /// moved occurrence has its own, its cancelled one does not, and the
-    /// lecture invitation stands alone.
+    /// Each event in the fixture becomes a document: the briefing's moved
+    /// occurrence has its own, its cancelled one does not, and the lecture
+    /// invitation stands alone. The Lord Howe Island survey starts in the
+    /// half hour the island's clocks skip, so it starts and ends half an
+    /// hour later than written, as RFC 5545 reads such a time.
     #[test]
     fn the_tng_calendars_render_one_document_per_event_and_changed_occurrence() {
         let events = one_per_event(normalize_all(&tng(), "tng_calendar"));
@@ -414,11 +416,20 @@ mod tests {
                     "occurrence",
                     "Starfleet Academy guest lecture: first contact protocols"
                 ),
+                ("single", "Away team: Lord Howe Island tide survey"),
                 ("series", "Warp core maintenance"),
                 ("single", "Dilithium shipment arrives"),
                 ("series", "Data's activation day"),
             ]
         );
+        let survey = events
+            .iter()
+            .find(|e| e.title.as_deref() == Some("Away team: Lord Howe Island tide survey"))
+            .unwrap();
+        let on_the_island =
+            |t: &Option<EventTime>| t.as_ref().unwrap().instant(None).unwrap().at.to_rfc3339();
+        assert_eq!(on_the_island(&survey.start), "2026-10-04T02:45:00+11:00");
+        assert_eq!(on_the_island(&survey.end), "2026-10-04T03:15:00+11:00");
         let uuids: HashSet<&str> = events.iter().map(|e| e.event_uuid.as_str()).collect();
         assert_eq!(uuids.len(), events.len(), "every document has its own id");
 
