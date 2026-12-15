@@ -69,14 +69,12 @@ samples in `system/disk_stats.sqlite`, not this store.
 Nothing the loop decides reads this store: which steps are due and
 what each last succeeded with are in `system/supervisor.sqlite`. So
 losing it loses the logs, metrics and history the app shows, and
-nothing else. A store from an older schema version is
-upgraded in place, keeping its rows. One that will not open, or is at a
-version this build has no upgrade from (a newer build's, say), is
-emptied and remade; the old file is first copied to
-`runs.bak_<UTC stamp>.sqlite` beside it, which `sqlite3` reads and
-nothing deletes, so remove those by hand. A writer that cannot open the
-store at all is refused at its start with an ERROR saying why, and
-nothing is recorded.
+nothing else. So a store from another schema version, older or newer,
+or one that will not open, is emptied and remade, and nothing is copied
+aside: carrying a large store's lines forward took over a minute, and
+every process that opens the store waited for it. A writer that cannot
+open the store at all is refused at its start with an ERROR saying why,
+and nothing is recorded.
 
 ## Every line has an author
 
@@ -239,7 +237,8 @@ attempt ends, naming the statement that did most of the work and its
 file; under ten million steps in all, that line is `debug` too. A bound
 value can be anything, a secret included, so the line names its shape;
 `DATALIB_SQL_VALUES=1` writes the values in place, for a session on
-one's own library.
+one's own library; add `DATALIB_CHILD_ENV=DATALIB_SQL_VALUES` for it to
+reach the steps and applets too.
 
 **What every statement did is counted under its name.** Every statement
 Datalib runs carries a name (`sql!("runs.count_tables", …)`,
@@ -346,7 +345,7 @@ where a run is a request or a job (or a run an older build recorded).
 **Logs** in the status bar opens it on everything (the picker holds the
 runs, the runner, this server's launch and earlier ones, and the pages
 of the app); with a run picked, a second picker holds its invocations
-(an older build's run: its processes), and a source's Sync tab lists
+(an older build's run: its processes), and a source's card lists
 each step's invocations in the run it shows.
 On the Manage screen, **Show step log** on a step's menu opens its
 newest invocation in the run it served, as does a double-click on a

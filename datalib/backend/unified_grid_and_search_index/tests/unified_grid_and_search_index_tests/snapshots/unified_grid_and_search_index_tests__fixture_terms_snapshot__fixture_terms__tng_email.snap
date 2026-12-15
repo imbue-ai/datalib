@@ -4,10 +4,18 @@ expression: source.render()
 ---
 00000000-0000-8395-83d6-5ff519acb829  Email Label
   title: Missions
+00000000-0000-8464-a3b8-ecc23170e6fd  Step
+  title: tng_email/ingest
 00000000-0000-8570-90c4-e54c531f3fff  Email Account
   title: picard@enterprise.starfleet
+00000000-0000-8605-8356-7e8bc21d39f4  Step
+  title: tng_email/render_markdown
+00000000-0000-86fd-9937-191c7028caf5  Source Data
+  title: tng_email
 00000000-0000-890d-8589-3128ce7edcd0  Email Label
   title: Sent
+00000000-0000-89b2-ad8c-7e69c40674a6  Source
+  title: tng_email
 00000000-0000-8a60-b70f-b5e8e609eaab  Email Label
   title: Inbox
 00000000-0000-8b2d-8490-051a4a6c210e  Email Label

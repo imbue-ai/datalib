@@ -554,6 +554,9 @@ EXPECTED_PROVIDERS = frozenset(
         "granola",
         # File-backed: a Photos library, its albums, people and photos.
         "apple_photos",
+        # Not a source: the rows the index makes from the config, for the
+        # Library's areas, each group and step, and each source's data.
+        "datalib",
     }
 )
 
@@ -1511,9 +1514,12 @@ class IngestedTngPipelineTest(unittest.TestCase):
         # name and address; the address an AI
         # chat's account names, tied to its "Me"; the address a Takeout's
         # Chat, a Drive, a LinkedIn export or a Granola account names as its
-        # owner; the owner of Notion's token; the number
+        # owner; the address latchkey names Google Chat's sign-in by, with
+        # the account id its card holds; the owner of Notion's token; the
+        # number
         # an SMS backup's sent MMS came from. A card marks the account
-        # (Slack, Discord, Beeper, GitHub, GitLab, Google Drive, Notion);
+        # (Slack, Discord, Beeper, GitHub, GitLab, Google Chat, Google
+        # Drive, Notion);
         # every other source's documents name it.
         # The search reads these handles as `me` (docs/dev/contacts.md).
         self.assertEqual(
@@ -1534,6 +1540,8 @@ class IngestedTngPipelineTest(unittest.TestCase):
                 "github|github:jlpicard",
                 "gitlab|gitlab:gitlab.com/jlpicard",
                 "google-calendar|email:picard@enterprise.starfleet",
+                "google-chat|email:picard@enterprise.starfleet",
+                "google-chat|google:id/110000000000000001701",
                 "google-drive|email:picard@enterprise.starfleet",
                 "google-takeout|email:picard@enterprise.starfleet",
                 "granola|email:picard@enterprise.starfleet",
@@ -1811,6 +1819,49 @@ class IngestedTngPipelineTest(unittest.TestCase):
                 ),
             ],
             "Signal's account of a person: number and ACI together",
+        )
+        # Google Chat knows each person by their account's id: beside the
+        # address on a member's card, and alone for Guinan, a guest whose
+        # membership gives no address, and for Yar's deleted account. Her
+        # message, Crusher's mention of her and the group chat named after
+        # its members find her by it.
+        self.assertEqual(
+            self._query(
+                self._index_db,
+                "SELECT h.handle || '|' || c.name || '|' "
+                "|| (SELECT group_concat(json_extract(j.value, '$.handle'), ' ') "
+                "    FROM json_each(c.contact_json, '$.handles') j) "
+                "FROM contact_record_handles h JOIN contact_records c "
+                "ON c.record_id = h.record_id "
+                "WHERE c.source_id = 'google-chat' AND h.handle LIKE 'google:id/%' "
+                "AND c.name IN ('Jean-Luc Picard', 'Guinan', 'Deleted User') "
+                "ORDER BY 1;",
+            ),
+            [
+                (
+                    "google:id/110000000000000001701|Jean-Luc Picard|"
+                    "email:picard@enterprise.starfleet google:id/110000000000000001701"
+                ),
+                (
+                    "google:id/110000000000000001707|Deleted User|"
+                    "google:id/110000000000000001707"
+                ),
+                (
+                    "google:id/110000000000000001708|Guinan|"
+                    "google:id/110000000000000001708"
+                ),
+            ],
+            "Google Chat's account of a person: address and account id together",
+        )
+        self.assertEqual(
+            self._query(
+                self._index_db,
+                f"SELECT DISTINCT p.role || '|' || coalesce(p.name, '') "
+                f"FROM {ROWS_PEOPLE} p "
+                "WHERE p.handle = 'google:id/110000000000000001708' ORDER BY 1;",
+            ),
+            ["author|Guinan", "mentioned|", "subject|Guinan"],
+            "a Google Chat member with no address, by her account's id",
         )
         # The Signal fixture is two phones: the backup the account moved
         # from, holding the PNG's bytes, and the one it moved to, which
@@ -2099,14 +2150,16 @@ class IngestedTngPipelineTest(unittest.TestCase):
         )
         # A diff keeps the tree of what it compares, pruned to what
         # changed: every parent its rows and nodes name is one of its own
-        # nodes.
+        # nodes. The rows the index makes from the config (provider
+        # `datalib`) hang from the Library's areas instead.
         for group in DIFF_GROUPS:
             self.assertGreater(
                 int(
                     self._scalar(
                         self._index_db,
                         "SELECT COUNT(*) FROM datalib_nodes "
-                        f"WHERE source_id = '{group}' AND parent_uuid IS NOT NULL;",
+                        f"WHERE source_id = '{group}' AND parent_uuid IS NOT NULL "
+                        "AND provider <> 'datalib';",
                     )
                 ),
                 0,
@@ -2117,6 +2170,7 @@ class IngestedTngPipelineTest(unittest.TestCase):
                     self._index_db,
                     "SELECT c.kind || '|' || c.uuid || '|' || c.parent_uuid FROM datalib_nodes c "
                     f"WHERE c.source_id = '{group}' AND c.parent_uuid IS NOT NULL "
+                    "AND c.provider <> 'datalib' "
                     "AND NOT EXISTS (SELECT 1 FROM datalib_nodes n "
                     "WHERE n.uuid = c.parent_uuid "
                     "AND n.source_id = c.source_id) "
@@ -2134,7 +2188,7 @@ class IngestedTngPipelineTest(unittest.TestCase):
                 "SELECT source_id || '|' || kind || '|' || name || '|' "
                 "|| diff_status FROM datalib_nodes "
                 f"WHERE source_id IN ({_sql_in(DIFF_GROUPS)}) AND document_uuid IS NULL "
-                "ORDER BY 1;",
+                "AND provider <> 'datalib' ORDER BY 1;",
             ),
             [
                 "slack-diff|Slack Channel|bridge|modified",
@@ -2207,10 +2261,17 @@ class IngestedTngPipelineTest(unittest.TestCase):
             "render units that emitted nothing in any source of their type",
         )
         # A data node no document holds a row for has a row of its own
-        # (`document_uuid` null) in its render store as in the index.
+        # (`document_uuid` null) in its render store as in the index. The
+        # index's rows made from the config (provider `datalib`) are in
+        # no store.
         self.assertEqual(
             sum(stores.values()),
-            int(self._scalar(self._index_db, "SELECT COUNT(*) FROM datalib_nodes;")),
+            int(
+                self._scalar(
+                    self._index_db,
+                    "SELECT COUNT(*) FROM datalib_nodes WHERE provider <> 'datalib';",
+                )
+            ),
             "the stores and the index must hold the same number of rows — "
             f"per-source: {stores}",
         )
@@ -2225,7 +2286,8 @@ class IngestedTngPipelineTest(unittest.TestCase):
             int(
                 self._scalar(
                     self._index_db,
-                    "SELECT COUNT(*) FROM datalib_nodes WHERE document_uuid IS NULL;",
+                    "SELECT COUNT(*) FROM datalib_nodes WHERE document_uuid IS NULL "
+                    "AND provider <> 'datalib';",
                 )
             ),
             0,

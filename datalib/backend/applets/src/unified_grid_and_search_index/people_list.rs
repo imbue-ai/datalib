@@ -132,6 +132,8 @@ pub(super) async fn unfiled(
                 icon: handle.as_ref().map(|h| handle_mark(h.kind()).to_string()),
                 detail: handle.as_ref().map(|h| h.describe(name)),
                 entity: None,
+                group: None,
+                step: None,
             };
             json!({
                 "handle": u.author.handle,

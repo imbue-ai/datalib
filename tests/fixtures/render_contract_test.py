@@ -257,6 +257,12 @@ class RenderContractTest(unittest.TestCase):
         # Inherited by the driver, every step it spawns, and the doltlite
         # shell: see `_POOL_ACQUIRE_SECS`.
         os.environ["DATALIB_POOL_ACQUIRE_SECS"] = str(_POOL_ACQUIRE_SECS)
+        os.environ["DATALIB_CHILD_ENV"] = ",".join(
+            filter(
+                None,
+                [os.environ.get("DATALIB_CHILD_ENV"), "DATALIB_POOL_ACQUIRE_SECS"],
+            )
+        )
         cls.workspace = cls.tmp / "sync_workspace"
         cls.workspace.mkdir(parents=True, exist_ok=True)
         # Bazel fails a sharded test whose runner never touched this.

@@ -341,7 +341,7 @@ works like a web browser:
   change in the tree turns ★ back to ☆. A search has no place, so it is
   no favorite.
 - **A tab** shows two cards side by side: the **list column**, a list
-  of things, each of which opens beside it (a place's contents,
+  of things, each of which opens beside it (a place and what is under it,
   `nodeView`; a search, `searchView`; a table of rows, `gridView`; a
   log, `logView`), and the **view**, any other card. Its edge drags to resize the list,
   and the list button in the bar hides it. A card opened with ⌥ goes in
@@ -350,7 +350,11 @@ works like a web browser:
   **breadcrumbs**, ☆, and the card's controls. The breadcrumbs are
   where the view lives in the Library: the nodes `GET /library/path`
   answers for the view's `datalib:` name (`library.ts::treeNameOf`),
-  each a click away, then the view itself. A click beside them, or ⌘L,
+  then the view itself. Each is drawn as the Library tree draws it
+  (`nodeChip.ts::treeChipCell`): a group, a step or a place is its chip,
+  which a double-click goes to and a right-click gives its menu
+  (`docs/dev/chips.md` § "A node"); an area, an applet or a folder of
+  *Home* is a word a click goes to. A click beside them, or ⌘L,
   turns them into an **address bar**: it shows the view's `datalib:`
   name, or its card source when it has none, and Enter opens a
   `datalib:` name the way its link does (`router/cardOfName.ts`), or
@@ -366,7 +370,7 @@ how the click that asked was made:
 
 - A **list card** (a place, a search, a table, a log) goes in the list column, with
   nothing in the view; a place that is a document opens with that
-  document in the view (`nodeView`'s `doc`).
+  document in the view (`nodeView`'s `doc`, `library.ts::leadOf`).
 - **Any other card** goes in the view. Picked from the list, it keeps
   the list. Opened from anywhere else (a link in the view, a crumb, a
   sidebar entry, the tree), it keeps the list until the tree says where the
@@ -464,7 +468,7 @@ besides components:
   the search; their decisions are `cards/dashboard.ts`, their look
   `cards/dashboardCard.css`. A section card leaves the ground and the
   space below it to the page it sits in.
-- `searchView(opts?: { q?, columns?, name?, view?, within?, withinName? })` —
+- `searchView(opts?: { q?, columns?, name?, view? })` —
   "Search", one card (`cards/GridCard.ce.vue`) with two views of one
   query, picked by two tabs at the end of the source chips' row, right
   above what they switch: **List** (`cards/SearchList.ce.vue`: the
@@ -477,32 +481,24 @@ besides components:
   it names columns. A card whose view was picked keeps it in its own
   state. A view stays mounted once shown, so switching keeps each one's
   selection and scroll; a hidden view asks nothing and catches up when
-  shown. `within` holds the search to a place of the Library, by its
-  `datalib:` name, and to everything under it (`library.ts::underOf`:
-  `node:` for a node, `source:` for a source), and
-  `withinName` is what the place is called; the card is titled
-  "<search> in <place>", and the crumbs over it are the place's.
+  shown. A search of a place of the Library says so in its query, as a
+  term like any other (`under:`); a search held to one place it names is
+  titled after the place ("Search: shields in bridge", or the place
+  alone when it asks nothing else, `search.ts::searchTitle`), and the
+  crumbs over it are the place's (`library.ts::withinOf`).
 
-  A search card has no box of its own, and neither has a place's list
+  A search card has no box of its own, and neither has a place's
   (`nodeView`): the toolbar's (`components/CommandBox.vue`) is the box
   of the one last used among those on screen (`search/searchCards.ts`).
   What is typed there is a draft until Enter runs it, as an address bar
-  does in its tab. A card held to a place shows the place as a chip at
-  the start of the box ("in bridge ×"); × or Backspace in the empty box
-  takes it out, and Escape puts it back. What Enter does is one pure
-  decision (`whatEnterDoes`):
-
-  1. On a search card held to the place the box shows, or to none,
-     Enter runs the query in that card.
-  2. From a place's list, which holds only what is directly in the
-     place, Enter opens a search held to the place, and to everything
-     under it, as a new step of the tab (`host.open`), so Back returns
-     to the list.
-  3. With the place taken out, Enter opens a search of all your data as
-     a new step of the tab.
-  4. ⌘Enter opens the same search, place and all, in a new tab in front.
-  5. With no search card on screen, Enter opens a search in a tab of its
-     own (`surface.showCard`).
+  does in its tab: Enter runs the query in that card, ⌘Enter opens it
+  in a new tab in front. A place's card (`nodeView`) runs only a query
+  that still searches its place (`library.ts::holdsPlace`); any other
+  opens as a search of its own, a new step of the tab, so its crumbs are
+  its own and Back returns to the place, and with no search card on screen Enter opens
+  a search in a tab of its own (`surface.showCard`). A place is a chip
+  of the query (`under:`), so taking it out searches all your data, and
+  its menu turns it into what is directly in the place (`at:`) and back.
 
   The box shows its card's query, but never over text someone typed
   that they are still in the box with, or that a card arriving would
@@ -650,23 +646,18 @@ besides components:
   ([`config_model.md`](config_model.md) §"What the Manage screen and
   the wizard make of it"). Through `host.open` it opens a `searchView(...)` for Browse, a `gridView(...)` for a problems count, a
   `logView(...)` for a step's log or the server's, a `historyView(...)`
-  for a row's commit history, a `syncDashboardView(...)` (its source's
-  card, on its Sync tab) for a group's sync, and `configView()`. What a row's actions do is
+  for a row's commit history, a `sourceView(...)` for a group's sync,
+  and `configView()`. What a row's actions do is
   `cards/rowActions.ts`, shared with the dashboard; the card keeps only
   what needs the config's text — edit, rename, remove, compare. The
   `/data_sources` route is this card alone at 1.6× width (`MANAGE_STACK`
   in `router/index.ts`). The card's logic is `cards/sourcesCardModel.ts`
   (`useSourcesCard`); the component holds only the template and styles.
-- `sourceView({ group, step, tab })` — one source as one card
+- `sourceView({ group, step })` — one source's sync as one card
   (`cards/SourceCard.ce.vue`), what a source's chip opens. The group's
   Manage row is at the top: its chip, status, ETA, what it owes, items
-  and size; its actions are its chip's menu, the row's. Under it are two
-  tabs. **Documents**
-  is the group's Browse, a `GridCard` drawn inside this card with the
-  query and columns that suit its type (`rowActions.ts::groupBrowseOpts`);
-  it gets a context of its own that opens cards beside this one and keeps
-  its state inside this card's. A group that has no documents has no
-  tabs, only its sync. **Sync** is each step's row under the group's,
+  and size; its actions are its chip's menu, the row's. Under it is each
+  step's row under the group's,
   laid out vertically, each under its step chip, whose menu is the
   row's, with small charts over one run
   (`cards/TimeChart.ce.vue`, on the shared chart setup in §"Charts";
@@ -679,10 +670,11 @@ besides components:
   them all, and a double-click on any goes back. A chart of several
   lines has a legend that turns each on and off. The group's
   log for that run is a collapsible `RunLogPanel` at the bottom.
-  `step` opens Sync at that step's section; without it the card opens on
-  Documents, where there are any. `syncDashboardView({ group, step })`
-  is the card's older name and opens it on Sync, so a saved layout or a
-  link written before still opens.
+  `step` opens the card at that step's section. What the source holds
+  is not in this card: it is the source's data under *Data*, a
+  `nodeView` with `source`. The tree keeps the two apart: *Data ›
+  slack* opens the documents, *Manage › Sources › slack* this card, and
+  the source's config is its menu's *Edit settings…*.
 - `logView({ run, step, launch, q, jumpToEnd })` — the run log
   (`components/RunLogPanel.ce.vue` in `cards/LogCard.ce.vue`): one
   process's lines — a step's newest attempt, the runner, a launch of the
@@ -823,8 +815,9 @@ besides components:
   tree's own shadow root through its `renderLabel` and `extraCss`.
   Picking a node opens its card in the tab (`library.ts::paneSource`),
   a pick from the tree that replaces the last one rather than piling up
-  history (§"The browser"): a place its `nodeView`, in the list column, a source's data its `sourceView` on the documents, a
-  group that card's Sync tab, a step that tab at its section, *Contacts* or a label `contactsView` held to it, an
+  history (§"The browser"): a place its `nodeView`, in the list column;
+  a source's data the `nodeView` of its documents; a group its
+  `sourceView`, how it syncs; a step that card at its section; *Contacts* or a label `contactsView` held to it, an
   applet its screen (`cardSources.ts::appletBrowseSource`), *Manage ›
   Sources* `sourcesView()`, *Packages* `sourcesView({ packages: true })`,
   *config.toml* `configView()`, a link what it names. A node that only
@@ -833,15 +826,19 @@ besides components:
   opens the chip's card and a right-click its menu, as everywhere. What
   each way of picking does is one table, `TREE_PICKS`. What is open in
   the tree and the node shown are the card's state.
-- `nodeView({ node, name, doc })` — one node of that tree, as the Search
-  card held to it (`libs/nodeView.ts`), shown in the list column:
-  `GridCard` with a `place`, whose terms every search it makes carries
-  and no box shows. They are `at:<uuid>` for a place, what is directly
-  in it, and `source:<id>` for a source's top, the whole of the source
-  (`library.ts::scopeOf`). It opens as the list, newest first. It has
-  no box of its own: the toolbar's shows the place, and Enter there
-  opens a `searchView` held to the place and everything under it (see
-  `searchView` above). `doc` is the document
+- `nodeView({ node, name, doc, q })` — one node of that tree, as a
+  Search card whose query starts with the place's term
+  (`libs/nodeView.ts`), shown in the list column. The term is
+  `under:<uuid>`, the place and everything under it; a source's data is
+  a place like any other, whose node is above every node of the source
+  (`library.ts::placeTerm`). `q` is the query it opens on: a pick in the
+  tree writes the place's term ahead of what the toolbar's box holds,
+  run or not (`searchCards.ts::boxDraft`), less the terms that said where
+  it looked (`under:`, `at:`, `source:`), so words being searched for
+  carry from place to place
+  (`library.ts::placeQuery`); with none, the place's documents. It opens
+  as the list, newest first, and its box is the toolbar's, which shows
+  the term as the place's chip. `doc` is the document
   the node is, when it is one (a Notion page, a chat): it is read until
   another is picked, and alone, with no list, where nothing else is
   directly there. The card refuses any other shape of `node` or `doc`,
@@ -993,7 +990,7 @@ own layout shape and decodes to nothing when it cannot be read.
 | `datetime` | an ISO stamp that is the record's (when a message was sent) | a date chip in the clock's zone and format; sorts on the instant |
 | `quantity` | `{value, unit, note, detail}` | one figure by its unit (`count` grouped, `seconds` as "25 min"), or `note` in its place — a word, muted — when there is none; the reasoning on hover |
 | `timeseries` | `{value, unit, samples, detail, window_secs}` | the value and its change over the window, over a sparkline scaled to its own range; each value names its own window, so minutes of bytes and days of items share a table |
-| `identity` | `{id, label, icon, detail, entity}` | icon + label, id on hover; the icon is a *token* (`slack`, `step:ingest`) the viewer maps to an asset. An id that is a person's handle as a URI (`mailto:…`), or an `entity` naming a group, a step (`datalib:group/slack`) or a node (`datalib:node/<uuid>`: a document, a row in one, a place), draws as a chip instead, see below |
+| `identity` | `{id, label, icon, detail, entity, group, step}` | icon + label, id on hover; the icon is a *token* (`slack`, `step:ingest`) the viewer maps to an asset. An id that is a person's handle as a URI (`mailto:…`), or an `entity` naming a node (`datalib:node/<uuid>`: a document, a row in one, a place, or a group or a step, which `group` or `step` then names by its config id), draws as a chip instead, see below |
 | `status` | `{key, label, at, last_success_at, detail}` | a glyph for the key (a spinner while running), when it got there, the reason on hover |
 | `identities` | `[identity, …]` | each drawn as `identity` draws one, side by side: their labels cut in the middle so each gets an even share of the cell (a short one leaves its room to the long ones), and those that would fall below a few characters folded into a "+N" whose tooltip names them (`chipFit.ts`). One plain identity alone reads as `identity` does |
 | `chips` | `[{kind, text, title}]` | a row of chips |

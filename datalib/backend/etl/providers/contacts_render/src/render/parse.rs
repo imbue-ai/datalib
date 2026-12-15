@@ -31,6 +31,9 @@ pub struct ParsedContact {
     /// that id is the card's alone, where the row's href is shared by a
     /// whole file.
     pub uid: String,
+    /// Whether `uid` is the card's own (a `UID:` line, a Google resource
+    /// name) rather than one its download made up.
+    pub uid_is_its_own: bool,
     /// Addressbook label — the file stem of the `.vcf` this contact
     /// came from. Shows up on grid rows as `channel` and groups
     /// contacts together in the UI.
@@ -78,6 +81,24 @@ pub struct ParsedContact {
     /// The raw rows this card came from: its own row and the
     /// `addressbooks` row its label is read off.
     pub inputs: Vec<Input>,
+}
+
+impl ParsedContact {
+    /// The address book this card is in, as the store keys it: its id,
+    /// else its label for a row that names no book.
+    pub fn book(&self) -> &str {
+        self.addressbook_id.as_deref().unwrap_or(&self.addressbook)
+    }
+
+    /// Its id: by its own `UID` wherever it is, or by a made-up one in
+    /// its book.
+    pub fn identity(&self, source_id: &str) -> datalib_id::Identity {
+        if self.uid_is_its_own {
+            super::ids::contact(source_id, &self.uid)
+        } else {
+            super::ids::contact_without_uid(source_id, self.book(), &self.uid)
+        }
+    }
 }
 
 #[derive(Debug, Default)]
@@ -248,6 +269,7 @@ fn parse_block(block: &str, addressbook: &str, photo: Option<String>) -> ParsedC
     ParsedContact {
         addressbook_id: None,
         inputs: Vec::new(),
+        uid_is_its_own: !uid.is_empty(),
         uid,
         addressbook: addressbook.to_string(),
         display_name: display_name(block, &emails, &phones),
@@ -421,9 +443,10 @@ mod tests {
         let ids: Vec<String> = parsed
             .contacts
             .iter()
-            .map(|c| crate::render::ids::contact("tng_contacts", &c.addressbook, &c.uid).uuid)
+            .map(|c| c.identity("tng_contacts").uuid)
             .collect();
         assert_ne!(ids[0], ids[1], "two nameless cards collapsed onto one id");
+        assert!(parsed.contacts.iter().all(|c| !c.uid_is_its_own));
     }
 
     /// A card with no `FN` is titled by its name, email, number or

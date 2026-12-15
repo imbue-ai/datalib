@@ -107,10 +107,19 @@ gitlab:gitlab.com/geordi-laforge	Geordi La Forge
 gitlab:gitlab.com/jlpicard	Jean-Luc Picard
 gitlab:gitlab.com/worf-rozhenko	Worf
 gitlab:gitlab.com/wtriker	William T. Riker
+google:id/110000000000000001701	Jean-Luc Picard
+google:id/110000000000000001702	William Riker
+google:id/110000000000000001703	Deanna Troi
+google:id/110000000000000001704	Data
+google:id/110000000000000001705	Geordi La Forge
+google:id/110000000000000001706	Beverly Crusher
+google:id/110000000000000001707	Deleted User
+google:id/110000000000000001708	Guinan
 google:name/Data	Data
 google:name/Deanna Troi	Deanna Troi
 google:name/Geordi La Forge	Geordi La Forge
 google:name/Guinan	Guinan
+google:name/William Riker	William Riker
 linkedin:datasoong	Data Soong
 linkedin:jlpicard	Jean-Luc Picard
 linkedin:wriker	William Riker
@@ -138,6 +147,9 @@ slack:T_NCC1701D/U_RIKER	riker
 slack:T_NCC1701D/U_TROI	U_TROI
 slack:T_NCC1701D/U_WORF	Worf
 slack:T_NCC1701D/U_WORF	worf
+slack:T_UTOPIA_PLANITIA/U_BRAHMS	Dr. Brahms
+slack:T_UTOPIA_PLANITIA/U_BRAHMS	Leah Brahms
+slack:T_UTOPIA_PLANITIA/U_BRAHMS	lbrahms
 tel:+12025550100	Me
 tel:+12025550101	Jean-Luc Picard
 tel:+12025550102	Worf
@@ -180,6 +192,8 @@ facebook	facebook:name/Jean-Luc Picard
 github	github:jlpicard
 gitlab	gitlab:gitlab.com/jlpicard
 google-calendar	email:picard@enterprise.starfleet
+google-chat	email:picard@enterprise.starfleet
+google-chat	google:id/110000000000000001701
 google-drive	email:picard@enterprise.starfleet
 google-takeout	email:picard@enterprise.starfleet
 granola	email:picard@enterprise.starfleet

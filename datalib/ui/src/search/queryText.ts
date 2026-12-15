@@ -4,9 +4,10 @@
 // `datalib_query`'s (`tokenize` and `parse`), mirrored over the same
 // cases; this side only places words, it never decides a search.
 import type { KeyValues, SearchKeySpec } from "@/api";
-import { uriFromEntity } from "@/cards/chipLinks";
 import { handleKind } from "@/cards/contacts";
 import { parseStamp } from "@/cards/dates";
+import { entryKey, type ConfigEntry } from "@/cards/entities";
+import { uuidAtEnd, writeNode } from "@/uri";
 
 export type Word = {
   /** The word as typed: `[from, to)` of the query. */
@@ -147,12 +148,13 @@ export function keyNamed(keys: SearchKeySpec[], typed: string): SearchKeySpec | 
   return keys.find((k) => k.key === typed || k.aliases.includes(typed));
 }
 
-/** What a chip names: a source, group or step by its entity URI, or a
- *  person by their handle. */
+/** What a chip names: a source, group or step by its config id, a
+ *  person by their handle, or a node by its `datalib:node/<uuid>`. */
 export type ChipRef =
-  | { kind: "entity"; uri: string }
+  | { kind: "entry"; entry: ConfigEntry }
   | { kind: "person"; handle: string }
-  | { kind: "contact"; id: string };
+  | { kind: "contact"; id: string }
+  | { kind: "node"; uri: string };
 
 /** The prefix of a person value naming one of your contacts:
  *  `from:contact:<id>`. Mirrors `terms_keys::CONTACT`. */
@@ -161,28 +163,36 @@ export const CONTACT = "contact:";
 /** The resolver key a chip is asked about by. */
 export function chipKey(chip: ChipRef): string {
   switch (chip.kind) {
-    case "entity":
-      return chip.uri;
+    case "entry":
+      return entryKey(chip.entry);
     case "person":
       return chip.handle;
     case "contact":
       return chip.id;
+    case "node":
+      return chip.uri;
   }
 }
 
 /** The chip a value of a key with these values names; null for a value
  *  drawn as text. A person's value is a chip only when it is a handle as
- *  `datalib_handle` spells it: anything else matches in part. */
+ *  `datalib_handle` spells it: anything else matches in part. A node's
+ *  (`at:`, `under:`) is one when it ends in a uuid, as the search reads
+ *  it. */
 export function chipFor(values: KeyValues, value: string): ChipRef | null {
   switch (values.kind) {
     case "source":
     case "group":
-      return { kind: "entity", uri: uriFromEntity("group", value) };
+      return { kind: "entry", entry: { kind: "group", id: value } };
     case "step":
-      return { kind: "entity", uri: uriFromEntity("step", value) };
+      return { kind: "entry", entry: { kind: "step", id: value } };
     case "person":
       if (value.startsWith(CONTACT)) return { kind: "contact", id: value.slice(CONTACT.length) };
       return handleKind(value) ? { kind: "person", handle: value } : null;
+    case "node": {
+      const id = uuidAtEnd(value);
+      return id ? { kind: "node", uri: writeNode(id) } : null;
+    }
     default:
       return null;
   }

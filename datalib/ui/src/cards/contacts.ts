@@ -9,7 +9,7 @@
 // unit-tested; only `decorateHandles` touches a DOM.
 
 import { iconUrl } from "@/config/icons";
-import { STATUS_GLYPHS, STEP_GLYPHS, glyphSvg } from "@/config/glyphs";
+import { PLACE_GLYPH, STATUS_GLYPHS, STEP_GLYPHS, glyphSvg } from "@/config/glyphs";
 import { filterToken } from "@/grid/query";
 import { handleNamedBy, uriFromHandle } from "./chipLinks";
 import { Resolver } from "./resolver";
@@ -136,7 +136,7 @@ const KIND_ICON: Record<HandleKind, string> = {
   signal_aci: "signal",
   facebook: "facebook",
   linkedin: "linkedin",
-  google: "google_drive",
+  google: "google",
   github: "github",
   gitlab: "gitlab",
   notion: "notion",
@@ -1088,9 +1088,11 @@ function chipLead(doc: Document, look: ChipLook): Element | null {
   const glyph =
     look.icon === "applet"
       ? STEP_GLYPHS.applet
-      : look.icon?.startsWith("step:")
-        ? STEP_GLYPHS[look.icon.slice(5) as keyof typeof STEP_GLYPHS]
-        : undefined;
+      : look.icon === "place"
+        ? PLACE_GLYPH
+        : look.icon?.startsWith("step:")
+          ? STEP_GLYPHS[look.icon.slice(5) as keyof typeof STEP_GLYPHS]
+          : undefined;
   if (!glyph) return null;
   const mark = doc.createElement("span");
   mark.className = "handle-mark handle-glyph";
@@ -1150,7 +1152,7 @@ export function peopleTitle(named: { handle: string; shownAs: string }[]): HTMLE
 
 /** Kinds whose identifier a service minted and no person reads: a Slack
  *  user's `T…/U…`, a Discord or WhatsApp number, a Signal or Notion id,
- *  and Facebook's and Google's `name/…` and `deleted/…`. */
+ *  Google's `id/…`, and Facebook's and Google's `name/…` and `deleted/…`. */
 const MINTED: ReadonlySet<HandleKind> = new Set<HandleKind>([
   "slack",
   "discord",
@@ -1191,11 +1193,14 @@ const SERVICE: Partial<Record<HandleKind, string>> = {
 /** `name`, unless it is nothing but the id a service minted (the id, or
  *  its last part: `U_TROI` of `slack:T1/U_TROI`), as when a source knows
  *  an account only by the id, a Slack user seen only in a reaction: then
- *  "Slack user", whose mark and tooltip say which. */
+ *  "Slack user", whose mark and tooltip say which. A `name/…` handle
+ *  (Google's, Facebook's) is made of the name, so it is never only an id. */
 export function namedFor(name: string, handle: string): string {
   if (!isMinted(handle)) return name;
   const id = handleValue(handle);
   const bare = name.trim();
+  const own = id.match(/^name\/(.+)$/)?.[1];
+  if (own !== undefined) return bare && bare !== id && bare !== handle ? name : own;
   const onlyTheId = !bare || bare === id || bare === handle || id.endsWith(`/${bare}`);
   const kind = handleKind(handle);
   return onlyTheId && kind && SERVICE[kind] ? `${SERVICE[kind]} user` : name;

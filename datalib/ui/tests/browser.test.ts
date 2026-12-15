@@ -257,7 +257,14 @@ describe("where a card lives", () => {
   });
 
   it("ends the crumbs at what is shown, or its title where the tree lists none", () => {
-    const crumbs = [{ name: "datalib:group/slack", label: "slack" }, place];
+    const crumbs = [
+      {
+        name: "datalib:node/slack-00000000-0000-8472-92f7-c6db09977b76",
+        label: "slack",
+        group: "slack",
+      },
+      place,
+    ];
     expect(trailOf(crumbs, { source: nodeSource({ node: BRIDGE }), title: "bridge" })).toEqual([
       { ...crumbs[0], here: false },
       { ...place, here: true },

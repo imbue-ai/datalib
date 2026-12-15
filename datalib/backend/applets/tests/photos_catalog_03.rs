@@ -63,6 +63,7 @@ fn photo(uuid: &str, id_local: i64, original: &str) -> NormalizedPhoto {
         original: Original {
             absolute: Some(format!("/nowhere/{original}")),
             relative_to_catalog: Some(format!("../../test_photos/{original}")),
+            shown: None,
         },
         pictures: Pictures::Lightroom {
             catalog: Some(catalog().display().to_string()),
@@ -259,12 +260,15 @@ async fn pictures_come_from_the_current_preview_else_the_original() {
 
     let missing = get(&socket, "/photo/nothing/image?size=thumb", "");
     assert_eq!(missing.status, 404);
-    assert!(missing.json()["error"]
-        .as_str()
-        .unwrap()
-        .contains("not on this computer"));
+    let why = if cfg!(target_os = "macos") {
+        "Lightroom has drawn no preview of it, and its original is not on this computer"
+    } else {
+        "Lightroom has drawn no preview of it"
+    };
+    assert_eq!(missing.json()["error"].as_str(), Some(why));
 
     let details = get(&socket, "/photo/gg", "").json();
+    assert_eq!(details["full_from"], "preview");
     assert_eq!(details["photo"]["uuid"], "gg");
     assert_eq!(
         details["previews"]["long_edges"],
@@ -279,6 +283,68 @@ async fn pictures_come_from_the_current_preview_else_the_original() {
         .map(|p| p["uuid"].as_str().unwrap())
         .collect();
     assert_eq!(order, ["nothing", "no-preview", "gg"], "newest first");
+    drop(child.stdin.take());
+    let _ = child.wait();
+}
+
+/// The width and height a JPEG's frame header says.
+#[cfg(target_os = "macos")]
+fn jpeg_size(jpeg: &[u8]) -> (u32, u32) {
+    assert!(jpeg.starts_with(&[0xFF, 0xD8]), "a JPEG");
+    let mut at = 2;
+    loop {
+        let marker = jpeg[at + 1];
+        let len = u16::from_be_bytes([jpeg[at + 2], jpeg[at + 3]]) as usize;
+        if (0xC0..=0xC2).contains(&marker) {
+            let h = u16::from_be_bytes([jpeg[at + 5], jpeg[at + 6]]);
+            let w = u16::from_be_bytes([jpeg[at + 7], jpeg[at + 8]]);
+            return (w.into(), h.into());
+        }
+        at += 2 + len;
+    }
+}
+
+/// A photo Lightroom drew no preview of is drawn from its original,
+/// cropped and turned as Lightroom shows it: Hesse's portrait, 2530x3024,
+/// its right half kept (1265x3024) and turned a quarter (EXIF 6), is
+/// 3024x1265, and a full view is no longer than 2560.
+#[cfg(target_os = "macos")]
+#[tokio::test(flavor = "multi_thread")]
+async fn an_original_is_drawn_cropped_and_turned_as_lightroom_shows_it() {
+    let root = tempfile::tempdir().unwrap();
+    let mut cropped = photo("cropped", 9997, "Hermann_Hesse_2.jpg");
+    cropped.original.shown = Some(datalib_photo_schema::Shown {
+        turn: 6,
+        crop: Some(datalib_photo_schema::Crop {
+            left: 0.5,
+            top: 0.0,
+            right: 1.0,
+            bottom: 1.0,
+            angle_degrees: 0.0,
+        }),
+    });
+    index(root.path(), &[cropped]).await;
+    let (mut child, socket) = start(root.path());
+
+    let full = get(&socket, "/photo/cropped/image?size=full", "");
+    assert_eq!(full.status, 200, "{}", String::from_utf8_lossy(&full.body));
+    assert_eq!(full.header("x-datalib-image-from"), Some("original"));
+    assert_eq!(full.header("content-type"), Some("image/jpeg"));
+    assert_eq!(jpeg_size(&full.body), (2560, 1071));
+    let etag = full.header("etag").unwrap().to_string();
+    let again = get(
+        &socket,
+        "/photo/cropped/image?size=full",
+        &format!("If-None-Match: {etag}\r\n"),
+    );
+    assert_eq!(again.status, 304, "not drawn again");
+
+    let thumb = get(&socket, "/photo/cropped/image?size=thumb", "");
+    assert_eq!(jpeg_size(&thumb.body), (320, 134));
+
+    let details = get(&socket, "/photo/cropped", "").json();
+    assert_eq!(details["full_from"], "original_as_shown");
+    assert_eq!(details["previews"], serde_json::Value::Null);
 
     assert_eq!(get(&socket, "/photo/unknown", "").status, 404);
     drop(child.stdin.take());

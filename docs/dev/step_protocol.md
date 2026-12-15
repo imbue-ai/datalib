@@ -11,7 +11,8 @@ This doc is the contract from the command's side. The runner's side
 (when a step is stale, retries, what a dropped config entry costs) is
 [the runner's README](../../datalib/backend/dag/README.md). A step
 written in Rust can take this side of it as a crate,
-[`datalib_step_protocol`](../../datalib/backend/step_protocol/README.md):
+[`datalib_step_protocol`](../../datalib/backend/step_protocol/README.md),
+from git in a project of its own:
 it reads what the runner hands a step and prints every line below. This
 doc describes protocol version 1, the `step_protocol` a package's
 manifest declares.
@@ -55,11 +56,12 @@ reads it.
 | `start` | `"on_each_seal"` (the default) or `"after_inputs_settle"`: § "When you are started" |
 | `locks` | named locks it holds while it runs ([the runner's README](../../datalib/backend/dag/README.md) § "What keeps steps apart") |
 | `code_version` | any string; changing it runs the step again |
+| `config_entries` | `true` to be handed the config's groups and steps in `DATALIB_DAG_CONFIG_ENTRIES`, and run again when they change (§ "What your command receives"); `false` by default |
 
 A step's fingerprint, which decides whether its definition changed
 since its last success, covers `id`, `command`, `inputs`, `params`,
-`env` and `code_version`, and not `network`, `reads`, `start` or
-`locks`.
+`env`, `code_version` and, with `config_entries`, the config's groups
+and steps, and not `network`, `reads`, `start` or `locks`.
 
 Two top-level tables concern every step:
 
@@ -137,6 +139,7 @@ arrives in the environment.
 | `DATALIB_DAG_CHANGED_INPUTS` | the subset of the above whose version moved since this step's last success, `\n`-separated; every input when there is no last success to compare against (a first run, or the step's own config changed). Empty only when nothing moved |
 | `DATALIB_DAG_FAILED_INPUTS` | the subset of `DATALIB_DAG_INPUTS` whose producer's most recent run did not succeed — it failed (`incomplete` included), was stopped, or was blocked — `\n`-separated; empty when every one succeeded or is running now. You are started anyway, on what each committed before it ended; whether to go on is yours to decide |
 | `DATALIB_READS` | a JSON object, input path → the version the runner started this invocation against, as `<fingerprint>:<version>` (§ "When you are started"); an input with no version yet is absent. A version for what you *read*, where the output's own would say less (an `embed` step reports a hash of this as its version) |
+| `DATALIB_DAG_CONFIG_ENTRIES` | set only when the entry says `config_entries = true`: the config's groups and steps, as JSON, `{"groups": [{"id", "name", "type"}, …], "steps": ["<step id>", …]}`, each in the config's order (`datalib_step_protocol::ConfigEntries`). It is part of the step's fingerprint, so adding, removing or renaming a group or a step makes the step stale. The grid index's step reads it to give each group and step a row |
 | `DATALIB_DAG_NOW` | when the sync this invocation serves was asked for (RFC 3339, to the second): the time the oldest open request it serves was opened, or for an invocation a job started (`--prepare`, `--reset`, `--compact`, `--collect`) the time the job was opened; `datalib-pipeline --now` replaces it. Stamp times with this instead of sampling your own clock, so every output of one sync agrees |
 | `RUST_LOG` | the log filter, in `tracing-subscriber`'s grammar, built from the config's `log_level` ([`logging.md`](logging.md) § "Where a line comes from"). A `RUST_LOG` already set where the runner was started is passed through instead. A step in another language may honor it or ignore it; what it prints is kept regardless |
 
@@ -562,7 +565,8 @@ A step that does not watch it carries on with its store open and nobody
 recording how the invocation ended.
 
 `DATALIB_PARENT_PIPE` holds the descriptor's number; read it rather
-than hard-coding 3. In Rust it is one call at startup:
+than hard-coding 3. In Rust it is one call at startup, with
+`datalib_parent_watch` taken from git as `datalib_step_protocol` is:
 
 ```rust
 datalib_parent_watch::exit_with_parent(|| { /* stop; see below */ })?;
@@ -751,8 +755,9 @@ The line names a pin, never a URL or a path:
 3. **The file goes at `<models folder>/<repo>/<revision>/<file>`.** The
    models folder is `$DATALIB_MODELS_DIR` when that is set, else
    `models/` in Datalib's cache folder: `$XDG_CACHE_HOME/datalib/models`,
-   or `~/.cache/datalib/models`. Your step is handed the same three
-   variables the runner has, so it finds the file at the same path.
+   or `~/.cache/datalib/models`. The runner sets `DATALIB_MODELS_DIR` on
+   every step it starts to the folder it chose, so your step finds the
+   file there.
 
 Before each run, the runner checks that each file is there with its
 sha256, hashing it again only when its size or modification time has

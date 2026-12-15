@@ -416,6 +416,7 @@ fn build_chat(
                 )
             };
             items.push(NormalizedChatItem {
+                place: None,
                 reply_to: None,
                 message_uuid: block_id.uuid.clone(),
                 author_handle: block_handle,
@@ -460,6 +461,7 @@ fn build_chat(
             ItemKind::Attachment
         };
         items.push(NormalizedChatItem {
+            place: None,
             reply_to: None,
             message_uuid: msg_id.uuid.clone(),
             author_handle: author_handle.clone(),
@@ -518,6 +520,7 @@ fn build_chat(
         id: conv_uuid.clone(),
         containers,
         filed_under: Vec::new(),
+        kind: None,
         chat_uuid: chat_uuid.clone(),
         display: title.clone(),
         title: Some(title),
@@ -674,6 +677,7 @@ fn build_project_page(
             .and_then(filter_nonempty);
         let doc_id = ids::project_document(source_id, &doc.doc_uuid, ms);
         items.push(NormalizedChatItem {
+            place: None,
             reply_to: None,
             message_uuid: doc_id.uuid.clone(),
             author_handle: None,
@@ -717,6 +721,7 @@ fn build_project_page(
             .into_iter()
             .collect(),
         filed_under: Vec::new(),
+        kind: None,
         chat_uuid: page_uuid.clone(),
         display: name.clone(),
         // Distinguishes a project page from a chat page at a glance;
@@ -770,6 +775,7 @@ fn clamp_doc_text(content: &str, max_bytes: Option<usize>) -> String {
 
 fn project_item(id: Identity, heading: &str, kind_label: Kind, text: String) -> NormalizedChatItem {
     NormalizedChatItem {
+        place: None,
         reply_to: None,
         message_uuid: id.uuid,
         author_handle: None,

@@ -762,23 +762,28 @@ async fn every_filter_key_is_served_by_an_index() {
             _ => unserved.push(format!("{q:?} (not served by its location): {plan:?}")),
         }
     }
-    // A key that walks the tree finds its nodes by name among the rows
-    // not inside a document, goes down through those rows alone, and from
-    // a row inside a document down every child. The rows come out by node
-    // and are sorted after. `at:` reads a node's own rows and what is
-    // filed there off the document's index.
+    // A key that keeps the rows under a node finds its nodes by name among
+    // the rows not inside a document, reads what is under them off
+    // `node_descendants` by its key, and goes down from a row inside a
+    // document filed under one of them, or named, through every child.
+    // The rows come out by node and are sorted after. `at:` reads a
+    // node's own rows and what is filed there off the document's index.
     let node = "00000000-0000-4000-8000-000000000001";
     let by_name = "nodes_outside_documents_by_name";
-    let walk = ["nodes_outside_documents_by_parent", "nodes_by_parent"];
+    let walk = ["PRIMARY KEY", "nodes_by_parent", "node_filings_by_under"];
     for (q, wanted) in [
         ("channel:x".to_string(), [&[by_name][..], &walk].concat()),
         ("subject:x".to_string(), [&[by_name][..], &walk].concat()),
-        (format!("node:{node}"), walk.to_vec()),
+        (format!("under:{node}"), walk.to_vec()),
         (format!("at:{node}"), vec!["nodes_in_document"]),
     ] {
         let plan = plan_of(&writer, &q).await;
         for index in wanted {
-            if !plan.iter().any(|d| d.contains(&format!("INDEX {index} "))) {
+            let served = |d: &String| {
+                d.contains(&format!("INDEX {index} "))
+                    || (index == "PRIMARY KEY" && d.contains("USING PRIMARY KEY (ancestor_uuid=?)"))
+            };
+            if !plan.iter().any(served) {
                 unserved.push(format!("{q:?} (not served by {index}): {plan:?}"));
             }
         }
@@ -1348,6 +1353,38 @@ async fn a_cell_finds_the_rows_located_in_it() {
         .await
         .unwrap();
     assert_eq!(counts, vec![(datalib_h3::stored(region), 2)]);
+
+    // A tile at a fine resolution can need more ranges than SQLite joins
+    // `SELECT`s by `UNION ALL` (500): they are bound as one value, and each
+    // is still a walk of the index, never a scan of the table.
+    let many: Vec<_> = (0..600i64)
+        .map(|k| k * 10..=k * 10 + 1)
+        .chain(near_bay.iter().cloned())
+        .collect();
+    let counts = repo
+        .cell_counts(&parse_query(""), Resolution::Two, Some(&many), None)
+        .await
+        .unwrap();
+    assert_eq!(counts, vec![(datalib_h3::stored(region), 2)]);
+    let (sql, params) = datalib_unified_grid_and_search_index::db::cell_counts_sql(
+        "datalib_nodes",
+        &parse_query("is:document"),
+        datalib_h3::parent_bits(Resolution::Two),
+        Some(&many),
+        None,
+    );
+    let plan = explain(&writer, &sql, &params).await;
+    assert!(
+        plan.iter()
+            .any(|d| d.starts_with("SEARCH datalib_nodes USING")
+                && d.contains("INDEX nodes_by_h3 (h3>? AND h3<?)")),
+        "{plan:?}"
+    );
+    assert!(
+        plan.iter().all(|d| !d.starts_with("SCAN datalib_nodes")),
+        "{plan:?}"
+    );
+
     let counts = repo
         .cell_counts(
             &parse_query(&format!("place:{cell}")),

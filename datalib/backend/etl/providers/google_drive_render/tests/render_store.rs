@@ -1,6 +1,5 @@
-//! A Doc and a Sheet written into a real raw store the way the download
-//! writes them,
-//! then read back and rendered: the store reads (JSONB payloads, the
+//! A Doc, a Sheet and a deck written into a real raw store the way the
+//! download writes them, then read back and rendered: the store reads (JSONB payloads, the
 //! gzipped native JSON in the CAS, the image parts) are what the unit
 //! tests cannot reach.
 
@@ -23,6 +22,8 @@ use std::collections::HashMap;
 const DOC: &str = "1PicardLogSupplemental";
 const SHEET: &str = "1LaForgeDutyRoster";
 const DECK: &str = "1RikerAwayTeamBriefing";
+const FORM: &str = "1CrusherSickbayForm";
+const DECK_IMAGE: &str = "/slides/0/pageElements/0/image/contentUrl";
 const IMAGE_POINTER: &str = "/tabs/0/documentTab/inlineObjects/kix.enterprise/\
     inlineObjectProperties/embeddedObject/imageProperties/contentUri";
 /// The smallest PNG: its signature and an empty IHDR are enough for the
@@ -44,7 +45,8 @@ fn native() -> Value {
                   "documentTab": {
                       "body": {"content": [
                           {"paragraph": {"elements": [{"textRun": {"content": "Captain's log\n"}}],
-                                         "paragraphStyle": {"namedStyleType": "HEADING_1"}}},
+                                         "paragraphStyle": {"namedStyleType": "HEADING_1",
+                                                            "headingId": "h.log"}}},
                           {"paragraph": {"elements": [
                               {"textRun": {"content": "We have reached Farpoint. "}},
                               {"inlineObjectElement": {"inlineObjectId": "kix.enterprise"}},
@@ -148,16 +150,37 @@ async fn a_doc_in_the_store_renders_with_its_image_and_its_thread() {
         }],
         Vec::new(),
     );
+    let deck_native = json!({"presentationId": DECK, "title": "Away team", "slides": [
+        {"pageElements": [{"objectId": "i", "title": "Farpoint Station", "image": {}}]}]});
     let deck = capture(
         DECK,
         "application/vnd.google-apps.presentation",
+        vec![
+            Part {
+                name: native_part(DECK),
+                body: put(
+                    gzip(deck_native.to_string().as_bytes()).unwrap(),
+                    "application/gzip",
+                )
+                .await,
+            },
+            Part {
+                name: image_part(DECK, DECK_IMAGE),
+                body: put(PNG.to_vec(), "image/png").await,
+            },
+        ],
+        Vec::new(),
+    );
+    let form = capture(
+        FORM,
+        "application/vnd.google-apps.form",
         Vec::new(),
         Vec::new(),
     );
     let mut tx = db.pool().begin().await.unwrap();
     store_captures(
         &mut tx,
-        &[&doc, &sheet, &deck],
+        &[&doc, &sheet, &deck, &form],
         &datalib_time::IsoOffsetTimestamp::now_local(),
     )
     .await
@@ -186,15 +209,15 @@ async fn a_doc_in_the_store_renders_with_its_image_and_its_thread() {
         .unwrap()
         .expect("committed");
     let listing = store::load(&db, RawRange::cold()).await.unwrap();
-    // The deck renders nothing, and one problem row says so.
+    // The form renders nothing, and one problem row says so.
     let row = listing.unrendered_row("drive", 1).unwrap();
     assert_eq!(row.scope_key, "unrendered_files:all");
     assert_eq!(
         row.sample,
-        "Not Google Docs or Sheets, so not searchable: 1 presentation"
+        "Not Google Docs, Sheets or Slides, so not searchable: 1 form"
     );
-    assert_eq!(listing.documents, vec![SHEET, DOC], "a Sheet renders");
-    assert_eq!(listing.others, vec![DECK]);
+    assert_eq!(listing.documents, vec![SHEET, DOC, DECK]);
+    assert_eq!(listing.others, vec![FORM]);
     let account = store::account(&db)
         .await
         .unwrap()
@@ -227,6 +250,33 @@ async fn a_doc_in_the_store_renders_with_its_image_and_its_thread() {
         sheet_text.contains("| Shift | Officer |\n| --- | --- |\n| Alpha | La Forge |\n"),
         "{sheet_text}"
     );
+    let deck_capture = &page.captures[DECK];
+    let deck_native = store::native(&db, DECK, deck_capture)
+        .await
+        .unwrap()
+        .unwrap();
+    let deck_md = render_file(
+        "drive",
+        &FileInput {
+            file_id: DECK,
+            entry: &page.entries[DECK],
+            capture: deck_capture,
+            native: Ok(&deck_native),
+            blob_step: "drive/ingest",
+            comments: &[],
+            places: &listing.places,
+        },
+        &Inputs::default(),
+    )
+    .unwrap();
+    assert_eq!(deck_md.rows[0].kind.as_str(), "Google Slides");
+    let deck_text = join(&deck_md.sections);
+    assert!(
+        deck_text
+            .contains("# Slide 1\n\n![Farpoint Station](/data/drive/ingest/ref/capture_parts/"),
+        "{deck_text}"
+    );
+    assert!(deck_md.problems.is_empty(), "{:?}", deck_md.problems);
     let capture = &page.captures[DOC];
     let native = store::native(&db, DOC, capture).await.unwrap().unwrap();
     let inputs = Inputs::default();
@@ -250,6 +300,27 @@ async fn a_doc_in_the_store_renders_with_its_image_and_its_thread() {
         md.rows.iter().all(|r| !r.is_place),
         "a Doc holds no folder: {:?}",
         md.rows
+    );
+
+    // A heading is a row in the Doc, and a comment thread sits in the
+    // heading whose part it was made on.
+    let log = md
+        .rows
+        .iter()
+        .find(|r| r.kind == "Heading")
+        .unwrap_or_else(|| panic!("no heading: {:?}", md.rows));
+    assert_eq!(log.name.as_deref(), Some("Captain's log"));
+    assert_eq!(log.parent_uuid.as_deref(), Some(md.rows[0].uuid.as_str()));
+    assert_eq!(log.document_uuid, Some(md.document_uuid.clone()));
+    let thread = md
+        .rows
+        .iter()
+        .find(|r| r.kind == "Google Doc Comment")
+        .expect("the thread");
+    assert_eq!(thread.parent_uuid.as_deref(), Some(log.uuid.as_str()));
+    assert!(
+        join(&md.sections).contains(&format!("data-section-uuid=\"{}\"", log.uuid)),
+        "the heading's part is boxed under its row"
     );
     let listed = listing.places.containers("drive", &listing.all_documents);
     let mut places: Vec<(&str, Option<&str>)> = listed
@@ -320,6 +391,7 @@ async fn a_doc_in_the_store_renders_with_its_image_and_its_thread() {
         kinds,
         vec![
             ("Google Doc", Some("email:picard@enterprise.test")),
+            ("Heading", None),
             ("Google Doc Comment", Some("google:name/Geordi La Forge")),
         ]
     );
@@ -434,7 +506,10 @@ fn a_doc_sits_in_its_folder_and_its_threads_inside_it() {
     .unwrap();
     // kind, name, is a place, parent
     type Role<'a> = (&'a str, Option<&'a str>, bool, Option<&'a str>);
-    let nodes: Vec<_> = md.rows.iter().take(2).collect();
+    // The Doc's heading is a row of its own; this thread quotes nothing,
+    // so it sits in the Doc rather than in the heading.
+    let rows: Vec<_> = md.rows.iter().filter(|r| r.kind != "Heading").collect();
+    let nodes: Vec<_> = rows.iter().take(2).collect();
     let roles: Vec<Role> = nodes
         .iter()
         .map(|n| {
@@ -448,7 +523,7 @@ fn a_doc_sits_in_its_folder_and_its_threads_inside_it() {
         .collect();
     let folder = ids::folder("drive", "0BridgeLogs").uuid;
     let file = md.document_uuid.as_str();
-    let thread = md.rows[1].uuid.as_str();
+    let thread = rows[1].uuid.as_str();
     assert_eq!(
         roles,
         vec![
@@ -462,8 +537,7 @@ fn a_doc_sits_in_its_folder_and_its_threads_inside_it() {
         ]
     );
     assert_eq!(nodes[1].uuid, thread);
-    let at: Vec<(Option<&str>, Option<&str>, Option<&str>)> = md
-        .rows
+    let at: Vec<(Option<&str>, Option<&str>, Option<&str>)> = rows
         .iter()
         .map(|r| {
             (
@@ -622,4 +696,51 @@ async fn a_doc_a_page_renders_what_one_page_does() {
         assert_eq!(render(&alone, file), render(&whole, file));
     }
     db.close().await;
+}
+
+/// A Doc stored before its headings carried a `headingId` renders: its
+/// headings are no rows, and one problem says so. Two problems, one per
+/// heading, shared an id and failed the render store's write.
+#[test]
+fn headings_with_no_heading_id_are_one_problem() {
+    let entry = json!({
+        "id": DOC, "name": "Captain's log, supplemental", "mimeType": store::DOC_MIME,
+    });
+    let heading = |text: &str| {
+        json!({"paragraph": {"elements": [{"textRun": {"content": text}}],
+                             "paragraphStyle": {"namedStyleType": "HEADING_1"}}})
+    };
+    let native = json!({
+        "tabs": [{"tabProperties": {"tabId": "t.0", "title": "Tab 1"},
+                  "documentTab": {"body": {"content": [heading("Bridge\n"), heading("Engineering\n")]}}}]
+    });
+    let md = render_file(
+        "drive",
+        &FileInput {
+            file_id: DOC,
+            entry: &entry,
+            capture: &store::Capture {
+                id: CaptureRow::id_for(DOC, "12"),
+                parts: Vec::new(),
+            },
+            native: Ok(&native),
+            blob_step: "drive/ingest",
+            comments: &[],
+            places: &tree::Places::default(),
+        },
+        &Inputs::default(),
+    )
+    .unwrap();
+    assert!(md.rows.iter().all(|r| r.kind != "Heading"), "{:?}", md.rows);
+    let unkeyed: Vec<_> = md
+        .problems
+        .iter()
+        .filter(|p| p.field.as_deref() == Some("headingId"))
+        .collect();
+    assert_eq!(unkeyed.len(), 1, "{:?}", md.problems);
+    assert!(
+        unkeyed[0].sample.starts_with("2 heading(s)"),
+        "{:?}",
+        unkeyed[0]
+    );
 }

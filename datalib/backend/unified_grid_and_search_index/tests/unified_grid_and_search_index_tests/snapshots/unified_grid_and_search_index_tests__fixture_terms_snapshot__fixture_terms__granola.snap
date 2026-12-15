@@ -2,6 +2,14 @@
 source: datalib/backend/unified_grid_and_search_index/tests/unified_grid_and_search_index_tests/fixture_terms_snapshot.rs
 expression: source.render()
 ---
+00000000-0000-8000-b0ed-f3b95eb75769  Step
+  title: granola/render_markdown
+00000000-0000-8c9e-983c-8e1069fab21b  Source Data
+  title: granola
+00000000-0000-8e9c-af1e-7f9d7a648a8f  Step
+  title: granola/ingest
+00000000-0000-8fb7-b502-f4940a1fe294  Source
+  title: granola
 00000000-0000-8598-80dd-5b1cacaf5065  Granola Meeting
   title: Senior staff: the Dyson sphere
   author: Jean-Luc Picard

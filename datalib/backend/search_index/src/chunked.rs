@@ -208,7 +208,8 @@ impl InferenceCache {
             let rows: Vec<(String, String, String)> = sql!(
                 "search_index.chunks.list_cut_nodes_of_documents",
                 "SELECT d.document_uuid, n.uuid, n.hash FROM json_each(?) j \
-                   JOIN search_chunked d ON d.document_uuid = j.value AND d.model = ? \
+                   JOIN search_chunked d INDEXED BY sqlite_autoindex_search_chunked_1 \
+                     ON d.document_uuid = j.value AND d.model = ? \
                    JOIN search_cut_nodes n ON n.doc_id = d.doc_id"
             )
             .query_as()
@@ -632,7 +633,8 @@ pub(crate) async fn read_filed(
                 n.uuid AS node, n.hash AS node_hash, c.start_byte, c.end_byte, \
                 c.first_section, c.last_section, c.hash \
            FROM json_each(?) j \
-           JOIN search_chunked d ON d.document_uuid = j.value AND d.model = ? \
+           JOIN search_chunked d INDEXED BY sqlite_autoindex_search_chunked_1 \
+             ON d.document_uuid = j.value AND d.model = ? \
            LEFT JOIN search_cut_nodes n ON n.doc_id = d.doc_id \
            LEFT JOIN search_chunks c ON c.node_id = n.node_id \
           ORDER BY d.doc_id, n.uuid, c.seq"

@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use datalib_etl::doltlite_raw::{commit_run, head_commit};
 use datalib_etl_files::fingerprint_cache::FingerprintCache;
 use datalib_etl_markdown::ingest::{self, RawDb};
-use datalib_etl_markdown_render::render::{self, note};
+use datalib_etl_markdown_render::render::{self, headings, note};
 use datalib_etl_render::inputs::RawRange;
 use datalib_etl_render::section::join;
 use datalib_sql::{test_sql, Sql};
@@ -421,4 +421,71 @@ async fn a_file_that_comes_or_goes_renders_the_notes_that_name_it() {
             .collect::<Vec<_>>(),
         [new_picture.as_str()]
     );
+}
+
+/// A note whose ids change renders again every note that may link to it:
+/// a link to `Warp core` and its `Diagnostics` now names the ids the
+/// note gives. A note that gives an `id:` another note before it gives
+/// is known by its path, and becomes known by the id once that note
+/// stops giving it, so it renders again too.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_note_whose_ids_change_renders_the_notes_that_link_to_it() {
+    let h = Harness::new();
+    let core = "Bridge/Warp core.md";
+    let spot = "Crew/Data/Spot.md";
+    let with_id = |text: &str| format!("---\nid: warp-core\n---\n{text}");
+    let spot_text = std::fs::read_to_string(h.root.join(spot)).unwrap();
+    h.write(spot, &with_id(&spot_text));
+    h.scan().await;
+    let cursor = h.head().await.unwrap();
+
+    let core_text = std::fs::read_to_string(h.root.join(core)).unwrap();
+    h.write(
+        core,
+        &with_id(&core_text.replace("## Diagnostics", "## Diagnostics {#diag}")),
+    );
+    h.scan().await;
+    let stale = HashSet::new();
+    let range = RawRange {
+        cursor: Some(&cursor),
+        pin: None,
+        stale: Some(&stale),
+    };
+    let loaded = render::load(&h.raw_dir, SOURCE, range)
+        .await
+        .unwrap()
+        .unwrap();
+    let rendered = ids(&loaded);
+    for path in [core, "Captain's log.md", spot] {
+        assert!(rendered.contains(&path), "{path} in {rendered:?}");
+    }
+    let log = loaded
+        .notes
+        .iter()
+        .find(|n| n.id == "Captain's log.md")
+        .unwrap();
+    let page = join(&note::render_note(SOURCE, log, None, &loaded.vault).sections);
+    let by_id = headings::NoteKey::Id("warp-core");
+    let diag = headings::section_id(SOURCE, by_id, headings::HeadingKey::Id("diag")).uuid;
+    assert!(page.contains(&format!("(<datalib:node/{diag}>)")), "{page}");
+    let core_uuid = note::note_id(SOURCE, by_id).uuid;
+    assert!(
+        page.contains(&format!("(<datalib:node/{core_uuid}>)")),
+        "{page}"
+    );
+
+    let cursor = h.head().await.unwrap();
+    h.write(core, &core_text);
+    h.scan().await;
+    let range = RawRange {
+        cursor: Some(&cursor),
+        pin: None,
+        stale: Some(&stale),
+    };
+    let loaded = render::load(&h.raw_dir, SOURCE, range)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(ids(&loaded).contains(&spot), "{:?}", ids(&loaded));
+    assert_eq!(loaded.vault.note_key(spot), by_id);
 }

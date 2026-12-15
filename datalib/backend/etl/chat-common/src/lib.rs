@@ -26,5 +26,5 @@ pub use render::{render_all, Layout, RenderProfile, RenderSummary, LAYOUT_VERSIO
 pub use datalib_time::RecordStampPrecision;
 pub use types::{
     own_stamp_ms, AuthorKind, FileKey, ItemKind, NormalizedAttachment, NormalizedChat,
-    NormalizedChatItem, NormalizedDoc, NormalizedReaction, Replies,
+    NormalizedChatItem, NormalizedDoc, NormalizedReaction, Replies, SharedPlace,
 };

@@ -152,6 +152,9 @@ fn base_command(
     cmd.env(ENV_APPLET_ID, &entry.id);
     cmd.env(ENV_APPLET_BASE, format!("/applet/{}/", entry.id));
     cmd.env(ENV_APPLET_SECRET_FILE, secret_file(data_root));
+    if let Some(models) = datalib_runtime::models::models_dir() {
+        cmd.env(datalib_runtime::models::MODELS_DIR_ENV, models);
+    }
     for (k, v) in &entry.env {
         cmd.env(k, v);
     }

@@ -94,9 +94,9 @@ describe("an identity cell that names a person", () => {
   });
 
   /** A page and a place above a row are both named by their node, and
-   *  both draw as a document chip, whose double-click asks the index what
-   *  the node is. */
-  it("draws a node, a page or a place, as a document chip", () => {
+   *  both draw as a node chip, whose double-click asks the index what the
+   *  node is. */
+  it("draws a node, a page or a place, as a node chip", () => {
     const id = "0b75b842-ba60-88dd-b090-baf44d88db59";
     const place: Identity = {
       id,
@@ -106,8 +106,8 @@ describe("an identity cell that names a person", () => {
       entity: `datalib:node/${id}`,
     };
     const cell = draw(undefined, place);
-    expect(cell.matches("a.chip.doc-chip")).toBe(true);
-    expect(cell.dataset.doc).toBe(`datalib:node/${id}`);
+    expect(cell.matches("a.chip.node-chip")).toBe(true);
+    expect(cell.dataset.node).toBe(`datalib:node/${id}`);
     expect(cell.getAttribute("aria-label")).toBe("#bridge, Slack Channel");
   });
 });
@@ -124,7 +124,8 @@ describe("a group row of an identity column", () => {
     id: "slack",
     label: "Work Slack",
     icon: "slack",
-    entity: "datalib:group/slack",
+    entity: "datalib:node/slack-00000000-0000-8472-92f7-c6db09977b76",
+    group: "slack",
   };
   const title = (rows: Record<string, unknown>[] | undefined) => {
     const [col] = typedColumns<Record<string, unknown>>([spec], {
@@ -145,7 +146,11 @@ describe("a group row of an identity column", () => {
    *  read off the group's first row. */
   it("draws its value as the source's chip", () => {
     const el = title([{ source_ref: slack }]);
-    expect(el.querySelector('a.chip[data-entity="datalib:group/slack"]')).not.toBeNull();
+    expect(
+      el.querySelector(
+        'a.chip[data-entity="datalib:node/slack-00000000-0000-8472-92f7-c6db09977b76"]',
+      ),
+    ).not.toBeNull();
     expect(el.textContent).toContain("Source: ");
     expect(el.querySelector(".tg-group-count")?.textContent).toBe(" (12)");
   });
@@ -175,7 +180,8 @@ describe("a Name cell that is a chip", () => {
     const name: Identity = {
       id: "slack/ingest",
       label: "Download",
-      entity: "datalib:step/slack/ingest",
+      entity: "datalib:node/slack-ingest-00000000-0000-8f3d-98ae-02f20d38848c",
+      step: "slack/ingest",
     };
     const problems = [{ kind: "error", text: "2" }];
     const cell = (col.formatter as Formatter)(
@@ -187,7 +193,11 @@ describe("a Name cell that is a chip", () => {
       {} as never,
     );
     const el = cell as HTMLElement;
-    expect(el.querySelector('a.chip[data-entity="datalib:step/slack/ingest"]')).not.toBeNull();
+    expect(
+      el.querySelector(
+        'a.chip[data-entity="datalib:node/slack-ingest-00000000-0000-8f3d-98ae-02f20d38848c"]',
+      ),
+    ).not.toBeNull();
     expect(el.querySelector('[data-field="problems"]')?.textContent).toContain("2");
   });
 });

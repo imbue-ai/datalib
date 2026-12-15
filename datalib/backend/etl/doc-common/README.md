@@ -1,7 +1,7 @@
 # doc-common — one model every document renders into
 
-A Google Doc and a Google Sheet each convert their own JSON into a list
-of [`Block`](src/lib.rs)s, and a Notion page its enhanced markdown; this
+A Google Doc, a Google Sheet and a Google Slides deck each convert their
+own JSON into a list of [`Block`](src/lib.rs)s, and a Notion page its enhanced markdown; this
 crate writes those blocks as the markdown a render store keeps and as
 the plain text search reads. A new source of documents (a Word or Excel
 file) converts into the same blocks and gets the same markdown without
@@ -10,7 +10,8 @@ writing a writer of its own.
 What each source still does itself:
 
 - reads its own format into blocks (`google_drive_render/src/doc.rs`,
-  `src/sheet.rs`, `notion_render/src/render/enhanced.rs`), deciding what
+  `src/sheet.rs`, `src/slide.rs`, `notion_render/src/render/enhanced.rs`),
+  deciding what
   of it markdown can show;
 - makes its `RenderedDocument`: its title, rows, comments and where it
   sits in the Library tree.
@@ -36,6 +37,24 @@ reads into runs with `pulldown-cmark`. Besides text, a run is a person
 (a chip), an image, a footnote's number, a day or an instant (`Time`,
 the one `<time>` every page writes), a task item's box (`Check`), or
 HTML the source made itself (`Raw`, pandoc's `RawInline`).
+
+## Headings as rows
+
+`outline` reads a document's headings, and `HeadingNodes` makes each
+one a node of the Library tree under the heading it sits in: the
+nearest heading above it with a lower level, else the document. Each
+heading's part is its blocks up to the next heading of any level, and
+the source boxes that part under the heading's row, so search files its
+text there and a link to the heading opens the document at it. A source
+says only how a heading's uuid is minted: a Google Doc by the id Docs
+gives the heading (`Block::Heading`'s `id`), which a rename keeps; a
+Notion page by `Heading::natural_key`, the document's id and the
+heading's text, with a count when two headings say the same thing; a
+Markdown note by its text the same way, or by the `{#id}` or `^id` its
+author gave it (`markdown_render/TRANSLATE.md` §"Ids"). A Google Doc and a Notion page read their headings
+from their blocks; a Markdown note, which is not read into blocks, from
+the pieces its own heading cut makes (`outline_of`), so all three nest
+and are keyed one way.
 
 ## How it is written
 

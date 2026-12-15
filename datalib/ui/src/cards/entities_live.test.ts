@@ -18,7 +18,7 @@ vi.mock("@/toasts", () => ({ pushToast: () => {} }));
 
 const { entities, REVALIDATE_EVERY_MS } = await import("./entities");
 
-const URI = "datalib:group/slack";
+const URI = "datalib:node/slack-00000000-0000-8472-92f7-c6db09977b76";
 const rowsMoved: RootEvent = { kind: "table_changed", table: "manage.rows" };
 
 function frame(e: RootEvent) {

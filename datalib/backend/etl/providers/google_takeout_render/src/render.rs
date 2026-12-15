@@ -61,7 +61,8 @@ use datalib_sql::{sql_id, Sql};
 ///      not.
 /// v16: a Chat message's `secondary_message_key` is read, not reported.
 /// v17: each chat's render unit is its raw key, not its document uuid.
-pub const RENDER_VERSION: u32 = 17;
+/// v18: a named Chat space is a `Google Chat Space`, which `channel:` finds.
+pub const RENDER_VERSION: u32 = 18;
 
 fn profile() -> RenderProfile {
     RenderProfile {
@@ -550,6 +551,7 @@ fn build_voice_chats(source_id: &str, messages: &[(String, Value)]) -> Vec<Norma
             id: chat_id.clone(),
             containers: vec![product_node(source_id, "Google Voice")],
             filed_under: Vec::new(),
+            kind: None,
             chat_uuid: conversation.uuid.clone(),
             display,
             author: None,
@@ -614,6 +616,7 @@ fn voice_item(source_id: &str, m: &Value) -> NormalizedChatItem {
                 .filter(|s| !s.is_empty())
                 .map(escape_md_block);
             NormalizedChatItem {
+                place: None,
                 reply_to: None,
                 message_uuid,
                 author_handle,
@@ -657,6 +660,7 @@ fn voice_item(source_id: &str, m: &Value) -> NormalizedChatItem {
                 _ => format!("**{label}**"),
             };
             NormalizedChatItem {
+                place: None,
                 reply_to: None,
                 message_uuid,
                 author_handle: party_handle(party),
@@ -698,6 +702,7 @@ fn voice_item(source_id: &str, m: &Value) -> NormalizedChatItem {
             let (author_display, author_kind) = shown(party);
             let system_note = Some(format!("{note} — {author_display}"));
             NormalizedChatItem {
+                place: None,
                 reply_to: None,
                 message_uuid,
                 author_handle: party_handle(party),

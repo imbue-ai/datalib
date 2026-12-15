@@ -168,6 +168,9 @@ pub enum Retired {
     NoStepNetwork,
     /// An applet that does not name its `network` (`applet_network.rs`).
     NoAppletNetwork,
+    /// An index step that is not handed the config's groups and steps
+    /// (`config_entries.rs`).
+    NoConfigEntries,
 }
 
 /// Which retired shape this config is in, or `None` when it is already

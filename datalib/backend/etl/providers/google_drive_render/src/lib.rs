@@ -1,6 +1,6 @@
-//! The render half of the `google_drive` provider: each Google Doc's and
-//! Sheet's newest capture as markdown, its comment threads folded in, and
-//! its `datalib_nodes`. Slides do not render yet. The download half is
+//! The render half of the `google_drive` provider: each Google Doc's,
+//! Sheet's and Slides deck's newest capture as markdown, its comment
+//! threads folded in, and its `datalib_nodes`. The download half is
 //! [`datalib_etl_google_drive`]; what becomes what is TRANSLATE.md.
 
 pub mod comments;
@@ -10,6 +10,7 @@ pub mod kinds;
 pub mod processor;
 pub mod render;
 pub mod sheet;
+pub mod slide;
 pub mod store;
 pub mod tree;
 pub mod unsupported;

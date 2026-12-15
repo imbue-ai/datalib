@@ -7,7 +7,7 @@
   "type": "module",
   "devDependencies": {
     "esbuild": "0.28.2",
-    "playwright": "1.65.1"
+    "playwright": "1.65.2"
   },
   "pnpm": {
     "//": "No package's install scripts run: esbuild finds its binary in its platform package without its postinstall.",

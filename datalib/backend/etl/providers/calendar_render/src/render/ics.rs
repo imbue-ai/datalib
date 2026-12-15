@@ -35,9 +35,8 @@ pub fn normalize(
         .filter_map(|v| Some((v, time_of(v.prop("RECURRENCE-ID")?)?)))
         .collect();
 
-    let series_id = ids::event(source_id, &obj.calendar_id, &obj.uid);
-    let occurrence_id =
-        |rid: &EventTime| ids::ics_occurrence(source_id, &obj.calendar_id, &obj.uid, &rid.key(tz));
+    let series_id = ids::event(source_id, &obj.uid);
+    let occurrence_id = |rid: &EventTime| ids::ics_occurrence(source_id, &obj.uid, &rid.key(tz));
     let is_cancelled = |v: &Component| status(v).as_deref() == Some("cancelled");
 
     let mut out = Vec::new();
@@ -128,6 +127,7 @@ fn event(
         calendar_entity_kind: ids::KIND_CALENDAR,
         calendar_upstream_id: cal.upstream_id.clone(),
         calendar_time_zone: cal.time_zone.clone(),
+        also_on: Vec::new(),
         upstream_id: id.natural_key.clone(),
         upstream_entity_kind: id.entity_kind,
         title: v.text("SUMMARY"),

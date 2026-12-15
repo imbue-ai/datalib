@@ -4,7 +4,6 @@
 //! scheduler service.
 
 pub mod check;
-pub mod cli;
 pub mod events;
 pub mod heavy_statements;
 mod memory;
@@ -14,7 +13,6 @@ mod problems_relay;
 pub mod runs_sink;
 pub mod scheduler;
 pub mod slow_statements;
-pub mod starter;
 pub mod step;
 pub mod subprocess;
 pub mod supervisor;

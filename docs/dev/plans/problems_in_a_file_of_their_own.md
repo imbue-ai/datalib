@@ -1,6 +1,8 @@
 # Problems in a file of their own, beside each step's data
 
-**Status: proposed 2026-11-24, nothing built.** It reverses one decision
+**Status: proposed 2026-11-24, nothing built, and replaced on
+2026-12-10 by [`problems_as_nodes.md`](problems_as_nodes.md); delete
+this file once that plan's step 7 lands.** It reverses one decision
 of [`problems_as_step_events.md`](problems_as_step_events.md): that a
 step with a store keeps its problems in that store's `problems` table.
 Everything else there stands: one shape (`ProblemRow`), read where the

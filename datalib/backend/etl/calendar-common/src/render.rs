@@ -18,6 +18,7 @@ use datalib_schema::data_nodes::{DataNodeRow, Lineage};
 use datalib_schema::datalib_nodes::DatalibNode;
 use datalib_schema::edges::EdgeRow;
 use datalib_schema::kinds::Kind;
+use datalib_schema::node_filings::FilingRow;
 use datalib_schema::problems::{Outcome, Problem, ProblemRow, Reason, Scope, Stage};
 use datalib_schema::providers::Provider;
 
@@ -106,7 +107,11 @@ fn render_one(
         sections,
         edges: edges(event),
         contact: None,
-        filings: Vec::new(),
+        filings: event
+            .also_on
+            .iter()
+            .map(|calendar| FilingRow::new(uuid, uuid, calendar))
+            .collect(),
         photos: Vec::new(),
         images: Vec::new(),
         problems,
@@ -697,6 +702,7 @@ mod tests {
             calendar_entity_kind: "calendar",
             calendar_upstream_id: "bridge".into(),
             calendar_time_zone: Some("America/Los_Angeles".into()),
+            also_on: Vec::new(),
             upstream_id: "bridge#staff".into(),
             upstream_entity_kind: "event",
             title: Some("Senior staff briefing".into()),

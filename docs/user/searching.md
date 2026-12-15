@@ -4,8 +4,8 @@ One query language answers everywhere you can search Datalib: the
 search box at the top of the app (Enter runs it in the search you are on,
 or a new tab from anywhere else; ⌘Enter always opens a new tab; and its arrow
 opens Advanced search, whose every setting writes the same
-words into the box; on a place of the Library, the box starts with that
-place, and searches it and everything under it until you remove the place), `datalib-applet search <data_root> '<query>'`
+words into the box; picking a place in the Library puts it at the start of
+the box as `under:` and keeps the rest of your search), `datalib-applet search <data_root> '<query>'`
 from a shell (no app or server needed; it prints JSON), and
 `GET /applet/unified_grid_and_search_index/search?q=…` on a running
 `datalib-http`. This page is that language.
@@ -153,7 +153,7 @@ source by its id in the config), `kind:` (`Email`,
 `account:` (an email account), `calendar:`, `project:` (a project, a
 repository, a folder a source files its conversations in), `id:` (a row
 by the id its source gave it),
-`node:` (anything in the Library by Datalib's id for it, and
+`under:` (anything in the Library by Datalib's id for it, and
 everything under it), `at:` (what is
 directly in a place, below), `org:` (an organization: a Claude org, a
 Slack workspace, a Discord server), and the id of any
@@ -165,15 +165,17 @@ old ones: `kind:"Address book"` finds what is now `Address Book`. A
 uuid is the one exception: 32 hex digits, with or without the four
 dashes, match the same uuid however it is written and however its
 source stored it, dashed or not, in capitals or not.
-`node:` also takes its uuid at the end of a slug or a link,
+`under:` and `at:` also take a uuid at the end of a slug or a link,
 such as the one a chip copies. A link to a Notion page carries Notion's
 id for the page, not Datalib's, so it goes after `id:` instead.
 
 `channel:` and `subject:` find things by name and keep everything under
 them, however deep. `channel:bridge` keeps every Slack or Discord
 channel named `bridge` (written without its `#`), its threads, their
-messages and their reactions; a calendar or an address book of that
-name is no channel (`calendar:` finds a calendar). `subject:` keeps a
+messages and their reactions; `channel:"Senior Staff"` keeps a named
+Google Chat space of that name and its messages. A Google Chat group
+chat or direct message is no channel, and nor is a calendar or an
+address book of that name (`calendar:` finds a calendar). `subject:` keeps a
 document of that name and every row in it: a thread, a conversation, a
 page and its comments. A Slack
 thread, and a Notion comment thread, is named for its first line.
@@ -206,12 +208,17 @@ Slack message is `<channel>#<ts>`, a GitHub comment
 `id:` is the exact match, unlike an id pasted as free text (above):
 the rows whose source id is that value, and nothing else.
 
-`node:` takes the id Datalib gave anything in the Library (a
-channel, a thread, a conversation, a page) and keeps it and everything
-under it, over every month of a chat; Keep only on a Name cell writes
-it. Every row is such a node, a message and a reaction too: a message's
-own id keeps that message and the reactions to it, and a Google Doc
-comment's id keeps the comment and its replies.
+`under:` takes the id Datalib gave anything in the Library (a
+source's data, a channel, a thread, a conversation, a page, a folder, an
+album) and keeps it and everything under it, however deep, over every
+month of a chat; Keep only on a Name cell writes it. `under:` a source's
+data keeps what `source:` does. What is filed in a place is under
+it, and under every place above it: `under:` a folder of albums keeps
+the photos in each album, and `under:` a keyword the photos of the
+keywords inside it, as Lightroom shows a collection set or a parent
+keyword. Every row is such a node, a message and a reaction too: a
+message's own id keeps that message and the reactions to it, and a
+Google Doc comment's id keeps the comment and its replies.
 
 `at:` takes a **place** (a channel, a label, a folder, a page with pages
 in it) by its id, or the link its chip copies, and keeps what is
@@ -219,8 +226,10 @@ directly in it: a channel's threads and their messages, the threads
 filed under a label, a page and the pages in it. It also takes a thread
 or a chat, for what is in that. What is in a place below it is not
 directly in it, so a Slack workspace, which holds only channels, finds
-no thread. The Library lists a place with it; `GET
-/library/children` ([the route](applets.md#places)) lists the ids.
+no thread: `under:` finds those. A place picked in the Library is
+searched `under:` it, and its chip's menu in the search box switches to
+`at:` and back; `GET /library/children` ([the route](applets.md#places))
+lists the ids.
 
 ### Writing a time
 
@@ -348,7 +357,7 @@ your number finds only your MMS.
 | Discord | the signed-in user | `to:me`: Discord has no recipients; use `mention:me` or `with:me` |
 | Beeper | the account's own person, by the handles Beeper lists | |
 | GitHub, GitLab | the signed-in user | |
-| Google Chat | an address another source marks as yours: Google Chat's API does not say who is signed in | everything, where no other source names you by the account's address |
+| Google Chat | the signed-in account, by the address latchkey names it by | `to:me`: Google Chat has no recipients; use `mention:me` or `with:me` |
 | Google Drive | the account's address | |
 | Google Takeout (Chat) | the account's address | |
 | LinkedIn | the owner's main address, on their posts and comments | their messages, which LinkedIn files under their profile link |

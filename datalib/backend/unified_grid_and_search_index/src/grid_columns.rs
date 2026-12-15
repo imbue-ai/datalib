@@ -87,8 +87,8 @@ impl View for GridColumn {
         match self {
             GridColumn::Author => Some(("from", "author")),
             GridColumn::AuthorRef => Some(("from", "author_term")),
-            GridColumn::NameRef => Some(("node", "uuid")),
-            GridColumn::AboveRef => Some(("node", "above_uuid")),
+            GridColumn::NameRef => Some(("under", "uuid")),
+            GridColumn::AboveRef => Some(("under", "above_uuid")),
             _ => None,
         }
     }
@@ -157,11 +157,16 @@ mod tests {
             for_column::<GridColumn>("source_ref"),
             Some(("source", "source_id"))
         );
-        assert_eq!(for_column::<GridColumn>("name_ref"), Some(("node", "uuid")));
+        assert_eq!(
+            for_column::<GridColumn>("name_ref"),
+            Some(("under", "uuid"))
+        );
         assert_eq!(
             for_column::<GridColumn>("above_ref"),
-            Some(("node", "above_uuid"))
+            Some(("under", "above_uuid"))
         );
+        assert!(crate::view::filters_by_terms::<GridColumn>("author_ref"));
+        assert!(!crate::view::filters_by_terms::<GridColumn>("name_ref"));
         assert_eq!(for_column::<GridColumn>("score"), None);
         assert_eq!(for_column::<GridColumn>("snippet"), None);
     }

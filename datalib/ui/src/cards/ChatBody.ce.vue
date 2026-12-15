@@ -19,7 +19,8 @@
 // inside a shadow root, so document-head styles don't reach it. The
 // body's stylesheet (`documentBody.css`) goes in with the frame's document.
 import { ref, computed, watch, nextTick, onMounted, onBeforeUnmount } from "vue";
-import type { BodyNode, EdgeOut } from "@/api";
+import type { BodyNode, EdgeOut, NamedPerson } from "@/api";
+import { decoratePageTitle } from "./nodeChip";
 import { decorateRemoteMedia, type RemoteRef } from "./remoteMedia";
 import { copyWithHandles, decorateHandles, people } from "./contacts";
 import { contactPages, decorateContactPages, movesPages } from "./contactPages";
@@ -37,6 +38,7 @@ import {
 } from "./chipActions";
 import { decorateChatDays, decorateDates, rewriteDatesForCopy } from "./dates";
 import { decorateLabels } from "./labelChip";
+import { decoratePlaces } from "./placeChip";
 import { timeView } from "@/config/timeView";
 import { decorateEntities, entities } from "./entities";
 import { renderDocument } from "./renderDocument";
@@ -90,6 +92,9 @@ const props = defineProps<{
   documentUuid?: string | null;
   /** The document's title, written into a 🔗 link for a person to read. */
   docTitle?: string | null;
+  /** Who a conversation with no name of its own is named after: its
+   *  heading is drawn as their chips (`nodeChip.ts::decoratePageTitle`). */
+  titlePeople?: NamedPerson[];
   /**
    * Which of the body's remote references a person let load: the
    * allow-list applied by the server (`remoteMedia.ts`). Absent: none.
@@ -200,6 +205,16 @@ const stopPagePeople = people.subscribe((handles) => {
 onBeforeUnmount(stopPagePeople);
 onBeforeUnmount(stopPages);
 
+/// The heading over a conversation named after its people, as their chips.
+function redrawPageTitle() {
+  const root = body.value;
+  if (root && props.documentUuid) {
+    decoratePageTitle(root, props.documentUuid, props.titlePeople ?? []);
+  }
+}
+watch(() => props.titlePeople, redrawPageTitle);
+onBeforeUnmount(people.subscribe(redrawPageTitle));
+
 // The same for the group and step chips, answered by `entities`.
 const stopEntities = entities.subscribe((uris) => {
   const root = body.value;
@@ -240,6 +255,12 @@ function onEntityChipClick(ev: MouseEvent) {
 /// link.
 function onHandleChipClick(ev: MouseEvent) {
   if (chipAt(ev) && !isBrowserClick(ev)) ev.preventDefault();
+}
+
+/// A click on a place chip is safe too: its `geo:` href is never
+/// followed, even with a modifier; the map is its double-click.
+function onPlaceChipClick(ev: MouseEvent) {
+  if (asElement(ev.target)?.closest("a.chip[data-geo]")) ev.preventDefault();
 }
 
 /// Double-click opens the chip's card: a person's, led by this
@@ -496,12 +517,14 @@ function paint() {
   injectCopyLinkButtons(el, { pageTitle: false });
   decorateRemoteMedia(el);
   decorateLongMessages(el);
+  redrawPageTitle();
   void redrawHandles();
   void redrawContactPages();
   void decorateEntities(el);
   decorateDates(el);
   decorateChatDays(el);
   decorateLabels(el);
+  decoratePlaces(el);
   decorateEdgeSources();
   if (kind === "grew" && anchor) {
     // A page drawn above pushed what the reader was looking at down; put
@@ -552,6 +575,7 @@ function onFrameLoad() {
   on("click", (ev) => {
     onEntityChipClick(ev);
     onHandleChipClick(ev);
+    onPlaceChipClick(ev);
     onBodyEdgeClick(ev);
     onCopyClick(ev);
     onRemoteChipClick(ev);
@@ -562,6 +586,7 @@ function onFrameLoad() {
     // A right button's auxclick belongs to the context menu, not the link.
     if (ev.button === 2) return;
     onEntityChipClick(ev);
+    onPlaceChipClick(ev);
     onFrameLinkClick(ev);
     finishFrameClick(ev);
   });

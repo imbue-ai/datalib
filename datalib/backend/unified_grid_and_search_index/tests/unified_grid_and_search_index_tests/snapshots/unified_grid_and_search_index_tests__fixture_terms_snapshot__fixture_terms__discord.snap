@@ -16,6 +16,10 @@ expression: source.render()
   title: ten-forward
 00000000-0000-8509-8206-12be4a449ee7  Discord Channel
   title: captains-log
+00000000-0000-8658-b22d-b509d4a28748  Step
+  title: discord/ingest
+00000000-0000-86a2-8fa3-b8e04ee138ba  Step
+  title: discord/render_markdown
 00000000-0000-87c1-930b-35556fa77550  Discord Server
   title: Starfleet Academy
 00000000-0000-8970-b283-84a8b5db3092  Discord Channel
@@ -26,8 +30,12 @@ expression: source.render()
   title: People
 00000000-0000-8cf9-80ef-fb9ccd97feef  Discord Channel
   title: main-engineering
+00000000-0000-8dd2-96e8-3102b11e1765  Source
+  title: discord
 00000000-0000-8f36-b9e1-cbb51e2df421  Discord Server
   title: USS Enterprise
+00000000-0000-8f80-929b-d915f7f9a260  Source Data
+  title: discord
 00000000-0000-8fa7-9a2c-89efca38679c  Discord Channel
   title: Theater
 00000000-0000-8024-aee0-35567749fc78  Discord Chat

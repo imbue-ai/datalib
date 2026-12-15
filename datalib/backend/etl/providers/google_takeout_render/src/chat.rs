@@ -375,6 +375,7 @@ fn conversation(source_id: &str, space: &str, s: &Space, account: &Account) -> N
         id: space.to_string(),
         containers: vec![crate::render::product_node(source_id, "Google Chat")],
         filed_under: Vec::new(),
+        kind: name.map(|_| crate::kinds::GOOGLE_CHAT_SPACE),
         chat_uuid: chat_id.uuid.clone(),
         display,
         author: None,
@@ -525,6 +526,7 @@ fn message_items(
     let body = (!parts.is_empty()).then(|| parts.join("\n\n"));
     let id = ids::message(ctx.source_id, ctx.message_id, date_ms);
     let mut item = NormalizedChatItem {
+        place: None,
         reply_to: None,
         message_uuid: id.uuid.clone(),
         author_handle: handle,

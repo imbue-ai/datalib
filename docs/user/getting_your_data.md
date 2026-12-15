@@ -281,12 +281,14 @@ at that folder gives you their EXIF and content hashes.
   of it. Photos in Recently Deleted are left out. Nothing changes it.
 - **A favourite is shown on the photo's card and is no search key.**
   Cause: Datalib's implementation.
-- **A search by meaning looks at a photo's picture only where Photos
-  drew one, and only once `embed_images` is on.** Cause: Datalib's
-  implementation. The step reads the JPEG Photos keeps in the library
-  (the photo as Photos shows it, else a small picture of the original),
-  never the original, and needs the render step's `library_path`. A
-  photo with neither picture is a problem on its document.
+- **A search by meaning looks at a photo's picture only once
+  `embed_images` is on, and at its edits only where Photos drew them.**
+  Cause: Datalib's implementation. The step reads the JPEG Photos keeps
+  in the library (the photo as Photos shows it, else a small picture of
+  the original), and needs the render step's `library_path`. Where
+  Photos drew neither, it reads the original itself, as the file is, on
+  a mac only. A photo with none of the three is a problem on its
+  document.
 - **A photo deleted from the library leaves the current copy at the next
   sync, and only the store's history keeps it.** Cause: Datalib's
   implementation. Each sync empties the mirror and fills it again from
@@ -2552,7 +2554,9 @@ listed every 6 hours (`list_every_hours`).
 One rendered document is one space, group chat or direct message, its
 messages in time order. A reply in a thread says whose thread it is in
 and points at the thread's first message. Its grid rows are one
-`Google Chat` row per document, one `Google Chat Message` row per
+`Google Chat Space` row per named space, which `channel:` finds by
+its name, one `Google Chat` row per group chat or direct message, one
+`Google Chat Message` row per
 message and one `Google Chat Reaction` row per emoji on a message, for
 everyone who chose it together. A space with no name is named after its
 members, or where it lists none, after who wrote in it. Every member
@@ -2762,6 +2766,7 @@ file with a long history then fetches every revision.
 ### Reading the copy
 
 - One rendered document per Google Doc, from its newest stored version: the text as markdown (headings, lists, tables, images linked to the stored bytes, suggestions as `<ins>`/`<del>`), with each comment thread folded in after the paragraph it was made on. One per Google Sheet: each tab a table of what its cells show, the first row as the header. Decks render nothing.
+- Each heading in a Doc is a row of its own, kind `Heading`, named by its text. Its row is under the nearest heading above it with a lower level (`HEADING_2` under `HEADING_1`; `TITLE` counts as level 1), or under the Doc when there is none, so `under:` on a heading finds it and the headings below it. A heading's row holds its text up to the next heading, whatever that heading's level, and a link to it opens the Doc there. A heading is known by the id Google Docs gives it, so renaming it keeps its row and the links to it. A comment thread made on text in a heading's part is under that heading. A heading has no date or place of its own. A Sheet's tabs and a deck's slides are not rows.
 - Grid rows: a Doc has kind `Google Doc`, a Sheet `Google Sheet`; each comment and each reply has kind `Google Doc Comment` or `Google Sheet Comment`. Each row's `source_url` opens the file in Google Docs or Sheets; a comment's opens that comment.
 - Each Doc and Sheet sits under its folders, named, from `My Drive` or its shared drive down. A Doc in several folders sits in the one with the lowest folder id and is filed under the others, and under each folder a shortcut to it is in. A Doc in no folder the account can see (most Docs shared with it) sits in the folder its shortcut is in.
 - No time series and no occurrences.
@@ -2917,7 +2922,7 @@ and photos together). Grid `kind` values, document first:
 
 | document | its rows |
 |---|---|
-| `Google Chat` | `Google Chat Message`, `Google Chat Message Version`, `Google Chat Reaction` |
+| `Google Chat Space` (a named space, which `channel:` finds), `Google Chat` (a group chat or DM) | `Google Chat Message`, `Google Chat Message Version`, `Google Chat Reaction` |
 | `Google Voice Conversation` | `Google Voice Message` |
 | `Gemini Activity` | `Gemini Prompt`, `Gemini Response` |
 | `YouTube History` | `YouTube Watch` |
@@ -3205,7 +3210,17 @@ then mirrors the catalog on top.
   `.zip` files) and nothing else; the pictures the `photos` applet shows
   are read live from the `<catalog name> Previews.lrdata` folder beside
   the catalog, so they are missing when that folder is not reachable
-  from this machine. `catalog_path` on the render step tells it where the
+  from this machine.
+- **A photo with no large preview is shown, and searched by meaning,
+  from its original, cropped and turned as Lightroom shows it but
+  without its colour and tone edits, Upright or lens corrections.**
+  Cause: Datalib's implementation. Lightroom draws a preview only when
+  something asks for one, so most photos in a large catalog have none,
+  or only small ones; where none is at least 1,024 px long, Datalib
+  reads the original file where the catalog says it is, on a mac only.
+  To have Lightroom's own picture instead, select the photos and choose
+  Library › Previews › Build Standard-Sized Previews, with the standard
+  preview size at least 1,024 px. `catalog_path` on the render step tells it where the
   catalog is now when Lightroom's own record of it is out of date.
 - **A photo removed from the catalog leaves the grid at the next sync;
   only the store's history keeps it.** Cause: Datalib's implementation.
@@ -3614,7 +3629,7 @@ image beside them, so a note shows the pictures it embeds.
 
 Nothing but a path. A note is its path under the folder: editing it
 updates its document, and renaming or moving it replaces the document
-with one at the new path. Search knows where a note is filed, the same
+with one at the new path, unless the note gives itself an id (below). Search knows where a note is filed, the same
 way it does for a PDF. Folders whose names start with a dot
 (`.obsidian`, `.trash`, `.git`) are skipped. Each sync keeps the text
 it read, so the copy holds earlier versions of a note even after the
@@ -3648,10 +3663,52 @@ The ball was a great success…
 The row then sorts by that date in the grid and search, beside messages
 and photos from the same moment, and a search for its place by H3 cell
 (`place:` or `near:`, see [searching](searching.md)) finds it as it
-finds a photo. The note's own row keeps no date: a note is dated by
-its headings. The lines stay in the page as written. A `date::` that is no date, or a
+finds a photo. A heading with no `date::` has no date of its own, not
+even the file's: when the file was last written says nothing about when
+the heading is about. The note's own row keeps no date: a note is dated by
+its headings. The page shows the date as a date, which you can hover
+for the exact time or drag into the search bar, and the place as a
+place you can right-click to open on the map or to search what is near
+it. A `date::` that is no date, or a
 `geo:` link that is not a latitude and a longitude, leaves the row
 undated or unplaced and is reported as a problem on the note.
+
+### Ids that keep a link working
+
+A link to a note or to a heading (the 🔗 on a heading, a link filed in
+Home, an annotation) names it by its path and its text, so renaming the
+heading or moving the note breaks it. Give either an id and a link names
+it by the id instead, which a rename or a move keeps:
+
+```markdown
+---
+id: 20241105-netherfield
+---
+#### The Netherfield ball {#ball}
+#### Mr. Darcy's letter ^letter
+```
+
+- `id:` in a note's properties is its id. Dendron and several
+  Zettelkasten plugins write one.
+- `{#ball}` at the end of a heading's line is Pandoc's, also read by
+  kramdown (Jekyll), Hugo, MkDocs and Docusaurus. Other attributes in
+  the braces (`.class`, `key=value`) are allowed and ignored.
+- `^letter` at the end of a heading's line is Obsidian's block id.
+  Obsidian hides it; GitHub and most other viewers show it.
+
+Neither id is shown on the page or in the heading's name. A link in
+another note finds the heading by its id (`[[Note#^letter]]`,
+`[text](Note.md#ball)`) or by its text (`[[Note#The Netherfield
+ball]]`), and the note by its name, as before. When a note's ids
+change, every note that may link to it is rendered again.
+
+An id is the id of one thing. Two headings of a note with the same id,
+or two notes with the same `id:` (the first by path keeps it), leave
+the later one known by its text or its path, and a problem on its note
+says which already has it.
+
+Adding an id to a note or a heading changes its row's uuid once, so a
+link made before then stops working; one made after keeps working.
 
 ### Limitations
 
@@ -3717,7 +3774,8 @@ undated or unplaced and is reported as a problem on the note.
 
 - **One document per note**, with one grid row of kind `Note` and
   `source_label` `Markdown`. Its title is the file name without `.md`
-  or `.markdown`; its front matter carries `source_path` (the path
+  or `.markdown`, and a `#` heading the note opens with that says the
+  same is not shown again; its front matter carries `source_path` (the path
   under the folder) and `modified_at`. The grid row's `source_url` is a
   `file://` link to the note on disk, or a `datalib:file/<path>` link
   when `fswalk.path` names the folder relative to the library, and its
@@ -3726,7 +3784,11 @@ undated or unplaced and is reported as a problem on the note.
 - **Each heading starts a section of the page and is a row of its
   own**, kind `Heading`, named by its text, with a 🔗 that copies a
   link to it. Only `#` headings do; text underlined with `===` or `---`
-  starts none.
+  starts none. A heading's row is under the nearest heading above it
+  with fewer `#`s, or under the note when there is none, so `under:` on a
+  `##` heading finds it and every `###` heading under it. A heading's
+  row holds its text up to the next heading, whatever that heading's
+  level.
 - **A link in a note** to another note is `datalib:node/<uuid>`, that
   note's page, or for a heading the heading's own row; to an image,
   its key in the blob store,
@@ -3738,10 +3800,12 @@ undated or unplaced and is reported as a problem on the note.
   `markdown_attachments` holds each image's path and the hash its bytes
   are under in `blobs.sqlite` beside it; `markdown_scan_meta` holds the
   folder the paths are under.
-- **A note's path is its identity everywhere**: `markdown_files.id`,
-  the grid row's `upstream_id`, and the `rel_path` of its
-  `ingested_files` row. The rendered uuid is minted from the path alone,
-  so an edit keeps it and a move changes it.
+- **A note's path is its identity in the raw store**: `markdown_files.id`
+  and the `rel_path` of its `ingested_files` row. The rendered uuid is
+  minted from the note's `id:` where it gives one, otherwise from its
+  path, so an edit keeps it and a move keeps it only with an `id:`. A
+  problem the scan reports on a file that gives an `id:` is on no
+  note's row: the scan names the file only by its path.
 - A note's text in the store is the file's whole content, properties
   block included; the store's history holds every version a sync read.
 
@@ -3866,6 +3930,7 @@ rows.
 ### Reading the copy
 
 - One rendered document per page: its title, the path of pages and databases it sits under, then its body; a page with no body (most database rows) shows its properties as a table instead. A page in Notion's trash says so under its title. Grid kind `Notion Page`.
+- Each heading in a page body is a row of its own, kind `Heading`, named by its text. Its row is under the nearest heading above it with fewer `#`s, or under the page when there is none, so `under:` on a heading finds it and the headings below it. A heading's row holds its text up to the next heading, whatever that heading's level, and a link to it opens the page there. A heading has no date or place of its own. A heading is known by its text, so renaming it makes a new row, and a link to the old one finds nothing. Cause: Datalib's implementation (the store keeps a page's body as Notion's markdown, which names no block).
 - One rendered document per comment discussion, separate from its page: the quoted text it was made on, then each comment. Grid kind `Notion Comment Thread` for the thread and `Notion Comment` for each comment.
 - The Library tree holds every page under the pages and databases above it. A database, or a page roots mode places and does not mirror, is a place there with no document of its own, shown when a mirrored page is under it.
 - No time series and no occurrences.

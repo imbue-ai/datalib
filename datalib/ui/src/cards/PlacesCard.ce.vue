@@ -9,6 +9,7 @@ import type { Map as MapLibre, MapLayerMouseEvent } from "maplibre-gl";
 import workerUrl from "maplibre-gl/dist/maplibre-gl-worker.mjs?url";
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from "vue";
 import { subscribeLive } from "@/live";
+import { track } from "@/telemetry";
 import { basemapOn, loadBasemap, loadOutlinesGeoJson, setBasemap } from "./basemap";
 import { useApi } from "./cardApi";
 import { searchSource } from "./cardSources";
@@ -20,14 +21,19 @@ import {
   decodeState,
   encodeState,
   isDarkColor,
+  outlineCorners,
+  PIN_ZOOM,
+  pinGeoJson,
   placeTerm,
   shortCount,
   withTerm,
+  type Pin,
   type View,
 } from "./placesMap";
 import type { CardCtx } from "./types";
 
-const props = defineProps<{ ctx: CardCtx; opts: { q?: string } }>();
+const props = defineProps<{ ctx: CardCtx; opts: { q?: string; pin?: Pin | null } }>();
+const pin = props.opts.pin ?? null;
 const api = useApi();
 
 const saved = decodeState(props.ctx.initialState);
@@ -51,14 +57,17 @@ let map: MapLibre | null = null;
 let unmounted = false;
 let styleReady = false;
 // The view follows the data until a person pans or zooms; then it is
-// theirs, until they press Fit.
-let autoFit = saved.view === null;
+// theirs, until they press Fit. A map opened on a place starts there.
+let autoFit = saved.view === null && pin === null;
 let fitsLeft = 4;
 const dark = window.matchMedia("(prefers-color-scheme: dark)");
 
 // --- the title, the help, the state -----------------------------------
 function retitle() {
-  props.ctx.setTitle(applied.value ? `Places: ${applied.value}` : "Places");
+  const named = pin ? pin.name || `${pin.lat}, ${pin.lng}` : "";
+  props.ctx.setTitle(
+    applied.value ? `Places: ${applied.value}` : named ? `Places: ${named}` : "Places",
+  );
 }
 retitle();
 props.ctx.setHelp(`
@@ -80,6 +89,8 @@ Hover a hexagon to see what is in it; double-click it to open the search
 narrowed to it (<code>place:&lt;cell&gt;</code>), with a modifier key in a
 new tab. <b>Search this area</b> opens the search narrowed to what the map
 shows (<code>bbox:west,south,east,north</code>).</p>
+<p>Opened from a place in a document (its <b>Show on the map</b>), the map
+starts there and marks it with a red dot.</p>
 `);
 
 function currentView(): View | null {
@@ -153,11 +164,8 @@ function refit() {
 /// finer cells of the new view arrive, a few times.
 function fitToData() {
   if (!map || !autoFit || fitsLeft <= 0) return;
-  const points = map
-    .querySourceFeatures("cells", { sourceLayer: "labels" })
-    .map((f) => (f.geometry.type === "Point" ? (f.geometry.coordinates as [number, number]) : null))
-    .filter((p): p is [number, number] => p !== null);
-  const b = boundsOf(points);
+  const features = map.querySourceFeatures("cells", { sourceLayer: "cells" });
+  const b = boundsOf(features.flatMap((f) => outlineCorners(f.geometry)));
   if (!b) return;
   fitsLeft--;
   const before = map.getZoom();
@@ -168,7 +176,16 @@ function fitToData() {
     ],
     { padding: 48, maxZoom: 13, duration: 0 },
   );
-  if (Math.abs(map.getZoom() - before) < 0.25) fitsLeft = 0;
+  const after = map.getZoom();
+  if (Math.abs(after - before) < 0.25) fitsLeft = 0;
+  track("places_fit", {
+    q: applied.value,
+    cells: new Set(features.map((f) => String(f.properties.cell))).size,
+    bounds: b,
+    zoom_before: before,
+    zoom_after: after,
+    fits_left: fitsLeft,
+  });
 }
 
 /// Where it opens (here, a new tab, beside) is the click's (`openHow.ts`);
@@ -303,7 +320,9 @@ async function buildMap() {
   setWorkerUrl(workerUrl);
   if (!host.value || unmounted) return;
   const c = colors();
-  const start = saved.view ?? { lng: 0, lat: 20, zoom: 0 };
+  const start =
+    saved.view ??
+    (pin ? { lng: pin.lng, lat: pin.lat, zoom: PIN_ZOOM } : { lng: 0, lat: 20, zoom: 0 });
   map = new MapLibreMap({
     container: host.value,
     center: [start.lng, start.lat],
@@ -328,6 +347,7 @@ async function buildMap() {
           maxzoom: 22,
           promoteId: "cell",
         },
+        pin: { type: "geojson", data: pinGeoJson(pin) },
       },
       layers: [
         { id: "background", type: "background", paint: { "background-color": c.bg } },
@@ -410,6 +430,17 @@ async function buildMap() {
           layout: {
             "icon-image": ["concat", "n:", ["to-string", ["get", "count"]]],
             "symbol-sort-key": ["-", 0, ["get", "count"]],
+          },
+        },
+        {
+          id: "pin",
+          type: "circle",
+          source: "pin",
+          paint: {
+            "circle-radius": 7,
+            "circle-color": "#d93025",
+            "circle-stroke-width": 2,
+            "circle-stroke-color": c.bg,
           },
         },
       ],

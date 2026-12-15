@@ -915,7 +915,10 @@ photo's facts are](#where-a-photos-facts-are) below, and the crate's
 `src/read.rs`. Render reads only the mirror and fills a
 `NormalizedPhoto` (`datalib_photo_schema`) for each image, which is all
 the `photos` applet reads of a source; the applet reads the previews
-itself, live ([The previews](#the-previews)).
+itself, live ([The previews](#the-previews)). The photo's
+`original.shown` is how Lightroom turns and crops the file, for drawing
+it where there is no preview ([A photo with no large
+preview](#a-photo-with-no-large-preview)).
 
 A photo sits in its folder, under its root folder and the catalog's
 Folders section, and is filed under each keyword and collection it has,
@@ -927,6 +930,22 @@ each person keyword (a place under People rather than Keywords, as
 Lightroom's People view shows them), and each collection and set — an
 empty one too. A smart collection sits among them and holds nothing: the
 catalog keeps its rules (`AgLibraryCollectionContent`), not its members.
+
+Each container keeps its node through a rename or a move inside
+Lightroom, because its uuid comes from the catalog's id for it rather
+than its name or path:
+
+- **A keyword or collection** by its table's `id_local`. A collection
+  has no `id_global`.
+- **A folder** by its `AgLibraryFolder.id_global`.
+- **A root folder** by its own `AgLibraryFolder` row, the one whose
+  `pathFromRoot` is empty, not by its `AgLibraryRootFolder` row. Test
+  catalogs 02 and 03 each have a new `AgLibraryRootFolder` row, a new
+  `id_local` and `id_global` for the same `absolutePath`, made when the
+  copied catalog was pointed at the photos, while the folder row under
+  it kept its `id_global` in all four.
+- **A folder level or a root with no `AgLibraryFolder` row** by its
+  path, so renaming it makes a new node.
 
 A photo's keywords are `keyword:` terms, the people tagged on its faces
 or by person keywords `pictured:` terms (which `with:` reads too), its
@@ -967,7 +986,7 @@ and originals (`@lightroom_catalog_03_previews`, for
 | camera, lens, exposure | the same row: `cameraModelRef` → `AgInternedExifCameraModel`, `lensRef` → `AgInternedExifLens`; `isoSpeedRating`, `focalLength`, and `shutterSpeed` and `aperture` as APEX values |
 | place names, creator | `AgHarvestedIptcMetadata` → `AgInternedIptcCity`, `…State`, `…Country`, `…Location`, `…Creator`. The test catalog's were filled by Lightroom from the GPS (`locationDataOrigination = 'gps'`). |
 | keywords | `AgLibraryKeywordImage` → `AgLibraryKeyword`, a tree by `parent` whose root has no name |
-| people | a keyword with `keywordType = 'person'`. A face is an `AgLibraryFace` row, its corners `tl_x`, `tl_y`, `br_x`, `br_y` as fractions of the picture, named through `AgLibraryKeywordFace.tag`; a face counts once a person confirmed it (`userPick = 1`, `userReject` not set) |
+| people | a keyword with `keywordType = 'person'`. A face is an `AgLibraryFace` row, its corners `tl_x`, `tl_y`, `br_x`, `br_y` as fractions of the picture turned but not cropped (render moves them onto the cropped picture; [A photo with no large preview](#a-photo-with-no-large-preview)), named through `AgLibraryKeywordFace.tag`; a face counts once a person confirmed it (`userPick = 1`, `userReject` not set) |
 | collections | above |
 | a video's length | `AgVideoInfo.duration` |
 | the file | `Adobe_images.rootFile` → `AgLibraryFile` (`id_global`, `baseName`, `extension`) → `AgLibraryFolder` (`pathFromRoot`, `rootFolder`) → `AgLibraryRootFolder` (`absolutePath`, and `relativePathFromCatalog` for a library that moved with its catalog) |
@@ -1024,24 +1043,76 @@ syncs. The applet looks the current render up on each request: it opens
 for a thumbnail and the largest for the full view, reads the loose file
 or else the `.lrprev`'s level, and builds every path from a uuid and a
 digest it checked the shape of, never from the request. With no preview
-it serves the original when a browser draws it, and says which in
+large enough it draws the original ([A photo with no large
+preview](#a-photo-with-no-large-preview)), and says which in
 `X-Datalib-Image-From` (`preview` or `original`).
 
 `previews.db` in the test catalog is in rollback-journal mode, not WAL,
 so a read-only open needs no `-shm` file. Whether Lightroom keeps it so
 while it runs, and how long it holds a write lock, has not been tried.
 
-**`embed_images` embeds a preview, not the original.** A source's
-`embed_images` step reads `previews.db` once a run, takes each photo's
-current render at the smallest size at least 1,024 px long (else its
-largest), and hands the model its bytes with the turn
-`ImageCacheEntry.orientation` names, so the vector is of the picture as
-Lightroom shows it, edits and crop included. A photo is read again only
-when its render, size or turn moves. A photo Lightroom has drawn no
-preview of is a `no_picture` problem on its document, and is read again
-once one appears; a catalog whose previews folder is not on this
-computer is one problem for the run, and its photos keep what was filed
-for them (`datalib_step/lib/src/embed_images.rs`).
+**`embed_images` embeds a preview where there is one large enough.** A
+source's `embed_images` step reads `previews.db` once a run, takes each
+photo's current render at the smallest size at least 1,024 px long, and
+hands the model its bytes with the turn `ImageCacheEntry.orientation`
+names, so the vector is of the picture as Lightroom shows it, edits and
+crop included. Where no size is that long it embeds the original drawn
+as below, else the largest preview. A photo is read again only when its
+render, size or turn moves, or its original or its crop does. A photo
+with neither a preview nor its original here is a `no_picture`
+problem on its document, and is read again once one appears; a catalog
+whose previews folder is not on this computer is one problem for the
+run, and its photos keep what was filed for them
+(`datalib_step/lib/src/embed_images.rs`).
+
+### A photo with no large preview
+
+Lightroom draws a preview when something asks for one, so in a large
+catalog most photos have none, or only small ones (160 to 640 px for a
+photo seen only in the grid). For a photo, not a video, whose largest
+preview is under 1,024 px, both the applet and `embed_images` draw the
+original instead, on a mac (`datalib/backend/photo_pictures`):
+
+1. The file is found where `AgLibraryRootFolder.absolutePath` and the
+   folder say, else at `relativePathFromCatalog` beside the catalog.
+2. Apple's ImageIO decodes it, so a JPEG, a HEIC, a PNG, a DNG and
+   other cameras' raw files are read alike
+   (`datalib/backend/image_decode`).
+3. It is cropped as `Adobe_imageDevelopSettings.text` says, then turned
+   as `Adobe_images.orientation` says, and written as a JPEG no longer
+   than the size asked (at most 2,560 px).
+
+Both the crop and the orientation are of the file's stored pixels,
+before the turn. `CropLeft`, `CropTop`, `CropRight` and `CropBottom`
+are 0–1 fractions of the stored width and height, and (`CropLeft`,
+`CropTop`) and (`CropRight`, `CropBottom`) are opposite corners of the
+kept rectangle, whose sides are turned `CropAngle` degrees clockwise.
+Lightroom leaves out a value at its default (a `CropTop` of 0, a
+`CropRight` of 1). The orientation is the same code `previews.db` gives
+a preview; a catalog's `orientation` and `ImageCacheEntry.orientation`
+agreed for all 52,802 photos with a preview in one real catalog. The
+kept rectangle's size matches `Pyramid.croppedWidth` and
+`croppedHeight` to the pixel, with an angle and on a turned photo
+(`image_decode/src/develop.rs`'s tests take one such photo's numbers).
+
+**A face is kept on the turned picture before the crop**, and before
+Upright. Matched against the faces Apple's face detector found in 180
+tagged photos of a real catalog, none with Upright: a tag on a photo
+with no crop sat on a face in the preview 92 times of 97; on a cropped
+photo 37 of 185 sat on one as they are, and 136 of the 151 inside a
+straight crop once carried through it. So render places each face through the crop
+(`datalib_photo_schema::shown::face_as_shown`), on a preview and on an
+original drawn alike; a face the crop drops leaves the person without
+one. Upright is not applied to a face either, so on a preview with
+Upright a face can sit a little off; on an original drawn here, which
+has no Upright, it sits where the drawn picture has it.
+
+What is not applied: Upright, a manual perspective, lens corrections
+and every tone and colour edit. Drawn small beside Lightroom's own
+preview, 88 photos of every format and turn in that catalog came out the
+same size, and alike but for the photos with Upright or a perspective
+rotation. The photo card says the picture is the original, cropped and
+turned, without its colour and tone edits.
 
 **`file_inventory` as a companion**, if you want to know whether the files the
 catalog points at are still there.

@@ -17,9 +17,10 @@ use datalib_schema::providers::Provider;
 use datalib_unified_grid_and_search_index::at_node::FACTS_SQL;
 use datalib_unified_grid_and_search_index::dolt_repo::DoltRepo;
 use datalib_unified_grid_and_search_index::places::{
-    level_sql, Key, Node, Parent, Place, PlacesPage, NODE_SQL, SOURCES_WITH_PLACES_SQL,
+    Key, Node, Place, PlacesPage, HOLDING_PLACES_SQL, LEVEL_SQL, NODE_SQL,
 };
 use datalib_unified_grid_and_search_index::repo::IndexRepo;
+use datalib_uri::library::source_data_uuid;
 
 use crate::dolt_backend_integration::{unique_db_path, writer};
 use datalib_sql::{test_sql_id, Sql};
@@ -235,11 +236,11 @@ pub(crate) async fn sync(
 }
 
 /// The parent `spelled` names in these tests: a source's top as
-/// `source:<id>`, else a place's uuid.
-fn parent(spelled: &str) -> Parent {
+/// `source:<id>`, its data node, else a place's uuid.
+fn parent(spelled: &str) -> String {
     match spelled.strip_prefix("source:") {
-        Some(id) => Parent::SourceTop(id.to_string()),
-        None => Parent::Node(spelled.to_string()),
+        Some(id) => source_data_uuid(id),
+        None => spelled.to_string(),
     }
 }
 
@@ -353,6 +354,7 @@ async fn a_level_holds_only_places() {
             preview: Some(String::new()),
             document_uuid: None,
             places_below: true,
+            named_after: Vec::new(),
         }]
     );
     assert_eq!(
@@ -369,8 +371,10 @@ async fn a_level_holds_only_places() {
     assert_eq!(uuids(repo, "acct").await, ["lbl"]);
     assert_eq!(uuids(repo, "source:email").await, Vec::<String>::new());
     assert_eq!(
-        repo.sources_with_places().await.expect("read the top"),
-        ["slack"]
+        repo.holding_places(&[source_data_uuid("slack"), source_data_uuid("email")])
+            .await
+            .expect("read the top"),
+        [source_data_uuid("slack")]
     );
 
     let mut wiki = thread("wiki", 8);
@@ -415,7 +419,9 @@ async fn a_node_is_read_by_its_uuid() {
             name: Some("#bridge".into()),
             preview: Some(String::new()),
             document_uuid: None,
+            author_handle: None,
             places_below: false,
+            named_after: Vec::new(),
         })
     );
     let thread = repo
@@ -450,13 +456,13 @@ async fn every_read_of_the_tree_is_served_by_its_index() {
     let w = writer(&library.root).await;
     let level = "SEARCH n USING INDEX nodes_that_are_places (parent_uuid=";
     let below = "SEARCH b USING COVERING INDEX nodes_that_are_places (parent_uuid=";
-    let top = "SEARCH datalib_nodes USING COVERING INDEX nodes_that_are_places (parent_uuid=";
+    let holding =
+        "SEARCH datalib_nodes EXISTS USING COVERING INDEX nodes_that_are_places (parent_uuid=";
     let mut used = std::collections::BTreeSet::new();
     let mut unserved = Vec::new();
     for (sql, binds, wanted) in [
-        (level_sql(&parent("ws")), 4, vec![level, below]),
-        (level_sql(&parent("source:slack")), 4, vec![level, below]),
-        (SOURCES_WITH_PLACES_SQL.to_string(), 0, vec![top]),
+        (LEVEL_SQL.to_string(), 4, vec![level, below]),
+        (HOLDING_PLACES_SQL.to_string(), 1, vec![holding]),
         (
             NODE_SQL.to_string(),
             1,
@@ -484,7 +490,7 @@ async fn every_read_of_the_tree_is_served_by_its_index() {
 /// `SCAN CONSTANT ROW` is a `SELECT` of no table.
 fn reads_a_whole_table(plan: &[String]) -> bool {
     plan.iter()
-        .any(|d| d.starts_with("SCAN") && d != "SCAN CONSTANT ROW")
+        .any(|d| d.starts_with("SCAN") && d != "SCAN CONSTANT ROW" && !d.contains("VIRTUAL TABLE"))
 }
 
 fn index_names(plan: &[String]) -> Vec<String> {

@@ -12,8 +12,11 @@
 //!  "files": {"<resourceName>": "<a file beside world.json>"}}
 //! ```
 //!
-//! Messages may be in any order. A space in `refused` answers 403 for its
-//! members and its change feed, and its messages as any other's: a direct
+//! A membership whose `state` is `INVITED` is listed only to a request
+//! that asks for invited members, as Google lists it.
+//!
+//! Messages may be in any order. A space in `refused` answers 403 for
+//! its members and its change feed, and its messages as any other's: a direct
 //! message with a deleted account. A feed answers only the window it
 //! names, since the request names it; one with `no_chat_app` answers the
 //! 404 Google gives when the OAuth client's project has no Chat app.
@@ -127,11 +130,17 @@ pub fn write_world(
         .filter_map(Value::as_str)
         .collect();
     for space in spaces.iter().filter_map(|s| name_of(s)) {
+        let req = api::members_request(space, None);
+        let invited_too = req.url.contains("showInvited=true");
+        let listed: Vec<&Value> = list(world, "members", space)
+            .into_iter()
+            .filter(|m| invited_too || m["state"] != "INVITED")
+            .collect();
         let members = match refused_spaces.contains(&space) {
             true => refused(),
-            false => json_response(&json!({"memberships": list(world, "members", space)})),
+            false => json_response(&json!({"memberships": listed})),
         };
-        put(api::members_request(space, None), members)?;
+        put(req, members)?;
         let messages = list(world, "messages", space);
         for (req, page) in pages(space, &messages) {
             put(req, json_response(&page))?;

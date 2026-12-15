@@ -675,6 +675,7 @@ fn build_chat(
             |_, _| None,
         );
         items.push(NormalizedChatItem {
+            place: None,
             reply_to: None,
             message_uuid: email_id.uuid.clone(),
             author_handle: parsed_eml.from_handle.clone(),
@@ -739,6 +740,7 @@ fn build_chat(
         id: render_unit_key(account_id, &render_unit.thread_id),
         containers: vec![account],
         filed_under,
+        kind: None,
         chat_uuid: tuid.clone(),
         display: subject.clone(),
         title: Some(subject),

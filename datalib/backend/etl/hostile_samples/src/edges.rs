@@ -218,6 +218,7 @@ fn chat(provider: Provider, format: TextFormat, text: String) -> Result<(String,
         remote_media: None,
     };
     let item = |uuid: &str, author: &str, text: String| NormalizedChatItem {
+        place: None,
         reply_to: None,
         message_uuid: uuid.to_string(),
         author_handle: None,
@@ -249,6 +250,7 @@ fn chat(provider: Provider, format: TextFormat, text: String) -> Result<(String,
         id: "text-edge".into(),
         containers: Vec::new(),
         filed_under: Vec::new(),
+        kind: None,
         chat_uuid: "00000000-0000-8000-8000-0000000e00c1".into(),
         display: "Ten Forward".into(),
         title: Some("Ten Forward".into()),
@@ -304,6 +306,7 @@ fn forge(text: &str) -> Result<(String, Pieces)> {
     };
     let cr = ChangeRequest {
         uuid: FIRST.into(),
+        id: 1,
         row_id: "r".into(),
         container: "starfleet/enterprise".into(),
         container_node: None,

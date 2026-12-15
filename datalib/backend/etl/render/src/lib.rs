@@ -25,6 +25,7 @@ mod names;
 pub mod not_read;
 pub mod pages;
 pub mod photo;
+pub mod problem;
 pub mod processor;
 pub mod search_terms;
 pub mod section;

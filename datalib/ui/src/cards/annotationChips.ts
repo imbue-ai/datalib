@@ -1,13 +1,13 @@
 // What an annotation is about, drawn as the chip of that thing: a contact,
-// a handle, a node (a page, a message, a place) as a document chip, a
-// source or a step, with the name it had when the annotation was made
-// until its chip says otherwise. Anything else (a photo, another
-// annotation) is its name as text.
+// a handle, a node (a page, a message, a place, a source or a step), with
+// the name it had when the annotation was made until its chip says
+// otherwise. Anything else (a photo, another annotation) is its name as
+// text.
 
-import { parseContact, parseGroup, parseHandle, parseStep } from "@/uri";
+import { parseContact, parseHandle } from "@/uri";
 import { contactCell, contactsById, decorateHandles, handleValue } from "./contacts";
-import { documentCell } from "./documentChip";
-import { entities, entityCell } from "./entities";
+import { entities, entityCell, entryOf } from "./entities";
+import { nodeCell, nodeKey, nodes } from "./nodeChip";
 
 export function targetChip(target: string, shown: string | null): HTMLElement {
   const contact = parseContact(target);
@@ -20,23 +20,32 @@ export function targetChip(target: string, shown: string | null): HTMLElement {
     a.textContent = shown ?? handleValue(handle);
     return a;
   }
-  const node = documentCell(target, shown ?? target, null, null);
-  if (node) return node;
-  if (parseGroup(target) !== null || parseStep(target) !== null) {
+  if (entryOf(target) !== null) {
     return entityCell(target, shown ?? target, entities.lookup(target), null);
   }
+  const node = nodeCell(target, shown ?? target);
+  if (node) return node;
   const span = document.createElement("span");
   span.className = "annotation-target";
   span.textContent = shown ?? target;
   return span;
 }
 
-/** Ask who each contact and handle chip under `root` is, and draw it so. */
-export async function resolveTargets(root: HTMLElement, targets: string[]): Promise<void> {
-  const contacts = targets.flatMap((t) => {
-    const id = parseContact(t);
-    return id ? [id] : [];
-  });
+/** Ask what each chip under `root` is, and draw it so; `root` holds the
+ *  one chip of `target`, which is drawn again once `nodes` says what the
+ *  node is called, as a group's or a step's when it is one. */
+export async function resolveTargets(
+  root: HTMLElement,
+  target: string,
+  shown: string | null,
+): Promise<void> {
+  const key = nodeKey(target);
+  if (key !== null) {
+    await Promise.all([nodes.ask([key]), entities.ask([target])]);
+    root.replaceChildren(targetChip(target, shown));
+  }
+  const contact = parseContact(target);
+  const contacts = contact ? [contact] : [];
   if (contacts.length) await contactsById.ask(contacts);
   for (const el of root.querySelectorAll<HTMLElement>("a.chip[data-contact]")) {
     const id = el.dataset.contact ?? "";

@@ -15,7 +15,9 @@ use datalib_unified_grid_and_search_index::dolt_repo::{
     SHOWN_SQL,
 };
 use datalib_unified_grid_and_search_index::people::{Counted, People};
+use datalib_unified_grid_and_search_index::places::Key;
 use datalib_unified_grid_and_search_index::repo::IndexRepo;
+use datalib_uri::library::source_data_uuid;
 
 use crate::dolt_backend_integration::{unique_db_path, writer};
 use datalib_sql::{test_sql_id, Sql};
@@ -295,6 +297,48 @@ async fn a_conversation_names_its_people_from_its_own_document() {
             (worf, None, 0),
         ]
     );
+}
+
+/// The Library tree titles a conversation by the people it is named
+/// after: the place a level lists and the node a link opens each carry
+/// them, read as the search grid reads them, the most active first.
+#[tokio::test]
+async fn a_conversations_place_carries_its_people() {
+    let mut chat = document("t-1", None);
+    chat.rows[0].is_place = true;
+    chat.rows[0].set_people([
+        member(RIKER, Some("Will Riker")),
+        member(TROI, Some("Deanna Troi")),
+    ]);
+    let chat = wrote(chat, TROI, "Deanna Troi", 3, "2369-01-01T10:00:00+00:00");
+    let mut named = document("t-2", None);
+    named.rows[0].is_place = true;
+    let (repo, _w) = index_of(&[chat, named]).await;
+    let order = |people: &[datalib_unified_grid_and_search_index::search::SubjectPerson]| {
+        people.iter().map(|p| p.value.clone()).collect::<Vec<_>>()
+    };
+
+    let level = repo
+        .places(&source_data_uuid("mail"), &Key::default(), 10)
+        .await
+        .expect("list the places");
+    let by_uuid: BTreeMap<&str, Vec<String>> = level
+        .places
+        .iter()
+        .map(|p| (p.uuid.as_str(), order(&p.named_after)))
+        .collect();
+    assert_eq!(
+        by_uuid,
+        BTreeMap::from([("t-1", vec![TROI.into(), RIKER.into()]), ("t-2", vec![])])
+    );
+
+    let node = repo
+        .node("t-1")
+        .await
+        .expect("read t-1")
+        .expect("t-1 is a node");
+    assert_eq!(order(&node.named_after), [TROI, RIKER]);
+    assert_eq!(node.named_after[0].name.as_deref(), Some("Deanna Troi"));
 }
 
 /// A card's own row is its contact, by the name it shows, and gets the

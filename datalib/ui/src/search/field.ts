@@ -47,8 +47,9 @@ import {
 import { dateCell } from "@/cards/dates";
 import { timeView, type TimeView } from "@/config/timeView";
 import { watch } from "vue";
-import { entities, entityCell } from "@/cards/entities";
-import { fieldChipMenu, toggleNegate, type FieldMenuId } from "./chipMenu";
+import { entities, entries, entryCell } from "@/cards/entities";
+import { nodeCell, nodeLook, nodes, onNodeChipsMoved, titleOfNode } from "@/cards/nodeChip";
+import { fieldChipMenu, toggleNegate, toggleUnder, type FieldMenuId } from "./chipMenu";
 import {
   chipFor,
   chipKey,
@@ -173,8 +174,8 @@ function onChipMouse(view: EditorView, chip: HTMLElement, e: MouseEvent) {
 /// so far, and the question if nobody has asked.
 function answerOf(chip: ChipRef): unknown {
   switch (chip.kind) {
-    case "entity":
-      return entities.lookup(chip.uri);
+    case "entry":
+      return entries.lookup(chipKey(chip));
     case "person":
       return people.lookup(chip.handle);
     case "contact": {
@@ -184,22 +185,32 @@ function answerOf(chip: ChipRef): unknown {
       const look = contactLook("", contact);
       return `${look.text}\n${look.photo ?? ""}`;
     }
+    case "node": {
+      // What it draws also moves with the people it is named after or by,
+      // and for a group or a step, with what `entities` says of it.
+      const facts = nodes.lookup(chip.uri);
+      if (!facts) return undefined;
+      return JSON.stringify([nodeLook(chip.uri, facts), entities.get(chip.uri) ?? null]);
+    }
   }
 }
 
 /// A chip as every surface draws it (docs/dev/chips.md), from what is
-/// known now. `shown` is the value as typed, or a contact's name.
+/// known now. `shown` is the value as typed, or a contact's name; a node
+/// shows it until `nodes` answers.
 function chipDom(chip: ChipRef, shown: string): HTMLAnchorElement {
   const a =
-    chip.kind === "entity"
-      ? entityCell(chip.uri, shown, entities.get(chip.uri), null)
+    chip.kind === "entry"
+      ? entryCell(chip.entry, shown, null)
       : chip.kind === "person"
         ? chipCell(chip.handle, "", people.get(chip.handle))
-        : contactCell(
-            chip.id,
-            shown.startsWith(CONTACT) ? "a contact" : shown,
-            contactsById.get(chip.id),
-          );
+        : chip.kind === "node"
+          ? nodeCell(chip.uri, shown)!
+          : contactCell(
+              chip.id,
+              shown.startsWith(CONTACT) ? "a contact" : shown,
+              contactsById.get(chip.id),
+            );
   // A chip's href is never followed (docs/dev/chips.md § "Clicks").
   a.addEventListener("click", (e) => e.preventDefault());
   a.draggable = false;
@@ -296,10 +307,17 @@ const chips = ViewPlugin.fromClass(
           view.dispatch({ effects: redraw.of(null) });
         }
       };
+      const nodeMoved = () => {
+        const shown = chipWords(view.state.doc.toString(), view.state.field(keysField));
+        if (shown.some(({ chip }) => chip.kind === "node")) {
+          view.dispatch({ effects: redraw.of(null) });
+        }
+      };
       this.unsubscribe = [
-        entities.subscribe(answered),
+        entries.subscribe(answered),
         people.subscribe(answered),
         contactsById.subscribe(answered),
+        onNodeChipsMoved(nodeMoved),
         watch(timeView, () => view.dispatch({ effects: redraw.of(null) })),
       ];
     }
@@ -338,12 +356,16 @@ const menuField = StateField.define<number | null>({
     ),
 });
 
-/// A field chip as `chipActions` takes it: the value typed stands for a
-/// group or step until the resolver answers; a person, shown in no
-/// document here, goes by the name their sources give them.
-function asChip(chip: ChipRef, value: string): Chip {
-  const shownAs = chip.kind === "entity" ? value : "";
-  return { ref: chip, shownAs };
+/// A field chip as `chipActions` takes it: a group or step by its node,
+/// once `entries` has said what that is, standing for the value typed;
+/// a person, shown in no document here, goes by the name their sources
+/// give them; a node by its title. Null for a group or step not yet
+/// answered.
+function asChip(chip: ChipRef, value: string): Chip | null {
+  if (chip.kind === "node") return { ref: chip, shownAs: titleOfNode(chip.uri, value) };
+  if (chip.kind !== "entry") return { ref: chip, shownAs: "" };
+  const node = entries.get(chipKey(chip))?.row?.node;
+  return node ? { ref: { kind: "entity", uri: node }, shownAs: value } : null;
 }
 
 function menuDom(view: EditorView, at: number): HTMLElement {
@@ -356,8 +378,9 @@ function menuDom(view: EditorView, at: number): HTMLElement {
   )?.chip;
   if (!w || !chip) return dom;
   const pressed = asChip(chip, w.value);
+  if (!pressed) return dom;
   const own = chipMenuOf(pressed);
-  for (const entry of fieldChipMenu(chipName(pressed), w.negate, own)) {
+  for (const entry of fieldChipMenu(chipName(pressed), w, own)) {
     if (entry.separator)
       dom.append(
         Object.assign(document.createElement("div"), { className: "cm-chip-menu-divider" }),
@@ -387,6 +410,7 @@ function menuDom(view: EditorView, at: number): HTMLElement {
 async function runMenu(view: EditorView, id: FieldMenuId, w: Word, chip: Chip) {
   if (id === "edit-text") editChip(view, w);
   else if (id === "toggle-negate") view.dispatch({ changes: toggleNegate(w) });
+  else if (id === "toggle-under") view.dispatch({ changes: toggleUnder(w) });
   else {
     const hooks = view.state.facet(hooksFacet);
     await runChipAction(id, chip, { openCard: (source) => hooks?.openCard(source) });
@@ -453,7 +477,7 @@ function completions(base: () => string) {
     const named = (kind: ChipRef["kind"]) =>
       refs.filter((r): r is ChipRef => r?.kind === kind).map(chipKey);
     await Promise.all([
-      entities.ask(named("entity")),
+      entries.ask(named("entry")),
       people.ask(named("person")),
       contactsById.ask(named("contact")),
     ]);

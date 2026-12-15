@@ -736,6 +736,7 @@ impl ChatBuild {
             self.replies.push((self.items.len(), target));
         }
         self.items.push(NormalizedChatItem {
+            place: None,
             reply_to: None,
             message_uuid: message_uuid(source_id, &guid, date_ms),
             author_handle,
@@ -825,6 +826,7 @@ impl ChatBuild {
             inputs: self.inputs.declared(),
             containers: Vec::new(),
             filed_under: Vec::new(),
+            kind: None,
             chat_uuid,
             external_id: Some(self.guid.clone()),
             id: self.guid,

@@ -272,6 +272,7 @@ fn routes() -> Router<Index> {
         .route("/node/{uuid}", get(places::node_handler))
         .route("/library/children", get(library::handler))
         .route("/library/node", get(library::node_handler))
+        .route("/library/nodes", post(library::nodes_handler))
         .route("/library/path", get(library::path_handler))
         .route("/library/folder", post(home::folder))
         .route("/library/link", post(home::link))
@@ -1855,9 +1856,7 @@ async fn with_said(
                         .extend(reach.get(&id).into_iter().flatten().cloned()),
                     Some(datalib_uri::Name::Handle(h)) => rows.handles.push(h.as_str().to_string()),
                     Some(
-                        datalib_uri::Name::Group { .. }
-                        | datalib_uri::Name::Step { .. }
-                        | datalib_uri::Name::Applet { .. }
+                        datalib_uri::Name::Applet { .. }
                         | datalib_uri::Name::Annotation { .. }
                         | datalib_uri::Name::File { .. },
                     )

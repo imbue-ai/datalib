@@ -6,10 +6,12 @@ on.
 
 Each source that reads files reads the library's own copy of them under
 `inputs/`; every other source keeps what its raw store holds
-(`common.download = false`), byte for byte. The first sync runs every
-step, since the library has no record of having run anything, and
-leaves the grid with the rows the fixture build gave it; the second
-redoes nothing.
+(`common.download = false`), byte for byte. A library that ships the
+record of the sync its build ran (`library_builder.SYNC_RECORD`) opens
+with every step's last run in it, and its first sync redoes nothing; one
+that does not runs every step on its first sync. Either way the first
+sync leaves the grid with the rows the fixture build gave it, and the
+second redoes nothing.
 """
 
 from __future__ import annotations
@@ -25,42 +27,34 @@ import unittest
 import zipfile
 from pathlib import Path
 
+from library_builder import SYNC_RECORD, sync_env
+
 # `materialize_tng_root`, or a library's archive; the shipped binaries;
-# and the library's own clock (for TNG, tests/fixtures/README.md
-# §"Conventions").
+# the library's own clock (for TNG, tests/fixtures/README.md
+# §"Conventions"); and whether it ships the record of a sync.
 LIBRARY: Path
 BIN_DIR: Path
 NOW: str
+SHIPS_RECORD: bool
 
 
 def lay_down(library: Path, into: Path) -> Path:
     """The library at a path under `into`: the archive unpacked, its one
-    top folder the root, or the root `materialize_tng_root` lays down."""
+    top folder the root, or the root `materialize_tng_root` lays down.
+    An archive a person unzips makes a `<name>.datalib` folder, which
+    Finder opens with the app (datalib/tauri/README.md)."""
     if library.name.endswith(".zip"):
         with zipfile.ZipFile(library) as zf:
             zf.extractall(into)
         (top,) = into.iterdir()
+        if top.suffix != ".datalib":
+            raise AssertionError(
+                f"{library.name} unzips to {top.name!r}, not a `.datalib` folder"
+            )
         return top
     root = into / "library"
     subprocess.run([str(library), str(root)], check=True, stdout=subprocess.DEVNULL)
     return root
-
-
-def stage_embed_model(models: Path) -> None:
-    """Link the build's copy of each model file `INGESTED_TNG_EMBED_MODEL`
-    lists (the text model, and the image projector for a library that
-    embeds pictures) into `models` at the `<repo>/<revision>/<file>` its
-    output path ends with. Every `embed` and `embed_images` names its files
-    from `--prepare`, and the runner checks they are in place before the
-    step runs, even when there is nothing left to embed; with fetching off,
-    these are the copies it finds."""
-    for given in os.environ["INGESTED_TNG_EMBED_MODEL"].split():
-        _, sep, relative = given.partition("embedding_models/models/")
-        if not sep:
-            raise AssertionError(f"not a pinned model's output: {given}")
-        link = models / relative
-        link.parent.mkdir(parents=True, exist_ok=True)
-        link.symlink_to(Path(given).resolve())
 
 
 def strings(value: object) -> list[str]:
@@ -84,6 +78,17 @@ def outcomes_of(stdout: str) -> dict[str, str]:
     return out
 
 
+def redone(outcomes: dict[str, str]) -> dict[str, str]:
+    """The steps a sync did work for: all but those it found up to date
+    and the downloads that found their inputs unchanged."""
+    return {
+        step: outcome
+        for step, outcome in outcomes.items()
+        if outcome != "skipped_up_to_date"
+        and not (step.endswith("/ingest") and outcome == "succeeded, output unchanged")
+    }
+
+
 class LibrarySyncTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
@@ -91,10 +96,13 @@ class LibrarySyncTest(unittest.TestCase):
         laid = Path(cls.tmp.name) / "laid"
         laid.mkdir()
         cls.root = lay_down(LIBRARY, laid)
-        cls.cache = Path(cls.tmp.name) / "fingerprint_cache"
-        cls.models = Path(cls.tmp.name) / "models"
-        stage_embed_model(cls.models)
+        cls.env = sync_env(
+            BIN_DIR,
+            Path(cls.tmp.name),
+            os.environ["INGESTED_TNG_EMBED_MODEL"].split(),
+        )
         cls.config = tomllib.loads((cls.root / "config.toml").read_text())
+        cls.record_shipped = [rel for rel in SYNC_RECORD if (cls.root / rel).exists()]
         cls.stores_before = cls.raw_stores()
         cls.rows_before = cls.datalib_nodes()
         cls.first = cls.sync()
@@ -109,13 +117,6 @@ class LibrarySyncTest(unittest.TestCase):
 
     @classmethod
     def sync(cls) -> dict[str, str]:
-        env = {
-            **os.environ,
-            "PATH": f"{BIN_DIR}:{os.environ.get('PATH', '')}",
-            "DATALIB_CACHE_DIR": str(cls.cache),
-            "DATALIB_MODELS_DIR": str(cls.models),
-            "DATALIB_MODELS_NO_FETCH": "1",
-        }
         proc = subprocess.run(
             [
                 str(BIN_DIR / "datalib-pipeline"),
@@ -126,7 +127,7 @@ class LibrarySyncTest(unittest.TestCase):
                 "--now",
                 NOW,
             ],
-            env=env,
+            env=cls.env,
             capture_output=True,
             check=False,
             text=True,
@@ -195,11 +196,20 @@ class LibrarySyncTest(unittest.TestCase):
         groups -= {"unified_grid_and_search_index", "unified_time_series_index"}
         self.assertEqual(sorted(groups), sorted(params), "a source has no download")
 
-    def test_the_first_sync_runs_every_step(self) -> None:
+    def test_the_library_opens_with_its_record_or_none(self) -> None:
+        expected = list(SYNC_RECORD) if SHIPS_RECORD else []
+        self.assertEqual(self.record_shipped, expected)
+
+    def test_the_first_sync_runs_every_step_or_none(self) -> None:
         steps = {s["id"] for s in self.config["steps"]}
-        self.assertEqual(sorted(steps), sorted(self.first), "a step did not run")
-        failed = {s: o for s, o in self.first.items() if not o.startswith("succeeded")}
-        self.assertEqual(failed, {}, "a step of the first sync did not succeed")
+        self.assertEqual(sorted(steps), sorted(self.first), "a sync left out a step")
+        if SHIPS_RECORD:
+            self.assertEqual(redone(self.first), {}, "the first sync redid work")
+        else:
+            failed = {
+                s: o for s, o in self.first.items() if not o.startswith("succeeded")
+            }
+            self.assertEqual(failed, {}, "a step of the first sync did not succeed")
 
     def test_a_kept_source_keeps_its_store_as_it_was(self) -> None:
         kept = [f"{g}/ingest/entities.doltlite_db" for g in self.kept()]
@@ -217,21 +227,14 @@ class LibrarySyncTest(unittest.TestCase):
         self.assertEqual(self.rows_before, self.rows_after_first)
 
     def test_the_second_sync_redoes_nothing(self) -> None:
-        redone = {
-            step: outcome
-            for step, outcome in self.second.items()
-            if outcome != "skipped_up_to_date"
-            and not (
-                step.endswith("/ingest") and outcome == "succeeded, output unchanged"
-            )
-        }
         self.assertTrue(self.second, "the second sync named no steps")
-        self.assertEqual(redone, {}, "the second sync redid work")
+        self.assertEqual(redone(self.second), {}, "the second sync redid work")
 
 
 if __name__ == "__main__":
     LIBRARY = Path(sys.argv[1]).resolve()
     BIN_DIR = Path(sys.argv[2]).resolve()
     NOW = sys.argv[3]
-    del sys.argv[1:4]
+    SHIPS_RECORD = {"ships_record": True, "no_record": False}[sys.argv[4]]
+    del sys.argv[1:5]
     unittest.main()

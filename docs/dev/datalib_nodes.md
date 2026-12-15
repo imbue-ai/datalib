@@ -238,7 +238,7 @@ differ. It cannot show that a statement really sorts or walks by the
 column; the reviewer checks that. A value that is only ever matched,
 never shown or sorted, is a search term, not a column: a Notion
 comment's page is a `Container` term its render supplies, and
-`node:` finds the page's rows by walking down from the page's node.
+`under:` finds the page's rows as the rows under the page's node.
 
 ## Column conventions
 
@@ -393,8 +393,8 @@ grid reads beside the row as the last of its In cell. The Name column
 on a conversation's row, where it is named after its people, a chip for
 each; on any other named row, its chip; nothing on a row inside a
 document. No column is a search key: `subject:` finds the document node
-of that name, and `node:` a node by its uuid, each with every
-row under it. Keep only on a Name cell writes `node:` with
+of that name, and `under:` a node by its uuid, each with every
+row under it. Keep only on a Name cell writes `under:` with
 the row's own `uuid`; on an In cell, with the nearest node above, which
 for a row inside a document is that document. `id:` is the row's
 `upstream_id`.
@@ -461,6 +461,34 @@ a node that turns from one into the other is never held twice.
 A Notion page this source does not mirror, above one it does, is still
 a document: its text says its content is not here.
 
+**Above a source, the index adds the config.** A renderer knows nothing
+above its source, so a row at a source's top has no parent, and one
+with no place above it no `place_uuid`, in its render store; the grid
+index fills both with the source's data node
+(`datalib_uri::library::source_data_uuid`) as it copies the row. The
+index step, whose entry says `config_entries = true`, also writes a row
+for each area of the Library that holds the config, each group, each
+step and each source's data, with the `Datalib` provider and the
+`source_label` "Datalib", since that is where each of them opens
+(`etl/render/src/grid_index/config_nodes.rs`). A group's rows carry its
+id as `source_id`, so `source:<id>` finds them beside the source's own. A run handed no config
+(`DATALIB_DAG_CONFIG_ENTRIES` unset) leaves those rows as they are.
+
+| row | kind | under |
+|---|---|---|
+| *Data*, *Manage* | `Area` | nothing |
+| *Sources*, *Comparisons*, *Indexes* | `Area` | *Manage* |
+| a group that is a source | `Source` | *Manage › Sources* |
+| a comparison | `Comparison` | *Manage › Comparisons* |
+| an index | `Index` | *Manage › Indexes* |
+| a step | `Step` | its group |
+| a source's data | `Source Data` | *Data*; a comparison's, its group |
+
+So `under:` from any of them keeps everything below it. The Library
+still draws these levels from the config, and Manage reads the config
+itself; a node's path in the Library walks up its rows only as far as
+its source's data (`places::ANCESTORS_SQL`).
+
 What a source emits is its own to say, and the choice follows what a
 person sees upstream. Email lists every account and mailbox, an empty
 one too, as a mail client does, and Lightroom every folder, keyword,
@@ -480,17 +508,41 @@ past a `(sort_key, uuid)` pair and a null in that comparison would put
 the place on no page. The Library tree's route lists the places in a place in that
 order ([the route](../user/applets.md#places)), off `nodes_that_are_places`,
 a partial index over the rows with `is_place = 1`, which only the grid
-index has (`data_nodes::TREE_INDEXES`). The keys that walk down the tree
-(`channel:`, `subject:`, `node:`) take any node: a channel, a
-thread, a Google Doc's comment. From the nodes a key names, the walk
-goes down through the rows that are not inside a document (a document's
-own row, or a node in no document) off `nodes_outside_documents_by_parent`,
-a partial index over those rows alone, so it never visits a document's
-messages one by one; from a row inside a document it goes down every
-child, off `nodes_by_parent`. A row answers when the walk reached it or
-its document (`unified_grid_and_search_index/src/under_node.rs`,
-`data_nodes::UNDER_INDEXES`); `dolt_backend_integration`'s plan test
-names the index each part reads.
+index has (`data_nodes::TREE_INDEXES`). The keys that keep the rows
+under a node (`channel:`, `subject:`, `under:`) take any node: a
+channel, a thread, a Google Doc's comment, and a source's data, the
+node the Library names a source by. They read
+`node_descendants` (`data_nodes::DESCENDANTS_DDL`), which the grid index
+alone has: each node beside every row not inside a document (a
+document's own row, or a node in no document) under it at any depth,
+and itself. A row is under its parent and every node above that,
+every node it is filed under (`node_filings`, below) and every node
+above those. A source's top rows have its data as their parent (above),
+so every row of a source is under its data. So a folder of albums is above
+the albums' photos, and a thread under its account and filed under
+three labels is under all four. A row answers when it is in that range or its document is; from
+a row inside a document, named or filed under the node, the key goes
+down every child off `nodes_by_parent`
+(`unified_grid_and_search_index/src/under_node.rs`,
+`data_nodes::UNDER_INDEXES`). The index's writer keeps the table as it
+writes rows: each row a write touched is walked up again, and the rows
+under one whose ancestors came out different are walked up again too
+(`etl/render/src/grid_index/descendants.rs`). The table is a part of the
+file of its own, so a build that changes it, or drops it, refills that
+table alone, from the rows the index holds.
+
+Beside it in that part, `node_counts` (`data_nodes::COUNTS_DDL`) holds
+for each node how many rows are below it, which the Library's tree
+draws at the right of each row. A node's `own` is its own row and, for
+a document, every row inside it; its `items` is the `own` of every node
+`node_descendants` puts below it, itself included. The writer keeps it
+in the same pass: a node that moves takes its `own` from the nodes it
+was below and gives it to the ones it is below now, and a document
+whose rows change gives the difference to every node above it. A row
+inside a document that a filing puts somewhere other than its document,
+which no source writes, is counted only where its document is.
+`dolt_backend_integration`'s plan test names the index each part
+reads.
 
 `place_uuid` is the nearest place above the row, so grouping by place is
 one column, as grouping by document is. A place lives in a place, and in

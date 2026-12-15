@@ -90,6 +90,7 @@ rust_test(
     deps = [
         "//datalib/backend/h3:datalib_h3",
         "//datalib/backend/sql:datalib_sql",
+        "//datalib/backend/uri:datalib_uri",
         "@datalib_crates//:h3o",
         ":search_fixture",
         "//datalib/backend/contact_schema:datalib_contact_schema",

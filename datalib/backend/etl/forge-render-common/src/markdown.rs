@@ -290,6 +290,7 @@ pub(crate) mod tests {
     fn sample() -> (ChangeRequest, Comment) {
         let cr = ChangeRequest {
             uuid: "u".into(),
+            id: 1,
             row_id: "r".into(),
             container: "o/repo".into(),
             container_node: None,

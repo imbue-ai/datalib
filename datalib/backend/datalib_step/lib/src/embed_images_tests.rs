@@ -1,6 +1,6 @@
 use std::sync::{Arc, Mutex};
 
-use datalib_photo_schema::{Exposure, MediaKind, NormalizedPhoto, Original, Place};
+use datalib_photo_schema::{Exposure, MediaKind, NormalizedPhoto, Original, Place, Shown};
 use datalib_sql::test_sql;
 use sqlx::sqlite::SqlitePoolOptions;
 
@@ -165,6 +165,7 @@ fn photo(n: u8, catalog: &Path) -> NormalizedPhoto {
         original: Original {
             absolute: None,
             relative_to_catalog: None,
+            shown: None,
         },
         pictures: Pictures::Lightroom {
             catalog: Some(catalog.display().to_string()),
@@ -539,9 +540,69 @@ async fn an_image_an_email_carries_is_read_from_its_message() {
     assert_eq!(
         held[&key("e2")].embedded,
         Err(format!(
-            "{step}'s blob store holds no message email_blobs/M2 with a part {part}"
+            "{step}'s blob store holds no message email_blobs/M2"
         ))
     );
+}
+
+/// A JMAP download stored Fastmail's `.eml`s typed `text/plain`, so no
+/// picture in one was read, and each was filed saying so. Once the raw
+/// store's ladder types the message as one (`BlobCas::retype`), the next
+/// run reads the picture: an unread one is filed as `NO_PICTURE`, and
+/// looked for again.
+#[tokio::test]
+async fn an_image_in_a_message_stored_as_text_is_read_once_it_is_typed_as_one() {
+    let root = tempfile::tempdir().unwrap();
+    let step = "mail/ingest";
+    std::fs::create_dir_all(root.path().join(step)).unwrap();
+    let cas_path = root.path().join(step).join(datalib_blob_store::BLOBS_DB);
+    let cas = datalib_etl::blob_cas::BlobCas::open(&cas_path)
+        .await
+        .unwrap();
+    let jpeg = turned_jpeg(6, 480);
+    let eml = cas
+        .put(&email_with(&jpeg), Some("text/plain; charset=utf-8"))
+        .await
+        .unwrap();
+    test_sql!("INSERT INTO refs (edge, ref, blake3) VALUES ('email_blobs', 'M1', ?)")
+        .query()
+        .bind(&eml)
+        .execute(cas.pool())
+        .await
+        .unwrap();
+    cas.close().await;
+    let part = blake3::hash(&jpeg).to_hex().to_string();
+    carry_parts(
+        root.path(),
+        step,
+        &[("thread", "e1", &part, Some(("email_blobs", "M1")))],
+    )
+    .await;
+    let fake = Fake::default();
+    let key = ("e1".to_string(), part.clone());
+
+    let done = run(root.path(), &fake).await;
+    assert!(fake.taken().is_empty());
+    assert_eq!((done.embedded, done.not_embedded), (0, 1));
+    let held = filed(root.path()).await;
+    assert_eq!(held[&key].render, NO_PICTURE);
+    assert_eq!(
+        held[&key].embedded,
+        Err(format!(
+            "{step}'s blob store holds email_blobs/M1 as text/plain; charset=utf-8, \
+             not message/rfc822, so no part of it is read"
+        ))
+    );
+
+    let cas = datalib_etl::blob_cas::BlobCas::open(&cas_path)
+        .await
+        .unwrap();
+    assert_eq!(cas.retype(&[eml], "message/rfc822").await.unwrap(), 1);
+    cas.close().await;
+    let again = run(root.path(), &fake).await;
+    assert_eq!(fake.taken(), [(jpeg, 6)]);
+    assert_eq!((again.embedded, again.not_embedded), (1, 0));
+    assert!(filed(root.path()).await[&key].embedded.is_ok());
 }
 
 // The decisions, each over values.
@@ -559,17 +620,33 @@ fn carried(node: &str, blake3: &str) -> Listed {
     }
 }
 
-fn lightroom(node: &str, catalog: Option<&str>, image: i64) -> Listed {
+fn photo_at(node: &str, original: Original, pictures: Pictures) -> Listed {
     Listed {
         node_uuid: node.into(),
         picture: OWN_PICTURE.into(),
         document_uuid: format!("doc-of-{node}"),
-        at: Where::Photo(Pictures::Lightroom {
-            catalog: catalog.map(str::to_string),
-            image_id_local: image,
-            file_uuid: file_uuid(1),
-        }),
+        at: Where::Photo(Box::new(Photographed {
+            kind: MediaKind::Photo,
+            original,
+            pictures,
+        })),
     }
+}
+
+fn lightroom_pictures(catalog: Option<&str>, image: i64) -> Pictures {
+    Pictures::Lightroom {
+        catalog: catalog.map(str::to_string),
+        image_id_local: image,
+        file_uuid: file_uuid(1),
+    }
+}
+
+fn lightroom(node: &str, catalog: Option<&str>, image: i64) -> Listed {
+    photo_at(
+        node,
+        Original::default(),
+        lightroom_pictures(catalog, image),
+    )
 }
 
 fn render_of(edges: &[i64], orientation: Option<&str>) -> Render {
@@ -590,16 +667,15 @@ fn render_of(edges: &[i64], orientation: Option<&str>) -> Render {
 }
 
 fn apple(node: &str, library: Option<&str>, uuid: &str) -> Listed {
-    Listed {
-        node_uuid: node.into(),
-        picture: OWN_PICTURE.into(),
-        document_uuid: format!("doc-of-{node}"),
-        at: Where::Photo(Pictures::ApplePhotos {
+    photo_at(
+        node,
+        Original::default(),
+        Pictures::ApplePhotos {
             library: library.map(str::to_string),
             directory: "1".into(),
             uuid: uuid.into(),
-        }),
-    }
+        },
+    )
 }
 
 /// A picture as `picture_of` says it is: its words, or why there is none.
@@ -611,8 +687,9 @@ fn said(picture: Option<Picture>) -> Option<Result<String, String>> {
 }
 
 /// Guards the size read (the smallest preview the model loses nothing
-/// to), Lightroom's turn, what says a picture Photos drew changed, and
-/// each reason a photo has no picture.
+/// to), Lightroom's turn, what says a picture Photos drew changed, the
+/// original drawn where Lightroom drew no preview, and each reason a photo
+/// has no picture.
 #[test]
 fn a_listed_picture_is_what_its_reader_finds_now() {
     let shown = PathBuf::from("/P/Tng.photoslibrary/resources/derivatives/1/A1_1_105_c.jpeg");
@@ -642,7 +719,23 @@ fn a_listed_picture_is_what_its_reader_finds_now() {
     let found = Found {
         renders,
         drawn,
+        originals: HashMap::from([(
+            vec![PathBuf::from("/O/IMG_5.jpg")],
+            Some(OnDisk {
+                path: PathBuf::from("/O/IMG_5.jpg"),
+                len: 10,
+                modified_ns: 7,
+            }),
+        )]),
         unreachable: Vec::new(),
+    };
+    let turned = Original {
+        absolute: Some("/O/IMG_5.jpg".into()),
+        relative_to_catalog: None,
+        shown: Some(Shown {
+            turn: 6,
+            crop: None,
+        }),
     };
     let here = Some("/Ship Log.lrcat");
     let library = Some("/P/Tng.photoslibrary");
@@ -653,7 +746,15 @@ fn a_listed_picture_is_what_its_reader_finds_now() {
             digest(1, 0)
         ))
     };
-    let cases: [(Listed, Option<Result<String, String>>); 12] = [
+    let cases: [(Listed, Option<Result<String, String>>); 13] = [
+        (
+            photo_at("n", turned, lightroom_pictures(here, 5)),
+            Some(if datalib_image_decode::DRAWS_ORIGINALS {
+                Ok("original:IMG_5.jpg-10-7-turn6-1".into())
+            } else {
+                Err("Lightroom has drawn no preview of it".into())
+            }),
+        ),
         (lightroom("a", here, 1), Some(words(1512, 6))),
         (lightroom("b", here, 2), Some(words(320, 1))),
         (
@@ -771,9 +872,9 @@ fn a_blob_is_read_by_its_size_and_turn() {
         blake3: "ab".into(),
         part_of: None,
     };
-    let read = |bytes: Option<Vec<u8>>| blob_read("blob:ab".into(), &row, bytes);
+    let read = |bytes: Vec<u8>| blob_read("blob:ab".into(), &row, InStore::Bytes(bytes));
     assert_eq!(
-        read(None),
+        blob_read("blob:ab".into(), &row, InStore::Nothing),
         Read::Unread {
             why: "chat/ingest's blob store holds no bytes under ab".into(),
             render: NO_PICTURE.into(),
@@ -786,30 +887,42 @@ fn a_blob_is_read_by_its_size_and_turn() {
         }),
         ..row.clone()
     };
+    let why = |found| match blob_read("blob:ab".into(), &part, found) {
+        Read::Unread { why, render } if render == NO_PICTURE => why,
+        other => panic!("{other:?} is not filed as no picture"),
+    };
     assert_eq!(
-        blob_read("blob:ab".into(), &part, None),
-        Read::Unread {
-            why: "chat/ingest's blob store holds no message email_blobs/M1 with a part ab".into(),
-            render: NO_PICTURE.into(),
-        }
+        why(InStore::Nothing),
+        "chat/ingest's blob store holds no message email_blobs/M1"
     );
-    assert_eq!(read(Some(turned_jpeg(1, ICON_SIDE as u16))), Read::TooSmall);
+    assert_eq!(
+        why(InStore::NoPart(datalib_blob_store::NoPart::NoSuchPart)),
+        "chat/ingest's message email_blobs/M1 has no part ab"
+    );
+    assert_eq!(
+        why(InStore::NoPart(datalib_blob_store::NoPart::NotAMessage {
+            content_type: Some("text/plain; charset=utf-8".into())
+        })),
+        "chat/ingest's blob store holds email_blobs/M1 as text/plain; charset=utf-8, \
+         not message/rfc822, so no part of it is read"
+    );
+    assert_eq!(read(turned_jpeg(1, ICON_SIDE as u16)), Read::TooSmall);
     for not_an_icon in [
         jpeg(1, ICON_SIDE as u16 + 1, 1),
         jpeg(1, 1, ICON_SIDE as u16 + 1),
         b"no header says its size".to_vec(),
     ] {
-        assert!(matches!(read(Some(not_an_icon)), Read::Bytes(_)));
+        assert!(matches!(read(not_an_icon), Read::Bytes(_)));
     }
     let at_floor = turned_jpeg(1, ICON_SIDE as u16 + 1);
-    let Read::Bytes(upright) = read(Some(at_floor.clone())) else {
+    let Read::Bytes(upright) = read(at_floor.clone()) else {
         panic!("a blob at the floor is read");
     };
     assert_eq!(
         (upright.render.as_str(), upright.orientation, upright.bytes),
         ("blob:ab", 1, at_floor)
     );
-    let Read::Bytes(sideways) = read(Some(turned_jpeg(6, ICON_SIDE as u16 + 1))) else {
+    let Read::Bytes(sideways) = read(turned_jpeg(6, ICON_SIDE as u16 + 1)) else {
         panic!("a turned blob is read");
     };
     assert_eq!(sideways.orientation, 6);

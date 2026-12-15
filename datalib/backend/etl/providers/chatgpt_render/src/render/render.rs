@@ -233,6 +233,7 @@ fn build_chat(
 
         let msg_id = ids::message(source_id, &conv_id, &m.message_id, ms);
         items.push(NormalizedChatItem {
+            place: None,
             reply_to: None,
             message_uuid: msg_id.uuid.clone(),
             author_handle,
@@ -283,6 +284,7 @@ fn build_chat(
             .map(|g| gizmo_node(source_id, g))
             .collect(),
         filed_under: Vec::new(),
+        kind: None,
         chat_uuid: chat_uuid.clone(),
         display: title.clone(),
         title: Some(title),

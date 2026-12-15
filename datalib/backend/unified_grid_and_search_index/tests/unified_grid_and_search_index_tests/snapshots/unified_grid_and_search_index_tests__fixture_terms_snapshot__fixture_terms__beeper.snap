@@ -2,10 +2,18 @@
 source: datalib/backend/unified_grid_and_search_index/tests/unified_grid_and_search_index_tests/fixture_terms_snapshot.rs
 expression: source.render()
 ---
+00000000-0000-800d-835d-9673266386ed  Source
+  title: beeper
 00000000-0000-8179-822e-ee7e07e1c6b8  People
   title: People
 00000000-0000-818d-ace7-7931968bb03e  Beeper Account
   title: Google Chat
+00000000-0000-81fc-aa4b-feea58b8a31c  Source Data
+  title: beeper
+00000000-0000-81fd-87b0-0b11e1b1a1ad  Step
+  title: beeper/ingest
+00000000-0000-853e-ae84-60cfa9c907b1  Step
+  title: beeper/render_markdown
 00000000-0000-859b-9e33-980dc801e697  Beeper Account
   title: Signal
 00000000-0000-8f40-a2cb-716a90f42099  Beeper Account

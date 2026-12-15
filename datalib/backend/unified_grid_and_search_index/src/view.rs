@@ -47,6 +47,20 @@ pub fn for_column<V: View>(id: &str) -> Option<(&'static str, &'static str)> {
     }
 }
 
+/// Whether column `id`'s cells are filtered by a key that reads the search
+/// terms, which matches a bare value in part: Keep only quotes its value
+/// to match it whole. A grid's own column key of the same name does not.
+pub fn filters_by_terms<V: View>(id: &str) -> bool {
+    V::parse(id).is_some_and(|view| {
+        view.backing().1.is_some_and(|column| {
+            table::key_of::<<V::Column as Column>::Table>(column).is_none()
+                && view
+                    .terms_filter()
+                    .is_some_and(|(key, _)| crate::terms_keys::key(key).is_some())
+        })
+    })
+}
+
 /// Every column of a view that filters its cells has a key, or Keep only
 /// and Exclude would be offered and write nothing.
 #[cfg(test)]

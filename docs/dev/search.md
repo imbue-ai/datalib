@@ -56,6 +56,10 @@ the `unified_grid_and_search_index` step alone:
   stretch of a page, filed under its node (a message, or the document's
   own part before its first message); the postings and which node each
   piece is in, never the text.
+- `node_descendants`: each node beside every row not inside a document
+  under it, filings and a source's top node included, so `under:` and
+  the keys like it read what is under a node as one range
+  ([`datalib_nodes.md`](datalib_nodes.md) §"`parent_uuid`, `sort_key`, `document_uuid`, `place_uuid`: where a row sits").
 - `node_filings`, `contact_records` and the rest of what the grid
   shows.
 
@@ -278,6 +282,13 @@ that changes one says which:
 - **Declared statistics are believed whatever the table holds**, so an
   empty file plans as a full one, and a test can check a plan on an
   empty file.
+- **One statement joins at most 500 `SELECT`s, and one expression nests
+  at most 1,000 deep**, so a list written into the SQL as one `UNION ALL`
+  arm or one `OR` per item fails once the list is long.
+- **Ranges bound as one JSON array and joined first are one walk of the
+  index each**, however many there are
+  (`datalib/backend/etl/README.md` §"Binding a set of values: one JSON
+  array").
 
 ### Why not `ANALYZE`
 

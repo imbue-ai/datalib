@@ -2,10 +2,10 @@
 
 Every source's render step writes its records as markdown documents (an
 email thread, a Slack thread, a calendar's week) into its render store.
-The markdown names people and times in two fixed shapes, so that any
-markdown viewer shows something sensible and an app that knows the
-shapes can do more: draw a person as who they are, and show every time
-in the zone its reader wants. This page is that contract, for an app
+The markdown names people, times and places in fixed shapes, so that
+any markdown viewer shows something sensible and an app that knows the
+shapes can do more: draw a person as who they are, show every time in
+the zone its reader wants, and put a place on a map. This page is that contract, for an app
 that shows documents itself. Datalib's own document view is built on it,
 and nothing here is private to it.
 
@@ -33,8 +33,8 @@ document to a file.
 
 The markdown mixes markdown with a little HTML. It quotes what strangers
 wrote, so **show it through an HTML sanitizer**, as you would any mail.
-Keep at least the `<time>` and `<div>` elements and the attributes this
-page names.
+Keep at least the `<time>` and `<div>` elements, the `geo:` scheme in a
+link, and the attributes this page names.
 
 Render it a message at a time, too: `pieces` is a list of `{uuid, md}`
 in order. A piece with a `uuid` is one message; render and sanitize it
@@ -199,6 +199,38 @@ as the same instant.
 A message with no time at all reads `<span class="msg-ts">(no timestamp)</span>`
 rather than a made-up one.
 
+## A place
+
+**Every place a document shows is a markdown link whose href is a
+`geo:` URI** ([RFC 5870](https://www.rfc-editor.org/rfc/rfc5870)),
+the latitude and longitude in degrees:
+
+```markdown
+[Longbourn House, Hertfordshire](geo:51.82,-0.09 "51.82, -0.09")
+[51.4618, -0.1384](geo:51.4618,-0.1384 "51.4618, -0.1384")
+```
+
+- **The href** is where the place is. Read the latitude and longitude
+  from it, and ignore an altitude after them or a `;` parameter
+  (`geo:51.82,-0.09,120;u=50`).
+- **The text** is the place's name where the source gives one (a place
+  shared in a chat, the name a note's author wrote), and its
+  coordinates otherwise.
+- **The title**, where there is one, is the coordinates, for any viewer
+  that shows a link's title on hover.
+
+A message that shares a place says so before the link, as `Location:`
+or, for a live location, `Live location:` with where its sharing ended.
+The message's row in the search index carries the place too, so the
+search's `place:`, `near:` and `bbox:` find it ([searching](searching.md)).
+A Markdown note's own `geo:` links are written as its author wrote them,
+in the same form.
+
+As with a person, the text is only what someone called the place: a
+body can write any name beside any coordinates. Datalib's viewer draws
+the link as a chip with the coordinates in its hover and opens the map
+where the href says, never where the name suggests.
+
 ## Attachments and images
 
 An attachment, an inline image or a photo is linked at an address on
@@ -280,8 +312,8 @@ segment percent-encoded but for `A-Z a-z 0-9 - . _ ~`; join it to the
 folder `GET /api/health` names as `root` to find the file. Such a link
 opens nothing of its own.
 
-The app's own grids name a source group as `datalib:group/<id>` and a step as
-`datalib:step/<group>/<function>`; the contacts app names one of its
+The app's own grids name a source group and a step by its node,
+`datalib:node/<the id as words>-<uuid>`; the contacts app names one of its
 contacts as `datalib:contact/<id>`. Each is the same link shape as a
 person's. A viewer that does not know one should show its text and not
 follow it.

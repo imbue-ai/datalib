@@ -187,6 +187,7 @@ fn to_chat(
             .into_iter()
             .collect(),
         filed_under: Vec::new(),
+        kind: None,
         chat_uuid: ids::room(source_id, &room.native_room_id).uuid,
         display,
         // `None`, so chat-common derives the same
@@ -240,6 +241,7 @@ fn to_item(
         // the small italic line every provider's system events get, and
         // kept out of the chat row's search text.
         return NormalizedChatItem {
+            place: None,
             reply_to,
             message_uuid: ids::event(source_id, &m.native_event_id, m.timestamp_ms).uuid,
             author_handle: m.sender_handle.clone(),
@@ -267,6 +269,7 @@ fn to_item(
     }
 
     NormalizedChatItem {
+        place: None,
         reply_to,
         message_uuid: ids::event(source_id, &m.native_event_id, m.timestamp_ms).uuid,
         author_handle: m.sender_handle.clone(),

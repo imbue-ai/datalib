@@ -132,6 +132,17 @@ pub fn anchor(uuid: &str, text: Vec<Inline>) -> Inline {
     }
 }
 
+/// A place, named by its coordinates where nothing else names it.
+pub fn place(name: Option<&str>, lat: f64, lon: f64) -> Inline {
+    let title = format!("{lat}, {lon}");
+    let name = name.map(str::trim).filter(|n| !n.is_empty());
+    Inline::Entity {
+        text: name.unwrap_or(&title).to_string(),
+        href: format!("geo:{lat},{lon}"),
+        title,
+    }
+}
+
 pub fn element(tag: &str, pairs: &[(&str, &str)], blocks: Vec<Block>) -> Block {
     Block::Element {
         tag: tag.to_string(),

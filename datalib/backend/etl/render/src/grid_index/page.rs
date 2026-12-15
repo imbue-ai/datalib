@@ -75,6 +75,7 @@ pub(super) async fn apply_nodes<N: Borrow<RenderedNode>>(
         .map(|n| {
             let row = super::nodes::node_row(&n.node, n.provider, n.source_label.clone())
                 .with_context(|| format!("node {} makes no grid row", n.uuid()))?;
+            let row = super::nodes::under_its_source(row, store);
             Ok(super::nodes::differing(row, n.diff_status))
         })
         .collect::<Result<Vec<_>>>()?;
@@ -176,6 +177,7 @@ async fn apply_run(write_lock: &WriteLock, run: &[&RenderedDocument]) -> Result<
     put_datalib_nodes(conn, write_lock, kept, &documents).await?;
     put_edges(conn, kept, &documents).await?;
     put_filings(conn, kept, &documents).await?;
+    write_lock.note_documents(kept.iter().map(|md| md.document_uuid.clone()));
     put_contacts(conn, store, kept, &documents).await?;
     put_photos(conn, kept, &documents).await?;
     put_images(conn, kept, &documents).await?;
@@ -188,12 +190,17 @@ async fn apply_run(write_lock: &WriteLock, run: &[&RenderedDocument]) -> Result<
 
 /// What a store writes for each document: its rows, filed under its
 /// source.
-fn rows_written(md: &RenderedDocument) -> Vec<DatalibNode> {
+fn rows_written(md: &RenderedDocument, store: Store) -> Vec<DatalibNode> {
     md.rows
         .iter()
-        .map(|row| DatalibNode {
-            source_id: Some(md.source_id.clone()),
-            ..row.clone()
+        .map(|row| {
+            super::nodes::under_its_source(
+                DatalibNode {
+                    source_id: Some(md.source_id.clone()),
+                    ..row.clone()
+                },
+                store,
+            )
         })
         .collect()
 }
@@ -213,7 +220,7 @@ async fn put_datalib_nodes(
 ) -> Result<()> {
     let mut rows: Vec<DatalibNode> = Vec::new();
     for md in kept {
-        rows.extend(rows_written(md));
+        rows.extend(rows_written(md, write_lock.store()));
     }
     let held: Vec<(&str, &str)> = rows
         .iter()
@@ -327,6 +334,11 @@ pub(super) async fn write_datalib_nodes(
         return Ok(());
     }
     let moved_uuids: Vec<String> = moved.iter().map(|r| r.uuid.clone()).collect();
+    write_lock.note_documents(
+        moved
+            .iter()
+            .filter_map(|r| owners.get(&r.uuid).map(|(_, md)| md.clone())),
+    );
     sql!(
         "etl.render.grid.delete_moved_datalib_nodes",
         "DELETE FROM datalib_nodes WHERE uuid IN (SELECT value FROM json_each(?))"

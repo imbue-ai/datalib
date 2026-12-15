@@ -45,6 +45,7 @@ id = "unified_grid_and_search_index"       # no type: it mirrors nothing
 [[steps]]
 id = "unified_grid_and_search_index/unified_grid_and_search_index"
 command = "datalib-step run unified_grid_and_search_index"
+config_entries = true
 network = "any"
 # every source's render
 inputs = ["*/render_markdown"]
@@ -224,7 +225,11 @@ package's programs by its path under the data root, in its `command`;
   and runs on this machine only, at about 10 s a picture on four CPU
   cores (`datalib_step/lib/src/embed_images.rs`). What it reads:
   1. **A `lightroom` source:** one preview of each photo, the smallest
-     Lightroom drew at least 1,024 px long, turned as Lightroom shows it.
+     Lightroom drew at least 1,024 px long, turned as Lightroom shows it;
+     where it drew none that long, the photo's original file, cropped
+     and turned as Lightroom shows it, on a mac only
+     (`etl/providers/lightroom/INGEST.md` §"A photo with no large
+     preview").
      **An `apple_photos` source:** the largest JPEG Photos drew of each
      photo in the library its render's `library_path` names, the photo
      as Photos shows it (about 1,000 px long) where Photos drew one,
@@ -987,6 +992,12 @@ the next would put the first back:
 20. Each applet's network (`upgrade_applet_network`,
     `applet_network.rs`): the same, for every applet that does not
     write `network`.
+21. The config's entries (`upgrade_config_entries`,
+    `config_entries.rs`): a step running `datalib-step run
+    unified_grid_and_search_index` that does not write `config_entries`
+    gets `config_entries = true` after its `command`, so the index gives
+    each group and step a row ([`step_protocol.md`](step_protocol.md)
+    § "What your command receives").
 
 `datalib-migrate-config` is Datalib's own migration tool, and it may
 know `datalib-step`: most of its rewrites are about `datalib-step`'s

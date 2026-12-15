@@ -5,7 +5,10 @@
 use chrono::{NaiveDateTime, TimeZone, Utc};
 use datalib_etl_photo_common::{PhotoDoc, PhotoSource};
 use datalib_id::{IdNamespace, Identity};
-use datalib_photo_schema::{Exposure, MediaKind, NormalizedPhoto, OffsetFrom, Original, Pictures};
+use datalib_photo_schema::{
+    shown::face_as_shown, Exposure, MediaKind, NormalizedPhoto, OffsetFrom, Original, Person,
+    Pictures, Shown,
+};
 use datalib_schema::providers::Provider;
 use datalib_time::{parse_strict, NamedZone};
 
@@ -32,7 +35,10 @@ pub use datalib_etl_photo_common::Built;
 /// v13: a photo says whether it is a favourite (`photo-common`).
 /// v14: camera and lens terms, for `camera:` and `lens:`.
 /// v15: no caption term: the caption is in the photo's document.
-pub const RENDER_VERSION: u32 = 15;
+/// v16: a photo's original says how Lightroom turns and crops it, and a
+/// face is placed on the cropped picture.
+/// v17: a root folder is keyed by its own `AgLibraryFolder` row.
+pub const RENDER_VERSION: u32 = 17;
 
 pub const ENTITY_KIND: &str = "image";
 
@@ -117,7 +123,7 @@ pub fn doc(image: &ImageRow, ctx: &Context<'_>) -> PhotoDoc {
         favorite: false,
         color_label: image.color_label.clone(),
         keywords: image.keywords.clone(),
-        people: image.people.clone(),
+        people: people_as_shown(image),
         albums: Vec::new(),
         place: image.place.clone(),
         geo,
@@ -135,6 +141,7 @@ pub fn doc(image: &ImageRow, ctx: &Context<'_>) -> PhotoDoc {
         original: Original {
             absolute: image.root_absolute.as_deref().map(in_folder),
             relative_to_catalog: image.root_relative.as_deref().map(in_folder),
+            shown: shown(image),
         },
         pictures: Pictures::Lightroom {
             catalog: ctx.catalog.map(str::to_string),
@@ -147,6 +154,44 @@ pub fn doc(image: &ImageRow, ctx: &Context<'_>) -> PhotoDoc {
         albums: image.albums.clone(),
         upstream_id: image.id_global.clone(),
     }
+}
+
+/// How Lightroom shows the original: its turn, as its previews are
+/// turned, where none is upright, and its crop. `None` for a turn this
+/// does not know, so the file's own EXIF turns it.
+fn shown(image: &ImageRow) -> Option<Shown> {
+    let code = image.orientation.as_deref().unwrap_or("AB");
+    Some(Shown {
+        turn: datalib_lightroom_previews::exif_orientation(code)?,
+        crop: image.crop,
+    })
+}
+
+/// The people in a photo, each face placed on the picture as Lightroom
+/// shows it. Lightroom keeps a face on the turned picture before the
+/// crop, so a cropped photo's faces move with the crop; a face the crop
+/// drops is kept as the person alone. An angled crop needs the stored
+/// size, and a face is left unplaced without one.
+fn people_as_shown(image: &ImageRow) -> Vec<Person> {
+    let Some(shown) = shown(image).filter(|s| s.crop.is_some()) else {
+        return image.people.clone();
+    };
+    let angled = shown.crop.is_some_and(|c| c.angle_degrees != 0.0);
+    let stored = match (image.width, image.height) {
+        (Some(w), Some(h)) => Some((w, h)),
+        _ if !angled => Some((1.0, 1.0)),
+        _ => None,
+    };
+    image
+        .people
+        .iter()
+        .map(|person| Person {
+            name: person.name.clone(),
+            face: person
+                .face
+                .and_then(|face| face_as_shown(stored?, &shown, face).ok().flatten()),
+        })
+        .collect()
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -228,6 +273,47 @@ mod tests {
             create_date: create.map(str::to_string),
             ..XmpFields::default()
         }
+    }
+
+    /// A face on a cropped photo is placed on the cropped picture, as the
+    /// card draws it over the picture; one the crop drops leaves the
+    /// person alone; and an angled crop with no stored size places none.
+    #[test]
+    fn faces_are_placed_on_the_cropped_picture() {
+        let person = |left, right| Person {
+            name: "Deanna Troi".into(),
+            face: Some(datalib_photo_schema::Rect {
+                left,
+                top: 0.2,
+                right,
+                bottom: 0.4,
+            }),
+        };
+        let crop = |angle_degrees| {
+            Some(datalib_photo_schema::Crop {
+                left: 0.5,
+                top: 0.0,
+                right: 1.0,
+                bottom: 1.0,
+                angle_degrees,
+            })
+        };
+        let image = ImageRow {
+            people: vec![person(0.6, 0.8), person(0.1, 0.3)],
+            crop: crop(0.0),
+            ..ImageRow::default()
+        };
+        let placed = people_as_shown(&image);
+        let face = placed[0].face.expect("a face the crop keeps");
+        assert!((face.left - 0.2).abs() < 1e-9 && (face.right - 0.6).abs() < 1e-9);
+        assert_eq!(placed[1].face, None, "a face the crop drops");
+        assert_eq!(placed[1].name, "Deanna Troi");
+
+        let angled = ImageRow {
+            crop: crop(2.0),
+            ..image
+        };
+        assert_eq!(people_as_shown(&angled)[0].face, None, "no stored size");
     }
 
     /// An image's keywords, people, rating and collections reach the

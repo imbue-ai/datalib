@@ -176,6 +176,7 @@ slots = 2
 [[steps]]
 id = "unified_grid_and_search_index/unified_grid_and_search_index"
 command = "datalib-step run unified_grid_and_search_index"
+config_entries = true
 inputs = ["*/render_markdown"]
 reads = "pinned"
 locks = ["index"]
@@ -361,6 +362,7 @@ const TEST_SWITCHES = [
   "DATALIB_HTTP_PLAYBACK",
   "DATALIB_HTTP_PLAYBACK_HOLD",
   "DATALIB_HTTP_PLAYBACK_HOLD_SEALED",
+  "DATALIB_GIT_HASH",
 ];
 
 function spawnBackend(name: string, root: string, env: Record<string, string> = {}): Pending {

@@ -230,6 +230,7 @@ pub fn chat_of(
     );
     NormalizedChat {
         id: m.id.clone(),
+        kind: None,
         chat_uuid: id.uuid.clone(),
         containers: Vec::new(),
         filed_under: Vec::new(),
@@ -293,6 +294,7 @@ fn item(
     kind_label: Kind,
 ) -> NormalizedChatItem {
     NormalizedChatItem {
+        place: None,
         message_uuid: id.uuid,
         reply_to: None,
         recipients: Vec::new(),

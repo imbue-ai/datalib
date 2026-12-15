@@ -2,14 +2,18 @@ load("@rules_rust//rust:defs.bzl", "rust_library", "rust_test")
 
 # Pictures llama.cpp's own decoder does not read, decoded to RGB pixels
 # for the embedder: WebP everywhere, HEIC and AVIF on macOS through Apple's
-# ImageIO.
+# ImageIO; and, on macOS, a photo's original cropped and turned as its app
+# shows it, as a JPEG.
 rust_library(
     name = "datalib_image_decode",
     srcs = glob(["src/**/*.rs"]),
     crate_name = "datalib_image_decode",
     edition = "2021",
     visibility = ["//datalib:__subpackages__"],
-    deps = ["@datalib_crates//:image-webp"] + select({
+    deps = [
+        "//datalib/backend/photo_schema:datalib_photo_schema",
+        "@datalib_crates//:image-webp",
+    ] + select({
         "@platforms//os:macos": [
             "@datalib_crates//:objc2-core-foundation",
             "@datalib_crates//:objc2-core-graphics",

@@ -7,7 +7,7 @@ use serde::Serialize;
 /// Someone a conversation is named after: their handle, else the name
 /// shown; the name this conversation knows a handle by; and how many of
 /// its messages they wrote.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct SubjectPerson {
     pub value: String,
     pub name: Option<String>,
@@ -61,7 +61,7 @@ pub struct SearchRow {
     /// document from the document's row; never stored on it.
     pub above: Vec<AboveNode>,
     /// The nearest of `above`: what the In cell's Keep only keeps the rows
-    /// under (`node:`).
+    /// under (`under:`).
     pub above_uuid: Option<String>,
     /// The In cell: `above` as chips, each named by its `datalib:node`
     /// URI. Resolved by the applet; never read from the index.

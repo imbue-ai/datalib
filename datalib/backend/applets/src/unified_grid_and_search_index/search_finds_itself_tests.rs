@@ -118,8 +118,10 @@ async fn read_rows(
         is_document: bool,
         group_id: Option<String>,
     }
+    // A Library area is no source's row; the report files those under
+    // `(none)`.
     let read: Vec<Read> = test_sql!(
-        "SELECT g.uuid, g.source_id, g.document_uuid, g.is_document, \
+        "SELECT g.uuid, IFNULL(g.source_id, '(none)') AS source_id, g.document_uuid, g.is_document, \
                 m.source_id AS group_id \
            FROM datalib_nodes g \
            LEFT JOIN datalib_nodes m ON m.uuid = g.document_uuid AND m.is_document = 1"

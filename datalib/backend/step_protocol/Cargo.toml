@@ -1,0 +1,33 @@
+# For a step written in Rust outside this repo, which takes this crate
+# from git:
+#
+#   [dependencies]
+#   datalib_step_protocol = { git = "https://github.com/imbue-ai/datalib", tag = "vX.Y.Z" }
+#
+# Bazel builds the crate here, and runs its tests; this manifest is for
+# cargo alone. `//:lint_repo` check 28 holds it to BUILD.bazel: the same
+# name, edition and third-party crates, each at the version
+# datalib/backend/Cargo.toml asks for, and no first-party crate.
+# `//datalib/backend:version_consistency_test` holds its version to the
+# project's. Its tests read their files through Bazel's runfiles, so
+# `cargo test` does not run them.
+
+[package]
+name = "datalib_step_protocol"
+version = "0.62.0"
+edition = "2021"
+rust-version = "1.83"
+license = "MIT"
+description = "The step's side of Datalib's step protocol, for a step written in Rust"
+repository = "https://github.com/imbue-ai/datalib"
+publish = false
+autotests = false
+
+# Its own workspace, so cargo never takes it for a member of the one
+# datalib/backend/Cargo.toml declares.
+[workspace]
+
+[dependencies]
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+strum = "0.28"

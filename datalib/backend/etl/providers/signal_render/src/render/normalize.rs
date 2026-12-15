@@ -78,6 +78,7 @@ pub fn to_chats(parsed: &ParsedSignal, source_id: &str) -> (Vec<NormalizedChat>,
             id: chat.id.clone(),
             containers: Vec::new(),
             filed_under: Vec::new(),
+            kind: None,
             chat_uuid: chat_id.uuid.clone(),
             display: recipient_display(recipients, chat),
             // `None`, so chat-common derives the familiar
@@ -160,6 +161,7 @@ fn to_item(
         None => (None, Vec::new()),
     };
     NormalizedChatItem {
+        place: None,
         reply_to: None,
         message_uuid: id.uuid,
         author_handle: author_handle(recipients, item),

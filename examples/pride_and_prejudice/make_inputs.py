@@ -30,7 +30,7 @@ sys.path.insert(0, str(Path(__file__).parents[2] / "tests" / "fixtures"))
 import drive
 import make_apple_messages_db
 import make_apple_photos_library
-from pictures import MODEL, plan, portrait_id, read_made
+from pictures import MODEL, plan, portrait_id, read_drawn, read_made
 from scenes import write_novel
 from story import Beat, Person, Story, load
 
@@ -556,8 +556,12 @@ def garmin_spec(story: Story) -> dict:
             }
         )
     daily: dict[str, dict] = {"daily_summary": {}}
+    weigh_ins: list[dict] = []
     for b in days:
         d = b.at.strftime("%Y-%m-%d")
+        # The story's clock is +00:00, so a day starts at the same wall
+        # time in GMT and locally; the render dates a day by the pair.
+        start = f"{d}T00:00:00.0"
         daily["daily_summary"][d] = {
             "userProfileId": 1813,
             "calendarDate": d,
@@ -565,7 +569,24 @@ def garmin_spec(story: Story) -> dict:
             "restingHeartRate": b.get("resting_hr", 62),
             "maxHeartRate": b.get("max_hr", 120),
             "averageStressLevel": b.get("stress", 25),
+            "wellnessStartTimeGmt": start,
+            "wellnessStartTimeLocal": start,
         }
+        if b.get("weight"):
+            grams = float(b.get("weight")) * 1000
+            weigh_ins.append(
+                {
+                    "samplePk": 18130000000 + len(weigh_ins),
+                    "calendarDate": d,
+                    "weight": grams,
+                    "timestampGMT": millis(b.at.replace(hour=7, minute=30)),
+                    "date": millis(b.at.replace(hour=7, minute=30)),
+                    "sourceType": "MANUAL",
+                    "weightDelta": grams - weigh_ins[-1]["weight"]
+                    if weigh_ins
+                    else None,
+                }
+            )
     return {
         "since": first.strftime("%Y-%m-%d"),
         "today": story.now.strftime("%Y-%m-%d"),
@@ -591,7 +612,67 @@ def garmin_spec(story: Story) -> dict:
             }
         ],
         "daily": daily,
+        "weigh_ins": weigh_ins,
         "activities": activities,
+        "items": garmin_items(walks, days, activities),
+    }
+
+
+def millis(at: datetime) -> int:
+    return int(at.timestamp() * 1000)
+
+
+def garmin_items(walks: list[Beat], days: list[Beat], activities: list[dict]) -> dict:
+    """The records and badges Garmin would have given her walks: the most
+    steps in a day, the fastest 5 km of a walk at least that long, a
+    badge for her first hike and one for her tenth walk."""
+    most = max(days, key=lambda b: b.need("steps"))
+    day_start = millis(most.at.replace(hour=0, minute=0))
+    records = [
+        {
+            "id": 18130001,
+            "typeId": 12,
+            "value": float(most.need("steps")),
+            "prStartTimeGmt": day_start,
+            "prStartTimeLocal": day_start,
+        }
+    ]
+    long_enough = [
+        (b, a) for b, a in zip(walks, activities) if float(b.need("km")) >= 5
+    ]
+    if long_enough:
+        b, a = min(
+            long_enough,
+            key=lambda w: float(w[0].need("minutes")) / float(w[0].need("km")),
+        )
+        records.append(
+            {
+                "id": 18130002,
+                "typeId": 3,
+                "value": round(float(b.need("minutes")) * 60 * 5 / float(b.need("km"))),
+                "activityType": b.get("type", "walking"),
+                "activityId": a["listing"]["activityId"],
+                "prStartTimeGmt": millis(b.at),
+                "prStartTimeLocal": millis(b.at),
+            }
+        )
+    badges = []
+    hikes = [b for b in walks if b.get("type") == "hiking"]
+    if hikes:
+        badges.append(("First Hike", hikes[0]))
+    if len(walks) >= 10:
+        badges.append(("Ten Walks", walks[9]))
+    return {
+        "personal_records": records,
+        "badges": [
+            {
+                "badgeId": 1813 + n,
+                "badgeUuid": f"lb{1813 + n}",
+                "badgeName": name,
+                "badgeEarnedDate": b.at.strftime("%Y-%m-%dT%H:%M:%S.0"),
+            }
+            for n, (name, b) in enumerate(badges)
+        ],
     }
 
 
@@ -682,10 +763,13 @@ def picture_caption(story: Story, image_id: str) -> tuple[str, str]:
 def write_pictures_note(story: Story, out: Path) -> None:
     """`<out>/<NOTE_TITLE>.md`, every picture beside it under `pictures/`:
     each face and scene with the whole prompt it is drawn from, and the
-    model and seed once `make_images.py` has drawn it."""
-    wanted, made = plan(story), read_made()
+    model, seed and day it was drawn once `make_images.py` has drawn it."""
+    wanted, made, when = plan(story), read_made(), read_drawn()
     (out / "pictures").mkdir(parents=True)
     lines = [
+        "---",
+        "id: how-the-pictures-were-made",
+        "---",
         f"# {NOTE_TITLE}",
         "",
         textwrap.fill(
@@ -705,7 +789,9 @@ def write_pictures_note(story: Story, out: Path) -> None:
         (out / "pictures" / f"{image_id}.jpg").write_bytes(
             story.images[image_id].file.read_bytes()
         )
+        dated = []
         if made.get(image_id) == w:
+            dated = [f"date:: {when[image_id].isoformat()}", ""]
             drawn = f"Drawn by {w['model']}, seed {w['seed']}"
             refs = w.get("references", [])
             if refs and refs[0].startswith("portrait_"):
@@ -718,8 +804,9 @@ def write_pictures_note(story: Story, out: Path) -> None:
             drawn = f"Not drawn yet: the picture is a placeholder until `make_images.py` draws it with {w['model']}."
         return [
             "",
-            f"### {title}",
+            f"### {title} ^{image_id.replace('_', '-')}",
             "",
+            *dated,
             f"![{title}](pictures/{image_id}.jpg)",
             "",
             where,
