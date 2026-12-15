@@ -1,4 +1,4 @@
-load("@rules_python//python:defs.bzl", "py_binary", "py_test")
+load("@rules_python//python:defs.bzl", "py_binary", "py_library", "py_test")
 load("@rules_shell//shell:sh_binary.bzl", "sh_binary")
 load("@rules_shell//shell:sh_test.bzl", "sh_test")
 
@@ -60,7 +60,7 @@ sh_test(
     size = "large",
     srcs = ["check_stage_runtime.sh"],
     data = STAGE_RUNTIME_DATA,
-    deps = ["@bazel_tools//tools/bash/runfiles"],
+    use_bash_launcher = True,
 )
 
 sh_test(
@@ -73,7 +73,7 @@ sh_test(
         "RELEASE_SHELL": "/bin/bash",
     },
     target_compatible_with = ["@platforms//os:macos"],
-    deps = ["@bazel_tools//tools/bash/runfiles"],
+    use_bash_launcher = True,
 )
 
 sh_test(
@@ -81,7 +81,7 @@ sh_test(
     size = "large",
     srcs = ["check_stage_tarball.sh"],
     data = STAGE_TARBALL_DATA,
-    deps = ["@bazel_tools//tools/bash/runfiles"],
+    use_bash_launcher = True,
 )
 
 sh_test(
@@ -91,7 +91,7 @@ sh_test(
     data = STAGE_TARBALL_DATA,
     env = {"RELEASE_SHELL": "/bin/bash"},
     target_compatible_with = ["@platforms//os:macos"],
-    deps = ["@bazel_tools//tools/bash/runfiles"],
+    use_bash_launcher = True,
 )
 
 sh_test(
@@ -104,7 +104,7 @@ sh_test(
         "//:scripts/release/pin_release.py",
         "//:scripts/release/publish_release.py",
     ],
-    deps = ["@bazel_tools//tools/bash/runfiles"],
+    use_bash_launcher = True,
 )
 
 sh_test(
@@ -112,14 +112,14 @@ sh_test(
     size = "small",
     srcs = ["check_latchkey_launcher.sh"],
     data = ["//:scripts/latchkey-wrapper.sh"],
-    deps = ["@bazel_tools//tools/bash/runfiles"],
+    use_bash_launcher = True,
 )
 
 sh_test(
     name = "check_binaries_test",
     srcs = ["check_binaries_test.sh"],
     data = ["//:scripts/release/check_binaries.sh"],
-    deps = ["@bazel_tools//tools/bash/runfiles"],
+    use_bash_launcher = True,
 )
 
 sh_test(
@@ -128,14 +128,14 @@ sh_test(
     data = ["//:scripts/release/check_binaries.sh"],
     env = {"RELEASE_SHELL": "/bin/bash"},
     target_compatible_with = ["@platforms//os:macos"],
-    deps = ["@bazel_tools//tools/bash/runfiles"],
+    use_bash_launcher = True,
 )
 
 sh_test(
     name = "check_glibc_floor_test",
     srcs = ["check_glibc_floor_test.sh"],
     data = ["//:scripts/release/check_glibc_floor.sh"],
-    deps = ["@bazel_tools//tools/bash/runfiles"],
+    use_bash_launcher = True,
 )
 
 sh_test(
@@ -144,7 +144,7 @@ sh_test(
     data = ["//:scripts/release/check_glibc_floor.sh"],
     env = {"RELEASE_SHELL": "/bin/bash"},
     target_compatible_with = ["@platforms//os:macos"],
-    deps = ["@bazel_tools//tools/bash/runfiles"],
+    use_bash_launcher = True,
 )
 
 sh_test(
@@ -152,7 +152,7 @@ sh_test(
     size = "small",
     srcs = ["build_signed_app_test.sh"],
     data = ["//datalib/tauri:build-signed-app.sh"],
-    deps = ["@bazel_tools//tools/bash/runfiles"],
+    use_bash_launcher = True,
 )
 
 sh_test(
@@ -162,7 +162,7 @@ sh_test(
     data = ["//datalib/tauri:build-signed-app.sh"],
     env = {"RELEASE_SHELL": "/bin/bash"},
     target_compatible_with = ["@platforms//os:macos"],
-    deps = ["@bazel_tools//tools/bash/runfiles"],
+    use_bash_launcher = True,
 )
 
 # The tests above, run on Linux from a mac: in the devcontainer, built
@@ -191,19 +191,26 @@ py_test(
     srcs = ["lint_python.py"],
     tags = ["no-remote-exec"],
     args = [
-        "$(rootpath @py_pip//ruff:whl)",
+        "$(rootpaths @py_pip//ruff:extracted_whl_files)",
+        "--",
         "$(rootpath //:pyproject.toml)",
         "$(rootpaths //:python_sources)",
     ],
     data = [
         "//:pyproject.toml",
         "//:python_sources",
-        # The wheel is only an anchor for locating `bin/ruff`; this is
-        # what materializes the executable itself. See lint_python.py.
         "@py_pip//ruff:extracted_whl_files",
-        "@py_pip//ruff:whl",
     ],
     main = "lint_python.py",
+    deps = [":wheel_bin"],
+)
+
+# Finds `bin/<tool>` among a wheel's extracted files, for ruff_test and
+# zizmor_test.
+py_library(
+    name = "wheel_bin",
+    srcs = ["wheel_bin.py"],
+    imports = ["."],
 )
 
 # --- Hermetic GitHub Actions lint -----------------------------------
@@ -215,16 +222,16 @@ py_test(
     size = "small",
     srcs = ["lint_workflows.py"],
     args = [
-        "$(rootpath @py_pip//zizmor:whl)",
+        "$(rootpaths @py_pip//zizmor:extracted_whl_files)",
+        "--",
         "$(rootpaths //:github_actions_files)",
     ],
     data = [
         "//:github_actions_files",
-        # The wheel only locates `bin/zizmor`; this puts it in the runfiles.
         "@py_pip//zizmor:extracted_whl_files",
-        "@py_pip//zizmor:whl",
     ],
     main = "lint_workflows.py",
+    deps = [":wheel_bin"],
 )
 
 # --- Cross-file version pin consistency -----------------------------
