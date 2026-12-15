@@ -168,6 +168,17 @@ its `step_problems` table at the end of each run
 (`render/src/grid_index/step_problems.rs`), so a problem found since is
 not in that copy yet.
 
+It then files a node for each problem no render store files
+(`render/src/grid_index/problem_filing.rs`): those kept in a
+`problems.sqlite`, by the runner, in a time-series or occurrences store,
+and in the raw store of a source whose render the index has not read. Each
+goes under the node its `item_uuid` or its document names, else the one
+that carries its `upstream_*` names, else its source's data; one about a
+run, and one of a group with no data of its own, goes under its step.
+`problems_filed_here` lists the ones the index filed, which is how it
+knows which to take out, and which to leave when it reads a render store
+again.
+
 A test of any read of problems seeds problems the request has no
 business with and checks the request's statements against a
 `datalib_sql_work::Budget`: the rows they walked and how often each ran

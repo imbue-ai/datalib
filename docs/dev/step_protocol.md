@@ -425,7 +425,9 @@ runner write it:
   `covered` matches.
 - **What it is about upstream** goes in `upstream_entity_kind`,
   `upstream_id` and `upstream_account`, the names a node carries;
-  never an id some other step mints.
+  never an id some other step mints. The index files the problem under
+  the node of your step's source that carries all three, else under the
+  source's data; one about a part of your run goes under your step.
 - **`covered`** says what this run checked again, so that a problem it
   covered and did not find again goes: `all`, `listings` (every
   `listing:` and `phase:` scope), `records` of one `table`, or `files`
