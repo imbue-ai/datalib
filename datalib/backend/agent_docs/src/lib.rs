@@ -92,6 +92,14 @@ pub const DOCS: &[Doc] = &[
         text: include_str!("../../../../docs/user/first_time_user.md"),
     },
     Doc {
+        topic: "privacy",
+        path: "docs/user/keeping_your_library_private.md",
+        kind: Kind::Guide,
+        about: "who on your computer can read your library and use your sign-ins, and the \
+                desktop app's protected and encrypted libraries",
+        text: include_str!("../../../../docs/user/keeping_your_library_private.md"),
+    },
+    Doc {
         topic: "getting-your-data",
         path: "docs/user/getting_your_data.md",
         kind: Kind::Guide,
