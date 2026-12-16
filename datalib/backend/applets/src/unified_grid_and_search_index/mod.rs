@@ -79,9 +79,6 @@ struct Index {
     grid_sources: Arc<tokio::sync::Mutex<Option<GridSources>>>,
     /// Turns for `/sql`'s queries, [`sql::AT_ONCE`] at a time.
     sql_slots: Arc<tokio::sync::Semaphore>,
-    /// The problems a person muted: this applet is the store's one
-    /// writer (`problem_mutes/README.md`).
-    mutes: mutes::Mutes,
     /// The folders and links a person keeps under *Home*: this applet is
     /// the store's one writer (`home/README.md`).
     home: home::Home,
@@ -108,7 +105,6 @@ impl Index {
             keyed: Arc::default(),
             grid_sources: Arc::default(),
             sql_slots: Arc::new(tokio::sync::Semaphore::new(sql::AT_ONCE)),
-            mutes: mutes::Mutes::new(&root),
             home: home::Home::new(&root),
             repo: Arc::new(repo),
             root,
@@ -223,14 +219,6 @@ pub fn serve(socket: PathBuf, params: &serde_json::Value) -> Result<()> {
         let models = models::ModelGate::new(&root, datalib_embedding_models::models_dir());
         models.warm();
         let state = Index::open(root, models.clone(), EMBED_DEADLINE).await?;
-        // Here and not in `Index::open`, which `search_once` and
-        // `tree_once` share: they must not take the store's writer lock
-        // from the app serving the same root. A failure costs the searches
-        // that ask `muted:`, the counts of problems among them, and each
-        // says so.
-        if let Err(e) = state.mutes.open_at_start().await {
-            tracing::error!(error = %format!("{e:#}"), "could not open the mutes store");
-        }
         tokio::spawn(warm::keep_warm(state.clone(), models, params));
         let listener = crate::listen(&socket)?;
         // Outermost, so every route is behind it, `/health` included.
@@ -270,7 +258,6 @@ fn routes() -> Router<Index> {
         .route("/cells/{z}/{x}/{y}", get(tiles::handler))
         .route("/embedding_map", get(map::handler))
         .route("/embedding_map/matches", get(map::matches_handler))
-        .route("/problems/mute", post(mutes::handler))
         .route("/doc/{document_uuid}", get(document))
         // The route's first name, which agents and scripts were taught.
         .route("/chat/{document_uuid}", get(document))

@@ -435,7 +435,7 @@ datalib:node/<uuid>                       (the same node as either, if the uuid 
 
 Built (step 5) as **a store of its own under `datalib_curated/`**,
 `datalib_curated/datalib_home/home.doltlite_db`, beside the contacts
-and the problem mutes (`datalib/backend/home/README.md`).
+and the annotations (`datalib/backend/home/README.md`).
 
 - It is a person's work, which no step can rebuild, and resets never
   touch `datalib_curated/`.

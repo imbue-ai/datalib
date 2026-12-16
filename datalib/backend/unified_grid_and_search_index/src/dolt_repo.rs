@@ -1068,13 +1068,12 @@ impl IndexRepo for DoltRepo {
             read.map_err(|e| RepoError::Internal(format!("list the places in {parent}: {e}")))?;
         let docs: Vec<&str> = read
             .iter()
-            .filter_map(|p| p.document_uuid.as_deref())
+            .filter(|p| p.document_uuid.as_deref() == Some(&p.uuid))
+            .map(|p| p.uuid.as_str())
             .collect();
         let mut named = named_after(&mut at, &docs).await?;
         for place in &mut read {
-            if let Some(doc) = &place.document_uuid {
-                place.named_after = named.remove(doc).unwrap_or_default();
-            }
+            place.named_after = named.remove(&place.uuid).unwrap_or_default();
         }
         Ok(places::page(read, limit, at.commit))
     }
@@ -1092,10 +1091,12 @@ impl IndexRepo for DoltRepo {
         let Some(mut node) = node else {
             return Ok(None);
         };
-        if let Some(doc) = node.document_uuid.clone() {
-            node.named_after = named_after(&mut at, &[&doc])
+        // Only the conversation is named after its people: what is in it, a
+        // message or a problem, has a name or a text of its own.
+        if node.document_uuid.as_deref() == Some(uuid) {
+            node.named_after = named_after(&mut at, &[uuid])
                 .await?
-                .remove(&doc)
+                .remove(uuid)
                 .unwrap_or_default();
         }
         Ok(Some(node))

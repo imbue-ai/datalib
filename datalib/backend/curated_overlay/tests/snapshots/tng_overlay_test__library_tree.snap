@@ -430,6 +430,7 @@ Applets  [area]
     Captain's orders (Datalib)  [Label] · 1 filed
       First contact (Datalib)  [Label] · 2 filed
     Engineering (Datalib)  [Label] · 2 filed
+    Muted problems  [Label] · 3 filed
     Real  [Label] · 1 filed
     Senior staff (Datalib)  [Label] · 7 filed
   Time series  [applet]
@@ -600,6 +601,7 @@ Manage  [area]
       Captain's orders (Datalib)  [Label] · 1 filed
         First contact (Datalib)  [Label] · 2 filed
       Engineering (Datalib)  [Label] · 2 filed
+      Muted problems  [Label] · 3 filed
       Real  [Label] · 1 filed
       Senior staff (Datalib)  [Label] · 7 filed
   Packages  [area]

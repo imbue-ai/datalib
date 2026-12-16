@@ -171,9 +171,9 @@ under what it is about, and four keys are its alone: `severity:`
 of it is not or it was changed), `code:` (what went wrong in one word,
 `render_failed`), `step:` (the step that found it,
 `slack/ingest` for the download, `slack/render_markdown` for making it
-readable) and `muted:` (`no`, or `yes` for one you muted). The red and
-yellow numbers on a source or a step are searches like these: each is how
-many `kind:Problem source:slack muted:no` finds, and double-clicking it
+readable) and `muted:` (`no`, or `yes` for one you muted: muting files it
+under *Muted problems* in the Annotations app). The red and yellow
+numbers on a source or a step are searches like these: each is how many `kind:Problem source:slack muted:no` finds, and double-clicking it
 opens them. `kind:Problem under:<uuid>` lists what went wrong with a
 thing and with everything under it, and `-kind:Problem` leaves problems
 out of a search. What a download could not fetch is under the message,
