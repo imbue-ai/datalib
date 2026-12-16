@@ -35,6 +35,7 @@ pub async fn state_with_applets(root: &Path, applets: AppletRegistry) -> AppStat
         // tree reports as absent — the state a root nobody has walked
         // is in.
         usage: Default::default(),
+        map_tiles: Default::default(),
         newer_root: Vec::new(),
         shutting_down: Default::default(),
         api_token: ApiToken::from_value(TEST_TOKEN, root.as_path()),

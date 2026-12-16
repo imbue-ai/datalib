@@ -39,6 +39,9 @@ pub enum Area {
     AllApplets,
     #[strum(serialize = "manage/packages")]
     Packages,
+    /// *Manage › Settings*: the library's own settings, such as the map's.
+    #[strum(serialize = "manage/settings")]
+    Settings,
     #[strum(serialize = "manage/config")]
     Config,
 }

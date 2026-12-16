@@ -1,13 +1,88 @@
-//! `/api/map_tiles`: the places map's OpenStreetMap switch, and its tiles
-//! as this server keeps them. Nothing here reaches the network: a tile is
-//! either kept already or refused by the switch.
+//! `/api/map_tiles`: the places map's OpenStreetMap settings, and its
+//! tiles as this server keeps them. A stand-in tile host on loopback
+//! plays tile.openstreetmap.org and counts what it was asked, so nothing
+//! here reaches the network.
+
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 
 use axum::body::Body;
-use axum::http::{Request, StatusCode};
-use datalib_http::router;
+use axum::extract::State;
+use axum::http::{header, HeaderMap, Request, StatusCode};
+use axum::response::IntoResponse;
+use datalib_http::map_tiles::MapTiles;
+use datalib_http::{router, AppState};
+use datalib_remote_fetch::RemotePolicy;
 use tower::ServiceExt;
 
 use crate::support::{state, TEST_TOKEN};
+
+const PNG: &[u8] = b"\x89PNG\r\n\x1a\nthe world at zoom 0";
+const ETAG: &str = "\"world-v1\"";
+
+/// What the stand-in host answers, and how often it sent the bytes and
+/// how often a 304.
+#[derive(Default)]
+struct Upstream {
+    cache_control: Mutex<&'static str>,
+    failing: Mutex<bool>,
+    bytes_sent: AtomicUsize,
+    unchanged_sent: AtomicUsize,
+}
+
+impl Upstream {
+    fn answer_with(&self, cache_control: &'static str) {
+        *self.cache_control.lock().unwrap() = cache_control;
+    }
+    fn fail(&self) {
+        *self.failing.lock().unwrap() = true;
+    }
+    fn sent(&self) -> (usize, usize) {
+        (
+            self.bytes_sent.load(Ordering::SeqCst),
+            self.unchanged_sent.load(Ordering::SeqCst),
+        )
+    }
+}
+
+async fn tile(State(up): State<Arc<Upstream>>, headers: HeaderMap) -> axum::response::Response {
+    if *up.failing.lock().unwrap() {
+        return StatusCode::SERVICE_UNAVAILABLE.into_response();
+    }
+    let cache = [
+        (header::CACHE_CONTROL, *up.cache_control.lock().unwrap()),
+        (header::ETAG, ETAG),
+    ];
+    if headers
+        .get(header::IF_NONE_MATCH)
+        .is_some_and(|v| v == ETAG)
+    {
+        up.unchanged_sent.fetch_add(1, Ordering::SeqCst);
+        return (StatusCode::NOT_MODIFIED, cache).into_response();
+    }
+    up.bytes_sent.fetch_add(1, Ordering::SeqCst);
+    (cache, [(header::CONTENT_TYPE, "image/png")], PNG).into_response()
+}
+
+/// A server for a fresh root whose tiles come from a stand-in host.
+async fn server(root: &std::path::Path) -> (axum::Router, Arc<Upstream>) {
+    let up = Arc::new(Upstream::default());
+    up.answer_with("max-age=3600");
+    let host = axum::Router::new()
+        .route("/{z}/{x}/{y}", axum::routing::get(tile))
+        .with_state(up.clone());
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let origin = format!("http://{}", listener.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(listener, host).await.unwrap() });
+    let local = RemotePolicy {
+        allow_private: true,
+    };
+    let state = AppState {
+        map_tiles: MapTiles::open_from(root, &origin, local).await,
+        ..state(root).await
+    };
+    (router(state), up)
+}
 
 async fn call(app: &axum::Router, method: &str, uri: &str, body: &str) -> (StatusCode, Vec<u8>) {
     let resp = app
@@ -30,47 +105,168 @@ async fn call(app: &axum::Router, method: &str, uri: &str, body: &str) -> (Statu
     (status, bytes.to_vec())
 }
 
-/// A kept tile is served from disk while the switch is on; once a person
-/// turns it off, no tile is served, kept or not, and the switch holds for
-/// the next launch.
+async fn settings(app: &axum::Router) -> serde_json::Value {
+    let (status, body) = call(app, "GET", "/api/map_tiles", "").await;
+    assert_eq!(status, StatusCode::OK);
+    serde_json::from_slice(&body).unwrap()
+}
+
+/// A tile is fetched once and served from the store while upstream says
+/// it is current; nothing more is asked of upstream.
 #[tokio::test]
-async fn the_switch_decides_whether_any_tile_is_served() {
+async fn a_current_tile_is_fetched_once() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (app, up) = server(tmp.path()).await;
+    for _ in 0..3 {
+        let (status, body) = call(&app, "GET", "/api/map_tiles/0/0/0", "").await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(body, PNG);
+    }
+    assert_eq!(up.sent(), (1, 0));
+    let s = settings(&app).await;
+    assert_eq!(s["held"]["tiles"], 1);
+    assert_eq!(s["held"]["bytes"], PNG.len());
+}
+
+/// Once upstream's lifetime is over, the copy is asked about with its
+/// ETag, and a 304 serves the kept bytes without sending them again.
+#[tokio::test]
+async fn a_stale_tile_is_revalidated_not_fetched_again() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (app, up) = server(tmp.path()).await;
+    up.answer_with("max-age=0");
+    for _ in 0..3 {
+        let (status, body) = call(&app, "GET", "/api/map_tiles/0/0/0", "").await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(body, PNG);
+    }
+    assert_eq!(up.sent(), (1, 2));
+}
+
+/// OpenStreetMap's policy does not permit offline use: a copy that is no
+/// longer current is not served when upstream cannot be asked.
+#[tokio::test]
+async fn a_stale_tile_is_not_served_when_upstream_fails() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (app, up) = server(tmp.path()).await;
+    up.answer_with("max-age=0");
+    let (status, _) = call(&app, "GET", "/api/map_tiles/0/0/0", "").await;
+    assert_eq!(status, StatusCode::OK);
+    up.fail();
+    let (status, _) = call(&app, "GET", "/api/map_tiles/0/0/0", "").await;
+    assert_eq!(status, StatusCode::BAD_GATEWAY);
+}
+
+/// `no-store` is served and never written.
+#[tokio::test]
+async fn a_tile_upstream_says_not_to_store_is_not_kept() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (app, up) = server(tmp.path()).await;
+    up.answer_with("no-store");
+    let (status, body) = call(&app, "GET", "/api/map_tiles/0/0/0", "").await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body, PNG);
+    assert_eq!(settings(&app).await["held"]["tiles"], 0);
+}
+
+/// A tile an older build kept as a file is moved into the store and
+/// served from it with no request upstream, and the files are gone.
+#[tokio::test]
+async fn a_tile_an_older_build_kept_is_brought_forward() {
     let tmp = tempfile::tempdir().unwrap();
     let kept = tmp.path().join("system/map_tiles/0/0/0.png");
     std::fs::create_dir_all(kept.parent().unwrap()).unwrap();
     std::fs::write(&kept, b"\x89PNG kept").unwrap();
-    let app = router(state(tmp.path()).await);
-
-    let (status, body) = call(&app, "GET", "/api/map_tiles", "").await;
-    assert_eq!(status, StatusCode::OK);
-    assert_eq!(body, br#"{"on":true}"#);
+    let st = state(tmp.path()).await;
+    let tiles = MapTiles::open_from(
+        tmp.path(),
+        "http://127.0.0.1:9",
+        RemotePolicy {
+            allow_private: true,
+        },
+    )
+    .await;
+    tiles.bring_forward(tmp.path()).await;
+    let app = router(AppState {
+        map_tiles: tiles,
+        ..st
+    });
     let (status, body) = call(&app, "GET", "/api/map_tiles/0/0/0", "").await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(body, b"\x89PNG kept");
+    assert!(!tmp.path().join("system/map_tiles").exists());
+}
+
+/// Once a person turns the switch off, no tile is served, kept or not,
+/// and the switch holds for the next launch; the limit is kept beside it.
+#[tokio::test]
+async fn the_switch_decides_whether_any_tile_is_served() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (app, up) = server(tmp.path()).await;
+    let s = settings(&app).await;
+    assert_eq!(s["on"], true);
+    assert_eq!(s["limit_bytes"], 500_000_000);
+    let (status, _) = call(&app, "GET", "/api/map_tiles/0/0/0", "").await;
+    assert_eq!(status, StatusCode::OK);
 
     let (status, _) = call(&app, "PUT", "/api/map_tiles", r#"{"on":false}"#).await;
     assert_eq!(status, StatusCode::OK);
-    let again = router(state(tmp.path()).await);
-    let (status, body) = call(&again, "GET", "/api/map_tiles", "").await;
-    assert_eq!(status, StatusCode::OK);
-    assert_eq!(body, br#"{"on":false}"#);
+    let (again, _) = server(tmp.path()).await;
+    let s = settings(&again).await;
+    assert_eq!(s["on"], false);
+    assert_eq!(s["limit_bytes"], 500_000_000);
+    assert_eq!(s["held"]["tiles"], 1);
     for tile in ["0/0/0", "5/3/9"] {
         let (status, _) = call(&again, "GET", &format!("/api/map_tiles/{tile}"), "").await;
         assert_eq!(status, StatusCode::FORBIDDEN, "{tile}");
     }
+    assert_eq!(up.sent(), (1, 0));
 }
 
-/// A tile no zoom has is not found, whatever the switch says, and a
-/// switch that is not `{"on": bool}` is not written.
+/// The limit is changed alone, within its range, and the store is
+/// emptied on request.
 #[tokio::test]
-async fn a_tile_outside_its_zoom_and_a_bad_switch_are_refused() {
+async fn the_limit_is_set_and_the_store_emptied() {
     let tmp = tempfile::tempdir().unwrap();
-    let app = router(state(tmp.path()).await);
+    let (app, _up) = server(tmp.path()).await;
+    let (status, _) = call(&app, "GET", "/api/map_tiles/0/0/0", "").await;
+    assert_eq!(status, StatusCode::OK);
+
+    let (status, body) = call(&app, "PUT", "/api/map_tiles", r#"{"limit_bytes":1024}"#).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(String::from_utf8_lossy(&body).contains("between"));
+    let (status, body) = call(
+        &app,
+        "PUT",
+        "/api/map_tiles",
+        r#"{"limit_bytes":100000000}"#,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let s: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(s["on"], true);
+    assert_eq!(s["limit_bytes"], 100_000_000);
+
+    let (status, body) = call(&app, "DELETE", "/api/map_tiles/tiles", "").await;
+    assert_eq!(status, StatusCode::OK);
+    let s: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(s["held"]["tiles"], 0);
+}
+
+/// A tile no zoom has is not found, whatever the switch says, and
+/// settings that are not the ones there are are not written.
+#[tokio::test]
+async fn a_tile_outside_its_zoom_and_bad_settings_are_refused() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (app, up) = server(tmp.path()).await;
     for tile in ["1/2/0", "20/0/0", "1/0/x"] {
         let (status, _) = call(&app, "GET", &format!("/api/map_tiles/{tile}"), "").await;
         assert!(status.is_client_error(), "{tile}: {status}");
     }
-    let (status, _) = call(&app, "PUT", "/api/map_tiles", r#"{"on":"no"}"#).await;
-    assert!(status.is_client_error(), "{status}");
+    for body in [r#"{"on":"no"}"#, r#"{"size":5}"#] {
+        let (status, _) = call(&app, "PUT", "/api/map_tiles", body).await;
+        assert!(status.is_client_error(), "{body}: {status}");
+    }
     assert!(!tmp.path().join("system/map_tiles.json").exists());
+    assert_eq!(up.sent(), (0, 0));
 }

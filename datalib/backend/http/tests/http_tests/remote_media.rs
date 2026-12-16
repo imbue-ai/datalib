@@ -177,6 +177,7 @@ async fn app() -> (PathBuf, axum::Router) {
         root_tx: tokio::sync::broadcast::channel(16).0,
         echoes: Default::default(),
         usage: Default::default(),
+        map_tiles: Default::default(),
         newer_root: Vec::new(),
         shutting_down: Default::default(),
         applets: Arc::new(datalib_http::applets::AppletRegistry::build(

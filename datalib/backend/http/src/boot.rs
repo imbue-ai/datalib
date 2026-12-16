@@ -104,6 +104,7 @@ pub async fn build_state(
             frame_ancestors: frame_ancestors.clone(),
             allowed_hosts: allowed_hosts.clone(),
             usage: Arc::new(usage::UsageMonitor::new()),
+            map_tiles: Default::default(),
             newer_root,
             shutting_down: Default::default(),
         });
@@ -118,6 +119,12 @@ pub async fn build_state(
             .await
             .map_err(|e| anyhow::anyhow!("open the app stores under {}: {e}", root.display()))?,
     );
+
+    let map_tiles = crate::map_tiles::MapTiles::open(&root).await;
+    {
+        let (map_tiles, root) = (map_tiles.clone(), root.clone());
+        tokio::spawn(async move { map_tiles.bring_forward(&root).await });
+    }
 
     // Before the loop, so its first read is of the current shape, and
     // before the watcher, whose first act opens the loop's store,
@@ -224,6 +231,7 @@ pub async fn build_state(
         frame_ancestors,
         allowed_hosts,
         usage: monitor,
+        map_tiles,
         newer_root: Vec::new(),
         shutting_down: Default::default(),
     })

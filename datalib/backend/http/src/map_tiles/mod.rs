@@ -1,0 +1,491 @@
+//! `GET /api/map_tiles/{z}/{x}/{y}`: one OpenStreetMap tile for the
+//! places map, unless the library's switch is off. A tile is served from
+//! `system/open_street_map_cache.sqlite` while upstream's headers say it is current
+//! (`freshness.rs`); once it is not, it is asked for again with its
+//! validators, and a 304 keeps the copy. The address is built here from
+//! three numbers, never taken from a page, so this reaches one host and
+//! nothing a stranger names.
+//!
+//! `GET`/`PUT /api/map_tiles` read and change the settings, kept in
+//! `system/map_tiles.json`: the switch, and how many bytes of tiles the
+//! store may hold before the least recently used go. `DELETE
+//! /api/map_tiles/tiles` empties the store.
+//!
+//! OpenStreetMap's tile usage policy
+//! (<https://operations.osmfoundation.org/policies/tiles/>) asks a client
+//! to honour its caching headers, fetch only what a person is looking at,
+//! and show the attribution, which the card draws. It does not permit
+//! offline use or fetching ahead, so a tile that is no longer current is
+//! not served when upstream cannot be reached, and nothing here fetches a
+//! tile no map asked for.
+
+mod freshness;
+mod store;
+
+use std::path::Path as FsPath;
+use std::sync::Arc;
+
+use axum::body::Body;
+use axum::extract::{Path, State};
+use axum::http::{header, HeaderValue, Response, StatusCode};
+use axum::response::{IntoResponse, Json};
+use datalib_remote_fetch::{CacheHeaders, Refusal, RemotePolicy, Revalidated, Validators};
+use datalib_time::IsoOffsetTimestamp;
+use serde::{Deserialize, Serialize};
+use tokio::sync::Semaphore;
+
+use crate::embed::set_data_headers;
+use crate::AppState;
+use freshness::Keep;
+use store::{Held, TileStore};
+
+const TILE_HOST: &str = "https://tile.openstreetmap.org";
+/// The finest zoom OpenStreetMap's standard layer draws.
+const MAX_ZOOM: u32 = 19;
+/// A standard tile is tens of kilobytes; this is far past any.
+const MAX_TILE_BYTES: usize = 1 << 20;
+/// How many tiles this server fetches at once.
+static FETCHING: Semaphore = Semaphore::const_new(2);
+
+/// In the units a file manager shows, as the Settings card does.
+const MB: u64 = 1_000_000;
+pub const DEFAULT_LIMIT_BYTES: u64 = 500 * MB;
+/// The sizes a person may choose: room for a few thousand tiles at
+/// least, and at most far past what anyone looks at.
+pub const LIMIT_RANGE: std::ops::RangeInclusive<u64> = 50 * MB..=50_000 * MB;
+
+/// A tile that exists at its zoom: `x` and `y` each under `2^z`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Tile {
+    z: u32,
+    x: u32,
+    y: u32,
+}
+
+impl Tile {
+    pub fn new(z: u32, x: u32, y: u32) -> Option<Tile> {
+        let side = 1u32 << z.min(MAX_ZOOM);
+        (z <= MAX_ZOOM && x < side && y < side).then_some(Tile { z, x, y })
+    }
+
+    fn url(self, origin: &str) -> String {
+        format!("{origin}/{}/{}/{}.png", self.z, self.x, self.y)
+    }
+}
+
+/// The library's map tile settings, as `system/map_tiles.json` keeps them.
+/// The switch is on, and the limit [`DEFAULT_LIMIT_BYTES`], until a person
+/// changes them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct Settings {
+    pub on: bool,
+    pub limit_bytes: u64,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Settings {
+            on: true,
+            limit_bytes: DEFAULT_LIMIT_BYTES,
+        }
+    }
+}
+
+/// What `PUT /api/map_tiles` changes; a field left out keeps its value.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SettingsChange {
+    on: Option<bool>,
+    limit_bytes: Option<u64>,
+}
+
+/// What `GET /api/map_tiles` answers: the settings, what the store
+/// holds, and why it holds nothing when it could not be opened.
+#[derive(Debug, Serialize)]
+pub struct Status {
+    #[serde(flatten)]
+    settings: Settings,
+    held: Option<Held>,
+    error: Option<String>,
+}
+
+struct Cache {
+    store: TileStore,
+    origin: String,
+    policy: RemotePolicy,
+}
+
+/// The tile store this server opened, or why it could not.
+#[derive(Clone)]
+pub struct MapTiles(Result<Arc<Cache>, Arc<str>>);
+
+impl Default for MapTiles {
+    fn default() -> Self {
+        MapTiles(Err("this server opened no map tile store".into()))
+    }
+}
+
+impl MapTiles {
+    /// The store under `root`, fetching from tile.openstreetmap.org.
+    pub async fn open(root: &FsPath) -> Self {
+        Self::open_from(root, TILE_HOST, RemotePolicy::default()).await
+    }
+
+    /// The store under `root`, fetching from `origin` under `policy`: a
+    /// test's stand-in host.
+    pub async fn open_from(root: &FsPath, origin: &str, policy: RemotePolicy) -> Self {
+        let path = datalib_core::layout::open_street_map_cache_db(root);
+        match TileStore::open(&path).await {
+            Ok(store) => MapTiles(Ok(Arc::new(Cache {
+                store,
+                origin: origin.to_string(),
+                policy,
+            }))),
+            Err(e) => {
+                let e = format!("{e:#}");
+                tracing::error!(store = %path.display(), error = %e, "open the map tile store");
+                MapTiles(Err(e.into()))
+            }
+        }
+    }
+
+    /// Move the tiles an older build kept as files under `system/map_tiles/`
+    /// into the store. Run once at boot, beside the requests: a tile asked
+    /// for meanwhile is fetched, and the older copy then gives way to it.
+    pub async fn bring_forward(&self, root: &FsPath) {
+        let Ok(cache) = &self.0 else { return };
+        let dir = datalib_core::layout::map_tiles_dir(root);
+        if !dir.is_dir() {
+            return;
+        }
+        let limit = match read_settings(root).await {
+            Ok(s) => s.limit_bytes,
+            Err(e) => {
+                tracing::error!(error = %e, "read the map tile settings; the older tiles stay where they are");
+                return;
+            }
+        };
+        match cache.store.bring_forward(&dir, limit).await {
+            Ok(moved) => tracing::info!(moved, "moved the older build's map tiles into the store"),
+            Err(e) => {
+                tracing::error!(dir = %dir.display(), error = %format!("{e:#}"), "move the older build's map tiles")
+            }
+        }
+    }
+
+    fn cache(&self) -> Result<&Cache, Response<Body>> {
+        self.0.as_deref().map_err(|e| {
+            (
+                StatusCode::SERVICE_UNAVAILABLE,
+                format!("the map tile store is not open: {e}"),
+            )
+                .into_response()
+        })
+    }
+}
+
+async fn read_settings(root: &FsPath) -> Result<Settings, String> {
+    let path = datalib_core::layout::map_tiles_setting(root);
+    match tokio::fs::read(&path).await {
+        Ok(bytes) => serde_json::from_slice(&bytes).map_err(|e| format!("{}: {e}", path.display())),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Settings::default()),
+        Err(e) => Err(format!("{}: {e}", path.display())),
+    }
+}
+
+fn internal(what: &str, e: impl std::fmt::Display) -> Response<Body> {
+    let e = format!("{what}: {e:#}");
+    tracing::error!(error = %e, "map tiles");
+    (StatusCode::INTERNAL_SERVER_ERROR, e).into_response()
+}
+
+async fn status(s: &AppState) -> Response<Body> {
+    let settings = match read_settings(&s.root).await {
+        Ok(settings) => settings,
+        Err(e) => return internal("read the map tile settings", e),
+    };
+    let (held, error) = match s.map_tiles.0.as_deref() {
+        Ok(cache) => match cache.store.held().await {
+            Ok(held) => (Some(held), None),
+            Err(e) => (None, Some(format!("{e:#}"))),
+        },
+        Err(e) => (None, Some(e.to_string())),
+    };
+    Json(Status {
+        settings,
+        held,
+        error,
+    })
+    .into_response()
+}
+
+pub async fn get_settings(State(s): State<AppState>) -> Response<Body> {
+    status(&s).await
+}
+
+pub async fn put_settings(
+    State(s): State<AppState>,
+    Json(change): Json<SettingsChange>,
+) -> Response<Body> {
+    if let Some(limit) = change.limit_bytes.filter(|l| !LIMIT_RANGE.contains(l)) {
+        return (
+            StatusCode::UNPROCESSABLE_ENTITY,
+            format!(
+                "limit_bytes {limit} is not between {} and {}",
+                LIMIT_RANGE.start(),
+                LIMIT_RANGE.end()
+            ),
+        )
+            .into_response();
+    }
+    let mut settings = match read_settings(&s.root).await {
+        Ok(settings) => settings,
+        Err(e) => return internal("read the map tile settings", e),
+    };
+    settings.on = change.on.unwrap_or(settings.on);
+    settings.limit_bytes = change.limit_bytes.unwrap_or(settings.limit_bytes);
+    let path = datalib_core::layout::map_tiles_setting(&s.root);
+    let bytes = serde_json::to_vec(&settings).expect("settings serialize");
+    if let Err(e) = datalib_runtime::atomic::write(&path, &bytes) {
+        return internal(&format!("write {}", path.display()), e);
+    }
+    if change.limit_bytes.is_some() {
+        if let Ok(cache) = s.map_tiles.0.as_deref() {
+            if let Err(e) = cache.store.shrink_to(settings.limit_bytes).await {
+                return internal("shrink the map tile store", e);
+            }
+        }
+    }
+    status(&s).await
+}
+
+pub async fn delete_tiles(State(s): State<AppState>) -> Response<Body> {
+    let cache = match s.map_tiles.cache() {
+        Ok(cache) => cache,
+        Err(refused) => return refused,
+    };
+    if let Err(e) = cache.store.empty().await {
+        return internal("empty the map tile store", e);
+    }
+    status(&s).await
+}
+
+pub async fn get_tile(
+    State(s): State<AppState>,
+    Path((z, x, y)): Path<(u32, u32, u32)>,
+) -> Response<Body> {
+    let Some(tile) = Tile::new(z, x, y) else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    let settings = match read_settings(&s.root).await {
+        Ok(settings) => settings,
+        Err(e) => return internal("read the map tile settings", e),
+    };
+    if !settings.on {
+        return (
+            StatusCode::FORBIDDEN,
+            "the OpenStreetMap basemap is turned off in this library",
+        )
+            .into_response();
+    }
+    let cache = match s.map_tiles.cache() {
+        Ok(cache) => cache,
+        Err(refused) => return refused,
+    };
+    let now = IsoOffsetTimestamp::now_local();
+    match serve_kept(cache, tile, &now).await {
+        Ok(Some(served)) => return served,
+        Ok(None) => {}
+        Err(e) => return internal("read a map tile", e),
+    }
+    let _turn = FETCHING
+        .acquire()
+        .await
+        .expect("the semaphore is never closed");
+    // Another request may have fetched it while this one waited.
+    let now = IsoOffsetTimestamp::now_local();
+    let kept = match cache.store.read(tile).await {
+        Ok(kept) => kept,
+        Err(e) => return internal("read a map tile", e),
+    };
+    if let Some(k) = kept
+        .as_ref()
+        .filter(|k| freshness::is_current(k.stale_at, now.timestamp()))
+    {
+        return png(k.png.clone(), k.stale_at, &now);
+    }
+    let held = kept
+        .as_ref()
+        .map_or_else(Validators::default, |k| k.validators.clone());
+    let answer = datalib_remote_fetch::fetch_revalidating(
+        &tile.url(&cache.origin),
+        &cache.policy,
+        MAX_TILE_BYTES,
+        &held,
+    )
+    .await;
+    match answer {
+        Ok(Revalidated::Unchanged(headers)) => {
+            let Some(kept) = kept else {
+                return refused(Refusal::UpstreamStatus(304));
+            };
+            let validators = Validators {
+                etag: headers.etag.clone().or(kept.validators.etag),
+                last_modified: headers
+                    .last_modified
+                    .clone()
+                    .or(kept.validators.last_modified),
+            };
+            keep_answer(cache, tile, kept.png, &validators, &headers, &now, None).await
+        }
+        Ok(Revalidated::Changed(fetched, headers)) if fetched.content_type == "image/png" => {
+            let validators = Validators {
+                etag: headers.etag.clone(),
+                last_modified: headers.last_modified.clone(),
+            };
+            let limit = Some(settings.limit_bytes);
+            keep_answer(
+                cache,
+                tile,
+                fetched.body,
+                &validators,
+                &headers,
+                &now,
+                limit,
+            )
+            .await
+        }
+        Ok(Revalidated::Changed(fetched, _)) => (
+            StatusCode::BAD_GATEWAY,
+            format!(
+                "the tile server answered {}, not a PNG",
+                fetched.content_type
+            ),
+        )
+            .into_response(),
+        Err(refusal) => refused(refusal),
+    }
+}
+
+/// The kept copy while it is current, its use written down at most
+/// hourly; `None` when there is none or it has gone stale.
+async fn serve_kept(
+    cache: &Cache,
+    tile: Tile,
+    now: &IsoOffsetTimestamp,
+) -> anyhow::Result<Option<Response<Body>>> {
+    let Some(kept) = cache.store.read(tile).await? else {
+        return Ok(None);
+    };
+    if !freshness::is_current(kept.stale_at, now.timestamp()) {
+        return Ok(None);
+    }
+    if freshness::needs_touch(kept.used_at, now.timestamp()) {
+        cache.store.touch(tile, now).await?;
+    }
+    Ok(Some(png(kept.png, kept.stale_at, now)))
+}
+
+/// Serve `bytes` and keep them as upstream's `headers` allow: written
+/// anew when `limit` is given (new bytes), else confirmed (a 304). A
+/// store that cannot be written is logged and the tile served regardless:
+/// upstream's answer is good, and the next request asks again.
+async fn keep_answer(
+    cache: &Cache,
+    tile: Tile,
+    bytes: Vec<u8>,
+    validators: &Validators,
+    headers: &CacheHeaders,
+    now: &IsoOffsetTimestamp,
+    limit: Option<u64>,
+) -> Response<Body> {
+    let kept = match freshness::keep(headers, now.timestamp()) {
+        Keep::No => cache.store.forget(tile).await.map(|()| None),
+        Keep::Until(stale_at) => match limit {
+            Some(limit) => cache
+                .store
+                .write(tile, &bytes, validators, stale_at, now, limit)
+                .await
+                .map(|()| Some(stale_at)),
+            None => cache
+                .store
+                .confirm(tile, validators, stale_at, now)
+                .await
+                .map(|()| Some(stale_at)),
+        },
+    };
+    match kept {
+        Ok(Some(stale_at)) => png(bytes, stale_at, now),
+        Ok(None) => png_not_kept(bytes),
+        Err(e) => {
+            tracing::error!(error = %format!("{e:#}"), "keep a map tile");
+            png_not_kept(bytes)
+        }
+    }
+}
+
+fn refused(refusal: Refusal) -> Response<Body> {
+    (StatusCode::BAD_GATEWAY, refusal.logged()).into_response()
+}
+
+fn png(bytes: Vec<u8>, stale_at: jiff::Timestamp, now: &IsoOffsetTimestamp) -> Response<Body> {
+    let max_age = freshness::browser_max_age(stale_at, now.timestamp());
+    png_with(
+        bytes,
+        HeaderValue::from_str(&format!("private, max-age={max_age}"))
+            .expect("digits are a header value"),
+    )
+}
+
+fn png_not_kept(bytes: Vec<u8>) -> Response<Body> {
+    png_with(bytes, HeaderValue::from_static("no-store"))
+}
+
+fn png_with(bytes: Vec<u8>, cache_control: HeaderValue) -> Response<Body> {
+    let mut resp = Response::new(Body::from(bytes));
+    let headers = resp.headers_mut();
+    set_data_headers(headers, "image/png");
+    headers.insert(header::CACHE_CONTROL, cache_control);
+    resp
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_tile_exists_only_inside_its_zoom() {
+        assert!(Tile::new(0, 0, 0).is_some());
+        assert!(Tile::new(0, 1, 0).is_none());
+        assert!(Tile::new(3, 7, 7).is_some());
+        assert!(Tile::new(3, 8, 0).is_none());
+        assert!(Tile::new(3, 0, 8).is_none());
+        assert!(Tile::new(19, (1 << 19) - 1, 0).is_some());
+        assert!(Tile::new(20, 0, 0).is_none());
+        assert!(Tile::new(u32::MAX, 0, 0).is_none());
+    }
+
+    #[test]
+    fn a_tile_is_fetched_from_one_host_by_its_numbers() {
+        let t = Tile::new(12, 1205, 1539).unwrap();
+        assert_eq!(
+            t.url(TILE_HOST),
+            "https://tile.openstreetmap.org/12/1205/1539.png"
+        );
+    }
+
+    /// A settings file an older build wrote names only the switch.
+    #[test]
+    fn a_settings_file_without_a_limit_has_the_default() {
+        let s: Settings = serde_json::from_str(r#"{"on":false}"#).unwrap();
+        assert_eq!(
+            s,
+            Settings {
+                on: false,
+                limit_bytes: DEFAULT_LIMIT_BYTES
+            }
+        );
+        assert!(serde_json::from_str::<Settings>(r#"{"on":true,"size":1}"#).is_err());
+    }
+}

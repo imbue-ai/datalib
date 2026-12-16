@@ -551,6 +551,10 @@ know before changing it.
   Natural Earth's outlines and, while the library's switch is on,
   OpenStreetMap's tiles (`/api/map_tiles`). MapLibre is loaded only when a
   map opens. `at` centres it on one point, marked.
+- `settingsView()` — the library's own settings, *Manage › Settings* in
+  the Library tree (`cards/SettingsCard.ce.vue`): the places map's
+  OpenStreetMap switch, the size the server keeps its tiles to, and
+  emptying what it keeps (`http/src/map_tiles/`).
 - `timeSeriesView()` — time series, picked from a list and drawn on one
   chart (`cards/TimeSeriesCard.ce.vue`, its rules in
   `cards/timeSeries.ts` and `cards/timeWindow.ts`), over the

@@ -419,6 +419,16 @@ pub fn parse_day(s: &str) -> Option<Date> {
     Date::strptime("%Y-%m-%d", s).ok()
 }
 
+/// The instant an HTTP header's date names (`Expires`, `Date`,
+/// `Last-Modified`): RFC 9110's `Sun, 06 Nov 1994 08:49:37 GMT`, which is
+/// always UTC. `None` for anything else, as RFC 9111 has a cache read an
+/// `Expires` it cannot parse: as a time already past.
+pub fn parse_http_date(s: &str) -> Option<Timestamp> {
+    jiff::fmt::rfc2822::parse(s.trim())
+        .ok()
+        .map(|z| z.timestamp())
+}
+
 /// How much of an upstream epoch-millis stamp a provider keeps in the
 /// `created_at` it stores.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -767,6 +777,17 @@ pub fn join_stamp(utc: &str, tz_offset: Option<&str>) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn an_http_date_is_read_as_utc_and_anything_else_is_none() {
+        use super::parse_http_date;
+        assert_eq!(
+            parse_http_date("Sun, 06 Nov 1994 08:49:37 GMT").map(|t| t.as_second()),
+            Some(784111777)
+        );
+        assert_eq!(parse_http_date("0"), None);
+        assert_eq!(parse_http_date("1994-11-06T08:49:37Z"), None);
+    }
+
     /// A stamp that went into a table comes back out as it went in, so
     /// the wire never sees the storage form.
     #[test]

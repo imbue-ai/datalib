@@ -222,6 +222,7 @@ const MANAGE_PANES: Record<string, string> = {
   [areaName("manage")]: SOURCES_CARD,
   [areaName("manage/sources")]: SOURCES_CARD,
   [areaName("manage/packages")]: "sourcesView({ packages: true })",
+  [areaName("manage/settings")]: "settingsView()",
   [areaName("manage/config")]: "configView()",
 };
 
@@ -499,6 +500,7 @@ export function treeActionOf(id: string): TreeAction | null {
 /// The cards that show a node of the tree without arguments: Manage's.
 const AREA_CARDS: Record<string, string> = {
   sourcesView: areaName("manage/sources"),
+  settingsView: areaName("manage/settings"),
   configView: areaName("manage/config"),
   contactsView: writeApplet("datalib_contacts"),
   annotationsView: writeApplet("datalib_annotations"),

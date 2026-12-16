@@ -209,11 +209,12 @@ describe("what a node shows beside the tree", () => {
     expect(leadOf(searchSource("warp"))).toBeNull();
   });
 
-  it("opens Manage's entries as the Sources table, its packages and the config", () => {
+  it("opens Manage's entries as the Sources table, its packages, the settings and the config", () => {
     const at = (key: keyof typeof LIBRARY_AREAS) => paneSource({ node: LIBRARY_AREAS[key] });
     expect(at("manage")).toBe(SOURCES_CARD);
     expect(at("manage/sources")).toBe(SOURCES_CARD);
     expect(at("manage/packages")).toBe("sourcesView({ packages: true })");
+    expect(at("manage/settings")).toBe("settingsView()");
     expect(at("manage/config")).toBe("configView()");
     for (const key of ["sources", "applets", "home", "manage/comparisons"] as const) {
       expect(at(key), key).toBeNull();

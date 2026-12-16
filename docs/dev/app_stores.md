@@ -68,12 +68,19 @@
 <data_root>/system/remote_media/<sha256>          the bytes that proxy kept, read by a
                                                   source's download; on most roots absent
 <data_root>/system/map_tiles.json                 whether the places map may fetch
-                                                  OpenStreetMap's tiles: `{"on": bool}`,
-                                                  on when absent
-<data_root>/system/map_tiles/<z>/<x>/<y>.png      the OpenStreetMap tiles the places map
-                                                  drew, fetched by `datalib-http` and
-                                                  fetched again once a week old; not a
-                                                  store, and safe to delete
+                                                  OpenStreetMap's tiles, and how many bytes
+                                                  of them to keep: `{"on": bool,
+                                                  "limit_bytes": n}`, on and 500 MB when
+                                                  absent (`http/src/map_tiles/`)
+<data_root>/system/open_street_map_cache.sqlite   the OpenStreetMap tiles the places map
+                                                  drew, each with the validators and
+                                                  lifetime upstream sent; past the limit
+                                                  the least recently used go. Plain
+                                                  SQLite, written only by `datalib-http`;
+                                                  a cache, emptied when an older shape
+                                                  is opened, and safe to delete. An older
+                                                  build's `system/map_tiles/<z>/<x>/<y>.png`
+                                                  files are moved into it at boot
 <data_root>/system/runs/runs.sqlite               every invocation, log line and metric, and
                                                   every process that wrote one (`logging.md`);
                                                   plain SQLite. Its own directory, so the
@@ -157,7 +164,8 @@ One writer per file ([`etl/README.md`](../../datalib/backend/etl/README.md)
 - `render_markdown` owns its render store;
 - `unified_grid_and_search_index` owns the grid index's tables and the
   search index's `search_*` tables in the same file;
-- `datalib-http` owns disk stats and remote media.
+- `datalib-http` owns disk stats, remote media and the OpenStreetMap
+  tile cache.
 
 The grid index is plain SQLite in WAL mode, not doltlite. A reader takes
 one read transaction on a read-only connection
