@@ -206,7 +206,8 @@ pub struct DatalibNode {
     /// decorative.
     ///
     /// Searched as `id:`: whole and as written, or a uuid however it is
-    /// written, through its `UpstreamId` search term.
+    /// written, through its `UpstreamId` search term. `id:` also takes the
+    /// row's own `uuid`.
     #[col(sql = "TEXT", search = "id")]
     pub upstream_id: Option<String>,
     /// What sort of upstream thing this row is, in the provider's own
