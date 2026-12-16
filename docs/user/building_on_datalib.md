@@ -19,6 +19,79 @@ layout and the commands. [Reading the raw stores](raw_stores.md) says
 what each source's tables hold. This page answers the questions an app
 meets after that.
 
+## The mirror or the service's API
+
+Datalib is, for now, about getting your data out of its silos en masse.
+It can also take a targeted part of a source: only recent history
+(`since`), particular Slack channels (`channels`), particular mail
+labels (`only_extract_labels`). Some things make less sense to build on
+it:
+
+- An app designed around always asking for the latest content may do
+  better querying the service's API directly. The mirror is only as
+  fresh as its last sync.
+- An app that publishes (sends a message, files a label, makes an
+  event) must use the API to do so. Datalib only reads.
+
+Many apps successfully combine the two, say reading history in bulk
+from the mirror and using the API for the newest items and for every
+write. Datalib is designed for this: a raw store re-uses the service's
+identifiers, so an id from an API response finds its row in the mirror,
+and a row in the mirror names what to send the API. A few ids are
+normalized on the way in, such as Gmail's, which are padded to 16 hex
+digits; the "Which id is which" table on each source's page, under "The
+raw store" ([the pages](getting_your_data.md#sources)), gives the
+mapping. [When to ask the service
+instead](#when-to-ask-the-service-instead) lists, source by source, what
+the mirror does not hold, and [Your app's own
+writes](#your-apps-own-writes) says how a write reaches it.
+
+## Keeping what your app adds: a sidecar store
+
+**Extend the raw stores from beside them; never modify them.** To
+annotate or extend what a source downloaded (a tag, a score, a field
+you extracted), don't write to `<group>/ingest/entities.doltlite_db`.
+Each raw store has one writer, its `ingest` step: a writable session's
+commits are overwritten by the next sync without an error, and a
+transaction left open stalls the sync.
+
+Instead, create a parallel store of your own, a *sidecar*, whose rows
+refer to records by their primary keys in the raw store (Slack's
+`messages.id`, Gmail's `emails.id`). Those keys are meant to be stable,
+so a row of yours stays attached to its record as the mirror syncs. Two
+things to allow for:
+
+- A record can leave the mirror for a while or for good: a reset empties
+  the store until the next sync brings the records back, and a windowed
+  calendar drops events the window has moved past. Treat a key with no
+  row as "not here now", and keep your row.
+- A rare migration changes what an id looks like, as when v0.46.0 changed
+  Gmail's thread ids from decimal to hex. The release notes list every
+  one under "Changes to the raw stores".
+
+A sidecar can be doltlite, plain SQLite or any other backing store. **We
+recommend doltlite** for its version control: every commit is kept, so
+you can see what changed and when. You can always delete history you
+have, but you can't recover history you never kept. `datalib-doltlite
+<file>` creates one; commit each change with `SELECT dolt_commit('-Am',
+'<what changed>')`, and keep to one writing process per file.
+
+Where it lives depends on whether it can be rebuilt. Data computed from
+the mirror belongs in a step's own tree ([Your app's derived data as a
+step](#your-apps-derived-data-as-a-step)), which then runs whenever the
+mirror moves. Data nothing could rebuild, such as a person's notes,
+stays out of `<data_root>/<group>/`, because deleting a group deletes
+that directory. An app writing such data keeps it in
+`<data_root>/datalib_curated/<your_app>/`, one directory per app, which
+no reset or deletion of a source touches, or in a clearly marked folder
+of its own under the data root, with a name no group uses. Neither is
+for a step, which writes only its own tree.
+
+The contacts app is this pattern in Datalib itself: a doltlite store of
+its own under `datalib_curated/`, every write a commit, whose rows refer
+to a person's handles rather than a raw store's keys, since one person
+spans many sources.
+
 ## Nothing syncs on its own: your app asks
 
 Datalib has no schedule. Nothing in the config, the command line or
@@ -31,15 +104,20 @@ datalib-pipeline sync <data_root> gmail/ingest slack/ingest --by today
 ```
 
 A sync is a **request**: a row in `<data_root>/system/supervisor.sqlite`
-naming the steps to sync and who asked (`--by`). Everything that reads
-those steps runs after them, a step of your own included. With the app up,
-the same request over HTTP is
+naming the steps to sync (its *roots*) and who asked (`--by`). Everything
+that reads those steps runs after them, a step of your own included.
+With the app up, the same request over HTTP, sent with the [API
+token](../agent_user.md#the-api-token), is
 
 ```sh
 curl -X POST -H "Authorization: Bearer $(cat <data_root>/system/api-token)" \
   -d '{"roots": ["gmail/ingest", "slack/ingest"], "by": "today"}' \
   <origin>/api/requests
 ```
+
+With no `roots` it syncs every source. It opens one request per source
+the roots belong to, so each can be stopped alone, and answers once the
+loop has taken them on, with the list of them, each with its `id`.
 
 How often is up to you. A request made while the same download is
 already running does not start a second copy beside it: the step runs
@@ -65,11 +143,16 @@ is in.
 
 ## Waiting, not waiting, and stopping
 
-`datalib-pipeline sync` waits until its request is done and exits with
-its outcome: 0 done, 2 failed, 130 stopped. One process runs the
-**loop** that serves every request on a data root: the app while it is
-open, otherwise the first `datalib-pipeline` that needed one. Any other
-`datalib-pipeline` hands its request to that loop and waits for it.
+One process runs the **loop** that serves every request on a data root:
+the app while it is open, or a `datalib-pipeline serve <config>`, which
+holds the loop until it is stopped; otherwise the first
+`datalib-pipeline` that needed one. Every other `datalib-pipeline`
+hands its request to that loop, says `following request <id>`, and
+waits for it. So you can sync while the app or another
+`datalib-pipeline` is syncing the same root, and your source runs
+beside theirs, not after. `datalib-pipeline sync` waits until its own
+request is done and exits with its outcome: 0 done, 2 failed, 130
+stopped.
 
 **If your app cannot wait** as long as a first sync takes (hours, for a
 large mailbox), start `datalib-pipeline` detached, in its own process
@@ -80,8 +163,52 @@ stores are readable and consistent while the sync carries on (see "How
 fresh is the mirror?"). With the app up, `POST /api/requests` is the
 open-and-return form: it answers as soon as the loop has taken the
 request on. With a loop running, `datalib-pipeline sync --no-follow` is
-the command line's: it prints the request's id and exits 0 at once, and
-is refused, with nothing filed, when none is.
+the command line's: it prints the request's id on stdout and exits 0 at
+once, and the loop runs the request whatever becomes of the process
+that filed it. It is refused, exit 1 and nothing filed, when no loop is
+running, since nothing would run the request.
+
+**Watching.** `GET /api/requests` lists the open requests, then the
+newest closed ones, each with its `roots`, `by`, and `state`: `open`,
+or how it ended (`done`, `failed`, `stopped`). From a shell,
+`datalib-pipeline status <data_root>/config.toml` prints the open
+requests, the steps turned off and the steps running now, one line
+each, starting `request `, `off ` or `running `. A line
+`owed <step>  <n>  as of run <id>` follows for each step at rest whose
+last run ended short of done (stopped, failed, given up) with work it
+saw waiting and did not get to: a Slack sync that was stopped, say,
+with the conversations, threads and files it had not reached. The next
+sync starts on them. With none of these there is one line starting
+`idle:`. To wait for a request someone else opened, with no app up,
+poll it:
+
+```sh
+while datalib-pipeline status <data_root>/config.toml | grep -Eq '^(request|running) '; do sleep 10; done
+```
+
+What each step is doing is in the loop's record, which the Manage
+screen's Status column reads directly:
+
+```sh
+sqlite3 <data_root>/system/supervisor.sqlite \
+  'select step, state, waiting_for, state_detail, turned_off_by, requests from steps'
+```
+
+`state` is `running`, `waiting`, `off`, `blocked`, `failed`, or at rest
+(`idle`, `stale`, `fresh`); `requests` is the open requests it is being
+run for, a JSON list of their ids. A step that is `waiting` names what
+kind of thing holds it in `waiting_for` (`upstream`, `reader`, `lock`,
+`disk_space`, `config`, `prepare`, `backoff`, `upgrade`) and which one
+in `state_detail`:
+
+- `disk_space` means the data root's disk is under the config's
+  `[disk_space]` floor: nothing starts until space is freed, so say so
+  rather than wait.
+- `upgrade` means a new build is re-running what it must and then the
+  index: the sync starts once that is done, which can take a while on a
+  large library.
+- `backoff` means a transient or rate-limited failure is waiting to be
+  tried again.
 
 **To wait for the downloads only**, not what runs after them, ask about
 your request's steps rather than the request. A request stays open until
@@ -108,19 +235,11 @@ Each step's `phase` is where it stands for your request: `pending` (it
 has work left: waiting its turn, or the loop has not taken the request
 on yet), `running`, or `done` (nothing left for it). Once a root is
 `done`, `last_run.status` says how its last invocation ended:
-`succeeded`, `failed` or `stopped`. A step turned off is done without running, and its
-`state` says `off`. A step whose `state` is `waiting` names what
-kind of thing holds it in `waiting_for` (`upstream`, `reader`, `lock`,
-`disk_space`, `config`, `prepare`, `upgrade`, `backoff`) and which one in
-`state_detail`. `disk_space`
-means the data root's disk is under the config's `[disk_space]` floor:
-nothing starts until space is freed, so say so rather than wait.
-`upgrade` means a new build is re-running what it must and then the
-index: the sync starts once that is done, which can take a while on a
-large library.
-`progress` is what the step has reported in the
-loop's current run: the same numbers as `GET /api/runs/{run}/steps`
-(see "How fresh is the mirror?").
+`succeeded`, `failed` or `stopped`. A step turned off is done without
+running, and its `state` says `off`; its `state`, `waiting_for` and
+`state_detail` are the loop's record's, above. `progress` is what the
+step has reported in the loop's current run: the same numbers as `GET
+/api/runs/{run}/steps` (see "How fresh is the mirror?").
 
 **Don't poll on a timer; subscribe.** `GET /api/sync/stream` is the
 server-sent-event stream the app's own pages use to know when to fetch
@@ -162,11 +281,11 @@ sqlite3 <data_root>/system/supervisor.sqlite "
 A row back means done, and `last_status` says how: `succeeded`,
 `failed` (with `last_failure_kind`) or `stopped`. The start is
 compared, not the finish, because a download already running when you
-asked runs once more after it ends. `POST /api/requests` answers with
-a list of requests, one per group it names, each with its `id`.
+asked runs once more after it ends.
 
-**To stop your sync**, send your `datalib-pipeline` one SIGINT or SIGTERM,
-or run `datalib-pipeline stop <data_root>/config.toml <request-id>`. That
+**To stop your sync**, send your `datalib-pipeline` one SIGINT or SIGTERM
+(Ctrl-C), or run `datalib-pipeline stop <data_root>/config.toml
+<request-id>`, or with the app up `POST /api/requests/<id>/stop`. That
 stops your request and nothing else: its steps stop at their next
 consistent point and keep what they had sealed, and the next sync
 carries on from there. If that process was running the loop, it goes
@@ -479,12 +598,11 @@ buttons and have a person click in their library without knowing.
 
    It takes the sources a CSP `frame-ancestors` takes, such as
    `http://localhost:*` or `https://*.myapp.example`.
-2. **Sign the frame in.** Open it at `/?token=<token>`, with the token
-   from `<data_root>/system/api-token`. The server answers with its
-   session cookie and sends the frame on to the same address without the
-   token. The token is new each time the server starts, so read the file
-   when you make the frame. Whoever holds it can do anything the app can,
-   so give it only to a page you would trust with the whole library.
+2. **Sign the frame in.** Open it at `/?token=<token>`, with the [API
+   token](../agent_user.md#the-api-token) read when you make the frame.
+   The server answers with its session cookie and sends the frame on to
+   the same address without the token. Give the token only to a page
+   you would trust with the whole library.
 3. **Serve both over `https:`**, or the browser drops the cookie and the
    frame says a token is needed. While developing on `http:`, use the
    same host name for both, `localhost` or `127.0.0.1`: Safari drops the
@@ -732,17 +850,11 @@ what the stopped run sealed is kept.
 config only when it goes from idle to busy. A `datalib-pipeline sync`
 started after your edit hands its request to that loop, which runs it
 with the **old** params and does not say so (a known bug, Datalib issue
-1363). Until that is fixed, after editing, let the open requests finish (or stop
-them) before syncing again. A `datalib-pipeline sync` waits for its own
-request and exits when it closes (0 done, 2 failed, 130 stopped), so
-wait for the one you started to exit: run it in the foreground, or
-`wait` on it. For a request someone else opened, poll `datalib-pipeline
-status`, which prints a line starting `request ` for each open request
-and `running ` for each step in progress:
-
-```sh
-while datalib-pipeline status <data_root>/config.toml | grep -Eq '^(request|running) '; do sleep 10; done
-```
+1363). Until that is fixed, after editing, let the open requests finish
+(or stop them) before syncing again: wait for the `datalib-pipeline
+sync` you started to exit, and for a request someone else opened, poll
+`datalib-pipeline status` as [Waiting, not waiting, and
+stopping](#waiting-not-waiting-and-stopping) shows.
 
 `datalib-pipeline check <data_root>/config.toml` checks an edit without
 running anything.
