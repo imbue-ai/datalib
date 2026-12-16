@@ -246,8 +246,8 @@ test here does.
 Bazel runs them as three tests, each with its own timeout, and
 `//datalib/ui:e2e_test` is the `test_suite` of all three:
 `e2e_chromium_test` runs `warmup` and `chromium`, `e2e_sandboxes_test`
-the `chromium-<spec>` projects, and `e2e_webkit_test` `warmup` and
-`webkit`. `DATALIB_TEST_E2E_PART` tells `playwright.config.ts` which
+the `chromium-<spec>` projects and `webkit-bulk-select` (it drags, where
+the engines differ most), and `e2e_webkit_test` `warmup` and `webkit`. `DATALIB_TEST_E2E_PART` tells `playwright.config.ts` which
 part it is, and it starts only that part's backends; unset, as under
 `bazel run //datalib/ui:e2e`, it runs everything. A new spec lands in a
 part by the project it lands in, with nothing to choose.

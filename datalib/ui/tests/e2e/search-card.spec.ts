@@ -18,7 +18,7 @@ const input = (page: Page) => page.getByTestId("search-input");
 const viewTab = (page: Page, name: string) =>
   shownCards(page).getByRole("tab", { name, exact: true });
 const results = (page: Page) =>
-  shownCards(page).getByRole("list", { name: "Results" }).locator(".sc-result");
+  shownCards(page).getByRole("listbox", { name: "Results" }).locator(".sc-result");
 const listShows = (page: Page) => shownCards(page).locator(".sc-main");
 const tableShows = (page: Page) => shownCards(page).locator(".grid-wrap");
 const panel = (page: Page) => page.getByTestId("search-panel");

@@ -12,7 +12,7 @@ import { rowMenu, type MenuAction } from "@/config/rowMenu";
 import { setT0 } from "@/config/timeView";
 import { isDesktopApp, revealActionLabel } from "@/desktop";
 import { openExternal } from "@/externalLinks";
-import type { MenuEntry } from "@/grid/menu";
+import type { MenuEntry, MenuItem } from "@/grid/menu";
 import { filterToken } from "@/grid/query";
 import { pushToast } from "@/toasts";
 import { menuTarget, rowActions, withBrowse } from "./rowActions";
@@ -101,35 +101,7 @@ export type ChipAction = (typeof CHIP_ACTIONS)[number];
 /** An entry of a group's or step's Sources row, offered on its chip. */
 export type RowEntryId = `row:${MenuAction}`;
 export type ChipEntryId = ChipAction | RowEntryId;
-export type ChipEntry = {
-  id: ChipEntryId;
-  label: string;
-  separator?: boolean;
-  /** Why the entry cannot be taken now, shown on hover; null when it can. */
-  disabled?: string | null;
-  /** It stops or empties something. */
-  danger?: boolean;
-};
-
-/** An entry of a chip's menu as `ChipMenu` draws it: a chip's own, or one
- *  the surface adds, as the search field and the log-line card do. */
-export type MenuItem = Omit<ChipEntry, "id"> & { id: string };
-
-type Size = { width: number; height: number };
-
-/** Where a menu of `size` opens for a press at `at`: there, or moved
- *  left and up just enough to stay on screen. */
-export function menuPlacement(
-  at: { x: number; y: number },
-  size: Size,
-  viewport: Size,
-): { left: number; top: number } {
-  const MARGIN = 8;
-  return {
-    left: Math.max(0, Math.min(at.x, viewport.width - size.width - MARGIN)),
-    top: Math.max(0, Math.min(at.y, viewport.height - size.height - MARGIN)),
-  };
-}
+export type ChipEntry = Omit<MenuItem, "id"> & { id: ChipEntryId };
 
 /** The row's entries a chip leaves out, since the chip's own entries
  *  already are them: its id is the chip's Copy, and a step's sync

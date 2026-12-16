@@ -398,6 +398,21 @@ suggestion finds nothing until you say Yes to it. The app draws what you
 said with ✊, so it is told from a source's own
 ([the Annotations app](annotations_app.md)).
 
+**To say something about many results at once**, select them, in List or
+in Table:
+
+- ⌘-click (Ctrl-click) adds or takes one away, Shift-click extends the
+  selection, and ⌘A takes every result loaded. Both views show the same
+  selection.
+- Right-click any of them, or press *Annotate*, for stars, thumbs and
+  labels, *New label…* included. A tick is for what all of them have, and
+  "mixed" for what only some do.
+- Or press 1 to 5 for stars, and 0 to clear them.
+- Or drag them onto a label under Annotations in the sidebar. Dragged
+  onto a folder of Home, they are kept there as links.
+- ⌘Z (Ctrl+Z), or *Undo* on the message at the bottom, takes back the
+  last of these.
+
 ## `me`
 
 `from:me`, `to:me`, `with:me` and the rest find you, in every source

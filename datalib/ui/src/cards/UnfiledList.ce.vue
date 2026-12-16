@@ -8,9 +8,10 @@ import { computed, onBeforeUnmount, onMounted, ref, shallowRef } from "vue";
 import type { ColumnSpec } from "@/api";
 import { copyToClipboard } from "@/clipboard";
 import { filterToken } from "@/grid/query";
-import type { MenuEntry } from "@/grid/menu";
+import type { MenuEntry, MenuMake } from "@/grid/menu";
 import { subscribeLive } from "@/live";
 import { pushToast } from "@/toasts";
+import { writeHandle } from "@/uri";
 import { personSource, searchSource } from "./cardSources";
 import {
   addedSummary,
@@ -32,6 +33,10 @@ import {
   type ListSort,
   type UnfiledRow,
 } from "./contactsTable";
+import { annotating, ensureAnnotations, knownAbout } from "./annotating";
+import type { Subject } from "./annotateMany";
+import NameDialog from "./NameDialog.ce.vue";
+import { useNameDialog } from "./nameDialog";
 import TableGrid from "./TableGrid.ce.vue";
 import type { TableGridApi } from "./tableGridApi";
 import type { CardCtx } from "./types";
@@ -110,7 +115,24 @@ function openPerson(row: UnfiledRow) {
   props.ctx.host.open(personSource(row.handle, { seenIn: null }));
 }
 
-function menu(row: UnfiledRow, targets: UnfiledRow[]): MenuEntry[] {
+const { asking, askName } = useNameDialog();
+void ensureAnnotations();
+const subject = (r: UnfiledRow): Subject => ({
+  target: writeHandle(r.handle) ?? r.handle,
+  name: personName(r.handle, r.person.label, people.get(r.handle) ?? NOBODY),
+});
+
+/// Its own entries, and labels, stars and a thumb for every row aimed at.
+function menu(row: UnfiledRow, targets: UnfiledRow[]): MenuMake {
+  const subjects = targets.map(subject);
+  const own = entriesOn(row, targets);
+  return {
+    entries: () => [...own, { separator: true, name: "" }, ...annotating(subjects, askName)],
+    until: knownAbout(subjects),
+  };
+}
+
+function entriesOn(row: UnfiledRow, targets: UnfiledRow[]): MenuEntry[] {
   // The name the row's chip shows, not the index's: "Slack user" where
   // the index has only the id.
   const name = personName(row.handle, row.person.label, people.get(row.handle) ?? NOBODY);
@@ -207,10 +229,12 @@ onBeforeUnmount(() => {
         :selectable="true"
         :chips="chips"
         :menu="(anchor, targets) => menu(anchor, targets)"
+        :subject="subject"
         @ready="(api) => (grid = api)"
         @cellDoubleClick="(row) => openPerson(row)"
         @openCard="(source) => props.ctx.host.open(source)"
       />
     </div>
+    <NameDialog v-if="asking" :asking="asking" />
   </div>
 </template>

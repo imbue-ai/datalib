@@ -56,8 +56,8 @@ import {
   type Chip,
   type ChipEntryId,
   type ChipHost,
-  type MenuItem,
 } from "./chipActions";
+import type { MenuItem } from "@/grid/menu";
 import { entries, entryKey } from "./entities";
 import {
   handleMenu,

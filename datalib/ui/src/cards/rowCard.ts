@@ -1,6 +1,8 @@
 // The card a search's row opens, whichever view of the search draws it.
 import type { SearchRow } from "@/api";
 import { cardOfName } from "@/router/cardOfName";
+import { writeNode } from "@/uri";
+import type { Subject } from "./annotateMany";
 import { documentSource } from "./cardSources";
 
 type Opens = Partial<
@@ -27,4 +29,10 @@ export async function openRow(row: Opens, open: (source: string) => void): Promi
   const id = nodeOfRow(row);
   const card = id ? await cardOfName({ kind: "node", id }) : null;
   if (card) open(card);
+}
+
+/** A row as something to file, rate or drag: its node, and what to call it. */
+export function subjectOf(row: Pick<SearchRow, "uuid" | "name" | "snippet" | "kind">): Subject {
+  const said = row.name || (row.snippet ?? "").trim().slice(0, 80) || row.kind;
+  return { target: writeNode(row.uuid), name: said || null };
 }
