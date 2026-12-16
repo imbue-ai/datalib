@@ -168,7 +168,10 @@ class Applet:
     socket, which is in a directory of its own under `/tmp` since a
     socket's path is limited to about 100 bytes."""
 
-    def __init__(self, binary: str, root: Path, tz: str | None = None):
+    def __init__(
+        self, binary: str, root: Path, tz: str | None = None, patience: float = 300
+    ):
+        self.patience = patience
         self.secret = secrets.token_hex(16)
         fd, self.secret_file = tempfile.mkstemp(prefix="applet-secret-")
         with os.fdopen(fd, "w") as f:
@@ -203,11 +206,16 @@ class Applet:
             raise SystemExit(f"{binary} exited without saying it was ready")
 
     def get(self, path: str) -> Any:
-        conn = UnixHTTPConnection(self.socket, timeout=300)
+        conn = UnixHTTPConnection(self.socket, timeout=self.patience)
         try:
             conn.request("GET", path, headers={"x-datalib-applet-secret": self.secret})
             r = conn.getresponse()
             body = r.read()
+        except ConnectionError as e:
+            time.sleep(1)
+            raise SystemExit(
+                f"GET {path}: {e}; applet exit code {self.proc.poll()}"
+            ) from e
         finally:
             conn.close()
         if r.status != 200:
