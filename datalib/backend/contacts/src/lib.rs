@@ -125,7 +125,8 @@ pub const LADDER: &[Migration] = &[
     },
     Migration {
         version: 6,
-        name: "a link's decision is the columns every agent-proposed row has, in their order",
+        name: "a link's decision is the columns every agent-proposed row has, in their order, \
+               and a person's own link is reviewed when made",
         apply: |conn| Box::pin(handles_take_the_decision_columns(conn)),
     },
 ];
@@ -181,10 +182,23 @@ async fn drop_labels_and_name_decided_how(conn: &mut sqlx::SqliteConnection) -> 
 /// `datalib_decision::Decision`, named and ordered as every store an
 /// agent proposes to keeps them, so `linked_at_utc` is `decided_at_utc`.
 /// The check at open compares columns by name, so the rows are copied
-/// into the new order rather than left as they lie.
+/// into the new order rather than left as they lie. A link a person made
+/// was stored with no review; it is reviewed when made, as an
+/// annotation a person makes is.
 async fn handles_take_the_decision_columns(conn: &mut sqlx::SqliteConnection) -> Result<()> {
     doltlite_raw::rename_columns(conn, "handles", &[("linked_at_utc", "decided_at_utc")]).await?;
-    doltlite_raw::copy_into_declared(conn, HANDLES_WITH_THE_DECISION_COLUMNS, "handles").await
+    doltlite_raw::copy_into_declared(conn, HANDLES_WITH_THE_DECISION_COLUMNS, "handles").await?;
+    sql!(
+        "contacts_app.migrate.review_manual_links",
+        "UPDATE handles SET reviewed_at_utc = decided_at_utc \
+          WHERE decided_how = ? AND reviewed_at_utc IS NULL"
+    )
+    .query()
+    .bind(DecidedHow::Manual.as_str())
+    .execute(&mut *conn)
+    .await
+    .context("review the links a person made")?;
+    Ok(())
 }
 
 /// The `handles` table as rung 6 writes it. Frozen here rather than read
@@ -454,26 +468,23 @@ impl Maker<'_> {
         }
     }
 
-    /// A link made at `now`. A person's needs no review, so it records
-    /// none; an agent's waits for one.
     fn decision(self, now: &str) -> Decision {
-        let (decided_how, reason, confidence, run) = match self {
-            Maker::Person => (DecidedHow::Manual, None, None, None),
+        match self {
+            Maker::Person => Decision::manual(now),
             Maker::Agent {
+                agent,
                 reason,
                 confidence,
                 run,
-                ..
-            } => (DecidedHow::Agent, reason, confidence, run),
-        };
-        Decision {
-            decided_how,
-            agent: self.agent(),
-            reason: reason.map(str::to_string),
-            confidence,
-            run: run.map(str::to_string),
-            decided_at_utc: now.to_string(),
-            reviewed_at_utc: None,
+            } => Decision {
+                decided_how: DecidedHow::Agent,
+                agent: Some(agent.to_string()),
+                reason: reason.map(str::to_string),
+                confidence,
+                run: run.map(str::to_string),
+                decided_at_utc: now.to_string(),
+                reviewed_at_utc: None,
+            },
         }
     }
 }
@@ -2150,7 +2161,9 @@ mod tests {
 )";
 
     /// Rung 6 renames `linked_at_utc` and puts a link's decision in the
-    /// order every store keeps one, keeping every value of every link.
+    /// order every store keeps one, keeping every value of every link;
+    /// a person's link is reviewed when it was made, an agent's still
+    /// waits.
     #[tokio::test]
     async fn rung_6_gives_the_links_the_decision_columns_in_order() {
         let dir = tempfile::tempdir().unwrap();
@@ -2220,7 +2233,7 @@ mod tests {
             rows,
             [
                 "email:riker@enterprise.org riker 2370 work vcard r1 manual - - - - \
-                 2364-03-01T09:00:00Z - +00:00",
+                 2364-03-01T09:00:00Z 2364-03-01T09:00:00Z +00:00",
                 "email:troi@enterprise.org troi - - - - agent claude-test signs as Deanna 0.8 \
                  run-1 2364-03-02T09:00:00Z - +01:00",
             ]

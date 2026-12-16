@@ -53,6 +53,11 @@ pub const LADDER: &[Migration] = &[
         name: "every group and step target names its node",
         apply: |conn| Box::pin(config_targets_become_nodes(conn)),
     },
+    Migration {
+        version: 3,
+        name: "a person's own annotation is reviewed when made",
+        apply: |conn| Box::pin(review_manual_annotations(conn)),
+    },
 ];
 
 /// Rung 1: a document and each part of it are nodes, named
@@ -81,6 +86,24 @@ async fn config_targets_become_nodes(conn: &mut sqlx::SqliteConnection) -> Resul
         row.target = node.map_err(anyhow::Error::msg)?;
         upsert_row(&mut *conn, &row).await?;
     }
+    Ok(())
+}
+
+/// Rung 3: a person's own word is reviewed as it is made, in every store
+/// an agent proposes to (`datalib_decision::Decision::manual`). This
+/// build writes no other, but a row an older one wrote, or one copied
+/// from the contacts store's labels, may have none.
+async fn review_manual_annotations(conn: &mut sqlx::SqliteConnection) -> Result<()> {
+    sql!(
+        "annotations.migrate.review_manual_annotations",
+        "UPDATE annotations SET reviewed_at_utc = decided_at_utc \
+          WHERE decided_how = ? AND reviewed_at_utc IS NULL"
+    )
+    .query()
+    .bind(DecidedHow::Manual.as_str())
+    .execute(&mut *conn)
+    .await
+    .context("review the annotations a person made")?;
     Ok(())
 }
 

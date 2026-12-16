@@ -451,9 +451,10 @@ way, each in its own code (`contacts/src/review.rs`,
 
 The rules they keep:
 
-- **A person's word is final** (`decided_how` `manual`). An agent's
-  waits for a person (no `reviewed_at_utc`) and counts for nothing until
-  they say Yes.
+- **A person's word is final** (`decided_how` `manual`), and is
+  reviewed as it is made: its `reviewed_at_utc` is its
+  `decided_at_utc` (`Decision::manual`). An agent's waits for a person
+  (no `reviewed_at_utc`) and counts for nothing until they say Yes.
 - **An agent writes over nothing, or over its own word no person has
   looked at.** A person's word stands, a No included, and the store
   keeps the No, so a later agent can learn from it.

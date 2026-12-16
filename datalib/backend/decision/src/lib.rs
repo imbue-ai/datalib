@@ -44,6 +44,8 @@ impl DecidedHow {
 /// Who decided, why, and whether a person has looked: the columns every
 /// row an agent may propose carries. A row embeds it in its table as
 /// `#[col(embed = datalib_decision::decision_columns)] decision: Decision`.
+/// A person's own word is reviewed as it is made ([`Decision::manual`]);
+/// only an agent's waits with no `reviewed_at_utc`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Decision {
     pub decided_how: DecidedHow,
@@ -60,7 +62,6 @@ pub struct Decision {
 }
 
 impl Decision {
-    /// A person's own word, made at `now`: reviewed as it is made.
     pub fn manual(now: &str) -> Self {
         Decision {
             decided_how: DecidedHow::Manual,

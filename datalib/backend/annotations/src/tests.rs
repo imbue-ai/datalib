@@ -556,3 +556,63 @@ async fn group_and_step_targets_become_their_nodes() {
         ]
     );
 }
+
+/// Rung 3: a person's annotation stored with no review is reviewed when
+/// it was made; one already reviewed, and an agent's waiting, keep theirs.
+#[tokio::test]
+async fn rung_3_reviews_what_a_person_said() {
+    let root = tempfile::tempdir().unwrap();
+    let row = |uuid: &str, how, reviewed: Option<&str>| AnnotationRow {
+        annotation_uuid: uuid.to_string(),
+        kind: AnnotationKind::Comment,
+        target: thread(),
+        shown_as: None,
+        label_uuid: None,
+        value: None,
+        text: Some("noted".to_string()),
+        decision: Decision {
+            decided_how: how,
+            agent: (how == DecidedHow::Agent).then(|| "sorter".to_string()),
+            reason: None,
+            confidence: None,
+            run: None,
+            decided_at_utc: "2026-01-01".to_string(),
+            reviewed_at_utc: reviewed.map(str::to_string),
+        },
+        edited_at_utc: None,
+        tz_offset: "+00:00".to_string(),
+    };
+    let path = store_path(root.path());
+    let pool = doltlite_raw::open_curated(&path, DDL, StoreKind::Annotations, &LADDER[..2])
+        .await
+        .unwrap();
+    for r in [
+        row("unreviewed", DecidedHow::Manual, None),
+        row("reviewed", DecidedHow::Manual, Some("2026-02-01")),
+        row("waiting", DecidedHow::Agent, None),
+    ] {
+        upsert_row(&pool, &r).await.unwrap();
+    }
+    doltlite_raw::commit_run(&pool, "annotations before rung 3")
+        .await
+        .unwrap();
+    pool.close().await;
+
+    let store = Store::open(root.path()).await.unwrap();
+    let mut after: Vec<(String, Option<String>)> = all_rows_in(&store.pool)
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|r| (r.annotation_uuid, r.decision.reviewed_at_utc))
+        .collect();
+    after.sort();
+    store.close().await;
+    assert_eq!(
+        after,
+        [
+            ("reviewed".to_string(), Some("2026-02-01".to_string())),
+            ("unreviewed".to_string(), Some("2026-01-01".to_string())),
+            ("waiting".to_string(), None),
+        ]
+    );
+}
