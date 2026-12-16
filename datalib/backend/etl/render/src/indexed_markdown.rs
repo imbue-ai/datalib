@@ -376,6 +376,15 @@ async fn put_sections(write_lock: &WriteLock, page: &[&RenderedDocument]) -> Res
     let mut sizes: Vec<(&str, i64)> = Vec::new();
     let mut sections = Vec::new();
     for md in &kept {
+        let nodes: Vec<&str> = md.rows.iter().map(|r| r.uuid.as_str()).collect();
+        let strays = crate::section::not_node_bodies(&md.sections, &nodes);
+        anyhow::ensure!(
+            strays.is_empty(),
+            "NOT-NODE-BODIES {} (provider {}): {}",
+            md.document_uuid,
+            md.rows.first().map_or("", |r| r.provider.as_str()),
+            strays.join("; ")
+        );
         let keys = crate::section::order_keys(&md.document_uuid, &md.sections)?;
         folds.extend(crate::section::folds(
             &md.document_uuid,

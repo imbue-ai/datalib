@@ -219,6 +219,35 @@ pub fn order_keys(document_uuid: &str, sections: &[Section]) -> anyhow::Result<V
     Ok(keys)
 }
 
+/// What in `sections` is not the body of one of the document's nodes,
+/// `nodes` being their uuids: a piece names a node of its document, and
+/// no node has two pieces.
+pub fn not_node_bodies(sections: &[Section], nodes: &[&str]) -> Vec<String> {
+    let mut seen: HashMap<&str, usize> = HashMap::new();
+    let mut out = Vec::new();
+    for (i, s) in sections.iter().enumerate() {
+        let what = match (&s.fold, &s.uuid) {
+            (Some(Fold::Open { .. }), _) => "a fold's opening",
+            (Some(Fold::Close), _) => "a fold's close",
+            _ => "a piece",
+        };
+        match s.uuid.as_deref() {
+            None => out.push(format!("{what} at {i} names no node: {:?}", s.md())),
+            Some(uuid) if !nodes.contains(&uuid) => out.push(format!(
+                "{what} at {i} names {uuid}, no node of the document"
+            )),
+            Some(uuid) => {
+                if let Some(first) = seen.insert(uuid, i) {
+                    out.push(format!(
+                        "{what} at {i} names {uuid}, as the piece at {first} does"
+                    ));
+                }
+            }
+        }
+    }
+    out
+}
+
 /// The rows the render store keeps of a document's sections, each at its
 /// key in `keys` ([`order_keys`]).
 pub fn stored(document_uuid: &str, sections: &[Section], keys: &[String]) -> Vec<SectionRow> {
