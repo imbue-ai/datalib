@@ -328,7 +328,7 @@ Distinguishing `deleted` from `gone (copy remains)` is not free: it asks
 whether a digest exists *anywhere* on the other side, and neither table
 carries a secondary index on `blake3` (deliberately —
 [`STORAGE_NOTES.md`](../etl/providers/file_inventory/src/ingest/STORAGE_NOTES.md)
-§2 measures what one costs). A directory digest is
+decision 2 says what one costs). A directory digest is
 looked up in `dirs`, which is small enough not to matter; a file digest
 costs one whole-corpus scan of `files`, however many digests are
 wanted, since they go in as one bound array. It runs only for

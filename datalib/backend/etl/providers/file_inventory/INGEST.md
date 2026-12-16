@@ -14,7 +14,7 @@ the contracts every provider honors are in
 [`docs/dev/data_architecture_ingestion.md`](/docs/dev/data_architecture_ingestion.md).
 How `file_inventory` relates to the other two tree scanners, `pdf` and `media`:
 [`../media/INGEST.md`](../media/INGEST.md) §"Relationship to `file_inventory`
-and `pdf`". Storage measurements are in
+and `pdf`". Storage decisions are in
 [`src/ingest/STORAGE_NOTES.md`](src/ingest/STORAGE_NOTES.md).
 
 ## Why two entity tables: `files` and `dirs`
@@ -54,8 +54,8 @@ The **rescan cursor** — `(mtime_ns, size, ctime_ns, inode, dev, stamp_kind)`
 per path — is deliberately in neither table. It is host state
 (inodes mean nothing on another machine), so it lives in this
 machine's `datalib_etl_files::fingerprint_cache`, a plain-SQLite file
-outside version control; `STORAGE_NOTES.md` §3 has the measurements
-behind that.
+outside version control; `STORAGE_NOTES.md` decision 3 says what it
+would cost in the store.
 
 ### Typed columns, no JSONB payload
 
@@ -130,7 +130,7 @@ it work at all: a cursor that only said "unchanged" would still have to
 go to the scan store for the digest, and on a fresh branch there would
 be nothing there. Holding both means an unchanged tree scans fast into
 *any* branch, or into a database that has never seen it
-(`STORAGE_NOTES.md` §3 has the measurement).
+(`STORAGE_NOTES.md` decision 3).
 
 `stamp_kind = "nostamp"` (some FUSE mounts, some network filesystems)
 drops the inode check and falls back to `(mtime, size, ctime)`. Less safe,

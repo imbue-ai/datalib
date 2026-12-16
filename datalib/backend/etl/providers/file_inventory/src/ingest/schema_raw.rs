@@ -19,7 +19,7 @@ use sqlx::Sqlite;
 // `files` and `dirs` is the clustered storage order and the row
 // identity, which in dolt is what makes a subtree contiguous and its
 // diff cheap. A secondary index on a TEXT-keyed table re-stores the
-// full path per row (see `STORAGE_NOTES.md` §2).
+// full path per row (`STORAGE_NOTES.md`, decision 2).
 
 /// The raw store's migration ladder (etl/README.md §"The migration
 /// ladder").
