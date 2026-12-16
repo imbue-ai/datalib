@@ -8,6 +8,8 @@ created_at:
 id:
   checked: tng_lightroom 26
   never: (none), unified_grid_and_search_index
+id: its own uuid
+  checked: (none) 5, tng_lightroom 38, unified_grid_and_search_index 2
 item_count:
   checked: tng_lightroom 4
   never: (none), unified_grid_and_search_index

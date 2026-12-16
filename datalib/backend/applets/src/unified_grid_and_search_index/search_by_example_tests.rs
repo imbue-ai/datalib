@@ -696,9 +696,8 @@ async fn how_rows_are_filed_and_which_searches_find_them() {
         // Column keys: the whole value, case and all.
         "kind:email",
         "under:riker",
-        // `id:` is the source's id, whole: not part of it, not datalib's.
+        // `id:` is an id whole, never part of one.
         "id:ncc1701",
-        "id:riker-email",
         "id:1701d000-abcd",
         // Only a uuid is read in another spelling; any other id is exact.
         "id:m-ncc1701-0042",
