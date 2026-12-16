@@ -239,25 +239,18 @@ exactly like ones a user dropped in by hand. Writing the two files
 yourself into `system/frontend/user/` defines a component with no
 applet and no config entry involved.
 
-**A component's card writes a date as `<time datetime="…">`** and the
-app draws it as the date chip a document draws, with its clicks
-([`chips.md`](chips.md#a-date)). A component has none of the app's code,
-so this is how its dates follow the status bar's clock. A `datetime`
-the chip cannot read stays as written.
+**A component's card writes a date as `<time datetime="…">`**, and the
+app draws it as a date chip ([`chips.md`](chips.md#a-date)).
 
-### Why the name is a hash and the metadata is separate
+The name is a hash because the browser never evicts a module: a new
+URL is the only way an edited component is evaluated again, and
+byte-identical components in two namespaces share one `/modules/<hash>`.
+So the `.js` stays byte-identical to what the browser evaluates, and
+title, description and arguments live in the sibling `<name>.json`.
 
-Addressing code by content buys two things. The browser keeps one
-module instance per resolved URL, so byte-identical components in two
-namespaces resolve to the same `/modules/<hash>` and are evaluated
-once. And editing a component becomes an ordinary write of a new file
-plus a one-line metadata update — the old bytes stay addressable for
-anything mid-render, and the URL changes, which is the only way a
-module registry that never evicts will re-evaluate anything.
-
-The `.js` therefore has to stay byte-identical to what the browser
-evaluates, which is why title, description and arguments live in a
-sibling `<name>.json` rather than as frontmatter.
+Components come from a directory, not an endpoint, because the
+gallery lists them and card source resolves against them before
+anything knows to ask a particular applet.
 
 ## Starting an applet is destructive to its namespace, and `user` is reserved
 
@@ -279,14 +272,6 @@ exactly why an applet may not take that id. The config loader rejects
 it (`datalib_config::RESERVED_APPLET_ID`); an applet allowed to
 claim `user` would have the user's own work deleted on the next
 reload.
-
-## Why components come from a directory, not an endpoint
-
-The gallery lists components, card source resolves against them, and
-the browser imports their code — all of which has to work before
-anything knows to ask a particular applet for anything. Reading them
-off the filesystem is what makes that possible; an endpoint would mean
-you could not list a component until something had already opened it.
 
 ## Authentication
 
@@ -312,16 +297,10 @@ weaker guard against a stray local process (see the table above).
 
 ## Two instances of one command
 
-The case the design is built around:
-
-- Both write **byte-identical component code**, so the store holds one
-  address and the browser evaluates it once.
-- Both write **different `component_args`**, each naming its own
-  instance, so the gallery shows two rows that call the same component
-  with different arguments.
-- If the two are on **drifted builds**, they write different bytes,
-  get different hashes, and stop sharing. That is correct rather than a
-  special case, and nothing has to detect it.
+The case the design is built around: two instances write one
+component's bytes, so the browser evaluates it once, and each its own
+`component_args`, so the gallery shows a row for each. Two on drifted
+builds write different bytes and simply stop sharing.
 
 ## When the store is re-read
 

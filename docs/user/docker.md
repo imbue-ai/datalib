@@ -18,7 +18,7 @@ Generate a token, start the demo, open it — on macOS, in one go:
 export DATALIB_TOKEN=$(openssl rand -hex 16)
 docker run -d --rm --name datalib-demo \
   -p 127.0.0.1:8731:8731 -e DATALIB_TOKEN \
-  ghcr.io/imbue-ai/datalib@sha256:26763e110664187f7ff84fdaee735b0cb2d651d673177240a5c5b6ddb509d0ea datalib-http /opt/datalib/demo &&
+  ghcr.io/imbue-ai/datalib@sha256:082f5355d399eaed4cb97aa8a55bfb1757d64b23225eacae972bc52c4adff616 datalib-http /opt/datalib/demo &&
   sleep 3 && open "http://127.0.0.1:8731/?token=$DATALIB_TOKEN"
 ```
 
@@ -56,7 +56,7 @@ page:
 
 <!-- doc-test: setup -->
 ```sh
-IMG=ghcr.io/imbue-ai/datalib@sha256:26763e110664187f7ff84fdaee735b0cb2d651d673177240a5c5b6ddb509d0ea
+IMG=ghcr.io/imbue-ai/datalib@sha256:082f5355d399eaed4cb97aa8a55bfb1757d64b23225eacae972bc52c4adff616
 PORT=8731                        # host port the web UI will be on
 TOKEN="$(openssl rand -hex 16)"  # the API token; the URL below carries it
 DATA_ROOT="$HOME/datalib-docker" # where your own data will go (step 2)
