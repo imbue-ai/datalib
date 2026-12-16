@@ -98,7 +98,8 @@ under a different path and HOME than it was built with, with zero
 downloads. CI follows none of these tags, because a push to `main`
 runs in this image holding the release org's write key: `test.yml` and
 `cargo-update.yml` name it by digest, and `pin_release.py` moves them
-to each release's image in the PR it prepares
+to each release's image, or to a `sha-` build when the release's own
+failed, in the PR it prepares
 (`release_steps.md` §"Pinning what people get by default"). To move CI
 between releases, write the digest of a `sha-` tag into both. The
 image build is a workflow of its own, not a job of `release.yml`, so

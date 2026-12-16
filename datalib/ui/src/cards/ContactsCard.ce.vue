@@ -105,6 +105,9 @@ const grid = shallowRef<TableGridApi<ContactRow> | null>(null);
 let asked = 0;
 async function load() {
   const mine = ++asked;
+  // Beside the counts, not after them: those can be slow on a large
+  // library, and an answered suggestion should go at once.
+  void loadWaiting();
   try {
     // Together, so the grid's first columns hold the counts: a column
     // that comes later goes after any the grid has laid out.
@@ -128,17 +131,16 @@ async function load() {
   } finally {
     if (mine === asked) loaded.value = true;
   }
-  void loadWaiting();
 }
 
+let askedWaiting = 0;
 /** What agents suggested that waits for the person, for the banner. */
 async function loadWaiting() {
-  try {
-    suggestions.value = await loadSuggestions();
-  } catch {
-    // An applet from before suggestions answers 404: no banner.
-    suggestions.value = [];
-  }
+  const mine = ++askedWaiting;
+  // An applet from before suggestions answers 404: no banner.
+  const waiting = await loadSuggestions().catch(() => []);
+  if (mine !== askedWaiting) return;
+  suggestions.value = waiting;
   if (mode.value === "suggestions" && suggestions.value.length === 0) mode.value = "contacts";
 }
 
