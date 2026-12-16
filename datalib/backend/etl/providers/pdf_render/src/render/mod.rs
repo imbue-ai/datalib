@@ -323,7 +323,11 @@ fn render_one(
     let mut rows = datalib_nodes::rows_for_document(source_id, &meta, &page_rows, &folders.at);
     let node = datalib_nodes::document_node(source_id, &meta, &folders.at);
     rows[0].set_node(&node);
-    if sections.len() > 1 {
+    let opening_uuid = opening_id.uuid.clone();
+    if sections
+        .iter()
+        .any(|s| s.uuid.as_deref() == Some(opening_uuid.as_str()))
+    {
         let opening = parts::opening(opening_id, source_id, &folders.at.below(&node));
         rows.extend(
             DatalibNode::builder()
@@ -464,6 +468,34 @@ mod tests {
         assert_eq!(keys, [Some("o"), Some("p1"), Some("p2")], "{sections:#?}");
         assert!(sections[1].md().contains("no extractable text"));
         assert_eq!(rows[0], (1, String::new()));
+    }
+
+    /// A file whose conversion gave no page is its title alone, which is
+    /// still its opening's body.
+    #[test]
+    fn a_file_with_no_page_has_its_opening() {
+        let t = RenderTarget {
+            blake3: "b3".into(),
+            title: Some("Blank".into()),
+            author: None,
+            page_count: 1,
+            pdf_type: "text".into(),
+            doc_created_at: None,
+            doc_modified_at: None,
+            abs_path: "/corpus/blank.pdf".into(),
+            rel_path: "blank.pdf".into(),
+            copy_count: 1,
+            path_ids: vec!["p1".into()],
+        };
+        let converted = convert::Converted {
+            pages: Vec::new(),
+            absent: None,
+        };
+        let md = render_one(&t, Content::Pages(converted), "pdfs", "doc");
+        let nodes: Vec<&str> = md.rows.iter().map(|r| r.uuid.as_str()).collect();
+        let strays =
+            datalib_etl_render::section::not_node_bodies(&md.document_uuid, &md.sections, &nodes);
+        assert!(strays.is_empty(), "{strays:?}");
     }
 
     /// A file that changed since the sync read it is drawn as a note, and

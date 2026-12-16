@@ -1545,11 +1545,13 @@ mod tests {
             }
         );
         let held = indexed(root).await;
-        let text = join(&tea.sections);
         assert_eq!(
             held["d-tea"],
             IndexKey {
-                text_hash_blake3: blake3::hash(text.as_bytes()).to_hex().to_string(),
+                text_hash_blake3: datalib_etl_render::section::text_hash_blake3(
+                    None,
+                    &tea.sections
+                ),
                 text_version: INDEX_TEXT_VERSION,
             }
         );
@@ -1637,8 +1639,8 @@ mod tests {
         sections[0].uuid = Some("d-tea-title".into());
         let retitled = rendered_doc("d-tea", sections);
         assert_eq!(
-            datalib_etl_render::section::join(&retitled.sections),
-            datalib_etl_render::section::join(&tea.sections),
+            join(&retitled.sections),
+            join(&tea.sections),
             "the same text"
         );
         commit(root, std::slice::from_ref(&retitled), &[]);

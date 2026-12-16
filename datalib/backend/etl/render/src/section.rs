@@ -334,8 +334,8 @@ pub fn join(sections: &[Section]) -> String {
 /// `node_renders.text_hash_blake3`. The heading its reader draws, where it
 /// has one, then each section: the node it is the body of, and what it
 /// draws. The search index puts a document again only when this changes,
-/// and it files each piece's text under that piece's node, so a piece
-/// that moves to another node with the same text must change it.
+/// and it keeps each piece's node beside its text, so a piece handed to
+/// another node with the same text must change it.
 pub fn text_hash_blake3(heading: Option<&str>, sections: &[Section]) -> String {
     let mut hasher = blake3::Hasher::new();
     if let Some(heading) = heading {

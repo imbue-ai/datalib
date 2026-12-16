@@ -13,7 +13,6 @@ pub const KIND_PART: &str = "part";
 
 const IDS: Minter = Minter::new(ID_NAMESPACE, RecordStampPrecision::Millis);
 
-/// No stamp: a child is a container, and its entries carry the times.
 /// A part of a child's document Datalib composes, by what it is:
 /// `["opening"]`, or `["day", date]` for a day's entries, `date` being
 /// `undated` for those with no time. No stamp: a part has no time of its
@@ -24,6 +23,7 @@ pub fn part(source_id: &str, kid_id: &str, what: &[&str]) -> Identity {
     IDS.mint(source_id, KIND_PART, composite_key(&key), None)
 }
 
+/// No stamp: a child is a container, and its entries carry the times.
 pub fn kid(source_id: &str, kid_id: &str) -> Identity {
     IDS.mint(source_id, KIND_KID, kid_id.to_string(), None)
 }
