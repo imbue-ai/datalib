@@ -1,0 +1,125 @@
+# Whose face is where in each photograph Elizabeth took: the faces Photos
+# would have found and she would have named. Each is its middle, as shares
+# of the picture from the left and from the top, and the side of a square
+# round it, as a share of the picture's longer side. They were found with
+# Apple's Vision (`VNDetectFaceRectanglesRequest`) and named by looking;
+# where a picture has someone twice, the face in front. `drawn` is when
+# the picture measured was drawn (`made.toml`): the build refuses faces
+# measured on another drawing of it.
+
+[meryton_assembly]
+drawn = 2026-12-10T14:20:07+01:00
+elizabeth = [0.496, 0.681, 0.109]
+darcy = [0.102, 0.177, 0.078]
+bingley = [0.714, 0.205, 0.07]
+jane = [0.881, 0.292, 0.086]
+
+[muddy_petticoat]
+drawn = 2026-12-10T14:20:07+01:00
+elizabeth = [0.519, 0.147, 0.092]
+
+[jane_ill]
+drawn = 2026-12-10T14:20:07+01:00
+jane = [0.29, 0.448, 0.118]
+elizabeth = [0.712, 0.332, 0.101]
+
+[collins_bow]
+drawn = 2026-12-10T14:20:07+01:00
+collins = [0.533, 0.185, 0.096]
+mrs_bennet = [0.812, 0.516, 0.108]
+elizabeth = [0.186, 0.477, 0.088]
+
+[wickham_meryton]
+drawn = 2026-12-10T14:20:07+01:00
+wickham = [0.196, 0.347, 0.116]
+elizabeth = [0.453, 0.456, 0.087]
+lydia = [0.683, 0.539, 0.091]
+darcy = [0.857, 0.286, 0.104]
+
+[netherfield_ball]
+drawn = 2026-12-10T14:20:07+01:00
+elizabeth = [0.422, 0.409, 0.112]
+darcy = [0.566, 0.304, 0.11]
+
+[charlotte_wedding]
+drawn = 2026-12-10T14:20:07+01:00
+charlotte = [0.26, 0.439, 0.135]
+collins = [0.475, 0.268, 0.096]
+elizabeth = [0.758, 0.439, 0.118]
+
+[hunsford_parsonage]
+drawn = 2026-12-10T14:20:07+01:00
+charlotte = [0.549, 0.371, 0.197]
+
+[rosings_dinner]
+drawn = 2026-12-10T14:20:07+01:00
+elizabeth = [0.23, 0.552, 0.089]
+darcy = [0.159, 0.127, 0.07]
+col_fitzwilliam = [0.402, 0.339, 0.072]
+lady_catherine = [0.854, 0.377, 0.073]
+
+[rosings_grove]
+drawn = 2026-12-10T14:20:07+01:00
+darcy = [0.362, 0.264, 0.14]
+elizabeth = [0.645, 0.439, 0.129]
+
+[lydia_bonnet]
+drawn = 2026-12-10T14:20:07+01:00
+lydia = [0.717, 0.355, 0.148]
+kitty = [0.313, 0.341, 0.141]
+
+[brighton_camp]
+drawn = 2026-12-10T14:20:07+01:00
+lydia = [0.327, 0.436, 0.133]
+wickham = [0.656, 0.298, 0.133]
+
+[dovedale]
+drawn = 2026-12-10T14:20:07+01:00
+elizabeth = [0.202, 0.326, 0.089]
+mr_gardiner = [0.782, 0.237, 0.073]
+mrs_gardiner = [0.462, 0.33, 0.059]
+
+[pemberley_portrait]
+drawn = 2026-12-10T14:20:07+01:00
+darcy = [0.283, 0.304, 0.182]
+mrs_reynolds = [0.742, 0.363, 0.171]
+
+[pemberley_meeting]
+drawn = 2026-12-10T14:20:07+01:00
+darcy = [0.493, 0.351, 0.124]
+elizabeth = [0.231, 0.421, 0.116]
+mr_gardiner = [0.721, 0.253, 0.119]
+mrs_gardiner = [0.902, 0.379, 0.104]
+
+[georgiana_piano]
+drawn = 2026-12-10T14:20:07+01:00
+georgiana = [0.341, 0.289, 0.141]
+elizabeth = [0.633, 0.314, 0.114]
+
+[lydia_married]
+drawn = 2026-12-10T14:20:07+01:00
+lydia = [0.502, 0.32, 0.145]
+wickham = [0.233, 0.284, 0.127]
+mrs_bennet = [0.879, 0.411, 0.122]
+
+[jane_engaged]
+drawn = 2026-12-10T14:20:07+01:00
+bingley = [0.372, 0.255, 0.138]
+jane = [0.646, 0.354, 0.129]
+
+[lady_catherine_visit]
+drawn = 2026-12-10T14:20:07+01:00
+lady_catherine = [0.237, 0.365, 0.139]
+elizabeth = [0.807, 0.354, 0.124]
+
+[second_proposal_walk]
+drawn = 2026-12-10T14:20:07+01:00
+elizabeth = [0.363, 0.449, 0.111]
+darcy = [0.644, 0.317, 0.117]
+
+[double_wedding]
+drawn = 2026-12-10T14:20:07+01:00
+jane = [0.264, 0.41, 0.123]
+bingley = [0.496, 0.292, 0.102]
+elizabeth = [0.703, 0.496, 0.08]
+darcy = [0.887, 0.305, 0.089]

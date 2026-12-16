@@ -489,18 +489,22 @@ and each once; NULL for nobody. `handle` or `name` may be missing, not both.
 |---|---|
 | `to`, `cc`, `bcc` | who an email went to |
 | `mentioned` | who a message mentions |
+| `guest` | who is invited to an event, whatever they answered; the organizer is its author |
+| `pictured` | who is shown in a photo, tagged on their face or by a person keyword |
 | `reacted` | who reacted to it |
 | `subject`, on a document's own row | who a conversation with no title of its own is named after: a DM's other party, an untitled group's members |
 | `account`, on a document's own row | the handles of the account that holds it |
 
-chat-common writes it with `DatalibNode::set_people`. Who took part in a
+chat-common, calendar-common and photo-common write it with
+`DatalibNode::set_people`. Who took part in a
 conversation is not here but in its `participant` terms. A render that is
 not a chat names no account on its rows; where it knows the account, it
 writes a card for it marked as the account (`account_directory` in
 contact-common), and `me` reads that card's handles too.
 
 The row's person search terms come from it: `to`, `cc`, `bcc` and `mention`
-by handle, `subject` by handle, else by name. A reactor and the account give
+by handle, `subject` and `pictured` by handle, else by name, and a guest as a
+`participant`, the same way. A reactor and the account give
 none: `from:` finds a reaction by its own row, and `me` reads the account
 through `account_handles`. The grid index also keeps it as
 `row_people(row_id, role, handle, name)`, one line per person, so a message

@@ -34,6 +34,7 @@ expression: named.apply(&overlay)
       "contact:Data": [
         "discord",
         "github",
+        "google-calendar",
         "google-chat",
         "google-takeout",
         "granola",
@@ -48,6 +49,7 @@ expression: named.apply(&overlay)
         "discord"
       ],
       "email:data@enterprise.starfleet": [
+        "google-calendar",
         "google-chat",
         "google-takeout",
         "granola",
@@ -114,6 +116,7 @@ expression: named.apply(&overlay)
     "Geordi La Forge": {
       "contact:Geordi La Forge": [
         "discord",
+        "google-calendar",
         "google-chat",
         "google-drive",
         "granola",
@@ -134,6 +137,7 @@ expression: named.apply(&overlay)
         "tng_contacts"
       ],
       "email:laforge@enterprise.starfleet": [
+        "google-calendar",
         "google-chat",
         "google-drive",
         "granola",
@@ -243,6 +247,7 @@ expression: named.apply(&overlay)
         "discord",
         "github",
         "gitlab",
+        "google-calendar",
         "google-chat",
         "google-drive",
         "google-takeout",
@@ -262,6 +267,7 @@ expression: named.apply(&overlay)
         "beeper"
       ],
       "email:riker@enterprise.starfleet": [
+        "google-calendar",
         "google-chat",
         "google-drive",
         "google-takeout",

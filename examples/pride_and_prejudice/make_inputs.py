@@ -21,6 +21,7 @@ import json
 import re
 import sys
 import textwrap
+import tomllib
 import uuid
 from datetime import UTC, datetime, timedelta
 from email.message import EmailMessage
@@ -34,7 +35,7 @@ import make_apple_messages_db
 import make_apple_photos_library
 from pictures import MODEL, plan, portrait_id, read_drawn, read_made
 from scenes import write_novel
-from story import Beat, Person, Place, Story, load
+from story import Beat, Image, Person, Place, Story, load
 
 UNIX = datetime(1970, 1, 1, tzinfo=UTC)
 APPLE = datetime(2001, 1, 1, tzinfo=UTC)
@@ -315,6 +316,24 @@ def write_chat_db(story: Story, out: Path) -> None:
 # ── Photographs: a Photos library ───────────────────────────────────
 
 
+FACES = Path(__file__).parent / "images" / "faces.toml"
+
+
+def face_in(b: Beat, img: Image, pid: str) -> tuple[float, float, float]:
+    """Where `pid`'s face is in a photograph (`images/faces.toml`). A
+    placeholder has no one in it, so any place does."""
+    if not img.drawn.exists():
+        return 0.5, 0.5, 0.1
+    measured = tomllib.loads(FACES.read_text()).get(img.id, {})
+    if measured.get("drawn") != read_drawn()[img.id] or pid not in measured:
+        raise SystemExit(
+            f"{b.where}: images/faces.toml does not say where `{pid}`'s face is in "
+            f"{img.id}.jpg as it was drawn on {read_drawn()[img.id]}"
+        )
+    x, y, size = measured[pid]
+    return x, y, size
+
+
 def write_photos(story: Story, bundle: Path) -> None:
     beats = story.of_kind("photo")
     people = sorted({pid for b in beats for pid in b.get("people", [])})
@@ -343,15 +362,16 @@ def write_photos(story: Story, bundle: Path) -> None:
         if b.get("caption"):
             captions.append((200 + pk, pk, textwrap.dedent(b.get("caption")).strip()))
         for i, pid in enumerate(b.get("people", [])):
-            n = len(b.get("people"))
+            x, y, size = face_in(b, img, pid)
             faces.append(
                 (
                     1000 + pk * 10 + i,
                     pk,
                     person_pk[pid],
-                    (i + 1) / (n + 1),
-                    0.35,
-                    0.12,
+                    x,
+                    # Photos measures from the bottom.
+                    1 - y,
+                    size,
                     made_uuid("face", img.id, pid),
                 )
             )

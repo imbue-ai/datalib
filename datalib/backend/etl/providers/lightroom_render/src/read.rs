@@ -16,6 +16,7 @@ use datalib_etl_lightroom::schema_raw::IMAGE_TABLES;
 use datalib_etl_photo_common::pass::changed_owners;
 use datalib_etl_render::inputs::Input;
 use datalib_etl_render::pages::KeyColumn;
+use datalib_handle::Handle;
 use datalib_photo_schema::{Crop, Person, Place, Rect};
 use datalib_sql::{sql, sql_id, Sql};
 
@@ -842,13 +843,17 @@ pub struct Keyword {
     pub parent: Option<i64>,
     /// It names a person, so it files no photo: its photos show the person.
     pub person: bool,
+    /// Whom it names, if it names a person, by the `id_global` Lightroom
+    /// keeps for it through a rename and in a copy of the catalog.
+    pub handle: Option<Handle>,
 }
 
 async fn load_keyword_tree(pool: &SqlitePool) -> Result<HashMap<i64, Keyword>> {
     Ok(sql!(
         "lightroom_render.list_keywords",
         "SELECT CAST(id_local AS INTEGER) AS id, CAST(name AS TEXT) AS name, \
-                CAST(parent AS INTEGER) AS parent, CAST(keywordType AS TEXT) AS kind \
+                CAST(parent AS INTEGER) AS parent, CAST(keywordType AS TEXT) AS kind, \
+                CAST(id_global AS TEXT) AS id_global \
            FROM AgLibraryKeyword"
     )
     .query()
@@ -863,6 +868,9 @@ async fn load_keyword_tree(pool: &SqlitePool) -> Result<HashMap<i64, Keyword>> {
                 name: non_empty(r.get("name")),
                 parent: r.get("parent"),
                 person: r.get::<Option<String>, _>("kind").as_deref() == Some("person"),
+                handle: r
+                    .get::<Option<String>, _>("id_global")
+                    .and_then(|id| Handle::lightroom_person(&id)),
             },
         )
     })
@@ -911,7 +919,9 @@ async fn load_keywords(
                 continue;
             };
             let tag: i64 = r.get("tag");
-            let Some(name) = named(image, tag).and_then(|k| k.name.clone()) else {
+            let Some((name, handle)) =
+                named(image, tag).and_then(|k| Some((k.name.clone()?, k.handle.clone())))
+            else {
                 continue;
             };
             image.pictured.push(tag);
@@ -930,7 +940,7 @@ async fn load_keywords(
                 }),
                 _ => None,
             };
-            image.people.push(Person { name, face });
+            image.people.push(Person { name, handle, face });
         }
     }
 
@@ -956,12 +966,13 @@ async fn load_keywords(
         };
         match (&keyword.name, keyword.person) {
             (Some(name), true) => {
-                image.pictured.push(tag);
-                if !image.people.iter().any(|p| &p.name == name) {
+                if !image.pictured.contains(&tag) {
                     image.people.push(Person {
                         name: name.clone(),
+                        handle: keyword.handle.clone(),
                         face: None,
                     });
+                    image.pictured.push(tag);
                 }
             }
             (Some(_), false) => {

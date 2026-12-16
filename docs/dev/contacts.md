@@ -73,6 +73,8 @@ number. What that costs:
 | `gitlab` | `<host>/<username>`, both lowercased: a self-hosted GitLab is a namespace of its own | `Handle::gitlab` | `datalib:handle/gitlab/<host>/<username>` |
 | `notion` | a Notion user id, a lowercase dashed UUID, for a user Notion gives no address for | `Handle::notion_user` | `datalib:handle/notion/<id>` |
 | `whatsapp` | the digits of a linked id (`…@lid`) the backup maps to no number | `Handle::whatsapp_lid` | `datalib:handle/whatsapp/<digits>` |
+| `apple_photos` | the uuid Photos mints for a person it groups faces of (`ZPERSONUUID`), lowercase and dashed | `Handle::apple_photos_person` | `datalib:handle/apple_photos/<uuid>` |
+| `lightroom` | the uuid Lightroom mints for a person keyword (`AgLibraryKeyword.id_global`), lowercase and dashed | `Handle::lightroom_person` | `datalib:handle/lightroom/<uuid>` |
 | `me` | `self`: the person whose library this is, wherever a source shows them under a stand-in | `Handle::me` | `datalib:handle/me/self` |
 | `ai_model` | a model's id, lowercased (`claude-opus-4-7`) | `Handle::ai_model` | `datalib:handle/ai_model/<id>` |
 
@@ -87,6 +89,12 @@ group are none. A `google:name/` handle is a name for the same reason: a
 comment on a Drive file names its author and nothing else. Where a
 source has the account's id, as Google Chat does, the handle is
 `google:id/<digits>` instead, and two people of one name stay two.
+
+A face tag is a handle of the app it was made in: the one person tagged
+in Photos and in Lightroom is two handles, and a contact holding both is
+what joins them. Each outlives a rename, and a Lightroom one a copy or
+an upgrade of its catalog. A person keyword deleted and made again is a
+new one.
 
 No handle holds a character that changes how it shows without showing
 itself: Unicode's format characters (`Cf`), such as a bidi control
@@ -201,6 +209,8 @@ for a person (`NormalizedChatItem::author_handle`, `Recipient::handle`,
 | Facebook | by name; a deleted account by its conversation, where it is that conversation's only one; a store with no profile knows the owner only as "Me", and gives them none | each Messenger reaction's |
 | Beeper | a Slack user by `slack:<team>/<user>`, read out of the bridge's Matrix id; anyone else by a number or address the app lists for them (`participant_identifiers`); a Matrix id alone has no kind | each reaction's |
 | calendar | an event's organizer, by address | each guest with an address |
+| Apple Photos | | each person someone named whose face is in the photo, by `apple_photos:<uuid>` |
+| Lightroom | by name, the photo's creator | each person tagged on a face or by a person keyword, by `lightroom:<uuid>` |
 | GitHub, GitLab | by login (GitLab's on the host the merge request's address is on) | |
 | Notion | a comment's author, and a page's last editor, by the address the users table gives, else by user id | a user mentioned in a page |
 | Todoist | a task's adder and a comment's author, by the address the account or its collaborators list gives | a task's assignee |

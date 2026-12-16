@@ -102,6 +102,8 @@ export type HandleKind =
   | "gitlab"
   | "notion"
   | "whatsapp"
+  | "apple_photos"
+  | "lightroom"
   | "me"
   | "ai_model";
 
@@ -119,6 +121,8 @@ export function handleKind(handle: string): HandleKind | null {
     kind === "gitlab" ||
     kind === "notion" ||
     kind === "whatsapp" ||
+    kind === "apple_photos" ||
+    kind === "lightroom" ||
     kind === "me" ||
     kind === "ai_model"
     ? kind
@@ -142,6 +146,8 @@ const KIND_ICON: Record<HandleKind, string> = {
   gitlab: "gitlab",
   notion: "notion",
   whatsapp: "whatsapp",
+  apple_photos: "apple_photos",
+  lightroom: "lightroom",
   me: "contacts",
   ai_model: "system",
 };
@@ -462,7 +468,7 @@ export function rewriteChipsForCopy(fragment: DocumentFragment | Element): boole
  *  much as the header: a chip not on your contacts shows the name its
  *  link gave beside the address it points at, so a link a sender wrote
  *  cannot pass one person off as another (docs/dev/chips.md § Trust). */
-export function chipAnchors(root: Element): HTMLElement[] {
+export function chipAnchors(root: ParentNode): HTMLElement[] {
   return Array.from(root.querySelectorAll<HTMLElement>("a.chip[data-handle]"));
 }
 
@@ -1024,7 +1030,7 @@ export function hasContactsApp(): boolean {
  *  person card. Safe to call again — after an edit, or when `people` says an
  *  answer changed: each link keeps what the source showed in
  *  `data-shown-as`. A handle whose question failed is drawn unresolved. */
-export async function decorateHandles(root: HTMLElement): Promise<void> {
+export async function decorateHandles(root: ParentNode): Promise<void> {
   const spans = chipAnchors(root);
   if (spans.length === 0) return;
   for (const s of spans) {
@@ -1209,6 +1215,7 @@ export function peopleTitle(named: { handle: string; shownAs: string }[]): HTMLE
 
 /** Kinds whose identifier a service minted and no person reads: a Slack
  *  user's `T…/U…`, a Discord or WhatsApp number, a Signal or Notion id,
+ *  a person tagged in Apple Photos or Lightroom,
  *  Google's `id/…`, and Facebook's and Google's `name/…` and `deleted/…`. */
 const MINTED: ReadonlySet<HandleKind> = new Set<HandleKind>([
   "slack",
@@ -1216,6 +1223,8 @@ const MINTED: ReadonlySet<HandleKind> = new Set<HandleKind>([
   "signal_aci",
   "notion",
   "whatsapp",
+  "apple_photos",
+  "lightroom",
   "facebook",
   "google",
 ]);
@@ -1243,6 +1252,8 @@ const SERVICE: Partial<Record<HandleKind, string>> = {
   signal_aci: "Signal",
   notion: "Notion",
   whatsapp: "WhatsApp",
+  apple_photos: "Apple Photos",
+  lightroom: "Lightroom",
   facebook: "Facebook",
   google: "Google",
 };
