@@ -197,7 +197,7 @@ async fn the_tng_fixture_ingests_and_renders() {
         "no VOC on these units"
     );
     assert_eq!(emitted.len(), 1);
-    assert_eq!(emitted[0].rows.len(), 3);
+    assert_eq!(emitted[0].rows.len(), 6);
 
     let md = join(&emitted[0].sections);
     assert!(md.contains("### Ten Forward"), "{md}");
