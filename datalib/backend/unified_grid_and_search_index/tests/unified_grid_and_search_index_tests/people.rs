@@ -421,7 +421,9 @@ async fn a_person_in_many_documents_is_not_read_once_per_document() {
 }
 
 /// Who a handle is reads that handle's cards, the lines naming it and
-/// what it wrote by the author index, and no table whole.
+/// what it wrote by the author index, and no table whole; and never a row
+/// of `datalib_nodes` itself, which took 20 s for the people of one page
+/// when a name's source was read there.
 #[tokio::test]
 async fn who_a_handle_is_is_read_by_its_handle() {
     let (_repo, w) = index_of(&[]).await;
@@ -440,7 +442,7 @@ async fn who_a_handle_is_is_read_by_its_handle() {
             vec![
                 "SEARCH datalib_nodes USING COVERING INDEX nodes_by_author (author_handle=?)",
                 "SEARCH p USING INDEX row_people_by_handle (handle=?)",
-                "SEARCH g USING INTEGER PRIMARY KEY (rowid=?)",
+                "SEARCH s USING INTEGER PRIMARY KEY (rowid=?)",
             ],
         ),
         (
@@ -465,6 +467,15 @@ async fn who_a_handle_is_is_read_by_its_handle() {
         assert!(
             !plan.iter().any(|d| d.starts_with("SCAN ") && !d.contains("json_each")),
             "{plan:#?}"
+        );
+        // Each statement's other tables go by one letter, and `g` was
+        // `datalib_nodes`.
+        assert!(
+            !plan.iter().any(|d| {
+                d.starts_with("SEARCH g ")
+                    || (d.starts_with("SEARCH datalib_nodes ") && !d.contains("COVERING"))
+            }),
+            "reads whole rows: {plan:#?}"
         );
     }
 }

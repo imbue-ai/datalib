@@ -163,7 +163,7 @@ pub async fn write(
 ) -> Result<usize> {
     // A build can empty `node_descendants` alone, and the fill takes a
     // table holding any pair as full, so it goes before the first pair.
-    super::fill_descendants(&WriteLock::for_index(pool.clone()), progress).await?;
+    super::fill_parts_from_rows(&WriteLock::for_index(pool.clone()), progress).await?;
     change(pool, &rows(entries), &[]).await
 }
 

@@ -40,6 +40,7 @@ the `unified_grid_and_search_index` step alone:
   typed as it is.
 - `row_people`: each person a row's `people` names. With the row's own
   author (`nodes_by_author`), it is what `names` is filled from.
+  `row_sources` holds the source of each row with a line there.
 - `term_kinds` and `edge_kinds`: the word for each number in `terms.kind`
   (`SearchTermKind`) and `edges.kind`. A number missing from `term_kinds` is
   retired, and is never given again.

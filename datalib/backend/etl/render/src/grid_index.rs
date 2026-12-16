@@ -39,6 +39,7 @@ use datalib_schema::node_filings::{FilingRow, DDL as FILINGS_DDL};
 use datalib_schema::node_renders::RenderedNodeRow;
 use datalib_schema::problems::{ProblemRow, Severity, DDL as PROBLEMS_DDL};
 use datalib_schema::providers::Provider;
+use datalib_schema::row_people::ROW_SOURCES_DDL;
 use datalib_schema::search_terms::{TERMS_DDL, TERMS_SHAPE};
 use datalib_schema::source_cursors::{SourceCursorRow, DDL as SOURCE_CURSORS_DDL};
 use datalib_schema::source_photos::DDL as SOURCE_PHOTOS_DDL;
@@ -532,6 +533,10 @@ pub enum Part {
     /// refilling it alone. Emptying [`Part::Grid`] empties it too, since
     /// its rows name the grid's.
     Descendants,
+    /// `row_sources`, the source of each row that names people, filled
+    /// from the rows the index holds and kept with their terms. Emptying
+    /// [`Part::Grid`] empties it too, since it names rows by their ids.
+    RowSources,
 }
 
 impl Part {
@@ -549,6 +554,7 @@ impl Part {
             Part::Keywords => datalib_store_meta::schema_hash(datalib_search_index::KEYWORD_DDL),
             Part::Problems => datalib_store_meta::schema_hash(step_problems::ddl()),
             Part::Descendants => datalib_store_meta::schema_hash([DESCENDANTS_DDL, COUNTS_DDL]),
+            Part::RowSources => datalib_store_meta::schema_hash([ROW_SOURCES_DDL]),
         }
     }
 
@@ -563,6 +569,8 @@ impl Part {
             Part::Problems
         } else if table == "node_descendants" || table == "node_counts" {
             Part::Descendants
+        } else if table == "row_sources" {
+            Part::RowSources
         } else {
             Part::Grid
         };
@@ -609,7 +617,7 @@ fn refill(meta: Option<&datalib_store_meta::Meta>) -> Refill {
         .filter(|p| meta.parts.get(p.as_str()) != Some(&p.tables()))
         .collect();
     if moved.contains(&Part::Grid) {
-        for follows in [Part::Contacts, Part::Descendants] {
+        for follows in [Part::Contacts, Part::Descendants, Part::RowSources] {
             if !moved.contains(&follows) {
                 moved.push(follows);
             }
@@ -728,7 +736,7 @@ pub(crate) const AUTHOR_NUMBERS_INDEX: &str =
 /// contacts', the keyword index's and the steps' problems'.
 fn index_ddl() -> impl Iterator<Item = &'static str> {
     grid_ddl()
-        .chain([DESCENDANTS_DDL, COUNTS_DDL])
+        .chain([DESCENDANTS_DDL, COUNTS_DDL, ROW_SOURCES_DDL])
         .chain(contact_records::DDL.iter().copied())
         .chain(datalib_search_index::KEYWORD_DDL)
         .chain(step_problems::ddl())
@@ -1458,21 +1466,26 @@ async fn follow_changes(
     crate::search_terms::write_rows(conn, &rows, terms_written).await
 }
 
-/// Fill `node_descendants` when a build emptied it alone, in a seal of its
-/// own.
-async fn fill_descendants(write_lock: &WriteLock, progress: &impl IndexProgress) -> Result<()> {
+/// Fill the parts that come from the rows the index holds,
+/// [`Part::Descendants`] and [`Part::RowSources`], where a build emptied
+/// them alone, in a seal of their own.
+async fn fill_parts_from_rows(write_lock: &WriteLock, progress: &impl IndexProgress) -> Result<()> {
     write_lock.begin_transaction().await?;
     let res = async {
         let mut guard = write_lock.acquire().await?;
         let conn = guard.conn();
         let started = Instant::now();
         let filling = || progress.message("placing every row under its ancestors");
-        if !descendants::fill_when_empty(conn, filling).await? {
+        let descendants = descendants::fill_when_empty(conn, filling).await?;
+        let row_sources = crate::search_terms::fill_row_sources_when_empty(conn).await?;
+        if !descendants && !row_sources {
             return Ok(());
         }
         tracing::info!(
+            descendants,
+            row_sources,
             took_ms = started.elapsed().as_millis() as u64,
-            "filled node_descendants from the rows the index holds"
+            "filled tables a build emptied from the rows the index holds"
         );
         bump_generation(conn).await.map(|_| ())
     }
@@ -1871,7 +1884,7 @@ pub async fn build_grid_index_for(
         drop_search_indexes(&mut *pool.acquire().await?).await?;
     }
     let held: usize = indexed.values().map(HashSet::len).sum();
-    fill_descendants(&write_lock, &progress).await?;
+    fill_parts_from_rows(&write_lock, &progress).await?;
 
     let mut stanzas: Vec<(String, PathBuf)> = Vec::new();
     let mut pass = PassCounts::default();
@@ -3971,15 +3984,26 @@ mod shape_tests {
             (&["contacts"][..], vec![Part::Contacts]),
             (
                 &["grid"][..],
-                vec![Part::Grid, Part::Contacts, Part::Descendants],
+                vec![
+                    Part::Grid,
+                    Part::Contacts,
+                    Part::Descendants,
+                    Part::RowSources,
+                ],
             ),
             (
                 &["grid", "contacts"][..],
-                vec![Part::Grid, Part::Contacts, Part::Descendants],
+                vec![
+                    Part::Grid,
+                    Part::Contacts,
+                    Part::Descendants,
+                    Part::RowSources,
+                ],
             ),
             // Changing `node_descendants`, or a build without it, refills
-            // that table alone.
+            // that table alone; so for `row_sources`.
             (&["descendants"][..], vec![Part::Descendants]),
+            (&["row_sources"][..], vec![Part::RowSources]),
             (
                 &["contacts", "keywords"][..],
                 vec![Part::Contacts, Part::Keywords],
@@ -4019,6 +4043,16 @@ mod shape_tests {
             refill(Some(&meta_with("older", &before_descendants))),
             Refill::Parts(vec![Part::Descendants])
         );
+        // Nor, from before `row_sources`, that one.
+        let before_row_sources: Vec<(&str, String)> = all
+            .iter()
+            .filter(|(p, _)| *p != Part::RowSources.as_str())
+            .cloned()
+            .collect();
+        assert_eq!(
+            refill(Some(&meta_with("older", &before_row_sources))),
+            Refill::Parts(vec![Part::RowSources])
+        );
     }
 
     /// The whole file's hash is still a hash over every statement, so a
@@ -4036,6 +4070,7 @@ mod shape_tests {
                 .chain([
                     datalib_schema::data_nodes::DESCENDANTS_DDL,
                     datalib_schema::data_nodes::COUNTS_DDL,
+                    datalib_schema::row_people::ROW_SOURCES_DDL,
                 ])
                 .chain(contacts.iter().copied())
                 .chain(keywords.iter().copied())
@@ -4062,6 +4097,8 @@ mod shape_tests {
                 || ddl == datalib_schema::data_nodes::COUNTS_DDL
             {
                 Part::Descendants
+            } else if ddl == datalib_schema::row_people::ROW_SOURCES_DDL {
+                Part::RowSources
             } else {
                 Part::Grid
             };
@@ -4289,6 +4326,62 @@ mod shape_tests {
             .await
             .unwrap();
         assert_eq!(held, 0);
+        crate::grid_index::close_index(pool).await.unwrap();
+    }
+
+    /// An index from before `row_sources` gains it in place, filled from
+    /// the rows it holds: adding the table must not cost a library its
+    /// whole index again.
+    #[tokio::test]
+    async fn an_index_from_before_row_sources_gains_it_in_place_and_filled() {
+        use datalib_schema::row_people::{PersonRole, RowPerson};
+        let dir = tempdir().unwrap();
+        let db = dir.path().join("db.sqlite");
+        let pool = open_index(&db).await.unwrap();
+        let lock = crate::grid_index::WriteLock::for_index(pool.clone());
+        for (source, uuid) in [("mail", "d-tea"), ("slack", "d-ops")] {
+            let mut md = super::source_cursor_tests::doc(source, uuid, "Earl Grey");
+            md.rows[0].set_people([RowPerson::new(
+                PersonRole::To,
+                Some("email:riker@enterprise.org".into()),
+                None,
+            )
+            .unwrap()]);
+            crate::grid_index::apply_one(&lock, &md).await.unwrap();
+        }
+        crate::grid_index::seal(&lock).await.unwrap();
+        for statement in [
+            test_sql!("DROP TABLE row_sources"),
+            test_sql!("DELETE FROM _datalib_meta WHERE key = 'schema_hash.row_sources'"),
+            test_sql!("UPDATE _datalib_meta SET value = 'older' WHERE key = 'schema_hash'"),
+        ] {
+            statement.query().execute(&pool).await.unwrap();
+        }
+        crate::grid_index::close_index(pool).await.unwrap();
+        let kept = inode(&db);
+
+        assert!(crate::grid_index::empty_moved_parts(&db).await.unwrap());
+        assert_eq!(inode(&db), kept, "the file was rewritten");
+        let pool = open_index(&db).await.unwrap();
+        let lock = crate::grid_index::WriteLock::for_index(pool.clone());
+        crate::grid_index::fill_parts_from_rows(&lock, &|_: &str| {})
+            .await
+            .unwrap();
+        let held: Vec<(String, String)> = test_sql!(
+            "SELECT g.uuid, s.source_id FROM datalib_nodes g \
+             JOIN row_sources s ON s.row_id = g.rowid ORDER BY g.uuid"
+        )
+        .query_as()
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+        assert_eq!(
+            held,
+            [
+                ("d-ops".to_string(), "slack".to_string()),
+                ("d-tea".to_string(), "mail".to_string()),
+            ]
+        );
         crate::grid_index::close_index(pool).await.unwrap();
     }
 
