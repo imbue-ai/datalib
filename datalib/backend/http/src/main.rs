@@ -20,7 +20,7 @@ guides <origin>/agent/config.md and <origin>/agent/cards.md need no token. \
 A request that carries the token is answered whatever name it was sent to; \
 one that does not only when sent to localhost, a name under .localhost, \
 127.0.0.1, [::1] or a name DATALIB_ALLOWED_HOSTS lists \
-(`datalib.lan *.proxy.example`).";
+(`datalib.lan *.proxy.example`, no port); sent anywhere else, it gets a 421.";
 
 const EXAMPLES: &[Example] = &[
     Example {

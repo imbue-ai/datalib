@@ -25,11 +25,11 @@ curl -H "Authorization: Bearer $TOKEN" "<origin>/applet/unified_grid_and_search_
 A running server writes its address on start (`--url-file` writes it to
 a file). The token is minted fresh each start, so read the file again
 rather than keeping the value. An answer of 502 with `no applet "<id>"`
-means the config has no such entry; add its `[[applets]]` table below
-and the app starts it within a moment, with no restart. A script written
-against the index applet's older names still reaches it:
-`/applet/unified_index/` and `/applet/unified_document_index/` answer
-as `/applet/unified_grid_and_search_index/` does.
+means the config has no such entry, and the answer's `applets` lists
+the ones it has; add its `[[applets]]` table below and the app starts it within a
+moment, with no restart. The index applet's older names,
+`unified_index` and `unified_document_index`, get that answer too: call
+`/applet/unified_grid_and_search_index/`.
 
 ## What ships
 

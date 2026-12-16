@@ -620,7 +620,9 @@ needs latchkey credentials for Thad's accounts. Its config (`dag.toml`),
 the files its sources read and its goldens live in the private
 `data_liberation_manual_e2e_test_data` repo, outside this one, because
 they hold slightly sensitive personal data. `DATALIB_MANUAL_E2E_DIR`
-names it (default `~/data_liberation_manual_e2e_test_data`).
+names it (default `~/data_liberation_manual_e2e_test_data`). That
+`dag.toml` is the "tiny" config, a handful of sources; the script below
+points the runner at it, so you rarely do by hand.
 
 ```bash
 datalib/backend/dag/manual_e2e_run.sh --config   # validate config only: offline, no creds

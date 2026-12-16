@@ -482,13 +482,6 @@ async fn proxy_impl(
         Err(e) => return applet_error(StatusCode::BAD_REQUEST, &format!("read body: {e}")),
     };
     let target = format!("{path}{query}");
-    // Card scripts and agents written before a rename still call an old prefix.
-    let id = match id.as_str() {
-        "unified_index" | "unified_document_index" => {
-            UNIFIED_GRID_AND_SEARCH_INDEX_APPLET.to_string()
-        }
-        _ => id,
-    };
     let registry = s.applets.clone();
     // Dropped with this handler when the browser gives the request up
     // (a search typed past): the applet sees its connection close and
@@ -516,6 +509,7 @@ async fn proxy_impl(
         // lines becoming its error message.
         Ok(Err(applets::ProxyError::TimedOut(e))) => applet_error(StatusCode::GATEWAY_TIMEOUT, &e),
         Ok(Err(applets::ProxyError::Failed(e))) => applet_error(StatusCode::BAD_GATEWAY, &e),
+        Ok(Err(e @ applets::ProxyError::NoSuchApplet { .. })) => no_such_applet(&e),
         Err(e) => applet_error(
             StatusCode::INTERNAL_SERVER_ERROR,
             &format!("proxy task: {e}"),
@@ -535,6 +529,21 @@ fn proxied_response(r: applets::ProxyResponse) -> Response<Body> {
         sql_work: r.sql_work,
     });
     resp
+}
+
+fn no_such_applet(e: &applets::ProxyError) -> Response<Body> {
+    let applets::ProxyError::NoSuchApplet { configured, .. } = e else {
+        unreachable!("called only with NoSuchApplet")
+    };
+    let msg = e.to_string();
+    tracing::warn!("applet proxy: {msg}");
+    Response::builder()
+        .status(StatusCode::BAD_GATEWAY)
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(Body::from(
+            serde_json::json!({ "error": msg, "applets": configured }).to_string(),
+        ))
+        .expect("static response builds")
 }
 
 fn applet_error(status: StatusCode, msg: &str) -> Response<Body> {

@@ -95,9 +95,47 @@ const REMOVED_KEPT: Sql = sql!(
     "DELETE FROM kept_documents WHERE document_uuid IN (SELECT value FROM json_each(?))"
 );
 /// Every column of `sections`, in the order a `SectionRow` is read.
-const SECTION_COLUMNS: &str = "document_uuid, seq, uuid, text, text_form, form, heading, link, \
-     reactions, replies, replies_held, addressed, labels, class, aside, branch, unread, \
-     author_named";
+const SECTION_COLUMNS: [&str; 18] = [
+    "document_uuid",
+    "seq",
+    "uuid",
+    "text",
+    "text_form",
+    "form",
+    "heading",
+    "link",
+    "reactions",
+    "replies",
+    "replies_held",
+    "addressed",
+    "labels",
+    "class",
+    "aside",
+    "branch",
+    "unread",
+    "author_named",
+];
+
+/// The pieces of these documents (`?1`) whose `(document_uuid, seq)` is
+/// not one of those kept (`?2`).
+const GONE_SECTIONS: Sql = sql!(
+    "etl.render.store.delete_sections_gone",
+    "DELETE FROM sections \
+     WHERE document_uuid IN (SELECT value FROM json_each(?1)) \
+       AND (document_uuid, seq) NOT IN (SELECT value ->> 0, value ->> 1 FROM json_each(?2))"
+);
+const GONE_FOLDS: Sql = sql!(
+    "etl.render.store.delete_folds_gone",
+    "DELETE FROM folds \
+     WHERE document_uuid IN (SELECT value FROM json_each(?1)) \
+       AND (document_uuid, seq) NOT IN (SELECT value ->> 0, value ->> 1 FROM json_each(?2))"
+);
+const GONE_SIZES: Sql = sql!(
+    "etl.render.store.delete_sizes_gone",
+    "DELETE FROM document_sizes \
+     WHERE document_uuid IN (SELECT value FROM json_each(?1)) \
+       AND document_uuid NOT IN (SELECT value FROM json_each(?2))"
+);
 
 /// A kept section as [`IndexedMarkdownStore::kept_sections`] reads it.
 #[derive(Debug, Clone, PartialEq, sqlx::FromRow)]
@@ -297,9 +335,11 @@ fn runs(page: &[Emitted]) -> Vec<Run<'_>> {
 /// whose documents are each named once. The grid index keeps none, so this
 /// is the render store's own write beside `grid_index::apply_page`. A
 /// renderer hands a document whole, so its sections replace the ones kept,
-/// even when it has none (a chat with no messages); a document read back
-/// from the store, which carries the hash of its text, has no sections and
-/// keeps the ones it has.
+/// even when it has none (a chat with no messages): the pieces it no
+/// longer has go, and the rest are written where they differ, so a piece
+/// kept as it was costs no write. A document read back from the store,
+/// which carries the hash of its text, has no sections and keeps the ones
+/// it has.
 async fn put_sections(write_lock: &WriteLock, page: &[&RenderedDocument]) -> Result<()> {
     let replaced: Vec<&RenderedDocument> = page
         .iter()
@@ -317,13 +357,12 @@ async fn put_sections(write_lock: &WriteLock, page: &[&RenderedDocument]) -> Res
             .map(|md| md.document_uuid.as_str())
             .collect::<Vec<_>>(),
     )?;
-    for sql in [REMOVED_SECTIONS, REMOVED_FOLDS, REMOVED_SIZES, REMOVED_KEPT] {
-        sql.query()
-            .bind(&set)
-            .execute(&mut *conn)
-            .await
-            .context("delete prior sections")?;
-    }
+    REMOVED_KEPT
+        .query()
+        .bind(&set)
+        .execute(&mut *conn)
+        .await
+        .context("forget that these documents were kept")?;
     let kept: Vec<&RenderedDocument> = replaced
         .into_iter()
         .filter(|md| !md.rows.is_empty())
@@ -332,22 +371,6 @@ async fn put_sections(write_lock: &WriteLock, page: &[&RenderedDocument]) -> Res
         .iter()
         .flat_map(|md| crate::section::folds(&md.document_uuid, &md.sections))
         .collect();
-    values(
-        conn,
-        sql_id!("etl.render.store.insert_folds"),
-        "INSERT INTO folds (document_uuid, seq, class, summary)",
-        4,
-        "",
-        &folds,
-        |q, r| {
-            q.bind(&r.document_uuid)
-                .bind(r.seq)
-                .bind(&r.class)
-                .bind(&r.summary)
-        },
-    )
-    .await
-    .context("store folds")?;
     let mut sizes: Vec<(&str, i64)> = Vec::new();
     let mut sections = Vec::new();
     for md in &kept {
@@ -358,12 +381,59 @@ async fn put_sections(write_lock: &WriteLock, page: &[&RenderedDocument]) -> Res
         }
         sections.extend(stored);
     }
+    let section_keys: Vec<(&str, i64)> = sections
+        .iter()
+        .map(|r| (r.document_uuid.as_str(), r.seq))
+        .collect();
+    let fold_keys: Vec<(&str, i64)> = folds
+        .iter()
+        .map(|r| (r.document_uuid.as_str(), r.seq))
+        .collect();
+    let sized: Vec<&str> = sizes.iter().map(|(md, _)| *md).collect();
+    for (gone, keys) in [
+        (GONE_SECTIONS, serde_json::to_string(&section_keys)?),
+        (GONE_FOLDS, serde_json::to_string(&fold_keys)?),
+        (GONE_SIZES, serde_json::to_string(&sized)?),
+    ] {
+        gone.query()
+            .bind(&set)
+            .bind(&keys)
+            .execute(&mut *conn)
+            .await
+            .context("delete the pieces these documents no longer have")?;
+    }
+    let (head, tail) = crate::grid_index::upsert_where_differs(
+        "folds",
+        &["document_uuid", "seq"],
+        &["document_uuid", "seq", "class", "summary"],
+    );
     values(
         conn,
-        sql_id!("etl.render.store.insert_sections"),
-        &format!("INSERT INTO sections ({SECTION_COLUMNS})"),
-        18,
-        "",
+        sql_id!("etl.render.store.upsert_folds"),
+        &head,
+        4,
+        &tail,
+        &folds,
+        |q, r| {
+            q.bind(&r.document_uuid)
+                .bind(r.seq)
+                .bind(&r.class)
+                .bind(&r.summary)
+        },
+    )
+    .await
+    .context("store folds")?;
+    let (head, tail) = crate::grid_index::upsert_where_differs(
+        "sections",
+        &["document_uuid", "seq"],
+        &SECTION_COLUMNS,
+    );
+    values(
+        conn,
+        sql_id!("etl.render.store.upsert_sections"),
+        &head,
+        SECTION_COLUMNS.len(),
+        &tail,
         &sections,
         |q, row| {
             q.bind(&row.document_uuid)
@@ -388,12 +458,17 @@ async fn put_sections(write_lock: &WriteLock, page: &[&RenderedDocument]) -> Res
     )
     .await
     .context("store sections")?;
+    let (head, tail) = crate::grid_index::upsert_where_differs(
+        "document_sizes",
+        &["document_uuid"],
+        &["document_uuid", "text_bytes"],
+    );
     values(
         conn,
-        sql_id!("etl.render.store.insert_document_sizes"),
-        "INSERT INTO document_sizes (document_uuid, text_bytes)",
+        sql_id!("etl.render.store.upsert_document_sizes"),
+        &head,
         2,
-        "",
+        &tail,
         &sizes,
         |q, (document_uuid, text_bytes)| q.bind(*document_uuid).bind(*text_bytes),
     )
@@ -520,8 +595,8 @@ async fn draw_page(
     let sections: Vec<datalib_schema::sections::SectionRow> = Sql::dynamic(
         sql_id!("etl.render.store.read_sections_in_range"),
         format!(
-            "SELECT {SECTION_COLUMNS} \
-         FROM sections WHERE document_uuid = ? AND seq BETWEEN ? AND ? ORDER BY seq"
+            "SELECT {} FROM sections WHERE document_uuid = ? AND seq BETWEEN ? AND ? ORDER BY seq",
+            SECTION_COLUMNS.join(", ")
         ),
     )
     .query_as()
@@ -1319,41 +1394,55 @@ impl IndexedMarkdownStore {
     }
 
     /// Record what `render_unit_key` was rendered from, replacing what it
-    /// declared last time. Joins the open batch, so a render unit's documents
-    /// and its inputs reach the store together. Says whether the render unit
-    /// had any before.
+    /// declared last time: the inputs it no longer has go, and an input it
+    /// declared before costs no write. Joins the open batch, so a render
+    /// unit's documents and its inputs reach the store together. Says
+    /// whether the render unit had any before.
     pub fn put_inputs(&self, render_unit_key: &str, inputs: &[Input]) -> Result<bool> {
         self.transaction(|| {
             blocking(async {
                 let mut guard = self.write_lock.acquire().await?;
                 let conn = guard.conn();
-                let prior = sql!("etl.render.store.delete_inputs_of_render_unit", "DELETE FROM render_inputs WHERE render_unit_key = ?").query()
-                    .bind(render_unit_key)
-                    .execute(&mut **conn)
-                    .await
-                    .context("clear prior render_inputs")?
-                    .rows_affected();
-                for chunk in inputs.chunks(datalib_etl::bulk::SQL_CHUNK / 3) {
-                    let mut sql = String::from(
-                        "INSERT OR IGNORE INTO render_inputs (render_unit_key, input_table, input_id) VALUES ",
-                    );
-                    for (i, _) in chunk.iter().enumerate() {
-                        if i > 0 {
-                            sql.push_str(", ");
-                        }
-                        sql.push_str("(?, ?, ?)");
-                    }
-                    // Audited: a placeholder run sized from the chunk; every
-                    // value is bound.
-                    let mut q = Sql::dynamic(sql_id!("etl.render.store.insert_render_inputs"), sql).query();
-                    for input in chunk {
-                        q = q.bind(render_unit_key).bind(&input.table).bind(&input.id);
-                    }
-                    q.execute(&mut **conn)
-                        .await
-                        .with_context(|| format!("write render_inputs for {render_unit_key}"))?;
-                }
-                Ok(prior > 0)
+                let had: bool = sql!(
+                    "etl.render.store.render_unit_has_inputs",
+                    "SELECT EXISTS (SELECT 1 FROM render_inputs WHERE render_unit_key = ?)"
+                )
+                .query_scalar()
+                .bind(render_unit_key)
+                .fetch_one(&mut **conn)
+                .await
+                .context("read whether the render unit had inputs")?;
+                let keys: Vec<(&str, &str)> = inputs
+                    .iter()
+                    .map(|i| (i.table.as_str(), i.id.as_str()))
+                    .collect();
+                sql!(
+                    "etl.render.store.delete_inputs_gone",
+                    "DELETE FROM render_inputs WHERE render_unit_key = ?1 \
+                       AND (input_table, input_id) NOT IN \
+                           (SELECT value ->> 0, value ->> 1 FROM json_each(?2))"
+                )
+                .query()
+                .bind(render_unit_key)
+                .bind(serde_json::to_string(&keys)?)
+                .execute(&mut **conn)
+                .await
+                .context("delete the inputs the render unit no longer has")?;
+                let columns = ["render_unit_key", "input_table", "input_id"];
+                let (head, tail) =
+                    crate::grid_index::upsert_where_differs("render_inputs", &columns, &columns);
+                values(
+                    conn,
+                    sql_id!("etl.render.store.insert_render_inputs"),
+                    &head,
+                    3,
+                    &tail,
+                    inputs,
+                    |q, input| q.bind(render_unit_key).bind(&input.table).bind(&input.id),
+                )
+                .await
+                .with_context(|| format!("write render_inputs for {render_unit_key}"))?;
+                Ok(had)
             })
         })
     }
@@ -3167,6 +3256,10 @@ impl IndexedMarkdownStore {
         blocking(self.pool.close());
     }
 }
+
+#[cfg(test)]
+#[path = "indexed_markdown_cost_tests.rs"]
+mod cost_tests;
 
 #[cfg(test)]
 mod tests {

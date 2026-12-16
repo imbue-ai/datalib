@@ -34,8 +34,9 @@ without the kernel.
 The untyped group that holds the grid and the search index was
 `unified_index`, then `unified_document_index`, and is now
 `unified_grid_and_search_index` (Nov 2026). Older plans, audits and
-commit messages use the names of their day; what still answers to them
-is in [`config_model.md`](config_model.md#the-retired-shapes).
+commit messages use the names of their day. A config that names them is
+rewritten; nothing else answers to them
+([`config_model.md`](config_model.md#the-retired-shapes)).
 
 ## `datalib-pipeline` lives in `dag/`
 
