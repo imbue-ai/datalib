@@ -10,10 +10,11 @@ use std::sync::Mutex;
 use anyhow::{Context, Result};
 use datalib_etl::progress::Progress;
 use datalib_etl_render::pages::PageSize;
+use datalib_etl_render::problem::Severity;
 use datalib_etl_render::processor::{
     Emitted, Input, ReadScope, RenderCtx, RenderProcessor, RenderUnitEnd,
 };
-use datalib_schema::problems::{ProblemRow, Severity, Stage};
+use datalib_schema::problems::{ProblemRow, Stage};
 use datalib_schema::render_cursor::RenderCursorRow;
 
 use crate::events::{Emitter, OutputClaim};
@@ -139,7 +140,7 @@ async fn run_unboxed(
     // success. These are whole-store counts, not this-run counts: a
     // problem on a document this run skipped is still current, which is
     // the point of the per-document sweep. They leave out the
-    // download's rows copied in beside render's own.
+    // download's, filed beside render's own.
     let of = |s| report.problems.get(&s).copied().unwrap_or(0);
     let (errors, warnings) = (of(Severity::Error), of(Severity::Warning));
     if errors + warnings > 0 {
@@ -148,7 +149,7 @@ async fn run_unboxed(
             errors,
             warnings,
             "rows this source could not fully project \
-             (see `problems` in its indexed_markdown.doltlite_db)"
+             (see `problem_nodes` in its indexed_markdown.doltlite_db)"
         );
         progress.set_message(&format!(
             "{errors} error(s) and {warnings} warning(s) rendering this source"
@@ -597,20 +598,14 @@ pub fn render_source(
             source = %name,
             render_units = sealed.kept,
             "render units that produced no document kept the ones they had \
-             (see `problems` in its indexed_markdown.doltlite_db)"
+             (see `problem_nodes` in its indexed_markdown.doltlite_db)"
         );
     }
-    // A copy of the download's problems an older build carried in here
-    // goes. They are filed after the sweep, under nodes this store still
-    // holds, and whole: writing a document again took those under it.
-    store
-        .replace_stage_problems(Stage::Fetch, &[])
-        .with_context(|| format!("drop the download's problems from {name}'s store"))?;
+    // After the sweep, so under nodes this store still holds.
     if let Some((raw_db, found)) = &found_by_download {
         let step_id = datalib_store_meta::step_of(raw_db)
             .with_context(|| format!("{} is in no step's tree", raw_db.display()))?;
         file_download_problems(&store, processors, &name, &step_id, found)
-            .and_then(|filed| store.replace_entity_items(&filed))
             .with_context(|| format!("file the problems of {name}'s download"))?;
     }
     if !endings.is_empty() {
@@ -811,7 +806,7 @@ fn kept_problem(source_id: &str, document_uuid: &str, ending: &Ending) -> Option
                 "the last render produced no document here, though the rows this was \
                  built from are still upstream; this is what an earlier run rendered",
             )
-            .severity(Severity::Warning),
+            .severity(datalib_schema::problems::Severity::Warning),
             ending.render_version,
         ),
     })
@@ -1182,16 +1177,14 @@ fn download_problems(raw_db: &Path, commit: Option<&str>) -> Result<Vec<ProblemR
     result
 }
 
-/// File what the download `step_id` could not do as nodes. Returns which
-/// node each record is under, for the readers of the raw store's problems
-/// to link them by.
+/// File what the download `step_id` could not do as nodes.
 fn file_download_problems(
     store: &IndexedMarkdownStore,
     processors: &[Box<dyn RenderProcessor>],
     source_id: &str,
     step_id: &str,
     found: &[ProblemRow],
-) -> Result<Vec<(String, String)>> {
+) -> Result<()> {
     store.file_download_problems(step_id, found, |table, id| {
         processors
             .iter()
@@ -1580,12 +1573,12 @@ mod plan_tests {
         }
     }
 
-    /// A download's problem is linked to the node its raw record belongs to
-    /// only when the store holds that node after the sweep, so a link
-    /// always opens something; a record no processor knows, a listing, and
-    /// a node swept away are left unlinked.
+    /// A download's problem is filed under the node its raw record belongs
+    /// to only when the store holds that node after the sweep; one about a
+    /// record no processor knows, a listing or a node swept away is in no
+    /// document.
     #[tokio::test(flavor = "multi_thread")]
-    async fn a_download_problem_is_linked_only_to_a_node_the_store_holds() {
+    async fn a_download_problem_is_filed_only_under_a_node_the_store_holds() {
         let td = tempfile::tempdir().unwrap();
         let root = td.path().join("src/render_markdown");
         write_doc(&root, "kept");
@@ -1627,10 +1620,17 @@ mod plan_tests {
         .to_vec();
         let processors: Vec<Box<dyn RenderProcessor>> =
             vec![Box::new(Resolves("users")), Box::new(Resolves("things"))];
-        let filed =
-            file_download_problems(&store, &processors, "src", "src/ingest", &found).unwrap();
+        file_download_problems(&store, &processors, "src", "src/ingest", &found).unwrap();
+        let alone = store.all_owners().unwrap();
+        let filed = store.problem_nodes(None).unwrap();
         store.close();
-        assert_eq!(filed, [("things:kept".to_string(), "kept".to_string())]);
+        assert_eq!(filed.len(), found.len());
+        let in_a_document: Vec<&str> = filed
+            .iter()
+            .filter(|p| !alone.contains(&p.uuid))
+            .map(|p| p.scope_key.as_str())
+            .collect();
+        assert_eq!(in_a_document, ["things:kept"]);
     }
 
     /// A full render sweeps what the walk did not produce and records

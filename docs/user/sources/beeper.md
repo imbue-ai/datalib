@@ -36,8 +36,8 @@ Lightly used — expect rough edges.
   of a fixed list of bridges (Signal, Google Chat, Slack, WhatsApp,
   Telegram, Discord, LinkedIn, Twitter, Instagram, Facebook, Google
   Messages). Every other chat is counted in a problem row
-  (`unlisted_bridges:<bridge>`), a warning for an unknown bridge and
-  `info` for Beeper's own `hungryserv` and `$space` threads. Its rows are
+  (`unlisted_bridges:<bridge>`), a warning, Beeper's own `hungryserv`
+  and `$space` threads included. Its rows are
   still in the raw store. Cause: Datalib's implementation. Nothing in
   the config changes it.
 - **Nothing is ever removed from the copy.** A message, chat or person

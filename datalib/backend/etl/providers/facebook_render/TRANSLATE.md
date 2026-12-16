@@ -73,7 +73,7 @@ record names its group only in Facebook's sentence about it ("X posted
 in Ten Forward Regulars."), so the group is the one
 `groups/your_group_membership_activity.json` lists that the sentence
 names, the longest first; a group post reads those rows. A group left
-since is not listed: the post sits under no group, and an info row says
+since is not listed: the post sits under no group, and a warning says
 so. A comment in a group (`your_comments_in_groups.json`) is a comment's
 shape plus a `group`, and joins the comments feed.
 
@@ -83,8 +83,7 @@ Facebook adds fields without notice, and a field this crate does not read
 would otherwise vanish without a word. So every Messenger
 message and conversation, every post (both shapes) and every comment
 is checked against the keys read, and each other key is a warning
-in `problems`, on the document and at the item's own section
-(`item_uuid`), with the field, its JSON pointer and — never the value —
+on the document, under the item's own node, with the field, its JSON pointer and — never the value —
 its shape: `int`, `string(12 chars)`, `object{a,b}`. A `label_values`
 entry whose label is not used is `label_values:<label>`; a
 label-less `timestamp_value` that repeats the record's own `timestamp`
@@ -94,20 +93,17 @@ is read. Beside those:
 |---|---|---|
 | `timestamp_ms`, `CoercionFailed` | warning | a message with no usable time |
 | `uri` / `reaction`, `UncoveredType` | warning | a media entry with no file, a reaction with no emoji |
-| `is_geoblocked_for_viewer`, `is_unsent_image_by_messenger_kid_parent` | warning | the export withholds the message |
-| `message`, `Noted` | info | a message with nothing to show; the sample lists its keys |
-| `participants`, `Noted` | info | several deleted accounts in one conversation |
-| `sender_name`, `Noted` | info | a sender the participants do not list, once per sender |
-| `Text`, `Noted` | info | an edit of a post or comment the export no longer has |
-| `title`, `Noted` | info | a group post whose group the membership file does not name |
+| `content`, `NotFound` | warning | the export withholds the message (`is_geoblocked_for_viewer`, `is_unsent_image_by_messenger_kid_parent`) |
+| `group`, `NotFound` | warning | a group post whose group the membership file does not name |
 
 Every table no feed reads (photos and videos outside posts and albums,
 places, search history and more) is counted in one
-`unrendered_tables:all` info row, naming a few.
+`unrendered_tables:all` warning, naming a few.
 
 Counting them over a real export says what to build next:
 
 ```sh
 datalib-doltlite -readonly <root>/<source id>/render_markdown/indexed_markdown.doltlite_db \
-  "SELECT severity, field, sample, count(*) FROM problems GROUP BY 1,2,3 ORDER BY 4 DESC"
+  "SELECT p.severity, p.code, n.name, count(*) FROM problem_nodes p
+     JOIN datalib_nodes n ON n.uuid = p.uuid GROUP BY 1,2,3 ORDER BY 4 DESC"
 ```

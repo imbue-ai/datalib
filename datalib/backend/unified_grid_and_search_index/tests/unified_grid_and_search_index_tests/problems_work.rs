@@ -25,10 +25,6 @@ use super::dolt_backend_integration::{commit, file_problems, insert_rows, writer
 
 /// How many problems each step the request is not about holds.
 const ELSEWHERE: usize = 2_000;
-/// How many other records of the document's own source a download had a
-/// problem with, and render linked to a row, in `entity_items`.
-const LINKED_ELSEWHERE: usize = ELSEWHERE;
-
 /// How many messages the library holds that have no problem.
 const MESSAGES: usize = 20_000;
 
@@ -98,23 +94,12 @@ async fn raw_store(root: &Path, step: &str, rows: &[ProblemRow]) -> PathBuf {
     path
 }
 
-/// A render's store: `document`'s own rows, rows of other documents, and
-/// which row each linked raw record is.
-fn render_store(
-    root: &Path,
-    step: &str,
-    document: (&str, &[ProblemRow]),
-    others: &[ProblemRow],
-    linked: &[(String, String)],
-) -> PathBuf {
+/// A render's store holding `rows`, each about a document.
+fn render_store(root: &Path, step: &str, rows: &[ProblemRow]) -> PathBuf {
     let store =
         IndexedMarkdownStore::open(&root.join(step), datalib_schema::providers::Provider::Test)
             .unwrap();
-    store.put_document_problems(document.0, document.1).unwrap();
-    store
-        .replace_stage_problems(Stage::DatalibNode, others)
-        .unwrap();
-    store.replace_entity_items(linked).unwrap();
+    store.keep_documents(rows).unwrap();
     store.commit("render").unwrap();
     let path = store_path(root, step);
     store.close();
@@ -130,8 +115,8 @@ fn store_path(root: &Path, step: &str) -> PathBuf {
         .unwrap_or_else(|| panic!("no store in {}", dir.display()))
 }
 
-/// Two sources and [`MESSAGES`] messages. One download problem is linked
-/// to the message of the Enterprise's document `log-1`; the Enterprise has
+/// Two sources and [`MESSAGES`] messages. One download problem names
+/// the message of the Enterprise's document `log-1`; the Enterprise has
 /// [`ELSEWHERE`] problems on other documents and records besides, and the
 /// Defiant as many again in each of its steps. The index files each
 /// download's; the ones a render store keeps are not read here.
@@ -166,7 +151,10 @@ async fn library() -> Library {
         Scope::Markdown("log-1"),
         "stardate",
     );
-    let linked = fetch("enterprise", "messages:1");
+    let linked = ProblemRow {
+        item_uuid: Some("msg-1".into()),
+        ..fetch("enterprise", "messages:1")
+    };
     let elsewhere = |source: &str, stage| -> Vec<ProblemRow> {
         (0..ELSEWHERE)
             .map(|i| {
@@ -180,27 +168,18 @@ async fn library() -> Library {
             .map(|i| fetch(source, &format!("messages:other-{i}")))
             .collect()
     };
-    let mut links = vec![("messages:1".to_string(), "msg-1".to_string())];
-    links
-        .extend((0..LINKED_ELSEWHERE).map(|i| (format!("messages:other-{i}"), "msg-other".into())));
     let mut enterprise_raw = fetched_elsewhere("enterprise");
     enterprise_raw.push(linked.clone());
+    let mut enterprise_rendered = elsewhere("enterprise", Stage::DatalibNode);
+    enterprise_rendered.push(own);
     let stores = vec![
         raw_store(&root, "enterprise/ingest", &enterprise_raw).await,
-        render_store(
-            &root,
-            "enterprise/render_markdown",
-            ("log-1", std::slice::from_ref(&own)),
-            &elsewhere("enterprise", Stage::DatalibNode),
-            &links,
-        ),
+        render_store(&root, "enterprise/render_markdown", &enterprise_rendered),
         raw_store(&root, "defiant/ingest", &fetched_elsewhere("defiant")).await,
         render_store(
             &root,
             "defiant/render_markdown",
-            ("defiant-log", &[]),
             &elsewhere("defiant", Stage::DatalibNode),
-            &[],
         ),
     ];
     let index = writer(&root).await;

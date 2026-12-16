@@ -26,10 +26,6 @@ pub use datalib_step_protocol::problems::{Outcome, Reason, ScopeKind, Severity, 
 pub const BY_SCOPE_INDEX_DDL: &str =
     "CREATE INDEX IF NOT EXISTS problems_by_scope ON problems (scope_kind, scope_key)";
 
-/// The scope key of a row the grid index records itself: a source's
-/// render store it could not read. Every other row in the index is a copy.
-pub const INDEX_OWN_SCOPE_KEY: &str = "render_store";
-
 /// The `problems` table's shape: the rung of the framework's shared ladder
 /// (`datalib_etl::doltlite_raw::SHARED_LADDER`) that gave it this build's
 /// shape. Every store holding the table records how far up that ladder it
@@ -208,60 +204,45 @@ impl Problem {
 
 /// One problem, on one record, in one store.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, PortableTable)]
-#[portable_table(
-    table = "problems",
-    primary_key = "problem_uuid",
-    // The search bar's keys are on the columns they filter.
-    search(
-        order = "changed_at_utc desc, problem_uuid asc",
-        range = "changed_at_utc"
-    )
-)]
+#[portable_table(table = "problems", primary_key = "problem_uuid")]
 pub struct ProblemRow {
     /// Minted by `datalib_id::problem_id` from the columns that name
     /// the problem and [`Problem::thing`] — never from the sample or the stamps — so a re-run
     /// of the same code over the same record mints the same id.
-    #[col(sql = "TEXT", search = "problem", alias = "problem_uuid")]
+    #[col(sql = "TEXT")]
     pub problem_uuid: String,
     /// The id of the source that produced this, matching its rows'
     /// `datalib_nodes.source_id`.
-    #[col(sql = "TEXT", search = "source")]
+    #[col(sql = "TEXT")]
     pub source_id: String,
-    #[col(sql = "TEXT", enum, search)]
+    #[col(sql = "TEXT", enum)]
     pub stage: Stage,
-    #[col(sql = "TEXT", enum, search)]
+    #[col(sql = "TEXT", enum)]
     pub severity: Severity,
-    #[col(sql = "TEXT", enum, search)]
+    #[col(sql = "TEXT", enum)]
     pub outcome: Outcome,
-    #[col(sql = "TEXT", enum, search)]
+    #[col(sql = "TEXT", enum)]
     pub reason: Reason,
-    #[col(sql = "TEXT", enum, search = "scope", alias = "scope_kind")]
+    #[col(sql = "TEXT", enum)]
     pub scope_kind: ScopeKind,
     /// The sweep key: the `document_uuid` of the document the record
     /// belongs to, or — when the failure happened before we knew that —
     /// the raw-store entity id.
-    #[col(
-        sql = "TEXT",
-        search = "doc",
-        alias = "document_uuid",
-        alias = "markdown_uuid",
-        alias = "scope_key"
-    )]
+    #[col(sql = "TEXT")]
     pub scope_key: String,
     /// The `datalib_nodes.uuid` the record has, or would have had; `None`
     /// for a problem about the whole document or entity. With a
     /// markdown scope this is the section the document view can scroll
-    /// to. On a fetch-stage row it is the row the raw entity is or
-    /// belongs to, set only where the render store holds that row.
-    #[col(sql = "TEXT", search = "item", alias = "item_uuid", alias = "uuid")]
+    /// to.
+    #[col(sql = "TEXT")]
     pub item_uuid: Option<String>,
-    #[col(sql = "TEXT", search, like)]
+    #[col(sql = "TEXT")]
     pub field: Option<String>,
     #[col(sql = "TEXT")]
     pub path: Option<String>,
-    #[col(sql = "TEXT", search, like)]
+    #[col(sql = "TEXT")]
     pub rule: Option<String>,
-    #[col(sql = "TEXT", like)]
+    #[col(sql = "TEXT")]
     pub sample: String,
     /// When this problem was first recorded, in UTC. Stamped by the
     /// store that first holds it, not the writer, and carried through

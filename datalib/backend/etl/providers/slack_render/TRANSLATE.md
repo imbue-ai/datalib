@@ -129,10 +129,9 @@ too, and a `plain_text` object reads as typed.
 - A link is made only of an `http`, `https` or `mailto` address.
 
 What is still not drawn (a `call`, `table`, `input` or `file` block, an
-attachment with nothing to show) gets one `info` row on the document,
-on the first message holding it, naming the kinds:
-`2 messages here hold what is not shown: call block, table block`. Not a
-warning: it is no fault of the sync.
+attachment with nothing to show) is said under its message: *Not shown
+here: call block, table block.* It is no problem of the sync, so it is
+not one in `kind:Problem`.
 
 ## mrkdwn
 

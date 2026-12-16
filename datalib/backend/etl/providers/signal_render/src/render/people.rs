@@ -36,6 +36,7 @@ pub fn directory(
             contact.names = r.display_name.iter().cloned().collect();
             contact.handles = handles.into_iter().map(ContactHandle::of).collect();
             Some(ContactDoc {
+                differs_in: Vec::new(),
                 doc_uuid: ids::recipient(source_id, &contact.key).uuid,
                 contact,
                 group_label: "People".to_string(),
