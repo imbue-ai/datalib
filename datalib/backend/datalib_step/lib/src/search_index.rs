@@ -1814,7 +1814,7 @@ mod tests {
         let root = dir.path();
         let titled = |title: &str| RenderedDocument {
             front: datalib_etl_render::front_matter::Front::new().name("title", title),
-            ..rendered_doc("d1", thread("Engage."))
+            ..rendered_doc("d1", thread("d1", "Engage."))
         };
         commit(root, &[titled("Ten Forward")], &[]);
         update(root).await;
