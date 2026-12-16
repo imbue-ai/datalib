@@ -40,7 +40,10 @@ def mute(a):
                 "datalib:node/00000000-0000-8ca5-8d66-23a72e8fac26",
                 "datalib:node/00000000-0000-84fa-98a1-d2ea00248fb5",
             ],
-            "shown_as": ["claude-api: a stardate is no date", "facebook: a photo's key"],
+            "shown_as": [
+                "claude-api: a stardate is no date",
+                "facebook: a photo's key",
+            ],
             "role": "muted",
             "in": True,
         },
@@ -66,11 +69,7 @@ def mute(a):
     a.annotations(
         "POST",
         "/review/confirm",
-        {
-            "annotations": [
-                s["annotation_uuid"] for s in said["about"][missing_photo]
-            ]
-        },
+        {"annotations": [s["annotation_uuid"] for s in said["about"][missing_photo]]},
     )
 
 
