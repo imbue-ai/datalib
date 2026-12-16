@@ -699,6 +699,12 @@ and cannot be a warning. A renamed table is therefore an orphan plus a
 new empty table — and the new table clears the cursors, which is what
 keeps the rename from being silent.
 
+A render store holds nothing a render cannot make again, so there the
+orphan goes: its owner's open drops every table `store_tables` does not
+name (`IndexedMarkdownStore::drop_tables_of_earlier_builds`). Retiring
+one is deleting it from that list. The file gets smaller once its
+history is folded (`datalib-pipeline compact`).
+
 `declared_columns` learns a DDL's columns by parsing it into a probe table in
 an **in-memory** database. Never against the store being opened: a
 create+drop there still appends chunks to the file
