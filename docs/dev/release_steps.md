@@ -122,7 +122,13 @@ hash, not by `latest`, for the reason in
 After a release publishes, `uv run python scripts/release/pin_release.py vX.Y.Z`
 rewrites all four from what GitHub reports, which needs `gh` to hold
 `read:packages` (`gh auth refresh -s read:packages`). Wait for that tag's
-`devcontainer.yml` first, or it stops for want of the image. It refuses a release that is a draft, is not immutable, or has no
+`devcontainer.yml` first, or it stops for want of the image. If that run
+failed, the tag never gets an image, since a re-run builds the tag's own tree:
+fix the Dockerfile on `main`, dispatch `devcontainer.yml` there, and pass the
+tag it prints as `--devcontainer-tag sha-<commit>`. Only CI's image changes;
+the release is checked the same way.
+
+It refuses a release that is a draft, is not immutable, or has no
 successful `release.yml` run on its tag's commit. It then downloads the five
 tarballs, about 450 MB, and refuses any of them, and the image, that
 `gh attestation verify` does not pass for `release.yml` at that tag and

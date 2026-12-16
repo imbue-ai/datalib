@@ -126,15 +126,17 @@ pub fn build_where<C: Column>(q: &ParsedQuery<C>) -> (String, Vec<String>) {
         // typed that way too.
         let uuid = datalib_uuid_text::canonical(&term.value);
         // `upstream_id` is as the source wrote it, which a uuid's term is
-        // not.
+        // not. Datalib's own id for a row is a uuid too, and `id:` takes
+        // either.
         if let (Some(uuid), true) = (&uuid, col == DatalibNodeColumn::UpstreamId.as_str()) {
             let not = if term.negate { "NOT " } else { "" };
             clauses.push(format!(
                 "rowid {not}IN (SELECT t.row_id FROM terms t WHERE t.kind = {} \
-                 AND t.val_id IN (SELECT val_id FROM vals WHERE value = ?))",
+                 AND t.val_id IN (SELECT val_id FROM vals WHERE value = ?) \
+                 UNION SELECT row_id FROM rows WHERE uuid = ?)",
                 SearchTermKind::UpstreamId.code()
             ));
-            params.push(uuid.clone());
+            params.extend([uuid.clone(), uuid.clone()]);
             continue;
         }
         let value = uuid.unwrap_or_else(|| term.value.clone());
@@ -840,9 +842,10 @@ mod tests {
         assert_eq!(
             sql,
             " WHERE rowid IN (SELECT t.row_id FROM terms t WHERE t.kind = 15 \
-             AND t.val_id IN (SELECT val_id FROM vals WHERE value = ?))"
+             AND t.val_id IN (SELECT val_id FROM vals WHERE value = ?) \
+             UNION SELECT row_id FROM rows WHERE uuid = ?)"
         );
-        assert_eq!(params, ["1701d000-abcd-4e00-a000-0000000000ef"]);
+        assert_eq!(params, ["1701d000-abcd-4e00-a000-0000000000ef"; 2]);
         let (sql, _) = build_where(&parse_query("-id:1701d000-abcd-4e00-a000-0000000000ef"));
         assert!(sql.starts_with(" WHERE rowid NOT IN ("), "{sql}");
         let (sql, params) = build_where(&parse_query("id:M-ncc1701-0042"));

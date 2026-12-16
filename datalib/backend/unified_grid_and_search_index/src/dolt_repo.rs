@@ -1,7 +1,7 @@
 //! `DoltRepo` — production [`IndexRepo`](crate::repo::IndexRepo) backed
 //! by a `sqlx::SqlitePool` against the grid index on disk. Every request
 //! reads inside one read transaction, so it sees one state of the index
-//! (`docs/dev/datalib_nodes.md` § "Consumer side").
+//! (`docs/dev/search.md` §"What a search reads").
 
 use std::path::PathBuf;
 use std::sync::Arc;

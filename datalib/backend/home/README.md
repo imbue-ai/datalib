@@ -50,9 +50,9 @@ hangs nothing: walking up from a folder in it fails with an error naming
 the loop (`Store::folders_above`), and removing a folder in it removes
 the loop, since the walk down keeps each entry once (`UNION`, never
 `UNION ALL`).
-Each change is one commit (`doltlite_raw::commit_run`), and the file is
-made by the first one. It is under `datalib_curated/`, so no reset, purge
-or re-download touches it.
+The file is made by the first change. It is a curated store: each change
+is a commit, and nothing resets it
+([`app_stores.md`](../../../docs/dev/app_stores.md#the-curated-stores)).
 
 Its one writer and reader is the `unified_grid_and_search_index` applet
 (`applets/src/unified_grid_and_search_index/home.rs`), which also answers

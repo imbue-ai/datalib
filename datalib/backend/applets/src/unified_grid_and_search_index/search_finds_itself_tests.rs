@@ -780,6 +780,21 @@ async fn by_each_id_pasted(f: Arc<Fixture>) -> Findings {
         found
             .coverage
             .checked("pasted: its own uuid", &f.source_of(&uuid));
+        // `id:` takes it too, and keeps that row alone.
+        let query = format!("id:{uuid}");
+        let got: BTreeSet<String> = every_uuid(&s, &query, None)
+            .await
+            .into_iter()
+            .map(|r| r.uuid)
+            .collect();
+        if got != BTreeSet::from([uuid.clone()]) {
+            found
+                .failures
+                .push(format!("`{query}` found {got:?}, not its own row"));
+        }
+        found
+            .coverage
+            .checked("id: its own uuid", &f.source_of(&uuid));
     }
     found
 }
