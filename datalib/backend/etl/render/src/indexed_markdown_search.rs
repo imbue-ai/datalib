@@ -1,7 +1,7 @@
 // What the search index's keyword pass reads of a render store: which
 // documents and pieces changed between two commits, what each document's
 // nodes take from the document as a whole (its frame), and the nodes
-// around a change drawn again. `docs/dev/search.md` §"Filed node by node".
+// around a change drawn again (`datalib/backend/search_index/README.md`).
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 

@@ -68,20 +68,49 @@ up to the number a reader last saw.
 keeps, per source, the render store commit its last finished pass read,
 that commit's tree and the text version it drew with. The next pass
 reads the render store's diff since that commit
-(`IndexedMarkdownStore::index_keys_since`) and looks only at the
-documents it names: a document whose row, rows, filings, layout or
-pieces changed. It reads every document's key instead when there is no
-commit to diff from (the first pass, a new text version, a cut-short
-pass), or when a place that documents sit under was renamed or moved,
-since that moves the `In:` line of every document below it and the
-render store keeps no index to find them by. The tree names the commit
-again after a compaction folds the store's history, as the grid
-index's cursor does. A pass writes a source in many short transactions,
-so it deletes the source's `search_sources` row before it writes
-anything of the source and writes it again once every document is in
-(`keyword_pass` in `datalib_step/lib/src/search_index.rs`): a pass that
-stops halfway leaves no row, and the next one compares each of the
-source's documents with what the index holds.
+(`IndexedMarkdownStore::index_changes_since`) and looks only at the
+documents it names: a document whose row, rows, filings or pieces
+changed, with the order keys of the pieces that changed and the uuids
+of the rows that did. With no commit to diff from (the first pass, a new
+text version, a cut-short pass) it draws every document whole, and
+`Index::put` leaves alone each one whose digest and frame it already
+holds. The tree names the commit again after a compaction folds the
+store's history, as the grid index's cursor does. A pass writes a
+source in many short transactions, so it deletes the source's
+`search_sources` row before it writes anything of the source and writes
+it again once every document is in (`keyword_pass` in
+`datalib_step/lib/src/search_index.rs`): a pass that stops halfway
+leaves no row, and the next one draws every document again.
+
+**A document is filed under the digest of its nodes and its frame.**
+The digest (`NodeDigest`) is the XOR of a mark for each node, the mark
+being BLAKE3 of the node's uuid and its hash, so the index can take one
+node out and put another in without reading the rest, and still hold
+the digest the whole document drawn again would give. The frame
+(`text::frame`) is a hash of what every node takes from the document as
+a whole: its title, its head (a page's facts line, with its `Source:`
+and `In:` lines) and whether its first piece is a message.
+
+**A conversation with no head is drawn again only around what
+changed** (`IndexedMarkdownStore::index_nodes`, `Index::put_nodes`). A
+named document is drawn that way when the index holds it with the same
+frame, it has no head and opens with a message (`text::by_node`), and
+at most 64 of its pieces and rows changed; otherwise it is drawn whole.
+For each changed piece the store reads outward to the ends of the nodes
+that hold the piece before it, the piece itself and the piece after it,
+plus every node that shows a changed row. A node starts at the first
+piece naming its uuid that has a lead and words
+(`starts_node`), so the walk back stops at the first such piece and the
+walk forward at the next. A node whose uuid was named by a changed piece
+and that no longer starts anywhere is removed. An appended message
+draws the message before it and itself, whatever the chat's length
+(`an_appended_message_is_indexed_the_same_in_a_long_chat`), and a chat
+changed this way holds what drawing it whole would
+(`a_chat_filed_node_by_node_is_held_as_one_drawn_whole`). A place
+renamed or moved above documents changes no piece, so the diff names
+none of the documents below it; the pass then compares every
+document's frame with the one the index holds and draws whole those
+that differ.
 
 **A new text version empties the keyword tables once.** Every document's
 key and every node's hash hold `INDEX_TEXT_VERSION`, so a build that
@@ -140,14 +169,10 @@ words, which decides whether a chunk that is only the head is dropped
 
 **`search_chunked` looks like `search_documents`, and is kept apart from
 it on purpose.** Each has one row per document, with its source, text
-hash and text version, and while every source's `embed` is current the
-two agree row for row. The text hash is the rendering's
-`node_renders.text_hash_blake3` hashed with the names of the places the
-document sits in (`IndexKey::drawn_now_at`), since its text's `In:` line
-names them: a document moved or whose folder is renamed is drawn again
-though its rendering did not change. They record different things: `search_documents`
-is the rendering the keyword index holds, and `search_chunked` is the
-rendering an `embed` cut the chunks beside it from. The cache cannot
+digest and text version, and while every source's `embed` is current
+the two agree row for row. They record different things:
+`search_documents` is the drawing the keyword index holds, and
+`search_chunked` is the drawing an `embed` cut the chunks beside it from. The cache cannot
 read the second from the first:
 
 1. **They differ whenever a source's `embed` is behind.** The keyword

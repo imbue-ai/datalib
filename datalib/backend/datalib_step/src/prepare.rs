@@ -2128,7 +2128,7 @@ mod tests {
             index.close().await;
         };
         put(datalib_search_index::IndexKey {
-            text_hash_blake3: "h".into(),
+            digest: "h".into(),
             text_version: 0,
         })
         .await;
