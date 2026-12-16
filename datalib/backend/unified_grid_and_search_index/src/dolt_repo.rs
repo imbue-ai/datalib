@@ -22,7 +22,7 @@ use crate::kind_columns::{KindColumn, RowValue};
 use crate::places::{self, Key, Place, PlacesPage};
 use crate::query::ParsedQuery;
 use crate::repo::{
-    DocRow, DocumentProblem, DocumentStore, EdgeRowOut, IndexRepo, Listing, MapDocRow,
+    DocRow, DocumentProblem, DocumentStore, EdgeRowOut, IndexRepo, Listing, MapDocRow, MatchingRows,
 };
 use crate::search::{AboveNode, SearchRow};
 use crate::sort::{default_order, order_by, Sort};
@@ -472,6 +472,17 @@ fn search_row_select() -> String {
     names.join(", ")
 }
 
+/// Every row of the documents one bound JSON array names, for a page's hits
+/// to land on: an index's columns alone, since a page of long chats has a
+/// hundred thousand. By uuid: an item's is time-prefixed, so a document's
+/// messages come in the order they were said.
+pub fn landing_rows_sql(datalib_nodes: &str) -> String {
+    format!(
+        "SELECT uuid, document_uuid, is_document FROM {datalib_nodes} \
+         WHERE document_uuid IN (SELECT value FROM json_each(?)) ORDER BY uuid"
+    )
+}
+
 /// What `ordered_uuids` runs, with its parameters.
 pub fn listing_sql(q: &ParsedQuery, sort: &[Sort], within: &[Within]) -> (String, Vec<String>) {
     ordered_sql("datalib_nodes", q, sort, within)
@@ -578,7 +589,7 @@ impl DoltRepo {
         // literal index name and `build_where`'s static column names;
         // every value is bound.
         let mut query = Sql::dynamic(
-            sql_id!("unified_grid_and_search_index.list_rows_matching"),
+            sql_id!("unified_grid_and_search_index.list_matches_by_document"),
             sql,
         )
         .query();
@@ -1668,21 +1679,18 @@ impl IndexRepo for DoltRepo {
             .map_err(|e| RepoError::Internal(format!("decode document_uuid: {e}")))
     }
 
-    async fn matching_rows(
-        &self,
-        q: &ParsedQuery,
-    ) -> Result<Vec<(String, String, bool)>, RepoError> {
+    async fn matching_rows(&self, q: &ParsedQuery) -> Result<Vec<MatchingRows>, RepoError> {
         let rows = self.matching(q, KEPT_ROWS).await?;
         rows.iter()
             .map(|r| {
-                Ok((
-                    r.try_get("uuid")?,
-                    r.try_get("document_uuid")?,
-                    r.try_get::<i64, _>("is_document")? != 0,
-                ))
+                Ok(MatchingRows {
+                    document_uuid: r.try_get("document_uuid")?,
+                    uuids: serde_json::from_str(r.try_get("uuids")?)?,
+                    own_row: r.try_get::<i64, _>("own_row")? != 0,
+                })
             })
-            .collect::<Result<_, sqlx::Error>>()
-            .map_err(|e| RepoError::Internal(format!("decode a matching row: {e}")))
+            .collect::<anyhow::Result<_>>()
+            .map_err(|e| RepoError::Internal(format!("decode a document's matching rows: {e}")))
     }
 
     async fn documents_kept(
@@ -1742,14 +1750,7 @@ impl IndexRepo for DoltRepo {
         // Audited: `at.datalib_nodes` is a literal; the ids are bound.
         let rows = match Sql::dynamic(
             sql_id!("unified_grid_and_search_index.list_rows_of_documents"),
-            format!(
-                // By uuid: an item's is time-prefixed, so a document's
-                // messages come in the order they were said.
-                "SELECT uuid, kind, document_uuid, provider, is_document \
-             FROM {} WHERE document_uuid IN (SELECT value FROM json_each(?)) \
-             ORDER BY uuid",
-                at.datalib_nodes
-            ),
+            landing_rows_sql(at.datalib_nodes),
         )
         .query()
         .bind(wanted)
@@ -1764,9 +1765,7 @@ impl IndexRepo for DoltRepo {
             .map(|r| {
                 Ok::<_, sqlx::Error>(DatalibNodeRef {
                     uuid: r.try_get("uuid")?,
-                    kind: r.try_get("kind")?,
                     document_uuid: r.try_get("document_uuid")?,
-                    provider: r.try_get("provider")?,
                     is_document: r.try_get("is_document")?,
                 })
             })

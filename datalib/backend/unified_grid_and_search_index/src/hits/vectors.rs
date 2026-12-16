@@ -1,20 +1,6 @@
 //! What a search by meaning is asked with, and the arithmetic that scores
 //! a chunk's vector against the query's.
 
-use std::collections::HashSet;
-
-/// What a search's structured terms keep of one document: what its
-/// chunks may rank it by.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Kept {
-    /// The document's own row: every chunk.
-    Whole,
-    /// Only these rows, by uuid: a chunk that covers none of them was
-    /// written by someone, or at a time, the search leaves out. Text that
-    /// is no message's (a page's body) is the document's own row.
-    Sections(HashSet<String>),
-}
-
 /// `(v·q, v·v)`, in one pass. On x86_64 the same loop is compiled a
 /// second time for AVX2 and taken when the CPU has it; the baseline
 /// target there has only SSE2. ARM's baseline NEON needs no second copy.

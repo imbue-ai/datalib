@@ -7,10 +7,10 @@ use std::sync::Arc;
 
 use datalib_runtime::layout;
 use datalib_search_index::chunk::{chunk_hash, four_bytes_a_token};
+use datalib_search_index::Kept;
 use datalib_search_index::{model_key, ChunkedDoc, Index, IndexDoc, IndexSection, InferenceCache};
 use datalib_sql::test_sql;
 use datalib_unified_grid_and_search_index::hits::mapping::Place;
-use datalib_unified_grid_and_search_index::hits::vectors::Kept;
 use datalib_unified_grid_and_search_index::search_index::HeldVectors;
 
 fn doc(source: &str, uuid: &str, messages: &[(&str, &str)]) -> IndexDoc {

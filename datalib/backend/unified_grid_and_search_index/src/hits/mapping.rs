@@ -52,9 +52,7 @@ pub struct Landed {
 #[derive(Debug, Clone)]
 pub struct DatalibNodeRef {
     pub uuid: String,
-    pub kind: String,
     pub document_uuid: String,
-    pub provider: String,
     /// The row that is the whole document, as opposed to a place inside it.
     pub is_document: bool,
 }
@@ -238,20 +236,18 @@ mod tests {
     const CHAT: &str = "00000000-0000-8000-aaaa-0000000000c1";
     const OTHER: &str = "00000000-0000-8000-bbbb-0000000000d2";
 
-    fn row(uuid: &str, kind: &str, document: &str, provider: &str) -> DatalibNodeRef {
+    fn row(uuid: &str, document: &str) -> DatalibNodeRef {
         DatalibNodeRef {
             uuid: uuid.to_string(),
-            kind: kind.to_string(),
             document_uuid: document.to_string(),
-            provider: provider.to_string(),
             is_document: false,
         }
     }
 
-    fn document(uuid: &str, kind: &str, document: &str, provider: &str) -> DatalibNodeRef {
+    fn document(uuid: &str, document: &str) -> DatalibNodeRef {
         DatalibNodeRef {
             is_document: true,
-            ..row(uuid, kind, document, provider)
+            ..row(uuid, document)
         }
     }
 
@@ -276,10 +272,7 @@ mod tests {
 
     /// The message rows of `id`'s two-message chat.
     fn two_messages(id: &str) -> Vec<DatalibNodeRef> {
-        vec![
-            row(FIRST, "User Input", id, "claude"),
-            row(SECOND, "LLM Response", id, "claude"),
-        ]
+        vec![row(FIRST, id), row(SECOND, id)]
     }
 
     const FIRST: &str = "aaaaaaaa-0000-0000-0000-000000000001";
@@ -317,7 +310,7 @@ mod tests {
     #[test]
     fn a_hit_lands_on_the_item_the_index_names() {
         let mut rows = two_messages(CHAT);
-        rows.push(document(CHAT, "Chat", CHAT, "claude"));
+        rows.push(document(CHAT, CHAT));
         let idx = GridIndex::new(rows);
         for (uuid, says) in [(FIRST, "first message"), (SECOND, "second message")] {
             let (row, quoted) = land_in_chat(&idx, Some(uuid), false).unwrap();
@@ -363,7 +356,7 @@ mod tests {
     #[test]
     fn a_hit_on_a_dropped_message_lands_on_its_kept_document() {
         let mut rows = two_messages(CHAT);
-        rows.push(document(CHAT, "Chat", CHAT, "claude"));
+        rows.push(document(CHAT, CHAT));
         let idx = GridIndex::new(rows).within([CHAT.to_string()].into());
         let (row, _) = land_in_chat(&idx, Some(FIRST), false).unwrap();
         assert_eq!(row.uuid, CHAT);
@@ -374,11 +367,7 @@ mod tests {
     /// caller may find it cannot read.
     #[test]
     fn a_hit_whose_text_cannot_be_read_still_lands() {
-        let idx = GridIndex::new(vec![
-            row("u1", "User Input", CHAT, "claude"),
-            row("u2", "LLM Response", CHAT, "claude"),
-            row("u3", "Chat", OTHER, "claude"),
-        ]);
+        let idx = GridIndex::new(vec![row("u1", CHAT), row("u2", CHAT), row("u3", OTHER)]);
         let landed = idx.land(CHAT, &on_item(Some("u2")), false).unwrap();
         assert_eq!(landed.row.uuid, "u2");
         assert_eq!(landed.quote.as_deref(), Some("u2"));
@@ -398,7 +387,7 @@ mod tests {
             SECOND
         );
         assert!(land_in_chat(&without, Some(SECOND), true).is_none());
-        rows.push(document("conv", "Chat", CHAT, "claude"));
+        rows.push(document("conv", CHAT));
         let with = GridIndex::new(rows);
         assert_eq!(
             land_in_chat(&with, Some(SECOND), true).unwrap().0.uuid,
@@ -413,7 +402,7 @@ mod tests {
     #[test]
     fn a_document_search_quotes_the_message_it_matched() {
         let mut rows = two_messages(CHAT);
-        rows.push(document(CHAT, "Chat", CHAT, "claude"));
+        rows.push(document(CHAT, CHAT));
         let idx = GridIndex::new(rows)
             .with_terms("second")
             .within([CHAT.to_string()].into());
@@ -427,7 +416,7 @@ mod tests {
     /// A hit lands nowhere when it names a document the grid does not have.
     #[test]
     fn a_hit_on_a_document_the_grid_lacks_lands_nowhere() {
-        let idx = GridIndex::new(vec![row("u1", "Chat", CHAT, "claude")]);
+        let idx = GridIndex::new(vec![row("u1", CHAT)]);
         let h = SearchHit {
             place: Some(Place::Item { uuid: None }),
             ..hit("")
