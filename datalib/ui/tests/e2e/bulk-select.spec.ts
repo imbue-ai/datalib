@@ -283,3 +283,57 @@ test("contacts are labelled together, and a label's own row takes a drop and a n
     await request.delete(`/applet/datalib_contacts/contact/${id}`);
   }
 });
+
+/// A row that arrives lands at the top, as new mail does: a person there
+/// sees it, and one who has scrolled down keeps the row they are reading.
+test("a newer result shows at the top, and moves nobody who has scrolled down", async ({
+  page,
+  request,
+}) => {
+  const label = `Subspace messages ${Date.now()}`;
+  // Messages: a label on a person or a place finds more than that one row.
+  const messages = encodeURIComponent('kind:"Discord Message"');
+  const r = await request.get(`${SEARCH}?q=${messages}&limit=60`);
+  const newestFirst = ((await r.json()) as { rows: { uuid: string }[] }).rows.map((x) => x.uuid);
+  const [newest, newer, ...older] = newestFirst;
+  expect(older.length, "enough rows to scroll").toBeGreaterThan(20);
+  const file = async (uuids: string[]) => {
+    const done = await request.post("/applet/datalib_annotations/file", {
+      data: { targets: uuids.map((u) => `datalib:node/${u}`), label, in: true },
+    });
+    expect(done.ok(), await done.text()).toBe(true);
+  };
+  await file(older);
+
+  const grid = page.locator(".grid-box .slick-viewport").first();
+  const atTop = () =>
+    grid.evaluate((view) => {
+      const top = view.getBoundingClientRect().top;
+      const row = [...view.querySelectorAll(".slick-row")]
+        .map((el) => ({ at: Number(el.getAttribute("data-row")), box: el.getBoundingClientRect() }))
+        .filter(({ box }) => box.bottom > top + 1)
+        .sort((a, b) => a.at - b.at)[0];
+      const api = (window as unknown as { __fwGridApi: GridApi }).__fwGridApi;
+      return row ? api.uuidAt(row.at) : null;
+    });
+  const first = () =>
+    page.evaluate(() => (window as unknown as { __fwGridApi: GridApi }).__fwGridApi.uuidAt(0));
+
+  const q = `label:"${label}"`;
+  await page.goto("/" + encodeURIComponent(`searchView(${JSON.stringify({ q })})`));
+  await viewTab(page, "Table").click();
+  await expect.poll(first).toBe(older[0]);
+  await expect.poll(atTop).toBe(older[0]);
+
+  await file([newer!]);
+  await expect.poll(first).toBe(newer);
+  expect(await atTop(), "someone at the top sees what arrives").toBe(newer);
+
+  await grid.evaluate((el) => (el.scrollTop = el.scrollHeight / 3));
+  await expect.poll(atTop).not.toBe(newer);
+  const reading = await atTop();
+  await file([newest!]);
+  await expect.poll(first).toBe(newest);
+  expect(await atTop(), "someone further down stays where they were").toBe(reading);
+  await removeLabel(request, label);
+});

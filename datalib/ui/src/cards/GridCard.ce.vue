@@ -132,7 +132,6 @@ import {
   type Page,
   type PagedWindow,
 } from "@/grid/pagedWindow";
-import { nowRow } from "@/grid/nowRow";
 import {
   countsByKey,
   groupItems,
@@ -332,7 +331,7 @@ const notices = computed(() => searchNotices(searchEcho.value));
 const total = ref(0);
 /// How many of the search's rows are still to come, when it is ordered
 /// newest first by a date: a calendar's meetings ahead. The grid opens
-/// at now, below them.
+/// at now, those above it.
 let nowAt: number | null = null;
 const hasNow = ref(false);
 const loading = ref(false);
@@ -849,11 +848,8 @@ let inflight: AbortController | null = null;
 /// The rows the grid holds, a prefix of the search's.
 let win: PagedWindow<Row, number> | null = null;
 /// The search they answer. Replaced, never mutated, so a page that comes
-/// back for a search since replaced can tell. `tail` is the default
-/// order, newest first, which the grid shows the other way up: newest at
-/// the bottom, where it opens, with older rows loading above. Rows a
-/// sync adds then land below the ones on screen instead of moving them.
-let shown: { q: string; sort: string | null; tail: boolean } | null = null;
+/// back for a search since replaced can tell.
+let shown: { q: string; sort: string | null } | null = null;
 /// The person's wait for the rows of a search not yet on screen: from
 /// the card opening, or from asking a search other than the one shown.
 /// A search that replaces one still on its way keeps the earlier start.
@@ -910,11 +906,6 @@ function gettersOf(by: string[]): Getter<Row>[] {
   );
 }
 
-/// The rows in the order the grid shows them.
-function display(rows: Row[]): Row[] {
-  return shown?.tail ? [...rows].reverse() : rows;
-}
-
 /// An answer as a page of the rows, read on by offset.
 function searchPage(r: SearchResponse): Page<Row, number> {
   return { rows: r.rows, next: r.next_offset, total: r.total, at: r.at };
@@ -958,14 +949,11 @@ async function runSearch(q: string, refresh = false) {
     if (r.columns?.length && JSON.stringify(r.columns) !== JSON.stringify(columns.value)) {
       columns.value = r.columns;
     }
+    const keep = again ? placeToKeep() : "row";
     win = firstWindow(searchPage(r));
-    // The search's rank is not an order in time.
-    const ranked = !!r.query_echo.free_text;
-    if (!again) {
-      shown = { q, sort, tail: sort === null && !ranked };
-      nowAt = r.now_at ?? null;
-      hasNow.value = nowAt !== null;
-    }
+    if (!again) shown = { q, sort };
+    nowAt = r.now_at ?? null;
+    hasNow.value = nowAt !== null;
     rows.value = win.rows;
     total.value = r.total;
     searchError.value =
@@ -973,7 +961,7 @@ async function runSearch(q: string, refresh = false) {
     searchIndexMissing.value = r.query_echo.search_index_missing === true;
     shownQuery.value = q;
     searchEcho.value = r.query_echo ?? null;
-    if (again) showChanged(true);
+    if (again) showChanged(true, keep);
     else {
       showNew();
       answered(q, "rows", { rows: win.rows.length, total: r.total });
@@ -1024,7 +1012,7 @@ async function loadThrough(through: number, uuid: string | null = null) {
       win = next;
       rows.value = win.rows;
       total.value = r.total;
-      showChanged(false);
+      showChanged(false, "row");
     } catch (e) {
       if (search !== shown || !win) return;
       win = withoutPage(win, fetch.from);
@@ -1045,15 +1033,18 @@ function loadWanted() {
     return;
   }
   if (!vueGrid || !win) return;
-  const { top, bottom } = vueGrid.slickGrid.getViewport();
-  // Shown the other way up, the search's far end is the grid's top.
-  const nearing = shown?.tail ? win.rows.length - 1 - top : bottom;
+  const nearing = vueGrid.slickGrid.getViewport().bottom;
   const seeking = seekingSelection ? sel.value : null;
   void loadThrough(seeking ? win.rows.length : nearing + MARGIN, seeking);
 }
 
-/// Bring now into view: the newest row that is not still to come, with
-/// what is to come beyond it. The rows up to it are loaded first.
+/// The row now falls at: the newest that is not still to come.
+function nowRow(): number | null {
+  return nowAt === null || !win?.rows.length ? null : Math.min(nowAt, win.rows.length - 1);
+}
+
+/// Put now at the top of the grid, what is to come above it. The rows up
+/// to it are loaded first.
 async function goToNow() {
   const search = shown;
   while (
@@ -1068,17 +1059,8 @@ async function goToNow() {
     // A page that failed to arrive: its error is on screen.
     if (win && win.rows.length === held && !loadingMore) break;
   }
-  if (search !== shown || !shown || !vueGrid || !win || nowAt === null) return;
-  const at = nowRow(nowAt, win.rows.length, shown.tail);
-  if (!at) return;
-  const grid = vueGrid.slickGrid;
-  if (at.edge === "top") return grid.scrollRowToTop(at.row);
-  // Measured off the viewport itself: the grid's own bottom-edge scroll
-  // (`scrollRowIntoView`) leaves the row half under the edge here.
-  const viewportHeight = grid.getViewportNode()?.clientHeight ?? 0;
-  const rowHeight = grid.getOptions().rowHeight ?? 0;
-  grid.scrollTo(Math.max(0, (at.row + 1) * rowHeight - viewportHeight));
-  grid.render();
+  const at = nowRow();
+  if (search === shown && vueGrid && at !== null) vueGrid.slickGrid.scrollRowToTop(at);
 }
 
 /// Load pages until `uuid`'s row is held, and say where it is: null when
@@ -1136,7 +1118,7 @@ async function runGrouped(q: string, refresh: boolean) {
       windows,
       counts: countsByKey(r.groups, gettersOf(by)),
     };
-    shown = { q, sort, tail: false };
+    shown = { q, sort };
     nowAt = null;
     hasNow.value = false;
     win = null;
@@ -1402,13 +1384,12 @@ let handed: Handed = new Map();
 function showNew() {
   if (!vueGrid || !win) return;
   handed = handedOf(win.rows, rowKey);
-  const shownRows = display(win.rows);
+  const shownRows = win.rows;
   asOwnChange(() => (vueGrid!.dataset = shownRows));
   applyAdaptiveVisibility();
-  // Newest at the bottom for the default order, the top row otherwise;
-  // then at now, for an order by a date, unless a selection is wanted.
-  if (shownRows.length > 0)
-    vueGrid.slickGrid.scrollRowIntoView(shown?.tail ? shownRows.length - 1 : 0);
+  // The top, then now, for an order by a date, unless a selection is
+  // wanted.
+  if (shownRows.length > 0) vueGrid.slickGrid.scrollRowIntoView(0);
   if (!seekingSelection) void goToNow();
   tryRestoreSelection();
   restoreKept();
@@ -1421,11 +1402,11 @@ function showNew() {
 /// More rows of the search on screen, or the same search read again
 /// after the index moved: only the rows that changed are touched, and
 /// the rest is left to the person.
-function showChanged(indexMoved: boolean) {
+function showChanged(indexMoved: boolean, keep: PlaceToKeep) {
   if (!vueGrid || !win) return;
   const next = patchRows(handed, win.rows, rowKey);
   handed = next.handed;
-  applyPatch(next.patch, display(win.rows));
+  applyPatch(next.patch, win.rows, keep);
   tryRestoreSelection();
   restoreKept();
   if (indexMoved) refreshIndexState();
@@ -1433,10 +1414,17 @@ function showChanged(indexMoved: boolean) {
   loadWanted();
 }
 
+/// What new rows leave where it is. A person at the top, or at now, sees
+/// them arrive, as a mailbox shows new mail; one who has scrolled on keeps
+/// the row they are reading where it was.
+type PlaceToKeep = "top" | "now" | "row";
+function placeToKeep(): PlaceToKeep {
+  const top = vueGrid?.slickGrid.getViewport().top;
+  return top === 0 ? "top" : top === nowRow() ? "now" : "row";
+}
+
 /// Apply a patch in place, leaving the rows in `order`, the server's.
-/// Rows inserted above the viewport would push what the person is
-/// reading down, so the row at the top is held at the top.
-function applyPatch(patch: RowPatch<Row>, order: Row[]) {
+function applyPatch(patch: RowPatch<Row>, order: Row[], keep: PlaceToKeep = "row") {
   if (!vueGrid || isEmpty(patch)) return;
   const { dataView, slickGrid: grid } = vueGrid;
   const top = grid.getViewport().top;
@@ -1454,8 +1442,9 @@ function applyPatch(patch: RowPatch<Row>, order: Row[]) {
         dataView.endUpdate();
       }),
     );
-    const moved = anchor ? dataView.getRowById(anchor) : undefined;
-    if (moved != null && moved !== top) grid.scrollRowToTop(moved);
+    const held = anchor ? dataView.getRowById(anchor) : undefined;
+    const at = keep === "top" ? 0 : keep === "now" ? nowRow() : held;
+    if (at != null && at !== top) grid.scrollRowToTop(at);
   });
 }
 
@@ -2533,7 +2522,7 @@ onBeforeUnmount(() => {
           :class="{ 'go-now--off': !hasNow }"
           :disabled="!hasNow"
           data-testid="grid-now"
-          title="Scroll to now: what is still to come lies beyond it"
+          title="Scroll to now: what is still to come is above it"
           @click="goToNow"
         >
           Now

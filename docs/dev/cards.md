@@ -637,6 +637,9 @@ and the only ones that should know the grid's DOM or options:
   The search's List view shares this selection. It draws no grid, so
   what a click and a key select there is `grid/listSelection.ts`, and
   `cards/rowMenu.ts` is the one menu of both views.
+  What a refresh leaves where it is, is `GridCard`'s `placeToKeep`: at the
+  top, or at now, the new rows show; further down, the row being read
+  stays put.
 - `grid/gridFrame.ts` — how a grid sits in its card: the resize options
   that make it follow the card's frame, and the theme test.
 - `grid/textOnly.ts` — `TEXT_ONLY_GRID`, which every grid spreads: what
