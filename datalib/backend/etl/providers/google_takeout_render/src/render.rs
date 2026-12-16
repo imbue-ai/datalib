@@ -4,7 +4,7 @@
 //! map and Play Books book ([`crate::pages`]); as documents of their own
 //! shape, the Maps reviews, starred places and lists ([`crate::maps`]).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::Path;
 
 use anyhow::{Context, Result};
@@ -19,7 +19,7 @@ use datalib_etl_chat_common::types::{
 use datalib_etl_chat_common::{render_batched, ChatBlobs};
 use datalib_etl_render::blocks::{self, strong, text, Block};
 use datalib_etl_render::grid_index::RenderedDocument;
-use datalib_etl_render::inputs::{Inputs, RawRange};
+use datalib_etl_render::inputs::{changed_rows, keys_reading, Inputs, RawRange, RenderUnit};
 use datalib_handle::Handle;
 use datalib_schema::data_nodes::DataNodeRow;
 use datalib_schema::problems::Problem;
@@ -107,6 +107,9 @@ struct Loaded {
     placemarks: Vec<FileRow>,
     book_entries: Vec<FileRow>,
     scan: datalib_etl::doltlite_raw::DiffScan,
+    /// The rows of [`maps::TABLES`] that changed since the cursor; `None`
+    /// when nothing can say.
+    maps_changed: Option<HashMap<String, HashSet<String>>>,
 }
 
 /// What one render pass did: the render units to declare and the commit read.
@@ -198,7 +201,7 @@ fn render_open(
 ) -> Result<RenderOutcome> {
     let pin = db.pin().expect("a reader is pinned at open").clone();
     let (all_chats, maps_docs, scan) = {
-        let l = block_on(load(db, range.cursor, &pin))?;
+        let l = block_on(load(db, range, &pin))?;
         let mut all_chats = chat::build(source_id, &l.messages, &l.groups, &l.users);
         all_chats.extend(build_voice_chats(source_id, &l.voice_messages));
         all_chats.extend(gemini::build(source_id, &l.gemini));
@@ -213,7 +216,16 @@ fn render_open(
             list_entries: &l.saved_lists,
         };
         let render = range.narrow(l.scan.render.as_ref());
-        let wanted = |key: &str| render.as_ref().is_none_or(|keys| keys.contains(key));
+        // A list reads a review or a starred place by its Google id, so
+        // which list a new one belongs in is known once the list is built.
+        let wanted = |unit: &RenderUnit| match (&render, &l.maps_changed) {
+            (Some(keys), Some(changed)) => {
+                keys.contains(&unit.key)
+                    || !keys_reading(changed, [(unit.key.as_str(), unit.inputs.as_slice())])
+                        .is_empty()
+            }
+            _ => true,
+        };
         let maps_docs =
             (!maps_rows.is_empty()).then(|| maps::documents(source_id, maps_rows, &wanted));
         (all_chats, maps_docs, l.scan)
@@ -285,7 +297,7 @@ fn block_on<F: std::future::Future>(f: F) -> F::Output {
     tokio::task::block_in_place(|| tokio::runtime::Handle::current().block_on(f))
 }
 
-async fn load(db: &RawDb, cursor: Option<&str>, pin: &datalib_etl::pin::Pin) -> Result<Loaded> {
+async fn load(db: &RawDb, range: RawRange<'_>, pin: &datalib_etl::pin::Pin) -> Result<Loaded> {
     Ok(Loaded {
         messages: db.load_payloads_with_id("chat_messages").await?,
         // (dir name, group_info payload) — the directory name carries the
@@ -302,7 +314,8 @@ async fn load(db: &RawDb, cursor: Option<&str>, pin: &datalib_etl::pin::Pin) -> 
         saved_lists: load_file_rows(db, "maps_saved_lists", Dated::No).await?,
         placemarks: load_file_rows(db, "my_maps_placemarks", Dated::No).await?,
         book_entries: load_file_rows(db, "play_books_annotations", Dated::Yes).await?,
-        scan: scan_diff(db.pool(), cursor, pin).await?,
+        scan: scan_diff(db.pool(), range.cursor, pin).await?,
+        maps_changed: changed_rows(db.pool(), range, pin, maps::TABLES).await?,
     })
 }
 
@@ -374,8 +387,8 @@ fn is_voice(chat_id: &str) -> bool {
 /// Which conversations a new or changed row maps to: a Google Chat
 /// message names its space (the first segment of its id), a group's
 /// members the spaces of the messages filed under it, a Google Voice
-/// message or attachment its conversation, an activity row its feed, a
-/// Maps review or starred place every saved list that may hold its place.
+/// message or attachment its conversation, an activity row its feed.
+/// Maps' reviews, starred places and lists are [`Loaded::maps_changed`]'s.
 /// Everything a rendered conversation read is declared, so this only has
 /// to catch what the declarations cannot — rows that were not there to
 /// declare.
@@ -441,29 +454,11 @@ async fn scan_diff(
                     SELECT 'feed:youtube_subscriptions' FROM dolt_diff_youtube_subscriptions
                      WHERE from_ref = ?1 AND to_ref = ?2 AND diff_type != 'unchanged'
                     UNION
-                    SELECT 'maps_review:' || coalesce(to_id, from_id)
-                      FROM dolt_diff_maps_reviews
-                     WHERE from_ref = ?1 AND to_ref = ?2 AND diff_type != 'unchanged'
-                    UNION
-                    SELECT 'feed:maps_starred' FROM dolt_diff_maps_saved_places
-                     WHERE from_ref = ?1 AND to_ref = ?2 AND diff_type != 'unchanged'
-                    UNION
                     SELECT 'feed:maps' FROM dolt_diff_maps_photos
                      WHERE from_ref = ?1 AND to_ref = ?2 AND diff_type != 'unchanged'
                     UNION
                     SELECT 'feed:maps' FROM dolt_diff_maps_photo_files
                      WHERE from_ref = ?1 AND to_ref = ?2 AND diff_type != 'unchanged'
-                    UNION
-                    SELECT 'feed:saved_list:' || coalesce(to_file, from_file)
-                      FROM dolt_diff_maps_saved_lists
-                     WHERE from_ref = ?1 AND to_ref = ?2 AND diff_type != 'unchanged'
-                    UNION
-                    SELECT 'feed:saved_list:' || file
-                      FROM maps_saved_lists
-                     WHERE EXISTS (SELECT 1 FROM dolt_diff_maps_reviews
-                                    WHERE from_ref = ?1 AND to_ref = ?2 AND diff_type != 'unchanged')
-                        OR EXISTS (SELECT 1 FROM dolt_diff_maps_saved_places
-                                    WHERE from_ref = ?1 AND to_ref = ?2 AND diff_type != 'unchanged')
                     UNION
                     SELECT 'feed:my_map:' || coalesce(to_file, from_file)
                       FROM dolt_diff_my_maps_placemarks

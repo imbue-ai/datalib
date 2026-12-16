@@ -347,14 +347,14 @@ TAKEOUT_UNREAD_FILES = [
 # `Comment`: a note on the review and on the saved place, not text.
 TAKEOUT_NO_LOCATION_NOTES = [
     (
-        "42bdbe92-e618-52c7-b981-842c32d5c701|info|parse|markdown"
-        "|00000000-0000-84b4-80af-50ab120b27f4"
-        "|019d7bfb-e900-8689-b06f-03ee09f0819c"
+        "46b7c328-3d5c-54b7-89db-8ed947335ea1|info|parse|markdown"
+        "|019d7bfb-e900-8c1a-ac59-68c305cf0bb0"
+        "|019d7bfb-e900-8c1a-ac59-68c305cf0bb0"
         "|Comment|noted|Google has no location for this place"
     ),
     (
-        "6c79e982-d90c-5ced-b21c-6f1af19ff4f6|info|parse|markdown"
-        "|00000000-0000-84b4-80af-50ab120b27f4"
+        "b807235f-c32b-5d55-a6a9-96e5e173df86|info|parse|markdown"
+        "|00000000-0000-82b9-9b02-646a2242f97b"
         "|019ca869-5000-8c1e-8c4a-e9f5104df6a9"
         "|Comment|noted|Google has no location for this place"
     ),

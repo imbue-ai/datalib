@@ -44,7 +44,14 @@ pub const STARRED: &str = "feed:maps_starred";
 /// One render unit per saved list: this, then the export file it is from.
 pub const SAVED_LIST: &str = "feed:saved_list:";
 
-/// Every row of the store these documents are read from.
+/// The tables these documents are read from.
+pub const TABLES: &[&str] = &[
+    MapsReviewRow::TABLE,
+    MapsSavedPlaceRow::TABLE,
+    MapsSavedListRow::TABLE,
+];
+
+/// Every row of them.
 #[derive(Clone, Copy)]
 pub struct MapsRows<'a> {
     pub reviews: &'a [Row],
@@ -62,17 +69,18 @@ impl MapsRows<'_> {
 pub fn documents(
     source_id: &str,
     rows: MapsRows<'_>,
-    wanted: &dyn Fn(&str) -> bool,
+    wanted: &dyn Fn(&RenderUnit) -> bool,
 ) -> Vec<(RenderUnit, RenderedDocument)> {
     let mut out = Vec::new();
     let mut add = |key: String, build: &dyn Fn(&Inputs) -> Document| {
-        if !wanted(&key) {
-            return;
-        }
         let inputs = Inputs::default();
-        let document = rendered(source_id, &key, build(&inputs));
+        let document = build(&inputs);
         let inputs = inputs.declared();
-        out.push((RenderUnit { key, inputs }, document));
+        let unit = RenderUnit { key, inputs };
+        if wanted(&unit) {
+            let document = rendered(source_id, &unit.key, document);
+            out.push((unit, document));
+        }
     };
     for row in rows.reviews {
         add(format!("{REVIEW}{}", row.id), &|inputs| Document {
@@ -943,7 +951,7 @@ mod tests {
             starred: &starred,
             list_entries: &entries,
         };
-        let built = documents("gt", rows, &|key| key.starts_with(SAVED_LIST));
+        let built = documents("gt", rows, &|unit| unit.key.starts_with(SAVED_LIST));
         let [(unit, document)] = built.as_slice() else {
             panic!("one list")
         };
@@ -999,7 +1007,7 @@ mod tests {
                 starred: &rows,
                 list_entries: &[],
             },
-            &|key| key == "maps_review:r2",
+            &|unit| unit.key == "maps_review:r2",
         );
         let keys: Vec<&str> = some.iter().map(|(unit, _)| unit.key.as_str()).collect();
         assert_eq!(keys, ["maps_review:r2"]);
