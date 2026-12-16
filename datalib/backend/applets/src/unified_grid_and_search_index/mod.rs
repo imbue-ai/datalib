@@ -2438,6 +2438,25 @@ mod tests {
         set.into_iter().collect()
     }
 
+    /// `sections` as `doc`'s pieces, with a row under it for each node a
+    /// piece names that it does not hold yet, as a renderer hands them over.
+    fn with_pieces(
+        doc: &mut datalib_etl_render::grid_index::RenderedDocument,
+        sections: Vec<datalib_etl_render::section::Section>,
+    ) {
+        for uuid in sections.iter().filter_map(|s| s.uuid.clone()) {
+            if doc.rows.iter().all(|r| r.uuid != uuid) {
+                let mut piece = document_row(&uuid, "2026-01-01T00:00:00Z", "Message")
+                    .document_uuid(Some(doc.document_uuid.clone()))
+                    .build()
+                    .unwrap();
+                piece.is_document = false;
+                doc.rows.push(piece);
+            }
+        }
+        doc.sections = sections;
+    }
+
     /// Commits each row as a document of its own.
     async fn index_rows(
         root: &std::path::Path,
@@ -2471,9 +2490,10 @@ mod tests {
         let root = tmp.path();
         let uuid = "00000000-0000-4000-8000-0000000000d1";
         let class = || "msg msg--claude".to_string();
+        let opening = "00000000-0000-4000-8000-0000000000a1";
         let sections = vec![
             Section::says(
-                None,
+                Some(opening),
                 datalib_etl_render::blocks::markdown("# Ten Forward\n\n"),
             ),
             Section::fold_open("tool-group", "🛠 1 tool step"),
@@ -2497,7 +2517,7 @@ mod tests {
                 .build()
                 .unwrap(),
         );
-        doc.sections = sections.clone();
+        with_pieces(&mut doc, sections.clone());
         doc.front = datalib_etl_render::front_matter::Front::new().name("name", "Ten Forward");
         render_and_index(root, vec![doc.clone()]).await;
 
@@ -2512,7 +2532,7 @@ mod tests {
             got,
             vec![
                 Node::Piece {
-                    uuid: None,
+                    uuid: Some(opening.into()),
                     class: None,
                     md: "# Ten Forward\n\n".into()
                 },
@@ -2541,7 +2561,7 @@ mod tests {
 
         let mut since = doc.clone();
         since.sections = vec![Section::says(
-            None,
+            Some(uuid),
             datalib_etl_render::blocks::markdown("rewritten since\n"),
         )];
         let store = datalib_etl_render::indexed_markdown::IndexedMarkdownStore::open(
@@ -2587,17 +2607,20 @@ mod tests {
                 .build()
                 .unwrap(),
         );
-        doc.sections = vec![
-            datalib_etl_render::section::Section::says(
-                None,
-                datalib_etl_render::blocks::markdown("# Ten Forward\n\n"),
-            ),
-            datalib_etl_render::section::Section::in_box(
-                "m1",
-                "msg".into(),
-                datalib_etl_render::blocks::markdown("m1 said\n\n"),
-            ),
-        ];
+        with_pieces(
+            &mut doc,
+            vec![
+                datalib_etl_render::section::Section::says(
+                    Some("00000000-0000-4000-8000-0000000000a3"),
+                    datalib_etl_render::blocks::markdown("# Ten Forward\n\n"),
+                ),
+                datalib_etl_render::section::Section::in_box(
+                    "m1",
+                    "msg".into(),
+                    datalib_etl_render::blocks::markdown("m1 said\n\n"),
+                ),
+            ],
+        );
         render_and_index(root, vec![doc]).await;
         let app = routes().with_state(index_over(root).await);
         let mut bodies = Vec::new();
@@ -2633,12 +2656,12 @@ mod tests {
                 .unwrap(),
         );
         doc.sections = vec![datalib_etl_render::section::Section::says(
-            None,
+            Some(uuid),
             datalib_etl_render::blocks::markdown("# Ten Forward\n\nfirst render\n"),
         )];
         render_and_index(root, vec![doc.clone()]).await;
         doc.sections = vec![datalib_etl_render::section::Section::says(
-            None,
+            Some(uuid),
             datalib_etl_render::blocks::markdown("# Ten Forward\n\nsecond render\n"),
         )];
         render_and_index(root, vec![doc.clone()]).await;
@@ -2691,20 +2714,23 @@ mod tests {
                 .build()
                 .unwrap(),
         );
-        doc.sections = vec![
-            Section::says(
-                None,
-                datalib_etl_render::blocks::markdown(
-                    "---\nname: \"Ten Forward\"\n---\n\n# Ten Forward\n\n",
+        with_pieces(
+            &mut doc,
+            vec![
+                Section::says(
+                    Some("00000000-0000-4000-8000-0000000000a2"),
+                    datalib_etl_render::blocks::markdown(
+                        "---\nname: \"Ten Forward\"\n---\n\n# Ten Forward\n\n",
+                    ),
                 ),
-            ),
-            boxed("m1"),
-            Section::fold_open("tool-group", "🛠 2 tool steps"),
-            boxed("m2"),
-            boxed("m3"),
-            Section::fold_close(),
-            boxed("m4"),
-        ];
+                boxed("m1"),
+                Section::fold_open("tool-group", "🛠 2 tool steps"),
+                boxed("m2"),
+                boxed("m3"),
+                Section::fold_close(),
+                boxed("m4"),
+            ],
+        );
         render_and_index(root, vec![doc]).await;
         let s = index_over(root).await;
         let ask = |params: DocumentParams| {
@@ -2794,7 +2820,7 @@ mod tests {
         );
         let sections = vec![
             Section::says(
-                None,
+                Some("00000000-0000-4000-8000-0000000000a4"),
                 datalib_etl_render::blocks::markdown(
                     "---\nname: \"Engineering\"\n---\n\n# Engineering\n\n",
                 ),
@@ -2825,7 +2851,7 @@ mod tests {
             message.is_document = false;
             doc.rows.push(message);
         }
-        doc.sections = sections.clone();
+        with_pieces(&mut doc, sections.clone());
         render_and_index(root, vec![doc.clone()]).await;
 
         let index =

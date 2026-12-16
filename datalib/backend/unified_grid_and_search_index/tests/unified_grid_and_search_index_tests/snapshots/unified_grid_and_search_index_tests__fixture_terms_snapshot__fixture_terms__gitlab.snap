@@ -22,6 +22,13 @@ expression: source.render()
   from: gitlab:gitlab.com/jlpicard
   title: Add Earl Grey, hot to replicator menu
   author: Jean-Luc Picard
+00000000-0000-8683-9808-1ed1139ebd66  Opening
+00000000-0000-8a12-b914-06b55815b098  Part
+00000000-0000-8d6a-8a16-bef37c2c6564  Part
+00000000-0000-8e1e-bc83-56b558ac1242  Part
+  from: gitlab:gitlab.com/jlpicard
+  author: Jean-Luc Picard
+00000000-0000-8f0b-b13c-1282d3e17bdb  Part
 0b75ba6b-b4e0-8a9c-8563-cd062e035a49  GitLab Discussion Note
   from: gitlab:gitlab.com/jlpicard
   author: Jean-Luc Picard
@@ -35,6 +42,13 @@ expression: source.render()
   from: gitlab:gitlab.com/jlpicard
   title: Holodeck safety interlock regression test
   author: Jean-Luc Picard
+00000000-0000-8893-9c8a-f0dcfffc6650  Part
+  from: gitlab:gitlab.com/jlpicard
+  author: Jean-Luc Picard
+00000000-0000-8899-93e4-74674a97ef48  Part
+00000000-0000-8a36-b947-bd778335471e  Part
+00000000-0000-8a47-9ddb-6b0a9f25a6c7  Part
+00000000-0000-8c4c-a767-c837d6136ea1  Opening
 0b75bb4c-02c0-86d8-ad69-4f60cfb6bd9e  GitLab Discussion Note
   from: gitlab:gitlab.com/geordi-laforge
   author: Geordi La Forge

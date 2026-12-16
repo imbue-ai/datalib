@@ -380,7 +380,7 @@ async fn put_sections(write_lock: &WriteLock, page: &[&RenderedDocument]) -> Res
         let strays = crate::section::not_node_bodies(&md.document_uuid, &md.sections, &nodes);
         anyhow::ensure!(
             strays.is_empty(),
-            "NOT-NODE-BODIES {} (provider {}): {}",
+            "document {} (provider {}) has pieces that are not one node's body: {}",
             md.document_uuid,
             md.rows.first().map_or("", |r| r.provider.as_str()),
             strays.join("; ")
@@ -3489,6 +3489,23 @@ mod tests {
             .expect("row")
     }
 
+    /// A document whose pieces are `sections`, with a row under it for
+    /// each node a piece names, as a renderer hands it over.
+    fn with_pieces(
+        mut d: RenderedDocument,
+        sections: Vec<crate::section::Section>,
+    ) -> RenderedDocument {
+        for uuid in sections.iter().filter_map(|s| s.uuid.as_deref()) {
+            if d.rows.iter().all(|r| r.uuid != uuid) {
+                let mut piece = row(uuid, &d.document_uuid);
+                piece.is_document = false;
+                d.rows.push(piece);
+            }
+        }
+        d.sections = sections;
+        d
+    }
+
     fn doc(document_uuid: &str, label: &str) -> RenderedDocument {
         doc_with(document_uuid, label, Vec::new())
     }
@@ -3766,10 +3783,7 @@ mod tests {
             )
             .unwrap()
         };
-        let with = |id: &str, sections: Vec<Section>| RenderedDocument {
-            sections,
-            ..doc(id, "fp")
-        };
+        let with = |id: &str, sections: Vec<Section>| with_pieces(doc(id, "fp"), sections);
         let item = |uuid: &str, said: &str| {
             Section::item(
                 uuid,
@@ -3783,7 +3797,7 @@ mod tests {
         st.put_document(&with(
             "a",
             vec![
-                item("a", "hi"),
+                item("a-1", "hi"),
                 Section::says(Some("m2"), blocks::markdown("<div>Data: yes</div>\n")),
             ],
         ))
@@ -3795,7 +3809,13 @@ mod tests {
         assert_eq!(
             kept(&st),
             vec![
-                ("a".into(), at(0), Some("a".into()), "hi".into(), message()),
+                (
+                    "a".into(),
+                    at(0),
+                    Some("a-1".into()),
+                    "hi".into(),
+                    message()
+                ),
                 (
                     "a".into(),
                     at(1),
@@ -3836,14 +3856,14 @@ mod tests {
                 )
             })
             .collect();
-        RenderedDocument {
-            sections,
-            ..doc_with(
+        with_pieces(
+            doc_with(
                 document_uuid,
                 "fp",
                 problems.iter().map(|p| problem(p, document_uuid)).collect(),
-            )
-        }
+            ),
+            sections,
+        )
     }
 
     /// The render store a page leaves, over an earlier run's documents,
@@ -4115,7 +4135,7 @@ mod tests {
         let st = store(td.path());
         for (id, text) in [("a", "Page text\n"), ("b", "Pagé\n")] {
             let d = RenderedDocument {
-                sections: vec![Section::says(None, blocks::markdown(text))],
+                sections: vec![Section::says(Some(id), blocks::markdown(text))],
                 ..doc(id, "fp")
             };
             st.put_document(&d).unwrap();
@@ -4313,11 +4333,15 @@ mod tests {
         let td = tempfile::tempdir().unwrap();
         let st = store(td.path());
         for id in ["a", "b"] {
-            let d = RenderedDocument {
-                sections: vec![
-                    Section::says(None, blocks::markdown("Page text\n")),
+            let d = with_pieces(
+                doc(id, "fp"),
+                vec![
+                    Section::says(
+                        Some(&format!("{id}-opening")),
+                        blocks::markdown("Page text\n"),
+                    ),
                     Section::item(
-                        id,
+                        &format!("{id}-1"),
                         "msg".into(),
                         crate::item::Item {
                             heading: Some("Description".into()),
@@ -4328,8 +4352,7 @@ mod tests {
                         },
                     ),
                 ],
-                ..doc(id, "fp")
-            };
+            );
             st.put_document(&d).unwrap();
         }
         st.commit("two documents").unwrap();
@@ -4354,10 +4377,16 @@ mod tests {
         assert_eq!(
             shape,
             vec![
-                (OrderKey::position(0).into_string(), None, true, None, None),
+                (
+                    OrderKey::position(0).into_string(),
+                    Some("a-opening"),
+                    true,
+                    None,
+                    Some("2026-01-01T00:00:00+00:00")
+                ),
                 (
                     OrderKey::position(1).into_string(),
-                    Some("a"),
+                    Some("a-1"),
                     false,
                     Some("Description"),
                     Some("2026-01-01T00:00:00+00:00")
@@ -5345,7 +5374,7 @@ mod tests {
         let boxed =
             |u: &str| Section::in_box(u, "msg".into(), blocks::markdown(&format!("{u} said\n")));
         let sections = vec![
-            Section::says(None, blocks::markdown("# Ten Forward\n\n")),
+            Section::says(Some("d1-opening"), blocks::markdown("# Ten Forward\n\n")),
             boxed("a"),
             Section::fold_open("tool-group", "🛠 2 tool steps"),
             boxed("b"),
@@ -5354,11 +5383,8 @@ mod tests {
             boxed("d"),
             boxed("e"),
         ];
-        st.put_document(&RenderedDocument {
-            sections: sections.clone(),
-            ..doc("d1", "fp")
-        })
-        .unwrap();
+        st.put_document(&with_pieces(doc("d1", "fp"), sections.clone()))
+            .unwrap();
 
         let page = |ask| st.document_page("d1", ask, 2).unwrap().unwrap();
         let text = |p: &DocumentPage| crate::layout::joined(&p.nodes);

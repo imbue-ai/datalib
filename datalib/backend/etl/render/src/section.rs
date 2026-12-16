@@ -6,7 +6,7 @@ use datalib_schema::folds::FoldRow;
 use datalib_schema::providers::Provider;
 use datalib_schema::sections::SectionRow;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use crate::blocks::Block;
 use crate::item::{Item, RowFacts};
@@ -225,21 +225,23 @@ pub fn order_keys(document_uuid: &str, sections: &[Section]) -> anyhow::Result<V
 /// it is the document's one piece. A fold's opening or close that says
 /// nothing and names no node is a mark of where the fold is, not a piece.
 pub fn not_node_bodies(document_uuid: &str, sections: &[Section], nodes: &[&str]) -> Vec<String> {
+    let nodes: HashSet<&str> = nodes.iter().copied().collect();
+    let is_mark = |s: &Section| s.fold.is_some() && s.uuid.is_none() && s.says.is_empty();
+    let pieces = sections.iter().filter(|s| !is_mark(s)).count();
     let mut seen: HashMap<&str, usize> = HashMap::new();
     let mut out = Vec::new();
-    if sections.len() > 1 {
+    if pieces > 1 {
         if let Some(i) = sections
             .iter()
             .position(|s| s.uuid.as_deref() == Some(document_uuid))
         {
             out.push(format!(
-                "the piece at {i} names the document, which has {} pieces",
-                sections.len()
+                "the piece at {i} names the document, which has {pieces} pieces"
             ));
         }
     }
     for (i, s) in sections.iter().enumerate() {
-        if s.fold.is_some() && s.uuid.is_none() && s.says.is_empty() {
+        if is_mark(s) {
             continue;
         }
         let what = match (&s.fold, &s.uuid) {
@@ -249,7 +251,7 @@ pub fn not_node_bodies(document_uuid: &str, sections: &[Section], nodes: &[&str]
         };
         match s.uuid.as_deref() {
             None => out.push(format!("{what} at {i} names no node: {:?}", s.md())),
-            Some(uuid) if !nodes.contains(&uuid) => out.push(format!(
+            Some(uuid) if !nodes.contains(uuid) => out.push(format!(
                 "{what} at {i} names {uuid}, no node of the document"
             )),
             Some(uuid) => {
@@ -330,14 +332,25 @@ pub fn join(sections: &[Section]) -> String {
 
 /// blake3 of what a renderer handed of a document, as hex:
 /// `node_renders.text_hash_blake3`. The heading its reader draws, where it
-/// has one, then each section drawn.
+/// has one, then each section: the node it is the body of, and what it
+/// draws. The search index puts a document again only when this changes,
+/// and it files each piece's text under that piece's node, so a piece
+/// that moves to another node with the same text must change it.
 pub fn text_hash_blake3(heading: Option<&str>, sections: &[Section]) -> String {
     let mut hasher = blake3::Hasher::new();
     if let Some(heading) = heading {
         hasher.update(heading.as_bytes());
         hasher.update(b"\0");
     }
-    hasher.update(join(sections).as_bytes());
+    let mut drawn = String::new();
+    for s in sections {
+        drawn.clear();
+        s.draw(&mut drawn);
+        hasher.update(s.uuid.as_deref().unwrap_or("").as_bytes());
+        hasher.update(b"\0");
+        hasher.update(&(drawn.len() as u64).to_le_bytes());
+        hasher.update(drawn.as_bytes());
+    }
     hasher.finalize().to_hex().to_string()
 }
 
@@ -426,6 +439,49 @@ mod tests {
     }
     use crate::blocks::markdown;
     use crate::layout::Node;
+
+    #[test]
+    fn each_piece_is_one_node_of_its_documents_body() {
+        let says = |u: Option<&str>, t: &str| Section::says(u, markdown(t));
+        let nodes = ["d", "d-opening", "m1", "m2"];
+        let check = |sections: &[Section]| not_node_bodies("d", sections, &nodes);
+
+        assert!(check(&[says(Some("d"), "the whole page\n")]).is_empty());
+        assert!(check(&[
+            says(Some("d-opening"), "# Ten Forward\n"),
+            Section::fold_open("tool-group", "2 steps"),
+            Section::in_box("m1", "msg".into(), markdown("Tea\n")),
+            Section::fold_close(),
+            Section::in_box("m2", "msg".into(), markdown("Earl Grey\n")),
+        ])
+        .is_empty());
+        // Fold marks are not pieces: the document's one piece may name it.
+        assert!(check(&[
+            Section::fold_open("tool-group", "1 step"),
+            says(Some("d"), "the whole page\n"),
+            Section::fold_close(),
+        ])
+        .is_empty());
+
+        let refused = |sections: &[Section], why: &str| {
+            let got = check(sections);
+            assert!(got.iter().any(|g| g.contains(why)), "{why}: {got:?}");
+        };
+        refused(&[says(None, "stray\n")], "names no node");
+        refused(&[says(Some("m9"), "x\n")], "m9, no node of the document");
+        refused(
+            &[says(Some("m1"), "a\n"), says(Some("m1"), "b\n")],
+            "as the piece at 0 does",
+        );
+        refused(
+            &[says(Some("d"), "a\n"), says(Some("m1"), "b\n")],
+            "names the document, which has 2 pieces",
+        );
+        refused(
+            &[Section::fold_open("tool-group", "2 steps").then(markdown("more\n"))],
+            "a fold's opening at 0 names no node",
+        );
+    }
 
     /// What the store keeps of a page spells it back byte for byte: an
     /// item drawn from its facts, a whole piece from its text.

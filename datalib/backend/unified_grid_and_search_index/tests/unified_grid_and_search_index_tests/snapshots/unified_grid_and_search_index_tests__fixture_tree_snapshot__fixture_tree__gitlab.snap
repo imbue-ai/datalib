@@ -6,11 +6,21 @@ People "People"  00000000-0000-8145-810d-bfeb34720a36 [place]
   Contact "Jean-Luc Picard"  00000000-0000-878f-96ed-96307bf64536 [document]
 GitLab Project "enterprise-d/holodeck"  00000000-0000-8946-b151-0dc5c01fe4fc [place]
   GitLab MR "Add Earl Grey, hot to replicator menu"  0b75b9f9-4400-8227-bb36-855c1d6f2a2a [document]
-    GitLab Inline Note  0b75ba67-2100-8977-95b5-b32cfcec3579
-    GitLab Discussion Note  0b75ba6b-b4e0-8a9c-8563-cd062e035a49
-    GitLab Discussion Note  0b75ba82-9840-885c-bcdb-0dd6d138dc8c
+    Opening "Opening"  00000000-0000-8683-9808-1ed1139ebd66
+    Part "Description"  00000000-0000-8e1e-bc83-56b558ac1242
+    Part "General discussion"  00000000-0000-8d6a-8a16-bef37c2c6564
+      GitLab Discussion Note  0b75ba6b-b4e0-8a9c-8563-cd062e035a49
+      GitLab Discussion Note  0b75ba82-9840-885c-bcdb-0dd6d138dc8c
+    Part "Inline comments"  00000000-0000-8f0b-b13c-1282d3e17bdb
+      Part "src/replicator/menu.rs:88"  00000000-0000-8a12-b914-06b55815b098
+        GitLab Inline Note  0b75ba67-2100-8977-95b5-b32cfcec3579
   GitLab MR "Holodeck safety interlock regression test"  0b75bad4-fe00-89aa-b8d6-b64292a15665 [document]
-    GitLab Inline Note  0b75bb42-db00-863f-981c-8290385e6e95
-    GitLab Discussion Note  0b75bb4c-02c0-86d8-ad69-4f60cfb6bd9e
-    GitLab Discussion Note  0b75bb55-2a80-8155-8689-817102c07639
-    GitLab Discussion Note  0b75bb5e-5240-84bf-8b4c-f56f54408237
+    Opening "Opening"  00000000-0000-8c4c-a767-c837d6136ea1
+    Part "Description"  00000000-0000-8893-9c8a-f0dcfffc6650
+    Part "General discussion"  00000000-0000-8a36-b947-bd778335471e
+      GitLab Discussion Note  0b75bb4c-02c0-86d8-ad69-4f60cfb6bd9e
+      GitLab Discussion Note  0b75bb55-2a80-8155-8689-817102c07639
+      GitLab Discussion Note  0b75bb5e-5240-84bf-8b4c-f56f54408237
+    Part "Inline comments"  00000000-0000-8a47-9ddb-6b0a9f25a6c7
+      Part "tests/safety.rs:42"  00000000-0000-8899-93e4-74674a97ef48
+        GitLab Inline Note  0b75bb42-db00-863f-981c-8290385e6e95

@@ -1076,6 +1076,11 @@ async fn a_docs_and_a_pages_headings_are_found_by_their_words() {
                 "Google Doc Comment".to_string(),
                 Some("Phaser on stun".to_string())
             ),
+            // The text that goes on after the thread is a node of its own.
+            (
+                "Part".to_string(),
+                Some("Beam down Report to the bridge".to_string())
+            ),
         ]),
     );
     let in_overview = search(&s, &under(&overview), None, 100, None).await;
