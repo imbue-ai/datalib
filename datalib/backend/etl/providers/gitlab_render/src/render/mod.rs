@@ -16,7 +16,7 @@ pub use parse::parse_api_dir;
 
 /// Bump when what this crate writes for a document changes, so that the
 /// documents already stored are rendered again.
-pub const RENDER_VERSION: u32 = 17;
+pub const RENDER_VERSION: u32 = 18;
 
 pub const PROFILE: ForgeProfile = ForgeProfile {
     provider: Provider::Gitlab,
@@ -35,6 +35,8 @@ pub const PROFILE: ForgeProfile = ForgeProfile {
     hosts: &datalib_etl_gitlab::ingest::uploads::HOSTS,
     attachments: datalib_etl_gitlab::ingest::schema_raw::ATTACHMENTS,
     remote_media: datalib_etl_gitlab::ingest::schema_raw::REMOTE_MEDIA,
+    part_kind: crate::kinds::GITLAB_MR_PART,
+    part_id: ids::part,
     render_version: RENDER_VERSION,
 };
 
