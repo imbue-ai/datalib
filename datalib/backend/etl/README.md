@@ -703,7 +703,8 @@ A render store holds nothing a render cannot make again, so there the
 orphan goes: its owner's open drops every table `store_tables` does not
 name (`IndexedMarkdownStore::drop_tables_of_earlier_builds`). Retiring
 one is deleting it from that list. The file gets smaller once its
-history is folded (`datalib-pipeline compact`).
+history is folded (`datalib-pipeline compact
+--drop-old-versions-on-derived-data`).
 
 `declared_columns` learns a DDL's columns by parsing it into a probe table in
 an **in-memory** database. Never against the store being opened: a
