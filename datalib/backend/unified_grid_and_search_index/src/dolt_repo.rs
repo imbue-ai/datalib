@@ -12,9 +12,7 @@ use sqlx::sqlite::SqlitePool;
 use sqlx::Row;
 
 use crate::at_node::Arms;
-use crate::db::{
-    build_where, matching_sql, vals_holding, walks_by_date, ChatMeta, KEPT_DOCUMENTS, KEPT_ROWS,
-};
+use crate::db::{build_where, matching_sql, vals_holding, ChatMeta, KEPT_DOCUMENTS, KEPT_ROWS};
 use crate::group::{
     group_sql, like_pattern, values_sql, where_within, GroupCount, Grouping, Within, MAX_GROUPS,
     MAX_VALUES,
@@ -485,34 +483,40 @@ pub fn landing_rows_sql(datalib_nodes: &str) -> String {
     )
 }
 
-/// Whether the index a listing walks holds `column`, so that an order by it
-/// reads no row of the table. Every index a key many rows share starts with
-/// holds these four, and the one a walk by date reads holds the kind too.
-fn in_the_index_walked(column: DatalibNodeColumn, by_date: bool) -> bool {
+/// Whether the index a search walks holds `column`, so that an answer made
+/// of it reads no row of the table: each index that a value many rows share
+/// starts holds these.
+fn in_the_index_walked(column: DatalibNodeColumn) -> bool {
     use DatalibNodeColumn as G;
     matches!(
         column,
-        G::TouchedAtUtc | G::IsDocument | G::Uuid | G::SourceId
-    ) || (by_date && column == G::Kind)
+        G::TouchedAtUtc | G::IsDocument | G::Uuid | G::SourceId | G::Kind
+    )
+}
+
+/// The rows `where_sql` keeps, found first and then read by row id, so that
+/// the reads are in the table's own order: in the order of the index that
+/// found the rows, each is a page from somewhere else. For a search that has
+/// to read them; off an index alone, finding them is enough.
+fn read_in_the_tables_order(where_sql: String) -> String {
+    if where_sql.is_empty() {
+        return where_sql;
+    }
+    format!(" WHERE rowid IN (SELECT rowid FROM datalib_nodes{where_sql})")
 }
 
 /// What `ordered_uuids` runs, with its parameters: the uuids as one JSON
 /// array, since a wide search keeps a million rows and the driver hands
 /// rows over one at a time.
-///
-/// An order by a column no index holds reads each row from the table. By
-/// row id, those reads are in the table's own order; in the order of the
-/// index that found the rows, each was a page from somewhere else.
 pub fn listing_sql(q: &ParsedQuery, sort: &[Sort], within: &[Within]) -> (String, Vec<String>) {
     let (mut where_sql, params) = where_within(q, within);
-    let by_date = within.is_empty() && walks_by_date(q);
     let read_off_the_index = sort.iter().all(|s| match s.by {
         SortBy::Rank => true,
-        SortBy::Column(c) => in_the_index_walked(DatalibNode::sorts_by(c), by_date),
+        SortBy::Column(c) => in_the_index_walked(DatalibNode::sorts_by(c)),
         SortBy::OfKind(_) => false,
     });
-    if !read_off_the_index && !where_sql.is_empty() {
-        where_sql = format!(" WHERE rowid IN (SELECT rowid FROM datalib_nodes{where_sql})");
+    if !read_off_the_index {
+        where_sql = read_in_the_tables_order(where_sql);
     }
     let order = order_by(sort).unwrap_or_else(default_order::<DatalibNode>);
     (
@@ -522,6 +526,33 @@ pub fn listing_sql(q: &ParsedQuery, sort: &[Sort], within: &[Within]) -> (String
         ),
         params,
     )
+}
+
+/// What `group_counts` runs, with its parameters.
+pub fn groups_sql(
+    q: &ParsedQuery,
+    by: &[RowValue<DatalibNodeColumn>],
+    among: Option<&[String]>,
+) -> (String, Vec<String>) {
+    let (mut where_sql, mut params) = where_within(q, &[]);
+    if let Some(uuids) = among {
+        let joiner = if where_sql.is_empty() {
+            " WHERE"
+        } else {
+            " AND"
+        };
+        where_sql = format!("{where_sql}{joiner} uuid IN (SELECT value FROM json_each(?))");
+        params.push(serde_json::Value::from(uuids.to_vec()).to_string());
+    }
+    let read_off_the_index = among.is_none()
+        && by.iter().all(|v| match v {
+            RowValue::Column(c) => in_the_index_walked(*c),
+            RowValue::OfKind(_) => false,
+        });
+    if !read_off_the_index {
+        where_sql = read_in_the_tables_order(where_sql);
+    }
+    (group_sql("datalib_nodes", &where_sql, by), params)
 }
 
 fn search_row_from(r: &sqlx::sqlite::SqliteRow) -> Result<SearchRow, sqlx::Error> {
@@ -941,22 +972,22 @@ impl At {
             .map_err(|e| RepoError::Internal(format!("read the stamp of {uuid}: {e}")))
     }
 
-    /// The groups of the rows `where_sql` keeps in `table`, at most
-    /// [`MAX_GROUPS`] of them, and whether there were more.
-    async fn group_keys<C: Column>(
+    /// Runs [`groups_sql`]: at most [`MAX_GROUPS`] groups, and whether there
+    /// were more.
+    async fn group_keys(
         &mut self,
-        table: &str,
-        where_sql: &str,
-        params: &[String],
-        by: &[RowValue<C>],
+        q: &ParsedQuery,
+        by: &[RowValue<DatalibNodeColumn>],
+        among: Option<&[String]>,
     ) -> Result<(Vec<GroupKey>, bool), RepoError> {
+        let (sql, params) = groups_sql(q, by, among);
         let sql = Sql::dynamic(
             sql_id!("unified_grid_and_search_index.list_group_keys"),
-            group_sql(table, where_sql, by),
+            sql,
         );
         // Audited: as `listed`.
         let mut query = sql.query();
-        for p in params {
+        for p in &params {
             query = query.bind(p);
         }
         let rows = query
@@ -1343,22 +1374,7 @@ impl IndexRepo for DoltRepo {
             return Ok(Grouping::default());
         };
         let q = at.read_at(q).await?;
-        let (mut where_sql, mut params) = where_within(&q, &[]);
-        if let Some(uuids) = among {
-            let joiner = if where_sql.is_empty() {
-                " WHERE"
-            } else {
-                " AND"
-            };
-            where_sql = format!("{where_sql}{joiner} uuid IN (SELECT value FROM json_each(?))");
-            params.push(
-                serde_json::to_string(uuids)
-                    .map_err(|e| RepoError::Internal(format!("encode uuids: {e}")))?,
-            );
-        }
-        let (keys, truncated) = at
-            .group_keys(at.datalib_nodes, &where_sql, &params, by)
-            .await?;
+        let (keys, truncated) = at.group_keys(&q, by, among).await?;
         let sample_uuids: Vec<String> = keys.iter().map(|(_, _, uuid)| uuid.clone()).collect();
         // In the same snapshot as the counts, so every group's newest row
         // is there and the samples line up with the groups one for one.

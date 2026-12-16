@@ -63,7 +63,7 @@ fn set_of<C: Column>(q: &ParsedQuery<C>) -> &'static str {
 
 /// Whether nothing in `q` but a time says which rows to read, so a search
 /// walks them all, or all of that time, by date.
-pub(crate) fn walks_by_date<C: Column>(q: &ParsedQuery<C>) -> bool {
+fn walks_by_date<C: Column>(q: &ParsedQuery<C>) -> bool {
     let keeps_documents = <C::Table as SearchTable>::FLAGS
         .iter()
         .any(|(_, column)| q.flag(*column) == Some(true));
