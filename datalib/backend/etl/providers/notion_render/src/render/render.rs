@@ -21,7 +21,7 @@ use datalib_etl_render::grid_index::RenderedDocument;
 use datalib_etl_render::inputs::{Lookup, RenderUnit, RenderUnits};
 use datalib_etl_render::kinds::HEADING;
 use datalib_etl_render::message::MessageHeader;
-use datalib_etl_render::opening;
+use datalib_etl_render::parts;
 use datalib_etl_render::section::{msg_class, Section, PAGE_PART};
 use datalib_etl_render::title::Title;
 use datalib_handle::Handle;
@@ -531,7 +531,7 @@ pub fn render_notion(
         // opening's body, a node of its own; each heading's part is the
         // heading's. Every page has one, so its id holds still when the
         // first heading comes or goes.
-        let opening = opening::node(
+        let opening = parts::opening(
             notion_ids::opening(stanza, notion_ids::KIND_PAGE, page_uuid),
             stanza,
             inside,
@@ -616,7 +616,7 @@ pub fn render_notion(
             .map(String::as_str);
         let emails = inputs.lookup("users", &parsed.user_emails);
         let author_of = |c: &Value| comment_author_handle(c, emails);
-        let opening = opening::node(
+        let opening = parts::opening(
             notion_ids::opening(stanza, notion_ids::KIND_DISCUSSION, discussion_uuid),
             stanza,
             &doc.inside,
