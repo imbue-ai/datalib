@@ -22,6 +22,8 @@ expression: source.render()
   from: github:jlpicard
   title: Recalibrate replicator templates for Earl Grey, hot
   author: jlpicard
+  reference: enterprise-d/replicator-firmware#42
+  reference: replicator-firmware#42
 0b75ba67-2100-8529-bfb2-1f76fc06af93  GitHub Review
   from: github:wtriker
   author: wtriker
@@ -38,6 +40,8 @@ expression: source.render()
   from: github:jlpicard
   title: Add holodeck safety interlock for live phaser fire
   author: jlpicard
+  reference: enterprise-d/replicator-firmware#43
+  reference: replicator-firmware#43
 00000000-0000-864d-8bb4-9f653c5db5b9  GitHub Review
   from: github:jlpicard
   author: jlpicard

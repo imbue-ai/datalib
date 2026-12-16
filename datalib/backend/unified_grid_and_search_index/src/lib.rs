@@ -6,6 +6,7 @@ pub mod authors;
 pub mod db;
 pub mod dolt_repo;
 pub mod embedding_map;
+pub mod forge_reference;
 pub mod grid_columns;
 pub mod group;
 pub mod hits;

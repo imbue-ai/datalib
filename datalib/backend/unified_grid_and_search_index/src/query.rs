@@ -8,6 +8,7 @@ use datalib_schema::datalib_nodes::DatalibNodeColumn;
 
 use crate::at_node::Arms;
 use crate::db::ANY_VALUE;
+use crate::forge_reference;
 use crate::kind_columns::{self, KindColumn};
 use crate::terms_keys::{self, TermsKey, TermsValue, TERMS_KEYS};
 use crate::under_node::{self, Under};
@@ -144,12 +145,12 @@ impl<C: Column> ParsedQuery<C> {
         let mut free_terms: Vec<String> = Vec::new();
         let mut refusal: Option<String> = None;
         // Multiple occurrences: the last one wins.
-        let mut semantic = Semantic::DEFAULT;
+        let mut semantic: Option<Semantic> = None;
         for tok in datalib_query::parse(s) {
             match tok {
                 datalib_query::Token::Term(t) if ranked && t.key == "semantic" => {
                     match Semantic::parse(&t.value, t.negate) {
-                        Ok(asked) => semantic = asked,
+                        Ok(asked) => semantic = Some(asked),
                         Err(why) => {
                             refusal.get_or_insert(why);
                         }
@@ -194,10 +195,21 @@ impl<C: Column> ParsedQuery<C> {
                 datalib_query::Token::Free(raw) => free_terms.push(raw),
             }
         }
+        // A pull request's name means nothing but that pull request: by
+        // meaning it is near everything that talks of its repository.
+        let only_names = !free_terms.is_empty()
+            && free_terms
+                .iter()
+                .all(|w| forge_reference::parse(w).is_some());
+        let unasked = if only_names {
+            Semantic::Off
+        } else {
+            Semantic::DEFAULT
+        };
         ParsedQuery {
             terms,
             free_text: free_terms.join(" "),
-            semantic,
+            semantic: semantic.unwrap_or(unasked),
             refusal,
         }
     }
@@ -897,6 +909,16 @@ mod tests {
         );
         assert_eq!(Semantic::AtLeast(300).cutoff(), Some(0.3));
         assert_eq!(Semantic::Off.cutoff(), None);
+
+        // A pull request named and nothing else is not searched by meaning.
+        assert_eq!(semantic("warp-core#1701"), Semantic::Off);
+        assert_eq!(
+            semantic("https://github.com/enterprise/warp-core/pull/1701"),
+            Semantic::Off
+        );
+        assert_eq!(semantic("warp-core#1701 breach"), Semantic::DEFAULT);
+        assert_eq!(semantic("warp-core#1701 semantic:on"), Semantic::DEFAULT);
+        assert_eq!(semantic("from:data"), Semantic::DEFAULT);
 
         let q = parse_query("warp semantic:0.3");
         assert_eq!(q.free_text, "warp", "it is no part of the words");
