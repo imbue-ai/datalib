@@ -1079,14 +1079,13 @@ enum Among<'a> {
 impl Reader {
     /// The documents whose best message `kept` keeps holds `query`,
     /// of `sources` (all when `None`), best first by that message's
-    /// BM25, at most `limit`, each with that message. Each document's best
-    /// is taken before the cut, so one long chat cannot fill it.
+    /// BM25, each with that message. Every one of them: a list cut to its
+    /// best would lose the newest, once sorted by date.
     pub async fn words(
         &self,
         query: &WordsQuery,
         sources: Option<&[String]>,
         kept: Option<&KeptDocuments>,
-        limit: usize,
     ) -> Result<Vec<MessageHit>> {
         let mut best: HashMap<i64, MessageHit> = HashMap::new();
         self.each_piece(query, sources, kept, Among::Every, |piece| {
@@ -1106,22 +1105,21 @@ impl Reader {
             }
         })
         .await?;
-        Ok(best_first(best.into_values().collect(), limit))
+        Ok(best_first(best.into_values().collect()))
     }
 
     /// Pages (documents that are no conversation) holding every one of
     /// `terms` somewhere among the pieces `kept`
     /// keeps, of `sources` (all when `None`): a page's pieces are parts of
     /// one thing, where a conversation's messages are each said on their
-    /// own. Best first by the sum of each term's best piece's BM25, at most
-    /// `limit`, each landing on the piece holding the most of the terms, an
-    /// item before the text above them.
+    /// own. Best first by the sum of each term's best piece's BM25, each
+    /// landing on the piece holding the most of the terms, an item before
+    /// the text above them.
     pub async fn page_words(
         &self,
         terms: &[WordsQuery],
         sources: Option<&[String]>,
         kept: Option<&KeptDocuments>,
-        limit: usize,
     ) -> Result<Vec<MessageHit>> {
         let mut pages: HashMap<i64, Page> = HashMap::new();
         for (i, term) in terms.iter().enumerate() {
@@ -1178,7 +1176,7 @@ impl Reader {
                 }
             })
             .collect();
-        Ok(best_first(hits, limit))
+        Ok(best_first(hits))
     }
 
     /// Hands `each` every piece holding `query` that `kept` keeps. What is
@@ -1250,13 +1248,12 @@ impl Reader {
     }
 }
 
-fn best_first(mut hits: Vec<MessageHit>, limit: usize) -> Vec<MessageHit> {
+fn best_first(mut hits: Vec<MessageHit>) -> Vec<MessageHit> {
     hits.sort_by(|a, b| {
         b.score
             .total_cmp(&a.score)
             .then_with(|| a.document_uuid.cmp(&b.document_uuid))
     });
-    hits.truncate(limit);
     hits
 }
 

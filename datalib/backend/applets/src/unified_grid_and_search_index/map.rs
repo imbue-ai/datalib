@@ -16,11 +16,7 @@ use datalib_unified_grid_and_search_index::repo::MapDocRow;
 use datalib_unified_grid_and_search_index::search::SearchRow;
 use serde::{Deserialize, Serialize};
 
-use super::{columns, ranked_rows, Index};
-
-/// How many search hits a free-text filter lights up. Retrieval is ranked,
-/// so this is "the best matches", not "every document that mentions it".
-const FREE_TEXT_HITS: usize = 500;
+use super::{columns, ranked_documents, Index};
 
 #[derive(Debug, Deserialize)]
 pub struct MatchParams {
@@ -133,8 +129,8 @@ async fn matching(s: &Index, q: &str, errors: &mut Vec<String>) -> HashSet<Strin
     let found = if parsed.free_text.is_empty() {
         s.repo.matching_documents(&parsed).await
     } else {
-        match ranked_rows(s, &q, &parsed, FREE_TEXT_HITS).await {
-            Ok(rows) => Ok(documents_of(rows)),
+        match ranked_documents(s, &q, &parsed).await {
+            Ok(documents) => Ok(documents.into_iter().collect()),
             Err(e) => {
                 errors.push(format!("free-text search failed: {e}"));
                 Ok(HashSet::new())
@@ -145,10 +141,6 @@ async fn matching(s: &Index, q: &str, errors: &mut Vec<String>) -> HashSet<Strin
         errors.push(format!("filter: {e}"));
         HashSet::new()
     })
-}
-
-fn documents_of(rows: Vec<SearchRow>) -> HashSet<String> {
-    rows.into_iter().filter_map(|r| r.document_uuid).collect()
 }
 
 /// Each map point as its document row, by its document's id; a point

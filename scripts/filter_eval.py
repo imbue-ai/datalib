@@ -50,9 +50,7 @@ smallest group. No `bbox:`, whose edge nobody but the search knows.
 A search with words to find answers one row a document, so there the
 documents are compared, each must land on a row the filters keep, and the
 rows themselves are checked through the negated step (`-"two words"` lists
-rows). A document's title is its own words, and no message's. The search ranks
-at most 1,000 documents: where more hold the words, the report says how many,
-and only that each one found holds them is checked.
+rows). A document's title is its own words, and no message's.
 
 `--random N` adds N ladders built from the library itself: each step is drawn
 from a row the ladder still keeps, so a search is rarely empty. `--seed`
@@ -119,8 +117,6 @@ GRID_INDEX = "unified_grid_and_search_index/unified_grid_and_search_index/db.sql
 RENDER_STORE = "render_markdown/indexed_markdown.doltlite_db"
 CONTACTS = "datalib_curated/datalib_contacts/contacts.doltlite_db"
 ANNOTATIONS = "datalib_curated/datalib_annotations/annotations.doltlite_db"
-# datalib/backend/applets/src/unified_grid_and_search_index/mod.rs `RANK_DEPTH`.
-RANK_DEPTH = 1000
 PAGE = 20_000
 SAMPLE = 1000
 # Seconds. datalib/backend/http/src/applets.rs `APPLET_READ_TIMEOUT`.
@@ -950,9 +946,7 @@ class Checker:
         if len(found) != len(landed):
             wrong.append(f"{len(landed) - len(found)} documents given twice")
         missing = documents - found
-        if len(documents) > RANK_DEPTH and len(found) == RANK_DEPTH:
-            out["cut"], missing = len(documents), set()
-        elif not self.either:
+        if not self.either:
             self.compare_groups(q, "source_ref", f.source, documents, out)
         self.report(out, missing, found - documents)
 
@@ -1885,8 +1879,6 @@ def ladder_lines(out: dict[str, Any]) -> str:
         rows = q.get("expected_documents", q["expected"])
         mark = "WRONG" if q["wrong"] else ("ok ~ " if q.get("sampled") else "ok   ")
         shown = q["step"] if q["step"] is not None else f"    ({q['q']})"
-        if cut := q.get("cut"):
-            shown += f"  (found {RANK_DEPTH} of {cut})"
         lines.append(
             f"  {mark} {rows:>8} rows {q['ms']:>6} ms {q['groups_ms']:>6} ms  {shown[:170]}"
         )

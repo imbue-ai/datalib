@@ -323,13 +323,24 @@ pub fn cell_counts_sql(
         set = bits.set,
     );
     if let Some(uuids) = among {
-        sql.push_str(" AND uuid IN (SELECT value FROM json_each(?))");
+        sql.push_str(&format!(" AND {}", among_rows(datalib_nodes)));
         params.push(uuids.to_string());
     }
     sql.push_str(&filter);
     params.extend(filter_params);
     sql.push_str(" GROUP BY cell");
     (sql, params)
+}
+
+/// The clause keeping the rows whose uuids one bound JSON array lists. By
+/// row id, so they are read in the table's order: a common word finds a
+/// hundred thousand, and read in their uuids' order, to sort by date, they
+/// took 13 s from a cold disk, not 3.
+pub fn among_rows(datalib_nodes: &str) -> String {
+    format!(
+        "rowid IN (SELECT rowid FROM {datalib_nodes} \
+         WHERE uuid IN (SELECT value FROM json_each(?)))"
+    )
 }
 
 fn documents_and_sources_only(q: &ParsedQuery<DatalibNodeColumn>) -> bool {

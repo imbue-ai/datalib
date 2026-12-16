@@ -1733,14 +1733,14 @@ mod tests {
         let mut out = Vec::new();
         for word in words {
             let hits = datalib_unified_grid_and_search_index::search_index::word_hits(
-                root, word, None, None, 1_000,
+                root, word, None, None,
             )
             .await
             .unwrap()
             .expect("an index");
             out.push(
                 hits.into_iter()
-                    .map(|(document, hit)| (document, format!("{:?}", hit.place), hit.score))
+                    .map(|(document, hit)| (document, format!("{:?}", hit.item), hit.score))
                     .collect(),
             );
         }
