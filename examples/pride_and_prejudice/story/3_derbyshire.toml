@@ -40,6 +40,16 @@ perceiving me." I shall be ready the moment you come.
 Lizzy"""
 
 [[beat]]
+kind = "starred"
+at = 1812-07-06T14:15:00+00:00
+place = "matlock"
+
+[[beat]]
+kind = "starred"
+at = 1812-07-06T14:17:00+00:00
+place = "dovedale"
+
+[[beat]]
 kind = "walk"
 at = 1812-07-28T10:30:00+00:00
 name = "Dovedale, the stepping stones"
@@ -69,6 +79,15 @@ favorite = true
 spot = "The stepping stones, Dovedale"
 lat = 53.0597
 lon = -1.779
+
+[[beat]]
+kind = "review"
+at = 1812-07-28T19:45:00+00:00
+place = "dovedale"
+stars = 5
+text = """The stepping stones are perfectly safe, whatever my aunt says of them. Come
+before the carriages do, and walk on past the stones, where the rocks stand
+about like a congregation and are a good deal quieter than ours."""
 
 [[beat]]
 kind = "email"
@@ -253,6 +272,24 @@ introduce his sister to me. He wishes his sister to know me. I have not had
 a letter from you in two days; is all well?"""
 
 [[beat]]
+kind = "starred"
+at = 1812-08-04T18:30:00+00:00
+place = "pemberley"
+
+[[beat]]
+kind = "review"
+at = 1812-08-05T18:40:00+00:00
+chapter = 43
+place = "pemberley"
+stars = 5
+text = """Ask for the housekeeper, Mrs. Reynolds, who has known the family these four
+and twenty years and will tell you more than the pictures do. The rooms are
+handsome and nothing in them is gaudy or uselessly fine. Then walk round the
+water, the long way. I had been told it was a fine place; I had not been told
+that one would want to stay."""
+answers = [["Service", 5], ["Atmosphere", 5], ["Anything else?", "Do not assume that the family are away."]]
+
+[[beat]]
 kind = "photo"
 at = 1812-08-06T11:30:00+00:00
 image = "georgiana_piano"
@@ -307,6 +344,17 @@ resting_hr = 74
 max_hr = 126
 stress = 84
 weight = 53.2
+
+[[beat]]
+kind = "review"
+at = 1812-08-09T20:05:00+00:00
+place = "lambton"
+stars = 5
+text = """Clean rooms, good fires, and a chambermaid who knows who is at home for
+ten miles round. We left in great haste and the landlady had our things packed
+before we had asked. The post is slow when a letter is ill directed: two came to
+me together here, and I should have been glad of the first a day sooner."""
+answers = [["Service", 5], ["Rooms", 4]]
 
 [[beat]]
 kind = "email"

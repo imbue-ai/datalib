@@ -51,8 +51,8 @@ WHATSAPP_KEY = "0" * 64
 
 HEADER = """\
 # Pride and Prejudice, as Elizabeth Bennet's library: her letters, texts,
-# photographs, walks, calendar and address book, 1811-1813. Made up from
-# Jane Austen's novel by examples/pride_and_prejudice/ in the Datalib
+# photographs, walks, calendar, address book and places on Google Maps,
+# 1811-1813. Made up from Jane Austen's novel by examples/pride_and_prejudice/ in the Datalib
 # repository. Open this folder with the app. No `data_root`: it is this
 # file's folder. The sources that read files read their copies under
 # inputs/; WhatsApp and the walks keep what their raw stores hold
@@ -116,6 +116,7 @@ def sources(
     whatsapp = Path("inputs") / "whatsapp" / "WhatsApp"
     novel = stage(workspace, "novel", paths["novel"])
     making_of = stage(workspace, "making_of", paths["pictures"])
+    places = stage(workspace, "places", paths["places"])
     # A note's date is its file's. The novel's carry the oldest a zip can
     # hold; the note on the pictures, when the last of them was drawn. The
     # zip gives every file ZIP_EPOCH in the unzipping machine's zone, and a
@@ -187,6 +188,21 @@ def sources(
         ("address_book", "contacts", same({"vcf": {"path": str(address_book)}}), None),
         ("novel", "markdown", same({"fswalk": {"path": str(novel)}}), None),
         ("making_of", "markdown", same({"fswalk": {"path": str(making_of)}}), None),
+        (
+            "places",
+            "google_takeout",
+            same(
+                {
+                    "export": {
+                        "path": str(places),
+                        "maps_reviews": True,
+                        "maps_saved_places": True,
+                        "maps_saved_lists": True,
+                    }
+                }
+            ),
+            None,
+        ),
         (
             "walks",
             "garmin",

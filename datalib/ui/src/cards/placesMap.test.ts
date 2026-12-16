@@ -6,9 +6,11 @@ import {
   decodeLine,
   decodeState,
   encodeState,
+  inRoom,
   isDarkColor,
   outlineCorners,
   outlinesGeoJson,
+  popupBox,
   shortCount,
   type Outlines,
 } from "./placesMap";
@@ -130,5 +132,45 @@ describe("places map", () => {
     }
     expect(byLayer("borders50").every((f) => f.geometry.type === "LineString")).toBe(true);
     expect(land50).toBeGreaterThan(50_000);
+  });
+
+  describe("the popup over a clicked spot", () => {
+    const room = { width: 1000, height: 1000 };
+
+    it("goes above the spot, centred on it, where there is room", () => {
+      const b = popupBox({ x: 500, y: 600 }, room);
+      expect(b.side).toBe("above");
+      expect(b.left + b.width / 2).toBe(500);
+      expect(b.tail).toBe(b.width / 2);
+      expect(b.top + b.height).toBeLessThan(600);
+    });
+
+    it("goes to the side with more room, no bigger than fits there", () => {
+      const low = popupBox({ x: 500, y: 100 }, room);
+      expect(low.side).toBe("below");
+      expect(low.top).toBeGreaterThan(100);
+
+      const short = popupBox({ x: 500, y: 250 }, { width: 1000, height: 400 });
+      expect(short.side).toBe("above");
+      expect(short.top).toBeGreaterThanOrEqual(0);
+      expect(short.top + short.height).toBeLessThan(250);
+    });
+
+    it("stays on the map beside an edge, its tail still at the spot", () => {
+      for (const x of [20, 980]) {
+        const b = popupBox({ x, y: 600 }, room);
+        expect(b.left).toBeGreaterThanOrEqual(0);
+        expect(b.left + b.width).toBeLessThanOrEqual(1000);
+        expect(b.left + b.tail).toBe(x);
+      }
+      const narrow = popupBox({ x: 100, y: 600 }, { width: 200, height: 1000 });
+      expect(narrow.left + narrow.width).toBeLessThanOrEqual(200);
+    });
+
+    it("has nowhere to go once its spot is off the map", () => {
+      expect(inRoom({ x: 0, y: 1000 }, room)).toBe(true);
+      expect(inRoom({ x: -1, y: 500 }, room)).toBe(false);
+      expect(inRoom({ x: 500, y: 1001 }, room)).toBe(false);
+    });
   });
 });

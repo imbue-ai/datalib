@@ -3,8 +3,9 @@
 A made-up Datalib library, as if Elizabeth Bennet had kept one from
 September 1811 to January 1813: her letters as email, her family's
 WhatsApp group, her texts with Jane, her photographs, her walks, her
-calendar, her address book and her Google Drive, along with Jane Austen's novel itself as
-Markdown. Every name, place and turn of the plot is Austen's (1813,
+calendar, her address book, her Google Drive, and her Google Maps
+reviews, starred places and a list, along with Jane Austen's novel
+itself as Markdown. Every name, place and turn of the plot is Austen's (1813,
 public domain). The phones, the addresses (all ending `.example`) and
 the numbers (Ofcom's drama range, +44 7700 900xxx) are made up.
 
@@ -98,6 +99,7 @@ The picture in the Pemberley guide is not searched by meaning: the
 | `calendar` | `.ics` | the balls, the visits and the weddings |
 | `address_book` | vCards | everyone, with their faces |
 | `drive` | Google Drive | her plan for the summer's tour, with her aunt's and uncle's comments; Mrs. Reynolds's guide to Pemberley, shared by Mr. Darcy, with a picture and a table; and her father's accounts, a Sheet with Lydia's marriage worked out on its own tab |
+| `places` | Google Takeout (Maps) | what she reviewed, from the Meryton assembly rooms to the inn at Lambton; the places she starred; and her list for the northern tour |
 | `novel` | Markdown | the novel, one note per volume, one heading per chapter, each dated and placed |
 | `making_of` | Markdown | how every picture was made: each one with its whole prompt |
 
@@ -105,7 +107,7 @@ The picture in the Pemberley guide is not searched by meaning: the
 
 | file | what it is |
 |---|---|
-| `cast.toml` | who is in the story: their names and what Elizabeth calls them, their addresses (with the day a married woman's new one took over), numbers and faces' prompts; the family's photograph every family face is drawn from; the chats; the places, with where each is |
+| `cast.toml` | who is in the story: their names and what Elizabeth calls them, their addresses (with the day a married woman's new one took over), numbers and faces' prompts; the family's photograph every family face is drawn from; the chats; the places, with where each is; her Google Maps lists (`[[place_list]]`) |
 | `story/*.toml` | what happened, one `[[beat]]` per message, photograph, walk or event, one file per volume |
 | `chapters.toml` | when each chapter of the novel begins in the story's time, and what its label says |
 | `images.toml` | each scene's prompt, and the people whose faces it is drawn from |
@@ -133,20 +135,26 @@ it. The fields each kind reads:
 | `photo` | `image`, `title` | `caption`, `people`, `album`, `favorite`, `place` |
 | `walk` | `name`, `km`, `minutes`, `avg_hr`, `max_hr` | `type`, `description`, `place` |
 | `day` | `steps` | `resting_hr`, `max_hr`, `stress`, `weight` (kg, weighed that morning) |
+| `review` | `place`, `stars` | `text`, `answers` (what Maps asked after it) |
+| `starred` | `place` | |
 | `event` | `title` | `end`, `place`, `organizer`, `attendees` (who said yes), `declined` (who said no), `notes` |
 
 A `place` names one in `cast.toml`. `spot`, `lat` and `lon` move it to
 a particular spot nearby: the stile, the grove's gate, the top of the
-rise. `story.py` refuses a name the story does not define, a beat after
+rise. A `[[place_list]]` in `cast.toml` names its places in order, each
+with a `note`; Google exports a list with no dates and no coordinates,
+so every place in one has to be reviewed or starred too, which is where
+Datalib takes them from. `story.py` refuses a name the story does not define, a beat after
 the library's `now`, and a chapter label longer than the 64 characters
 a label may have.
 
 ## Where things are
 
-Each photograph carries where it was taken, so the photos map places
-them. Walks, calendar events and WhatsApp locations carry places too,
-but no render puts them on the map: a walk's start, an event's `GEO`
-and a shared location reach their documents only as text.
+The places map shows the photographs, the places shared on WhatsApp, the
+reviews, the starred places and the list, and the novel's chapters.
+Walks and calendar events carry places too, but no render puts them on
+the map: a walk's start and an event's `GEO` reach their documents only
+as text.
 
 ## The pictures
 
