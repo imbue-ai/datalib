@@ -24,28 +24,45 @@ expression: source.render()
   from: email:picard@enterprise.test
   title: Senior staff briefing
   author: Jean-Luc Picard
+  participant: email:data@enterprise.test
+  participant: email:laforge@enterprise.test
+  participant: email:picard@enterprise.test
+  participant: email:riker@enterprise.test
+  participant: email:troi@enterprise.test
 00000000-0000-8465-ac37-f94ec00c8839  Changed Occurrence
   from: email:brand@starfleet.test
   title: Starfleet Academy guest lecture: first contact protocols
   author: Admiral Brand
+  participant: email:picard@enterprise.test
 00000000-0000-854d-a3a0-48a8548f84bc  Recurring Event
   from: email:laforge@enterprise.test
   title: Warp core maintenance
   author: Geordi La Forge
+  participant: email:crusher.w@enterprise.test
+  participant: email:laforge@enterprise.test
 00000000-0000-87fe-acbf-5e8cf9590a0f  Changed Occurrence
   from: email:picard@enterprise.test
   title: Senior staff briefing — Borg incursion
   author: Jean-Luc Picard
+  participant: email:laforge@enterprise.test
+  participant: email:picard@enterprise.test
+  participant: email:riker@enterprise.test
+  participant: email:worf@enterprise.test
 00000000-0000-8809-b2d8-95faeb21f0ec  Event
   from: email:troi@enterprise.test
   title: Reception for the Klingon delegation
   author: Deanna Troi
+  participant: email:guinan@enterprise.test
+  participant: email:picard@enterprise.test
+  participant: email:troi@enterprise.test
+  participant: email:worf@enterprise.test
 00000000-0000-886c-8da1-d29bed392fdb  Recurring Event
   title: Data's activation day
 00000000-0000-8aeb-bdcd-d6fc06647223  Event
   from: email:riker@enterprise.test
   title: Away team: Lord Howe Island tide survey
   author: William Riker
+  participant: email:data@enterprise.test
 00000000-0000-8c23-a41f-562ad94ef8b1  Recurring Event
   title: Officers' poker night
 00000000-0000-8e84-b1b4-36b2c92cc0a2  Event

@@ -12,7 +12,10 @@ the numbers (Ofcom's drama range, +44 7700 900xxx) are made up.
 Read in time order, the messages tell the novel from Elizabeth's side.
 In the app, search with no words and sort by date, oldest first. In
 the library, Elizabeth has curated it the way a person would. Her contacts
-app holds every person with their face. Each message is filed under a
+app holds every person with their face, under every address, number and
+name a source knows them by, the person Photos has their face tagged as
+included, so `with:contact:<id>` finds someone wherever they are. Some are
+labelled *Family*, and two *Not to be believed*. Each message is filed under a
 label for its chapter of the novel (*Pride and Prejudice ▸ Volume II ▸
 Chapter 35: …*), which also files that chapter's heading in the novel.
 She has starred, rated and commented on things. An agent has made
@@ -41,6 +44,17 @@ bazelisk test //examples/pride_and_prejudice:library_test
 The library opens with that record, and syncs as a person's would,
 redoing nothing. This is `//tests/fixtures:library_sync_test.py`, the test the
 TNG libraries run.
+
+```bash
+bazelisk test //examples/pride_and_prejudice:library_search_test
+```
+
+The library answers the searches a person would type into it
+(`library_search_test.py`): who is in a photograph, everything with Jane,
+what happened near Brighton. It also checks that each contact reaches
+every source that names them, and that every person in a photograph has a
+box on their face. A search that should work goes in its `SEARCHES`, with
+what the story says it has to find.
 
 The build is two actions:
 
@@ -94,7 +108,7 @@ The picture in the Pemberley guide is not searched by meaning: the
 | `letters` | email (Google Takeout mbox) | letters, threaded by subject; Mr. Darcy's letter carries a picture |
 | `whatsapp` | WhatsApp backup | the Longbourn family group, and Elizabeth's chats with Charlotte and Mr. Wickham; pictures, shared places and Lydia's live location |
 | `texts` | Apple Messages `chat.db` | Elizabeth and Jane |
-| `photos` | Apple Photos library | Elizabeth's photographs, with people, albums, favorites and where each was taken |
+| `photos` | Apple Photos library | Elizabeth's photographs, with people tagged on their faces, albums, favorites and where each was taken |
 | `walks` | Garmin | her walks, a few days' summaries with her weight that morning (Darcy's proposal was a high-stress day), and the records and badges they earned |
 | `calendar` | `.ics` | the balls, the visits and the weddings |
 | `address_book` | vCards | everyone, with their faces |
@@ -113,6 +127,7 @@ The picture in the Pemberley guide is not searched by meaning: the
 | `images.toml` | each scene's prompt, and the people whose faces it is drawn from |
 | `drive.toml` | the Docs and Sheets in Elizabeth's Google Drive, in a little Markdown and plain rows; `drive.py` turns them into what Google's APIs answer, which the build serves to the `google_drive` source as `datalib-step synthesize google_drive` does for the TNG account |
 | `images/` | the pictures `make_images.py` has drawn, `portrait_<seed>.jpg`, `avatar_<person>.jpg` and `<scene>.jpg`, with `made.toml`; and the two placeholders a picture not yet drawn uses |
+| `images/faces.toml` | where each person's face is in each photograph, as the share of its width, its height and its longer side; `drawn` is the `made.toml` time of the picture it was measured on |
 | `novel/` | the novel as Markdown, written by `novel_from_gutenberg.py` |
 | `scenes.toml` | when and where each chapter of the novel happens, and the scenes within a chapter that move to another day or place |
 | `story.py` | reads and checks all of the above; every other script reads the story through it |
@@ -190,6 +205,10 @@ Qwen-Image-2.1 is under the Qwen Research License, which allows using
 the model for research and evaluation only and puts no terms on what it
 draws. `notes/pictures.md` records how the look and the model were
 chosen, with the candidates that were not.
+
+**A photograph drawn again needs its faces measured again.** The build
+refuses a box measured on another drawing, and a `photo` beat that names
+someone `images/faces.toml` has no face for.
 
 **Until it has run, every picture is a placeholder:** every face is
 `images/placeholder_face.jpg` and every scene `images/placeholder_scene.jpg`,

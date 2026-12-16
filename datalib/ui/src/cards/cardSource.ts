@@ -4,7 +4,7 @@
 import { viewLibs } from "./libs";
 import { resolveComponent } from "./frontendRegistry";
 import { CardSourceError, componentName, lookupFunction, parseCardSource } from "./cardCall";
-import { withDateChips } from "./appletDates";
+import { withChips } from "./appletChips";
 import type { CardRender } from "./types";
 
 export type CompiledCard = {
@@ -31,7 +31,7 @@ export async function compileCardSource(source: string): Promise<CompiledCard> {
   if (typeof render !== "function") {
     throw new Error(`${call.name} must return a render function, got ${typeof render}`);
   }
-  // The app's own views draw their chips; an applet's card has only
-  // its `<time>` elements, which the app draws.
-  return { render: applet ? withDateChips(render as CardRender) : (render as CardRender) };
+  // The app's own views draw their chips; an applet's card has only its
+  // `<time>` elements and its links to people, which the app draws.
+  return { render: applet ? withChips(render as CardRender) : (render as CardRender) };
 }
