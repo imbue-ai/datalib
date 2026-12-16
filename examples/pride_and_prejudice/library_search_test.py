@@ -10,6 +10,7 @@ search box does.
 from __future__ import annotations
 
 import json
+import os
 import sqlite3
 import subprocess
 import sys
@@ -18,6 +19,8 @@ import unittest
 import zipfile
 from dataclasses import dataclass
 from pathlib import Path
+
+from library_builder import lay_models
 
 LIBRARY: Path
 BIN_DIR: Path
@@ -135,6 +138,21 @@ SEARCHES = [
         },
     ),
     Search('label:"From F. D."', {"letters": ["Be not alarmed, Madam"]}, only=True),
+    # By what a picture shows and what is said about it: no result holds
+    # all of these words. The painful moments with him and the happy ones.
+    Search(
+        "emotionally intense moments with Darcy",
+        {
+            "photos": [
+                "The last man in the world",
+                "The inn at Lambton, Jane's news",
+                "One word from me",
+                "Mr. Darcy, learning to be laughed at",
+            ],
+            "letters": ["which were last night so disgusting to you"],
+            "novel": ["Chapter 34", "Chapter 58"],
+        },
+    ),
     # Words, across the sources and the novel.
     Search(
         '"ten thousand a year" semantic:off',
@@ -151,14 +169,24 @@ SEARCHES = [
 # contact, which holds handles, does not: whose watch Garmin says it is.
 NAMES_ONLY = {"walks"}
 
+# The novel's line in the Library tree, as `datalib-applet tree` prints it.
+NOVEL = "The Novel  [data]"
+
 
 class LibrarySearchTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
         cls.tmp = tempfile.TemporaryDirectory()
+        unpacked, models = Path(cls.tmp.name, "library"), Path(cls.tmp.name, "models")
         with zipfile.ZipFile(LIBRARY) as zf:
-            zf.extractall(cls.tmp.name)
-        (cls.root,) = Path(cls.tmp.name).iterdir()
+            zf.extractall(unpacked)
+        (cls.root,) = unpacked.iterdir()
+        lay_models(os.environ["INGESTED_TNG_EMBED_MODEL"].split(), models)
+        cls.env = {
+            **os.environ,
+            "DATALIB_MODELS_DIR": str(models),
+            "DATALIB_MODELS_NO_FETCH": "1",
+        }
         linked = cls.run_tool(
             "datalib-doltlite",
             "-readonly",
@@ -177,10 +205,14 @@ class LibrarySearchTest(unittest.TestCase):
     def tearDownClass(cls) -> None:
         cls.tmp.cleanup()
 
-    @staticmethod
-    def run_tool(name: str, *args: str) -> str:
+    @classmethod
+    def run_tool(cls, name: str, *args: str) -> str:
         proc = subprocess.run(
-            [str(BIN_DIR / name), *args], capture_output=True, text=True, check=False
+            [str(BIN_DIR / name), *args],
+            capture_output=True,
+            text=True,
+            check=False,
+            env=cls.env,
         )
         if proc.returncode != 0:
             raise AssertionError(
@@ -247,6 +279,36 @@ class LibrarySearchTest(unittest.TestCase):
         self.assertTrue(wrote)
         self.assertEqual(sorted(wrote - self.linked), [])
 
+    def test_every_source_has_a_name_a_person_would_give_it(self) -> None:
+        named = self.index(
+            "SELECT source_id, name FROM datalib_nodes WHERE kind = 'Source'"
+        )
+        self.assertTrue(named)
+        self.assertEqual([sid for sid, name in named if name == sid], [])
+
+    def test_the_novel_opens_to_its_volumes_and_they_to_their_chapters(self) -> None:
+        lines = self.run_tool("datalib-applet", "tree", str(self.root)).splitlines()
+        start = next(i for i, ln in enumerate(lines) if ln.strip() == NOVEL)
+        depth = len(lines[start]) - len(lines[start].lstrip())
+        opened: dict[str, list[str]] = {}
+        for line in lines[start + 1 :]:
+            level, name = len(line) - len(line.lstrip()), line.split("  [")[0].strip()
+            if level <= depth:
+                break
+            if level == depth + 2:
+                opened[name] = []
+            elif level == depth + 4 and not name.startswith("- "):
+                opened[list(opened)[-1]].append(name)
+        chapters = [f"Chapter {n}" for n in range(1, 62)]
+        self.assertEqual(
+            opened,
+            {
+                "Volume I": chapters[:23],
+                "Volume II": chapters[23:42],
+                "Volume III": chapters[42:],
+            },
+        )
+
     def test_every_person_in_a_photograph_has_their_face_marked(self) -> None:
         photos = {
             photo["title"]: photo
@@ -256,7 +318,7 @@ class LibrarySearchTest(unittest.TestCase):
             )
         }
         tagged = [p for p in photos.values() if p["people"]]
-        self.assertEqual(len(tagged), 21)
+        self.assertEqual(len(tagged), 25)
         for photo in tagged:
             for person in photo["people"]:
                 self.assertIsNotNone(

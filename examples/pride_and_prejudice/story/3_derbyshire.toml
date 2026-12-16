@@ -293,13 +293,26 @@ answers = [["Service", 5], ["Atmosphere", 5], ["Anything else?", "Do not assume 
 kind = "photo"
 at = 1812-08-06T11:30:00+00:00
 image = "georgiana_piano"
-title = "Miss Darcy at her new pianoforte"
+title = "Georgiana at her new pianoforte"
 caption = """Not proud at all, as Mr. Wickham told me; only exceedingly shy. Miss
 Bingley asked whether the militia had been removed from Meryton, meaning to
 wound me with Mr. Wickham's name. It wounded Georgiana instead, and I
 answered lightly for her sake. He looked at me."""
 place = "pemberley"
 people = ["georgiana", "elizabeth"]
+album = "Derbyshire"
+
+[[beat]]
+kind = "photo"
+at = 1812-08-07T09:21:00+00:00
+image = "lambton_letter"
+title = "The inn at Lambton, Jane's news"
+caption = """The maid who ran for my uncle had my telephone in her hand, and took
+this from the door. I had burst into tears, and for some minutes could not
+speak. Mr. Darcy asked if there was nothing he could get me, a glass of wine;
+and then he was silent too. I thought it the last I should ever see of him."""
+place = "lambton"
+people = ["elizabeth", "darcy"]
 album = "Derbyshire"
 
 [[beat]]
@@ -791,6 +804,23 @@ said, for attention to any other objects."""
 
 [[beat]]
 kind = "photo"
+at = 1812-10-14T11:22:00+00:00
+image = "lane_engaged"
+title = "One word from me"
+caption = """The telephone, forgotten again, on a stile this time. I had just told
+Mr. Darcy that my feelings were quite the opposite of what they were in April.
+I have never seen anyone so happy. I could not look at him; I am glad something
+did."""
+place = "longbourn"
+people = ["elizabeth", "darcy"]
+album = "Hertfordshire"
+favorite = true
+spot = "The stile, on the lane towards Lucas Lodge"
+lat = 51.8036
+lon = -0.1159
+
+[[beat]]
+kind = "photo"
 at = 1812-10-14T11:40:00+00:00
 image = "second_proposal_walk"
 title = "The lane, on the way back"
@@ -1039,6 +1069,22 @@ her brother as I do."""
 spot = "The water, Pemberley"
 lat = 53.2247
 lon = -1.6139
+
+[[beat]]
+kind = "photo"
+at = 1813-01-20T11:35:00+00:00
+image = "pemberley_frost"
+title = "Mr. Darcy, learning to be laughed at"
+caption = """Georgiana took this, and was alarmed. I told her that a woman may take
+liberties with her husband which a brother will not always allow in a sister
+ten years younger than himself. I am the happiest creature in the world."""
+place = "pemberley"
+people = ["elizabeth", "darcy"]
+album = "Derbyshire"
+favorite = true
+spot = "The water, Pemberley"
+lat = 53.2249
+lon = -1.6131
 
 [[beat]]
 kind = "imessage"

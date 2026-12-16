@@ -288,7 +288,11 @@ py_test(
     data = [
         ":library",
         "//datalib/backend:bin",
+        "//third-party/embedding_models:embeddinggemma",
     ],
+    # A search by meaning embeds what was typed.
+    env = {"INGESTED_TNG_EMBED_MODEL": "$(rootpath //third-party/embedding_models:embeddinggemma)"},
+    deps = ["//tests/fixtures:library_builder"],
 )
 
 # This package's contribution to `//:python_sources`.
