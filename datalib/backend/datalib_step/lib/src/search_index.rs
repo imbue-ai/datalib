@@ -44,6 +44,9 @@ pub(crate) type Cutter = Box<dyn Fn(&str) -> Result<Vec<usize>> + Send + Sync>;
 #[derive(Debug, Default, PartialEq, Eq)]
 pub(crate) struct Done {
     pub(crate) put: usize,
+    /// Of those put, the documents a keyword pass drew only around what
+    /// changed in them.
+    pub(crate) by_node: usize,
     pub(crate) removed: usize,
     /// Documents an embed cut into chunks, new or changed since it last did.
     pub(crate) cut: usize,
@@ -315,7 +318,9 @@ async fn keyword_pass(
             })
             .await
             .context("render store read panicked")??;
-            done.put += index.put_nodes(&parts).await?;
+            let wrote = index.put_nodes(&parts).await?;
+            done.put += wrote;
+            done.by_node += wrote;
             progress.inc(parts.len() as u64);
         }
     }
@@ -1065,6 +1070,8 @@ pub fn model_file(models_dir: &Path) -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::collections::BTreeSet;
+
     use datalib_etl_render::blocks;
     use datalib_etl_render::grid_index::RenderedDocument;
     use datalib_etl_render::section::Section;
@@ -1599,6 +1606,228 @@ mod tests {
         assert_eq!(done, Done::default());
         assert!(!opened, "nothing owed, no model loaded");
         assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 2);
+    }
+
+    /// One piece of [`keyed_chat`]: a message, a second piece of a
+    /// message (its attachment), or a note no one wrote.
+    #[derive(Clone, Debug)]
+    enum ChatPiece {
+        Message { uuid: String, text: String },
+        Attachment { of: String, text: String },
+        Note(String),
+    }
+
+    /// A chat as chat-common hands one over: its pieces at their keys, a
+    /// row for each message with its author.
+    fn keyed_chat(
+        uuid: &str,
+        name: &str,
+        pieces: &BTreeMap<i64, ChatPiece>,
+        authors: &BTreeMap<String, String>,
+    ) -> RenderedDocument {
+        use datalib_etl_render::item::Item;
+        use datalib_etl_render::order_key::OrderKey;
+        use datalib_etl_render::section::ChatFacts;
+        use datalib_schema::sections::ItemForm;
+        let message = |uuid: &str, text: &str| {
+            Section::item(
+                uuid,
+                "msg".into(),
+                Item::new(ItemForm::Message, vec![blocks::Block::Plain(text.into())]),
+            )
+            .in_chat(ChatFacts {
+                author_named: true,
+                ..ChatFacts::default()
+            })
+        };
+        let sections = pieces
+            .iter()
+            .map(|(key, piece)| {
+                match piece {
+                    ChatPiece::Message { uuid, text } => message(uuid, text),
+                    ChatPiece::Attachment { of, text } => message(of, text),
+                    ChatPiece::Note(text) => Section::says(None, blocks::markdown(text)),
+                }
+                .at(OrderKey::default().number(*key))
+            })
+            .collect();
+        let mut doc = rendered_doc(uuid, sections);
+        doc.rows[0].name = Some(name.to_string());
+        for (message, author) in authors {
+            doc.rows.push(
+                DatalibNode::builder()
+                    .uuid(message)
+                    .provider(Provider::Test)
+                    .kind(datalib_schema::kinds::Kind::new("Test"))
+                    .source_label("Test")
+                    .words("body")
+                    .document_uuid(Some(uuid.to_string()))
+                    .author(Some(author.clone()))
+                    .created_at(Some("2026-01-01T00:00:00+00:00".to_string()))
+                    .build()
+                    .unwrap(),
+            );
+        }
+        doc
+    }
+
+    /// What the index holds of `doc`: its digest and frame, and each node's
+    /// uuid and hash.
+    async fn held_nodes(root: &Path, doc: &str) -> (String, String, BTreeSet<(String, String)>) {
+        let pool = sqlx::sqlite::SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect_with(sqlx::sqlite::SqliteConnectOptions::new().filename(
+                datalib_runtime::plain_sqlite::uri(&layout::grid_index_db(root)),
+            ))
+            .await
+            .unwrap();
+        let (digest, frame): (String, String) =
+            test_sql!("SELECT digest, frame FROM search_documents WHERE document_uuid = ?")
+                .query_as()
+                .bind(doc)
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        let nodes: Vec<(String, String)> = test_sql!(
+            "SELECT n.uuid, n.hash FROM search_nodes n \
+             JOIN search_documents d ON d.doc_id = n.doc_id WHERE d.document_uuid = ?"
+        )
+        .query_as()
+        .bind(doc)
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+        pool.close().await;
+        (digest, frame, nodes.into_iter().collect())
+    }
+
+    /// A chat changed a few pieces at a time, each change keyword-indexed
+    /// as the pass finds it, is held as a pass that drew it whole holds
+    /// it: the same nodes, the same hashes, the same digest. Messages are
+    /// added anywhere, removed, edited and given another author; a second
+    /// piece of a message comes and goes, before or after it; the chat is
+    /// renamed now and then, which draws it whole.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_chat_filed_node_by_node_is_held_as_one_drawn_whole() {
+        let mut by_node = 0;
+        for seed in 1..=6u64 {
+            by_node += one_chat_history(seed).await;
+        }
+        assert!(by_node > 50, "only {by_node} passes went node by node");
+    }
+
+    async fn one_chat_history(seed: u64) -> usize {
+        let td = tempfile::tempdir().unwrap();
+        let root = td.path();
+        let mut state = seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1;
+        let mut below = |n: u64| {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            state % n.max(1)
+        };
+        let mut pieces: BTreeMap<i64, ChatPiece> = BTreeMap::new();
+        let mut authors: BTreeMap<String, String> = BTreeMap::new();
+        let mut next = 0;
+        for i in 0..6 {
+            let uuid = format!("m{next}");
+            next += 1;
+            authors.insert(uuid.clone(), "Picard".into());
+            pieces.insert(
+                i * 100,
+                ChatPiece::Message {
+                    uuid,
+                    text: format!("message {i}"),
+                },
+            );
+        }
+        let mut name = "Ten Forward".to_string();
+        let mut by_node = 0;
+        let mut history: Vec<String> = Vec::new();
+        for step in 0..40 {
+            for _ in 0..=below(2) {
+                let keys: Vec<i64> = pieces.keys().copied().collect();
+                let any = keys[below(keys.len() as u64) as usize];
+                let free = loop {
+                    let key = below(*keys.last().unwrap() as u64 + 200) as i64;
+                    if !pieces.contains_key(&key) {
+                        break key;
+                    }
+                };
+                let messages: Vec<String> = authors.keys().cloned().collect();
+                let op = below(9);
+                history.push(format!("{op} at {any}/{free}"));
+                match op {
+                    0 | 1 => {
+                        let uuid = format!("m{next}");
+                        next += 1;
+                        authors.insert(uuid.clone(), "Riker".into());
+                        let key = if op == 0 {
+                            keys.last().unwrap() + 100
+                        } else {
+                            free
+                        };
+                        let text = format!("message {uuid} at step {step}");
+                        pieces.insert(key, ChatPiece::Message { uuid, text });
+                    }
+                    2 if pieces.len() > 2 => {
+                        if let Some(ChatPiece::Message { uuid, .. }) = pieces.remove(&any) {
+                            authors.remove(&uuid);
+                            pieces.retain(|_, p| !matches!(p, ChatPiece::Attachment { of, .. } if *of == uuid));
+                        }
+                    }
+                    3 => match pieces.get_mut(&any).unwrap() {
+                        ChatPiece::Message { text, .. }
+                        | ChatPiece::Attachment { text, .. }
+                        | ChatPiece::Note(text) => *text = format!("edited at step {step}"),
+                    },
+                    4 => {
+                        let of = &messages[below(messages.len() as u64) as usize];
+                        authors.insert(of.clone(), format!("Data {step}"));
+                    }
+                    5 => {
+                        let of = messages[below(messages.len() as u64) as usize].clone();
+                        let text = format!("attached at step {step}");
+                        pieces.insert(free, ChatPiece::Attachment { of, text });
+                    }
+                    6 => {
+                        pieces.insert(free, ChatPiece::Note(format!("note at step {step}")));
+                    }
+                    7 => {
+                        if let Some(ChatPiece::Attachment { .. } | ChatPiece::Note(_)) =
+                            pieces.get(&any)
+                        {
+                            pieces.remove(&any);
+                        }
+                    }
+                    _ if below(4) == 0 => name = format!("Ten Forward, step {step}"),
+                    _ => {}
+                }
+            }
+            commit(root, &[keyed_chat("chat", &name, &pieces, &authors)], &[]);
+            let done = update(root).await;
+            by_node += done.by_node;
+
+            let store = IndexedMarkdownStore::open_for_reading(&render_root(root), None)
+                .unwrap()
+                .unwrap();
+            let whole = store
+                .index_docs(GROUP, &["chat".to_string()])
+                .unwrap()
+                .remove(0);
+            store.close();
+            let want: BTreeSet<(String, String)> = whole
+                .nodes()
+                .iter()
+                .map(|n| (n.uuid.to_string(), n.hash()))
+                .collect();
+            let (digest, frame, nodes) = held_nodes(root, "chat").await;
+            let ctx = format!("seed {seed} step {step}: {}", history.join(", "));
+            assert_eq!(nodes, want, "{ctx}");
+            assert_eq!(digest, whole.key.digest, "{ctx}");
+            assert_eq!(frame, whole.frame(), "{ctx}");
+        }
+        by_node
     }
 
     /// The keyword pass takes what the render store holds, by its content

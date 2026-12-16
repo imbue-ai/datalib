@@ -92,8 +92,10 @@ macro_rules! kept_section {
     };
 }
 
-/// How many pieces a walk to a node's ends reads at once.
-const WALK_BATCH: i64 = 16;
+/// How many pieces a walk to a node's ends reads at most at once. It
+/// reads one first, since in a chat every message starts a node, and
+/// twice as many each time after.
+const WALK_BATCH: i64 = 64;
 
 impl IndexedMarkdownStore {
     /// What changed since the keyword pass read `since` (its commit and
@@ -369,6 +371,7 @@ impl Walk<'_> {
         let doc = self.document_uuid;
         let mut before = anchor.to_string();
         let mut inclusive = true;
+        let mut batch_size = 1;
         let (start, uuid) = 'back: loop {
             let batch = if inclusive {
                 sql!(
@@ -392,7 +395,7 @@ impl Walk<'_> {
             .query_as::<KeptSection>()
             .bind(doc)
             .bind(&before)
-            .bind(WALK_BATCH)
+            .bind(batch_size)
             .fetch_all(self.pool)
             .await
             .context("read the pieces before a changed one")?;
@@ -411,9 +414,11 @@ impl Walk<'_> {
                 "document {doc}'s pieces end before its first key {first_key}"
             );
             inclusive = false;
+            batch_size = (batch_size * 2).min(WALK_BATCH);
         };
         let mut end;
         let mut after = anchor.max(start.as_str()).to_string();
+        let mut batch_size = 1;
         // Every piece from `start` to `after` was drawn on the way back.
         loop {
             let batch: Vec<KeptSection> = sql!(
@@ -427,7 +432,7 @@ impl Walk<'_> {
             .query_as()
             .bind(doc)
             .bind(&after)
-            .bind(WALK_BATCH)
+            .bind(batch_size)
             .fetch_all(self.pool)
             .await
             .context("read the pieces after a changed one")?;
@@ -441,9 +446,10 @@ impl Walk<'_> {
                 end = key.clone();
                 after = key;
             }
-            if read < WALK_BATCH as usize {
+            if read < batch_size as usize {
                 return Ok(Span { start, end, uuid });
             }
+            batch_size = (batch_size * 2).min(WALK_BATCH);
         }
     }
 

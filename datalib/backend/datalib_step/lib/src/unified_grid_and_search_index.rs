@@ -250,6 +250,7 @@ pub(crate) async fn run_with_config(
             tracing::info!(
                 source = %source,
                 put = done.put,
+                by_node = done.by_node,
                 removed = done.removed,
                 unsettled = done.left_for_next_pass,
                 "the source's keywords are done"

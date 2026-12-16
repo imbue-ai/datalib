@@ -210,6 +210,61 @@ fn a_message_put_mid_chat_writes_one_piece_where_pieces_are_keyed() {
     assert_eq!(placed_written, 50);
 }
 
+/// What the keyword pass reads of the store to file a message appended
+/// to a keyed chat of `n`, by statement: which pieces changed, the chat's
+/// frame, and the nodes around the new message; and how many nodes it
+/// drew.
+fn indexing_one_appended_to(n: usize) -> (ByTag, usize) {
+    datalib_sql_work::budget::start_counting();
+    let dir = tempfile::tempdir().unwrap();
+    let store = IndexedMarkdownStore::open(dir.path(), Provider::Test).unwrap();
+    store.put_document(&keyed(chat(n))).unwrap();
+    store.commit("the chat").unwrap();
+    let reader = IndexedMarkdownStore::open_for_reading(dir.path(), None)
+        .unwrap()
+        .unwrap();
+    let since = reader.pin().unwrap().commit().to_string();
+    reader.close();
+    store.put_document(&keyed(chat(n + 1))).unwrap();
+    store.commit("one more message").unwrap();
+    store.close();
+    let reader = IndexedMarkdownStore::open_for_reading(dir.path(), None)
+        .unwrap()
+        .unwrap();
+    let (drawn, counted) = datalib_sql_work::counted_blocking(|| {
+        let changes = reader.index_changes_since(Some((&since, None))).unwrap();
+        let changed = &changes.named.expect("a diff")[CHAT];
+        let frames = reader.index_frames(Some(&[CHAT.to_string()])).unwrap();
+        let frame = frames[CHAT].clone().expect("text kept");
+        assert!(frame.by_node, "a chat is filed node by node");
+        reader
+            .index_nodes("src", CHAT, &frame.title, changed)
+            .unwrap()
+            .nodes
+            .len()
+    });
+    reader.close();
+    (counted.expect("this test counts").statements, drawn)
+}
+
+/// The keyword pass files a message appended to a chat by drawing the
+/// last message before it and the new one, and reads as much of a chat of
+/// a thousand messages to do it as of a chat of ten.
+#[test]
+fn an_appended_message_is_indexed_the_same_in_a_long_chat() {
+    let (short, short_drawn) = indexing_one_appended_to(10);
+    let (long, long_drawn) = indexing_one_appended_to(1_000);
+    assert_eq!((short_drawn, long_drawn), (2, 2));
+    assert!(!short.is_empty(), "nothing was counted");
+    assert_eq!(
+        rows(&long),
+        rows(&short),
+        "\n10 messages:\n{}\n1,000 messages:\n{}",
+        datalib_sql_work::budget::table(&short),
+        datalib_sql_work::budget::table(&long)
+    );
+}
+
 /// `chat(20)` after a sync that edited message 3, deleted messages 7 and
 /// 15 and the edges that answered them, filed the chat under a label in place of
 /// another, and brought in a message sent between 9 and 10, which moves
