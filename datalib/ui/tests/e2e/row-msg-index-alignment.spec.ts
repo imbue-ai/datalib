@@ -1,5 +1,5 @@
 import { test, expect } from "@playwright/test";
-import { EVERY_ROW, openRowByUuid, docBody } from "./grid-helpers";
+import { EVERY_ROW, openRowByUuid, docBody, hasOwnBox } from "./grid-helpers";
 
 // Regression test for the off-by-one bug: clicking a grid row in the
 // message list highlighted a *different* message in the document pane
@@ -23,7 +23,6 @@ type Row = {
   source_id: string | null;
   kind: string;
   is_document: boolean;
-  above_uuid: string | null;
 };
 
 // A renderer numbers every conversation of its source the same way, so a
@@ -48,10 +47,10 @@ test("clicked grid row highlights the section with the matching uuid", async ({
   await page.goto(EVERY_ROW);
   await page.locator(".grid-box .slick-row").first().waitFor({ timeout: 10_000 });
 
-  // Build the set of rows we'll exercise: every non-Chat row whose
-  // rendered section actually exists in the conversation body (the
-  // renderer drops some messages — system / model_editable_context —
-  // and those have no section to highlight). Cache chat bodies by
+  // Build the set of rows we'll exercise: every non-Chat row that has a
+  // box of its own in the conversation body (the renderer drops some
+  // messages — system / model_editable_context — and draws a reaction
+  // inside its message, so neither has a box to highlight). Cache chat bodies by
   // conversation so we don't refetch per row; sample one row per
   // conversation, and a few conversations per source.
   const bodyCache = new Map<string, string>();
@@ -77,14 +76,14 @@ test("clicked grid row highlights the section with the matching uuid", async ({
   const rows = [...data.rows.filter(isRepro), ...data.rows.filter((r) => !isRepro(r))];
   for (const r of rows) {
     if (r.kind === "Chat") continue;
-    if (r.is_document || r.above_uuid !== r.document_uuid) continue;
+    if (r.is_document) continue;
     if (r.document_uuid == null) continue;
     if (seenConvs.has(r.document_uuid)) continue;
     const taken = perSource.get(r.source_id ?? "") ?? 0;
     if (taken >= CONVERSATIONS_PER_SOURCE) continue;
     const body = await bodyFor(r.document_uuid);
     if (!body) continue;
-    if (!body.includes(`id="m-${r.uuid}"`)) continue;
+    if (!hasOwnBox(body, r.uuid)) continue;
     candidates.push(r);
     seenConvs.add(r.document_uuid);
     perSource.set(r.source_id ?? "", taken + 1);

@@ -6,7 +6,14 @@
 // the index on cue, and the frame is all the card listens for.
 
 import { test, expect } from "@playwright/test";
-import { docBody, EVERY_ROW, SEARCH_ROWS, openRowByUuid, stubStream } from "./grid-helpers";
+import {
+  docBody,
+  EVERY_ROW,
+  firstBoxedRow,
+  SEARCH_ROWS,
+  openRowByUuid,
+  stubStream,
+} from "./grid-helpers";
 
 const PROBLEM = {
   uuid: "00000000-0000-4000-8000-00000000d0c5",
@@ -28,12 +35,9 @@ test("an index commit clears a problem the open document no longer has", async (
       uuid: string;
       document_uuid: string | null;
       is_document: boolean;
-      above_uuid: string | null;
     }[];
   };
-  const pick = rows.find(
-    (r) => r.document_uuid && !r.is_document && r.above_uuid === r.document_uuid,
-  );
+  const pick = await firstBoxedRow(page.request, rows);
   expect(pick, "the fixture has a message row").toBeDefined();
 
   const commit = await stubStream(page);

@@ -13,7 +13,6 @@ type Row = {
   document_uuid: string | null;
   kind: string;
   is_document: boolean;
-  above_uuid: string | null;
   created_at: string | null;
 };
 
@@ -48,7 +47,7 @@ test("opening rows highlights and scrolls to the right message", async ({ page, 
     // per-message rows here. (An exact `=== "Chat"` would miss
     // `WhatsApp Chat`: the kinds are genuinely prefixed.)
     if (/(Chat|Thread|Reaction)$/.test(r.kind)) continue;
-    if (r.is_document || r.document_uuid == null || r.above_uuid !== r.document_uuid) continue;
+    if (r.is_document || r.document_uuid == null) continue;
     const list = byConv.get(r.document_uuid) ?? [];
     list.push(r);
     byConv.set(r.document_uuid, list);

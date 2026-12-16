@@ -1,5 +1,5 @@
 import { test, expect } from "@playwright/test";
-import { EVERY_ROW, openRowByUuid, docBody, inDocFrame } from "./grid-helpers";
+import { EVERY_ROW, openRowByUuid, docBody, firstBoxedRow, inDocFrame } from "./grid-helpers";
 
 // The focused message in the document pane gets a visible
 // "highlight window" — an accent-colored outline on all four
@@ -17,12 +17,9 @@ test("selected message has a visible accent-colored outline", async ({ page, req
       document_uuid: string | null;
       kind: string;
       is_document: boolean;
-      above_uuid: string | null;
     }[];
   };
-  const pick = data.rows.find(
-    (r) => r.kind !== "Chat" && !r.is_document && r.above_uuid === r.document_uuid,
-  );
+  const pick = await firstBoxedRow(request, data.rows);
   expect(pick, "fixture must contain a message row").not.toBeUndefined();
 
   await page.goto(EVERY_ROW);

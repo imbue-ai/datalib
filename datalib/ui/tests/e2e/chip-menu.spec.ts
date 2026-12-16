@@ -1,5 +1,5 @@
 import { test, expect } from "@playwright/test";
-import { EVERY_ROW, openRowByUuid, inDocFrame, stubClipboard } from "./grid-helpers";
+import { EVERY_ROW, firstBoxedRow, openRowByUuid, inDocFrame, stubClipboard } from "./grid-helpers";
 
 // A person in a document is a chip (docs/dev/chips.md). Right-click
 // on one opens the chip's own menu rather than the document's; its
@@ -15,7 +15,6 @@ type Row = {
   kind: string;
   document_uuid: string | null;
   is_document: boolean;
-  above_uuid: string | null;
   author: string;
 };
 
@@ -35,12 +34,9 @@ async function openADocumentWithAChip(
   );
   expect(resp.ok()).toBeTruthy();
   const { rows } = (await resp.json()) as { rows: Row[] };
-  const message = rows.find(
-    (r) =>
-      !/(Chat|Thread|Reaction)$/.test(r.kind) &&
-      !r.is_document &&
-      r.above_uuid === r.document_uuid &&
-      r.author,
+  const message = await firstBoxedRow(
+    request,
+    rows.filter((r) => r.author),
   );
   expect(message, `the ${source} fixture must have a message row with an author`).toBeTruthy();
   await page.goto(EVERY_ROW);

@@ -4,6 +4,7 @@ import {
   backButton,
   contextMenuRowByUuid,
   EVERY_ROW,
+  firstBoxedRow,
   GRID,
   openRowByUuid,
   untilGridLoaded,
@@ -38,7 +39,6 @@ type Row = {
   uuid: string;
   document_uuid: string | null;
   is_document: boolean;
-  above_uuid: string | null;
 };
 
 /// A message Riker wrote under `handle`, its document opened from a grid
@@ -52,9 +52,7 @@ async function openMessageBy(page: Page, request: APIRequestContext, handle: str
   );
   expect(resp.ok()).toBeTruthy();
   const { rows } = (await resp.json()) as { rows: Row[] };
-  const message = rows.find(
-    (r) => r.document_uuid && !r.is_document && r.above_uuid === r.document_uuid,
-  );
+  const message = await firstBoxedRow(request, rows);
   expect(message, `the fixture must have a message by ${handle}`).toBeTruthy();
   await page.goto(EVERY_ROW);
   await searchAndAwaitResults(page, `under:${message!.document_uuid}`);
