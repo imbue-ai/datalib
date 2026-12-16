@@ -439,7 +439,8 @@ In the card (`ContactEditor.ce.vue`, its rules in `contactEdit.ts` and
 
 The contacts app and the Annotations app take an agent's word the same
 way, each in its own code (`contacts/src/review.rs`,
-`annotations/src/rules.rs`):
+`annotations/src/rules.rs`). Whether a row counts is one rule both
+call, `datalib_decided_how::settled` (`settled_sql!` in a statement):
 
 - **A person's word is final** (`decided_how` `manual`). An agent's
   waits for a person (no `reviewed_at_utc`) and counts for nothing until

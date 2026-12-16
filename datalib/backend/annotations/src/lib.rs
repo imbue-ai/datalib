@@ -22,7 +22,7 @@ use sqlx::sqlite::SqlitePool;
 use sqlx::Row;
 use strum::{EnumString, IntoStaticStr, VariantArray};
 
-use datalib_decided_how::DecidedHow;
+use datalib_decided_how::{settled, settled_sql, DecidedHow};
 
 pub mod read;
 pub mod rules;
@@ -1048,7 +1048,7 @@ impl<'a> Slot<'a> {
 
 impl AnnotationRow {
     fn awaiting(&self) -> bool {
-        !rules::settled(self.decided_how, self.reviewed_at_utc.is_some())
+        !settled(self.decided_how, self.reviewed_at_utc.is_some())
     }
 }
 
@@ -1284,13 +1284,14 @@ pub(crate) async fn labels_in(pool: &SqlitePool) -> Result<Vec<Label>> {
     let rows = all_labels(pool).await?;
     let counts: HashMap<String, i64> = sql!(
         "annotations.count_filings_by_label",
-        "SELECT label_uuid, COUNT(*) FROM annotations INDEXED BY annotations_by_label \
-          WHERE label_uuid IS NOT NULL AND value = 1 \
-            AND (decided_how = ? OR reviewed_at_utc IS NOT NULL) \
-          GROUP BY label_uuid"
+        concat!(
+            "SELECT label_uuid, COUNT(*) FROM annotations INDEXED BY annotations_by_label \
+              WHERE label_uuid IS NOT NULL AND value = 1 AND ",
+            settled_sql!(),
+            " GROUP BY label_uuid"
+        )
     )
     .query_as::<(String, i64)>()
-    .bind(DecidedHow::Manual.as_str())
     .fetch_all(pool)
     .await
     .context("count the filings")?

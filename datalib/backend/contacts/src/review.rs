@@ -7,6 +7,7 @@
 use std::collections::{BTreeSet, HashMap};
 
 use anyhow::{bail, Context, Result};
+use datalib_decided_how::{settled, settled_sql};
 use datalib_handle::Handle;
 use datalib_time::IsoOffsetTimestamp;
 use serde::{Deserialize, Serialize};
@@ -315,7 +316,7 @@ pub struct ReviewLink {
 
 impl ReviewLink {
     pub fn awaiting(&self) -> bool {
-        self.decided_how == DecidedHow::Agent && self.reviewed_at_utc.is_none()
+        !settled(self.decided_how, self.reviewed_at_utc.is_some())
     }
 }
 
@@ -591,15 +592,19 @@ impl Store {
             let pending: Vec<(String, String)> = match subject.strip_prefix("contact:") {
                 Some(id) => sql!(
                     "contacts_app.review.list_agent_links_of_contact",
-                    "SELECT handle, contact_id FROM handles \
-                      WHERE contact_id = ? AND decided_how = 'agent' AND reviewed_at_utc IS NULL"
+                    concat!(
+                        "SELECT handle, contact_id FROM handles WHERE contact_id = ? AND NOT ",
+                        settled_sql!()
+                    )
                 )
                 .query_as()
                 .bind(id),
                 None => sql!(
                     "contacts_app.review.list_agent_link_of_handle",
-                    "SELECT handle, contact_id FROM handles \
-                      WHERE handle = ? AND decided_how = 'agent' AND reviewed_at_utc IS NULL"
+                    concat!(
+                        "SELECT handle, contact_id FROM handles WHERE handle = ? AND NOT ",
+                        settled_sql!()
+                    )
                 )
                 .query_as()
                 .bind(&subject),

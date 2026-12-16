@@ -3,7 +3,7 @@
 //! rules the contacts app kept for its labels, for every kind of
 //! annotation. Nothing here reads or writes the store.
 
-use datalib_decided_how::DecidedHow;
+use datalib_decided_how::{settled, DecidedHow};
 
 use crate::schema::annotations::AnnotationRow;
 use crate::AnnotationKind;
@@ -49,7 +49,7 @@ impl Held {
     pub fn of(row: &AnnotationRow) -> Self {
         Held {
             value: row.value,
-            settled: row.decided_how == DecidedHow::Manual || row.reviewed_at_utc.is_some(),
+            settled: settled(row.decided_how, row.reviewed_at_utc.is_some()),
         }
     }
 }
@@ -111,13 +111,6 @@ pub fn on_no(kind: AnnotationKind, value: Option<i64>) -> OnNo {
         AnnotationKind::Rating | AnnotationKind::Pick => OnNo::Keep(None),
         AnnotationKind::Comment => OnNo::Remove,
     }
-}
-
-/// Whether a stored annotation is a person's word, or an agent's a
-/// person has had their say on: what every listing and search reads.
-/// One still waiting is only a suggestion.
-pub fn settled(decided_how: DecidedHow, reviewed: bool) -> bool {
-    decided_how == DecidedHow::Manual || reviewed
 }
 
 #[cfg(test)]

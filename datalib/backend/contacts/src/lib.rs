@@ -396,7 +396,7 @@ fn stored_link(
     link
 }
 
-use datalib_decided_how::DecidedHow;
+use datalib_decided_how::{settled_sql, DecidedHow};
 
 /// Who makes a link or a contact: a person, or an agent giving its
 /// reason, how sure it is and which of its runs this is.
@@ -533,15 +533,19 @@ pub(crate) async fn search_in(
     );
     let rows = sql!(
         "contacts_app.search_contacts_by_name",
-        "SELECT contact_id, name FROM contacts c \
-          WHERE merged_into IS NULL AND name LIKE ? ESCAPE '\\' AND NOT (agent IS NOT NULL \
-            AND EXISTS (SELECT 1 FROM handles h INDEXED BY handles_by_contact \
-                         WHERE h.contact_id = c.contact_id \
-                           AND h.decided_how = 'agent' AND h.reviewed_at_utc IS NULL) \
-            AND NOT EXISTS (SELECT 1 FROM handles h INDEXED BY handles_by_contact \
-                             WHERE h.contact_id = c.contact_id \
-                               AND (h.decided_how = 'manual' OR h.reviewed_at_utc IS NOT NULL))) \
-          ORDER BY name COLLATE NOCASE LIMIT ?"
+        concat!(
+            "SELECT contact_id, name FROM contacts c \
+              WHERE merged_into IS NULL AND name LIKE ? ESCAPE '\\' AND NOT (agent IS NOT NULL \
+                AND EXISTS (SELECT 1 FROM handles h INDEXED BY handles_by_contact \
+                             WHERE h.contact_id = c.contact_id AND NOT ",
+            settled_sql!("h"),
+            ") \
+                AND NOT EXISTS (SELECT 1 FROM handles h INDEXED BY handles_by_contact \
+                                 WHERE h.contact_id = c.contact_id AND ",
+            settled_sql!("h"),
+            ")) \
+              ORDER BY name COLLATE NOCASE LIMIT ?"
+        )
     )
     .query()
     .bind(pattern)
@@ -749,9 +753,12 @@ impl Store {
         .context("read whether a contact has a photo")?;
         let links = sql!(
             "contacts_app.list_handles_of_contact",
-            "SELECT handle, stopped_working_by, label FROM handles INDEXED BY handles_by_contact \
-              WHERE contact_id = ? AND (decided_how = 'manual' OR reviewed_at_utc IS NOT NULL) \
-              ORDER BY stopped_working_by IS NOT NULL, handle"
+            concat!(
+                "SELECT handle, stopped_working_by, label FROM handles INDEXED BY handles_by_contact \
+                  WHERE contact_id = ? AND ",
+                settled_sql!(),
+                " ORDER BY stopped_working_by IS NOT NULL, handle"
+            )
         )
         .query()
         .bind(contact_id)
@@ -786,9 +793,11 @@ impl Store {
         let mut links: HashMap<String, Vec<ContactHandle>> = HashMap::new();
         for h in sql!(
             "contacts_app.list_all_handles",
-            "SELECT contact_id, handle, stopped_working_by, label FROM handles \
-              WHERE decided_how = 'manual' OR reviewed_at_utc IS NOT NULL \
-              ORDER BY contact_id, stopped_working_by IS NOT NULL, handle"
+            concat!(
+                "SELECT contact_id, handle, stopped_working_by, label FROM handles WHERE ",
+                settled_sql!(),
+                " ORDER BY contact_id, stopped_working_by IS NOT NULL, handle"
+            )
         )
         .query()
         .fetch_all(&self.pool)
@@ -1305,9 +1314,12 @@ async fn holders<'e>(
 ) -> Result<Vec<String>> {
     sql!(
         "contacts_app.find_handle_holders",
-        "SELECT h.contact_id FROM handles h JOIN contacts c USING (contact_id) \
-          WHERE h.handle = ? AND (h.decided_how = 'manual' OR h.reviewed_at_utc IS NOT NULL) \
-          ORDER BY c.name COLLATE NOCASE, h.contact_id"
+        concat!(
+            "SELECT h.contact_id FROM handles h JOIN contacts c USING (contact_id) \
+              WHERE h.handle = ? AND ",
+            settled_sql!("h"),
+            " ORDER BY c.name COLLATE NOCASE, h.contact_id"
+        )
     )
     .query_scalar()
     .bind(h.as_str())
@@ -1347,8 +1359,10 @@ async fn settle_suggestions(
 ) -> Result<bool> {
     let suggested: Vec<String> = sql!(
         "contacts_app.list_suggested_for_handle",
-        "SELECT contact_id FROM handles \
-          WHERE handle = ? AND decided_how = 'agent' AND reviewed_at_utc IS NULL"
+        concat!(
+            "SELECT contact_id FROM handles WHERE handle = ? AND NOT ",
+            settled_sql!()
+        )
     )
     .query_scalar()
     .bind(h.as_str())
@@ -1587,15 +1601,19 @@ async fn insert_handle(
 async fn listed_rows_in(pool: &SqlitePool) -> Result<Vec<sqlx::sqlite::SqliteRow>> {
     let rows = sql!(
         "contacts_app.list_unmerged_contacts",
-        "SELECT contact_id, name, note, created_at_utc, updated_at_utc \
-           FROM contacts c WHERE merged_into IS NULL AND NOT (agent IS NOT NULL \
-            AND EXISTS (SELECT 1 FROM handles h INDEXED BY handles_by_contact \
-                         WHERE h.contact_id = c.contact_id \
-                           AND h.decided_how = 'agent' AND h.reviewed_at_utc IS NULL) \
-            AND NOT EXISTS (SELECT 1 FROM handles h INDEXED BY handles_by_contact \
-                             WHERE h.contact_id = c.contact_id \
-                               AND (h.decided_how = 'manual' OR h.reviewed_at_utc IS NOT NULL))) \
-          ORDER BY name COLLATE NOCASE, contact_id"
+        concat!(
+            "SELECT contact_id, name, note, created_at_utc, updated_at_utc \
+               FROM contacts c WHERE merged_into IS NULL AND NOT (agent IS NOT NULL \
+                AND EXISTS (SELECT 1 FROM handles h INDEXED BY handles_by_contact \
+                             WHERE h.contact_id = c.contact_id AND NOT ",
+            settled_sql!("h"),
+            ") \
+                AND NOT EXISTS (SELECT 1 FROM handles h INDEXED BY handles_by_contact \
+                                 WHERE h.contact_id = c.contact_id AND ",
+            settled_sql!("h"),
+            ")) \
+              ORDER BY name COLLATE NOCASE, contact_id"
+        )
     )
     .query()
     .fetch_all(pool)
