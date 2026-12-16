@@ -57,10 +57,10 @@ pub(crate) fn render(
             Some(ref_address(blob_step, edge, url))
         })
     };
-    let title_text = cr.name(profile);
+    let which_one = format!("({})", cr.short_reference(profile));
     let title = Title {
-        suffix: None,
-        text: &title_text,
+        suffix: Some(&which_one),
+        text: &cr.title,
         document_uuid: Some(&cr.uuid),
         source_url: cr.url.as_deref(),
     };
@@ -324,6 +324,15 @@ pub(crate) mod tests {
             state: Some(MARKUP.into()),
         };
         (cr, comment)
+    }
+
+    /// A heading is cut at its end, where the number is.
+    #[test]
+    fn a_long_title_keeps_its_number_in_the_heading() {
+        let (mut cr, _) = sample();
+        cr.title = "Recalibrate the deflector ".repeat(6);
+        let md = join(&render(&profile(), &cr, &[], "gh/ingest"));
+        assert!(md.contains("… (repo#7)</h1>"), "{md}");
     }
 
     /// An author the forge gave an account for is a chip, in the change
