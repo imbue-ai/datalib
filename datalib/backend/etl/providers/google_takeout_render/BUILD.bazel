@@ -15,6 +15,7 @@ rust_library(
     deps = [
         "//datalib/backend/handle:datalib_handle",
         "//datalib/backend/etl/chat-common:datalib_etl_chat_common",
+        "//datalib/backend/etl/doc-common:datalib_etl_doc_common",
         "//datalib/backend/etl/providers/google_takeout:datalib_etl_google_takeout",
         "//datalib/backend/etl/providers/google_takeout_config:datalib_etl_google_takeout_config",
         "//datalib/backend/etl/render:datalib_etl_render",
@@ -23,6 +24,7 @@ rust_library(
         "//datalib/backend/schema:datalib_schema",
         "//datalib/backend/sql:datalib_sql",
         "//datalib/backend/time:datalib_time",
+        "//datalib/backend/uri:datalib_uri",
         "@datalib_crates//:anyhow",
         "@datalib_crates//:htmd",
         "@datalib_crates//:serde_json",
