@@ -8,7 +8,7 @@ expression: dump
     {
       "key": "schema_hash",
       "tz_offset": "[redacted]",
-      "value": "84982da609fe3ca0a5f37b735234d85647a9e120ff33a35cf94cdb149e70af3d",
+      "value": "8820f49ecfc054a3415058a46b1bc450cbf08143131b0241ddaea6b3cf7d7d4e",
       "written_at_utc": "[redacted]"
     },
     {

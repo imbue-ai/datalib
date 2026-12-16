@@ -932,12 +932,13 @@ pub fn derive_portable_table(input: TokenStream) -> TokenStream {
 /// The second half of a `PortableTable` with a `#[col(embed = m)]` field.
 /// A derive sees only its own struct, so it hands the struct to `m!`, the
 /// embedded struct's crate's list of its columns, which calls this back
-/// with the struct and that list: `{ struct } { columns }`.
+/// with the struct, that list and the `CHECK`s the columns hold to:
+/// `{ struct } { columns } { "check", … }`.
 #[doc(hidden)]
 #[proc_macro]
 pub fn __portable_table_embedded(input: TokenStream) -> TokenStream {
-    let EmbeddedCall { input, columns } = parse_macro_input!(input as EmbeddedCall);
-    match expand_portable_table(input, Some(columns)) {
+    let EmbeddedCall { input, embedded } = parse_macro_input!(input as EmbeddedCall);
+    match expand_portable_table(input, Some(embedded)) {
         Ok(tokens) => tokens.into(),
         Err(err) => err.to_compile_error().into(),
     }
@@ -945,7 +946,14 @@ pub fn __portable_table_embedded(input: TokenStream) -> TokenStream {
 
 struct EmbeddedCall {
     input: DeriveInput,
+    embedded: Embedded,
+}
+
+/// What an embedded struct's crate says of it: its columns, in order,
+/// and the table `CHECK` expressions they hold to.
+struct Embedded {
     columns: Vec<Field>,
+    checks: Vec<LitStr>,
 }
 
 impl syn::parse::Parse for EmbeddedCall {
@@ -959,7 +967,16 @@ impl syn::parse::Parse for EmbeddedCall {
             .parse_terminated(Field::parse_named, syn::Token![,])?
             .into_iter()
             .collect();
-        Ok(EmbeddedCall { input, columns })
+        let held;
+        syn::braced!(held in stream);
+        let checks = held
+            .parse_terminated(|s| s.parse::<LitStr>(), syn::Token![,])?
+            .into_iter()
+            .collect();
+        Ok(EmbeddedCall {
+            input,
+            embedded: Embedded { columns, checks },
+        })
     }
 }
 
@@ -976,11 +993,11 @@ struct PortableColumn {
     variants: Option<TokenStream2>,
 }
 
-/// `embedded` is `None` from the derive, and the embedded struct's
-/// columns once its crate's macro has called back.
+/// `embedded` is `None` from the derive, and what the embedded struct's
+/// crate says of it once its macro has called back.
 fn expand_portable_table(
     input: DeriveInput,
-    embedded: Option<Vec<Field>>,
+    embedded: Option<Embedded>,
 ) -> syn::Result<TokenStream2> {
     let struct_name = input.ident.clone();
     let PortableTableAttr {
@@ -1009,7 +1026,7 @@ fn expand_portable_table(
                  declaring a second one's columns by hand",
             ));
         }
-        let Some(columns) = &embedded else {
+        let Some(Embedded { columns, .. }) = &embedded else {
             return Ok(quote! {
                 #list! { (::datalib_etl_macros::__portable_table_embedded) { #input } }
             });
@@ -1060,9 +1077,8 @@ fn expand_portable_table(
             // A closed vocabulary: the field is a `Copy` enum with
             // `as_str(self) -> &'static str` (strum's `IntoStaticStr`),
             // stored as the text `as_str` spells. Readers parse it back
-            // with the enum's `parse`, and compare the column to a
-            // literal only through a predicate the enum's crate writes
-            // and tests (`datalib_decision::settled_sql!`).
+            // with the enum's `parse` and never compare the column to a
+            // literal.
             (true, _) if is_option(&f.ty) => quote! { #access.map(|v| v.as_str()) },
             (true, _) => quote! { #access.as_str() },
             (false, Some(PromotedKind::TextNotNull)) => quote! { &#access },
@@ -1157,6 +1173,9 @@ fn expand_portable_table(
 
     let mut decl_lines: Vec<String> = columns.iter().map(|c| c.decl.clone()).collect();
     decl_lines.push(format!("PRIMARY KEY ({primary_key})"));
+    for check in embedded.iter().flat_map(|e| &e.checks) {
+        decl_lines.push(format!("CHECK ({})", check.value()));
+    }
     let body = decl_lines.join(",\n    ");
     let ddl = format!("CREATE TABLE IF NOT EXISTS {table} (\n    {body}\n)");
 

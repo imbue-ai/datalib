@@ -468,9 +468,10 @@ async fn doc_targets_become_their_nodes_and_a_slot_keeps_one() {
         row("c-node", Comment, &thread(), None, Manual, "2026-02-01"),
     ];
     let path = store_path(root.path());
-    let pool = doltlite_raw::open_curated(&path, DDL, StoreKind::Annotations, &LADDER[..0])
-        .await
-        .unwrap();
+    let pool =
+        doltlite_raw::open_curated(&path, &BEFORE_RUNG_3, StoreKind::Annotations, &LADDER[..0])
+            .await
+            .unwrap();
     for r in &before {
         upsert_row(&pool, r).await.unwrap();
     }
@@ -523,9 +524,10 @@ async fn group_and_step_targets_become_their_nodes() {
         tz_offset: "+00:00".to_string(),
     };
     let path = store_path(root.path());
-    let pool = doltlite_raw::open_curated(&path, DDL, StoreKind::Annotations, &LADDER[..1])
-        .await
-        .unwrap();
+    let pool =
+        doltlite_raw::open_curated(&path, &BEFORE_RUNG_3, StoreKind::Annotations, &LADDER[..1])
+            .await
+            .unwrap();
     for r in [
         row("on-group", "datalib:group/slack"),
         row("on-step", "datalib:step/slack/ingest"),
@@ -583,9 +585,10 @@ async fn rung_3_reviews_what_a_person_said() {
         tz_offset: "+00:00".to_string(),
     };
     let path = store_path(root.path());
-    let pool = doltlite_raw::open_curated(&path, DDL, StoreKind::Annotations, &LADDER[..2])
-        .await
-        .unwrap();
+    let pool =
+        doltlite_raw::open_curated(&path, &BEFORE_RUNG_3, StoreKind::Annotations, &LADDER[..2])
+            .await
+            .unwrap();
     for r in [
         row("unreviewed", DecidedHow::Manual, None),
         row("reviewed", DecidedHow::Manual, Some("2026-02-01")),
@@ -615,4 +618,41 @@ async fn rung_3_reviews_what_a_person_said() {
             ("waiting".to_string(), None),
         ]
     );
+
+    let store = Store::open(root.path()).await.unwrap();
+    let refused = upsert_row(&store.pool, &row("said-again", DecidedHow::Manual, None))
+        .await
+        .unwrap_err();
+    store.close().await;
+    assert!(
+        format!("{refused:#}").contains("CHECK constraint failed"),
+        "{refused:#}"
+    );
 }
+
+/// The store before rung 3, whose `annotations` has no `CHECK` on a
+/// person's review: the rows a rung below it reads may have none.
+const BEFORE_RUNG_3: [&str; 3] = [
+    crate::schema::labels::DDL[0].1,
+    ANNOTATIONS_BEFORE_RUNG_3,
+    crate::schema::once::DDL[0].1,
+];
+const ANNOTATIONS_BEFORE_RUNG_3: &str = "CREATE TABLE IF NOT EXISTS annotations (
+    annotation_uuid TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    target TEXT NOT NULL,
+    shown_as TEXT,
+    label_uuid TEXT,
+    value INTEGER,
+    text TEXT,
+    decided_how TEXT NOT NULL,
+    agent TEXT,
+    reason TEXT,
+    confidence REAL,
+    run TEXT,
+    decided_at_utc TEXT NOT NULL,
+    reviewed_at_utc TEXT,
+    edited_at_utc TEXT,
+    tz_offset TEXT NOT NULL,
+    PRIMARY KEY (annotation_uuid)
+)";

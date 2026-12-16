@@ -445,15 +445,16 @@ way, each in its own code (`contacts/src/review.rs`,
    `decided_how`, `agent`, `reason`, `confidence`, `run`,
    `decided_at_utc` and `reviewed_at_utc`, named, typed and ordered
    the same in both stores (`decision_columns!`).
-2. **Whether a row counts**: `Decision::settled`, and `settled_sql!` in
-   a statement.
+2. **Whether a row counts**: it does once it has a `reviewed_at_utc`
+   (`Decision::settled`, and `settled_sql!` in a statement).
 3. **Reading the columns back**: `Decision::read`.
 
 The rules they keep:
 
 - **A person's word is final** (`decided_how` `manual`), and is
   reviewed as it is made: its `reviewed_at_utc` is its
-  `decided_at_utc` (`Decision::manual`). An agent's waits for a person
+  `decided_at_utc` (`Decision::manual`). The table's `CHECK` refuses
+  a `manual` row with no review. An agent's waits for a person
   (no `reviewed_at_utc`) and counts for nothing until they say Yes.
 - **An agent writes over nothing, or over its own word no person has
   looked at.** A person's word stands, a No included, and the store
@@ -468,9 +469,9 @@ senders is the Annotations app's. What that means for links:
   person's own say is `manual` and names none. `reviewed_at_utc` is when
   a person looked.
 - **Until a person says Yes, an agent's link is a suggestion and
-  nobody's.** A link counts when it is `manual` or has a
-  `reviewed_at_utc`; one that does not is left out of everything that
-  reads the store as the person's contacts: `POST /resolve` (so chips
+  nobody's.** A link counts when it has a `reviewed_at_utc`; one that
+  does not is left out of everything that reads the store as the
+  person's contacts: `POST /resolve` (so chips
   stay grey), a contact's handles and the list, the search's
   `contact:<id>` and `me`, the contacts list's counts, and who
   *Unfiled* counts as filed. A contact an agent made with no link that

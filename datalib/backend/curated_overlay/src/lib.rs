@@ -470,7 +470,7 @@ fn said_overlay(
     let store = raw_dump(&datalib_annotations::store_path(data_root));
     let keys: BTreeSet<String> = rows(&store, "annotations")
         .iter()
-        .filter(|a| a["decided_how"] == "manual" || !a["reviewed_at_utc"].is_null())
+        .filter(|a| !a["reviewed_at_utc"].is_null())
         .filter(|a| {
             !a["target"]
                 .as_str()

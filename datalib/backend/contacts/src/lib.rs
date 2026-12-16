@@ -182,12 +182,12 @@ async fn drop_labels_and_name_decided_how(conn: &mut sqlx::SqliteConnection) -> 
 /// `datalib_decision::Decision`, named and ordered as every store an
 /// agent proposes to keeps them, so `linked_at_utc` is `decided_at_utc`.
 /// The check at open compares columns by name, so the rows are copied
-/// into the new order rather than left as they lie. A link a person made
-/// was stored with no review; it is reviewed when made, as an
-/// annotation a person makes is.
+/// into the new order rather than left as they lie, and so the table
+/// takes the decision's `CHECK`. A link a person made was stored with no
+/// review; it is reviewed when made, as an annotation a person makes is,
+/// before the copy, which the `CHECK` would refuse it.
 async fn handles_take_the_decision_columns(conn: &mut sqlx::SqliteConnection) -> Result<()> {
     doltlite_raw::rename_columns(conn, "handles", &[("linked_at_utc", "decided_at_utc")]).await?;
-    doltlite_raw::copy_into_declared(conn, HANDLES_WITH_THE_DECISION_COLUMNS, "handles").await?;
     sql!(
         "contacts_app.migrate.review_manual_links",
         "UPDATE handles SET reviewed_at_utc = decided_at_utc \
@@ -198,7 +198,7 @@ async fn handles_take_the_decision_columns(conn: &mut sqlx::SqliteConnection) ->
     .execute(&mut *conn)
     .await
     .context("review the links a person made")?;
-    Ok(())
+    doltlite_raw::copy_into_declared(conn, HANDLES_WITH_THE_DECISION_COLUMNS, "handles").await
 }
 
 /// The `handles` table as rung 6 writes it. Frozen here rather than read
@@ -218,7 +218,8 @@ const HANDLES_WITH_THE_DECISION_COLUMNS: &str = "CREATE TABLE IF NOT EXISTS hand
     decided_at_utc TEXT NOT NULL,
     reviewed_at_utc TEXT,
     tz_offset TEXT NOT NULL,
-    PRIMARY KEY (handle, contact_id)
+    PRIMARY KEY (handle, contact_id),
+    CHECK (decided_how <> 'manual' OR reviewed_at_utc IS NOT NULL)
 )";
 
 /// The `handles` table as rung 3 writes it, keyed `(handle, contact_id)`.
@@ -1862,8 +1863,10 @@ mod tests {
         let picard = store.create("Jean-Luc Picard", &[]).await.unwrap();
         for old in ["email:mailto:picard@enterprise.org", "tel:+1123456"] {
             test_sql!(
-                "INSERT INTO handles (handle, contact_id, decided_how, decided_at_utc, tz_offset) \
-                 VALUES (?, ?, 'manual', '2364-03-01T09:00:00.000000Z', '+00:00')"
+                "INSERT INTO handles (handle, contact_id, decided_how, decided_at_utc, \
+                   reviewed_at_utc, tz_offset) \
+                 VALUES (?, ?, 'manual', '2364-03-01T09:00:00.000000Z', \
+                   '2364-03-01T09:00:00.000000Z', '+00:00')"
             )
             .query()
             .bind(old)
@@ -1922,8 +1925,10 @@ mod tests {
             .unwrap();
         let hidden = "email:riker\u{202E}@enterprise.org";
         test_sql!(
-            "INSERT INTO handles (handle, contact_id, decided_how, decided_at_utc, tz_offset) \
-             VALUES (?, ?, 'manual', '2364-03-01T09:00:00.000000Z', '+00:00')"
+            "INSERT INTO handles (handle, contact_id, decided_how, decided_at_utc, \
+               reviewed_at_utc, tz_offset) \
+             VALUES (?, ?, 'manual', '2364-03-01T09:00:00.000000Z', \
+               '2364-03-01T09:00:00.000000Z', '+00:00')"
         )
         .query()
         .bind(hidden)
@@ -2246,6 +2251,19 @@ mod tests {
         assert_eq!(
             review[0].links[0].decision.decided_at_utc,
             "2364-03-02T09:00:00Z"
+        );
+        let refused = test_sql!(
+            "INSERT INTO handles (handle, contact_id, decided_how, decided_at_utc, tz_offset) \
+             VALUES ('email:troi@betazed.org', 'troi', 'manual', '2364-03-03T09:00:00Z', \
+               '+00:00')"
+        )
+        .query()
+        .execute(&store.pool)
+        .await
+        .unwrap_err();
+        assert!(
+            refused.to_string().contains("CHECK constraint failed"),
+            "a person's link with no review: {refused}"
         );
         store.close().await;
     }

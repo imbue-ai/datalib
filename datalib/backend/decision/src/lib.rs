@@ -44,8 +44,9 @@ impl DecidedHow {
 /// Who decided, why, and whether a person has looked: the columns every
 /// row an agent may propose carries. A row embeds it in its table as
 /// `#[col(embed = datalib_decision::decision_columns)] decision: Decision`.
-/// A person's own word is reviewed as it is made ([`Decision::manual`]);
-/// only an agent's waits with no `reviewed_at_utc`.
+/// A person's own word is reviewed as it is made ([`Decision::manual`]),
+/// which every table holds it to with a `CHECK`; only an agent's waits
+/// with no `reviewed_at_utc`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Decision {
     pub decided_how: DecidedHow,
@@ -74,11 +75,11 @@ impl Decision {
         }
     }
 
-    /// Whether it stands: a person's word, or an agent's a person has had
-    /// their say on. One that does not is an agent's suggestion, waiting
-    /// for a person, and counts for nothing.
+    /// Whether it stands: a person has had their say, as its maker or on
+    /// an agent's word. One that does not is an agent's suggestion,
+    /// waiting for a person, and counts for nothing.
     pub fn settled(&self) -> bool {
-        self.decided_how == DecidedHow::Manual || self.reviewed_at_utc.is_some()
+        self.reviewed_at_utc.is_some()
     }
 
     pub fn awaiting(&self) -> bool {
@@ -103,9 +104,10 @@ impl Decision {
 }
 
 /// The columns of a [`Decision`], in the order every table stores them,
-/// for `PortableTable`'s `#[col(embed = …)]`: `decision_columns!((cb)
-/// { state })` calls `cb! { { state } { columns } }`. A field of
-/// `Decision` this does not list is never stored, which the tests
+/// and the `CHECK` that a person's word is reviewed, for
+/// `PortableTable`'s `#[col(embed = …)]`: `decision_columns!((cb)
+/// { state })` calls `cb! { { state } { columns } { checks } }`. A field
+/// of `Decision` this does not list is never stored, which the tests
 /// refuse.
 #[doc(hidden)]
 #[macro_export]
@@ -129,29 +131,23 @@ macro_rules! decision_columns {
                 #[col(sql = "TEXT")]
                 pub reviewed_at_utc: ::core::option::Option<::std::string::String>,
             }
+            {
+                "decided_how <> 'manual' OR reviewed_at_utc IS NOT NULL",
+            }
         }
     };
 }
 
-/// [`Decision::settled`] as SQL text over a row's `decided_how` and
-/// `reviewed_at_utc`, for `sql!` to take in its `concat!`:
-/// `settled_sql!()` for a statement's one table, `settled_sql!("h")` for
-/// the table aliased `h`. A literal rather than a bound value, so a
-/// statement takes it without a bind in the right place; the tests hold
-/// it to [`Decision::settled`].
+/// [`Decision::settled`] as SQL text, for `sql!` to take in its
+/// `concat!`: `settled_sql!()` for a statement's one table,
+/// `settled_sql!("h")` for the table aliased `h`.
 #[macro_export]
 macro_rules! settled_sql {
     () => {
-        "(decided_how = 'manual' OR reviewed_at_utc IS NOT NULL)"
+        "(reviewed_at_utc IS NOT NULL)"
     };
     ($table:literal) => {
-        ::core::concat!(
-            "(",
-            $table,
-            ".decided_how = 'manual' OR ",
-            $table,
-            ".reviewed_at_utc IS NOT NULL)"
-        )
+        ::core::concat!("(", $table, ".reviewed_at_utc IS NOT NULL)")
     };
 }
 
@@ -162,6 +158,10 @@ mod tests {
     use sqlx::Connection;
 
     fn decision(how: DecidedHow, reviewed: Option<&str>) -> Decision {
+        assert!(
+            how == DecidedHow::Agent || reviewed.is_some(),
+            "a person's word is reviewed"
+        );
         Decision {
             decided_how: how,
             agent: (how == DecidedHow::Agent).then(|| "sorter".into()),
@@ -184,7 +184,7 @@ mod tests {
     }
 
     macro_rules! names {
-        ({} { $( #[$m:meta] pub $name:ident : $ty:ty, )* }) => {
+        ({} { $( #[$m:meta] pub $name:ident : $ty:ty, )* } $checks:tt) => {
             [$(stringify!($name)),*]
         };
     }
@@ -248,7 +248,9 @@ mod tests {
             links::DDL[0].1.contains(
                 "decided_how TEXT NOT NULL,\n    agent TEXT,\n    reason TEXT,\n    \
                  confidence REAL,\n    run TEXT,\n    decided_at_utc TEXT NOT NULL,\n    \
-                 reviewed_at_utc TEXT,\n    tz_offset TEXT NOT NULL"
+                 reviewed_at_utc TEXT,\n    tz_offset TEXT NOT NULL,\n    \
+                 PRIMARY KEY (link_id),\n    \
+                 CHECK (decided_how <> 'manual' OR reviewed_at_utc IS NOT NULL)"
             ),
             "{}",
             links::DDL[0].1
@@ -292,39 +294,53 @@ mod tests {
             (how.as_str(), agent.as_deref(), confidence, waiting),
             ("agent", Some("sorter"), Some(0.9), true)
         );
+
+        let unreviewed = test_sql!(
+            "INSERT INTO links (link_id, decided_how, decided_at_utc, tz_offset) \
+             VALUES ('troi', 'manual', '2364-03-01T09:00:00Z', '+00:00')"
+        )
+        .query()
+        .execute(&mut db)
+        .await
+        .unwrap_err();
+        assert!(
+            unreviewed.to_string().contains("CHECK constraint failed"),
+            "a person's word with no review is refused: {unreviewed}"
+        );
     }
 
-    /// The SQL text answers what [`Decision::settled`] answers, for every
-    /// value, with and without a table name.
+    /// The SQL text answers what [`Decision::settled`] answers for every
+    /// decision a table can hold, with and without a table name.
     #[tokio::test]
     async fn settled_sql_agrees_with_settled() {
         let mut db = sqlx::SqliteConnection::connect("sqlite::memory:")
             .await
             .unwrap();
-        for &how in DecidedHow::VARIANTS {
-            for reviewed in [None, Some("2364-03-01T09:00:00Z")] {
-                let (bare, named, not): (bool, bool, bool) = test_sql!(concat!(
-                    "SELECT ",
-                    settled_sql!(),
-                    ", ",
-                    settled_sql!("h"),
-                    ", NOT ",
-                    settled_sql!(),
-                    " FROM (SELECT ? AS decided_how, ? AS reviewed_at_utc) h"
-                ))
-                .query_as()
-                .bind(how.as_str())
-                .bind(reviewed)
-                .fetch_one(&mut db)
-                .await
-                .unwrap();
-                let want = decision(how, reviewed).settled();
-                assert_eq!(
-                    (bare, named, not),
-                    (want, want, !want),
-                    "{how:?} {reviewed:?}"
-                );
-            }
+        for (how, reviewed) in [
+            (DecidedHow::Manual, Some("2364-03-01T09:00:00Z")),
+            (DecidedHow::Agent, None),
+            (DecidedHow::Agent, Some("2364-03-02T09:00:00Z")),
+        ] {
+            let (bare, named, not): (bool, bool, bool) = test_sql!(concat!(
+                "SELECT ",
+                settled_sql!(),
+                ", ",
+                settled_sql!("h"),
+                ", NOT ",
+                settled_sql!(),
+                " FROM (SELECT ? AS reviewed_at_utc) h"
+            ))
+            .query_as()
+            .bind(reviewed)
+            .fetch_one(&mut db)
+            .await
+            .unwrap();
+            let want = decision(how, reviewed).settled();
+            assert_eq!(
+                (bare, named, not),
+                (want, want, !want),
+                "{how:?} {reviewed:?}"
+            );
         }
     }
 }

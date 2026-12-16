@@ -90,9 +90,10 @@ async fn config_targets_become_nodes(conn: &mut sqlx::SqliteConnection) -> Resul
 }
 
 /// Rung 3: a person's own word is reviewed as it is made, in every store
-/// an agent proposes to (`datalib_decision::Decision::manual`). This
-/// build writes no other, but a row an older one wrote, or one copied
-/// from the contacts store's labels, may have none.
+/// an agent proposes to (`datalib_decision::Decision::manual`), and the
+/// table's `CHECK` holds it to that. A row an older build wrote, or one
+/// copied from the contacts store's labels, may have no review: it gets
+/// one before the copy, which the `CHECK` would refuse it.
 async fn review_manual_annotations(conn: &mut sqlx::SqliteConnection) -> Result<()> {
     sql!(
         "annotations.migrate.review_manual_annotations",
@@ -104,8 +105,33 @@ async fn review_manual_annotations(conn: &mut sqlx::SqliteConnection) -> Result<
     .execute(&mut *conn)
     .await
     .context("review the annotations a person made")?;
-    Ok(())
+    doltlite_raw::copy_into_declared(conn, ANNOTATIONS_HOLDING_A_PERSON_REVIEWED, "annotations")
+        .await
 }
+
+/// The `annotations` table as rung 3 writes it. Frozen here rather than
+/// read from `schema.rs`, so a later rung starts from the shape this one
+/// left.
+const ANNOTATIONS_HOLDING_A_PERSON_REVIEWED: &str = "CREATE TABLE IF NOT EXISTS annotations (
+    annotation_uuid TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    target TEXT NOT NULL,
+    shown_as TEXT,
+    label_uuid TEXT,
+    value INTEGER,
+    text TEXT,
+    decided_how TEXT NOT NULL,
+    agent TEXT,
+    reason TEXT,
+    confidence REAL,
+    run TEXT,
+    decided_at_utc TEXT NOT NULL,
+    reviewed_at_utc TEXT,
+    edited_at_utc TEXT,
+    tz_offset TEXT NOT NULL,
+    PRIMARY KEY (annotation_uuid),
+    CHECK (decided_how <> 'manual' OR reviewed_at_utc IS NOT NULL)
+)";
 
 /// What an annotation says.
 #[derive(

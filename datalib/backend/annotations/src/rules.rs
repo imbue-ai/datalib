@@ -252,7 +252,9 @@ pub fn retarget_retired_docs(rows: Vec<AnnotationRow>) -> Result<Retargeted, Str
 }
 
 /// Which of two rows in one slot stands: a person's word, then the one
-/// said last, then (for a tie) the larger uuid.
+/// said last, then (for a tie) the larger uuid. Rung 1 runs on rows that
+/// predate rung 3, where a person's own word may carry no review, so its
+/// maker counts as well as its review.
 fn standing(row: &AnnotationRow) -> (bool, &str, &str) {
     let said_last = [&row.edited_at_utc, &row.decision.reviewed_at_utc]
         .into_iter()
@@ -261,5 +263,6 @@ fn standing(row: &AnnotationRow) -> (bool, &str, &str) {
         .chain([row.decision.decided_at_utc.as_str()])
         .max()
         .unwrap_or_default();
-    (Held::of(row).settled, said_last, &row.annotation_uuid)
+    let persons_word = row.decision.decided_how == DecidedHow::Manual || row.decision.settled();
+    (persons_word, said_last, &row.annotation_uuid)
 }
