@@ -4,20 +4,20 @@ expression: text
 ---
 Google Product "Google Maps"  00000000-0000-83a2-93ac-5ffa5d0a6517 [place]
   Google Maps List "Away team favourites"  00000000-0000-885c-86c6-d4a3cb9a45c2 [document]
-    Google Maps Saved Item  00000000-0000-8527-9614-6e93f69d454f
-    Google Maps Saved Item  00000000-0000-8b15-b2ef-f4042d79f39c
-    Description  00000000-0000-8f2d-8a6d-e1c18031f808
+    Google Maps Saved Item "Mount Seleya"  00000000-0000-8ca1-8efa-122f379051ef
+    Google Maps Saved Item "Mount Seleya"  00000000-0000-85fc-9ebb-4583be121858
   Google Maps List "Shore leave"  00000000-0000-8c4c-ac1c-6428fa2456b3 [document]
-    Google Maps Saved Item  00000000-0000-8558-8d0e-597e27582a57
-    Google Maps Saved Item  00000000-0000-8589-a64c-07977753e9d7
-    Google Maps Saved Item  00000000-0000-8991-b7f0-ebe11cfa469d
-  Google Maps Activity "Google Maps"  00000000-0000-84b4-80af-50ab120b27f4 [document]
-    Google Maps Saved Place  019b8805-3000-86e6-9960-620c35b8c1b8
-    Google Maps Saved Place  019c5b29-ec00-8402-b0a9-1e1af476e5b1
-    Google Maps Saved Place  019ca869-5000-8c1e-8c4a-e9f5104df6a9
-    Google Maps Review  019d7bfb-e900-8689-b06f-03ee09f0819c
-    Google Maps Review  019de88f-5200-8106-81bc-0461c67fa1d5
-    Google Maps Review  019e8ef6-cec0-89e5-9c9f-538486290dbd
+    Google Maps Saved Item "Ten Forward"  00000000-0000-8d5a-a527-e0def2490afc
+    Google Maps Saved Item "Risa"  00000000-0000-8ed5-83f8-b2ba92cb53d8
+    Google Maps Saved Item "Holodeck 3"  00000000-0000-8991-b7f0-ebe11cfa469d
+  Google Maps List "Starred places"  00000000-0000-82b9-9b02-646a2242f97b [document]
+    Google Maps Saved Place "Mount Seleya"  019b8805-3000-8dc7-83a2-b52d9473a0b6
+    Google Maps Saved Place "Risa Beach Resort"  019c5b29-ec00-8402-b0a9-1e1af476e5b1
+    Google Maps Saved Place "Quark's Bar, Deep Space Nine"  019ca869-5000-8c1e-8c4a-e9f5104df6a9
+  Google Maps Review "Unnamed place"  019d7bfb-e900-8c1a-ac59-68c305cf0bb0 [document]
+  Google Maps Review "Resort Lounge"  019de88f-5200-8217-b99b-9bb64b57e86e [document]
+  Google Maps Review "Ten Forward"  019e8ef6-cec0-865d-8c5e-ee0ba8fe30da [document]
+  Google Maps Photos "Photos and videos"  00000000-0000-84b4-80af-50ab120b27f4 [document]
     Google Maps Photo  019e941d-2ac0-8086-8756-df018957d9d2
 Problem "file of an entry in unread_files has a type Datalib does not read and was left empty: Tasks/Tasks.json: 1 file (716 bytes) that no feed reads"  00000000-0000-84ac-b58d-e81a818767cd
 Problem "videoUrl of an entry in youtube_watch_history was trimmed by the rule youtube_watch_not_a_video: www.youtube.com/post"  00000000-0000-84b5-9d49-5d05dfa7900e

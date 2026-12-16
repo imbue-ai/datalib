@@ -16,6 +16,7 @@ use datalib_etl_render::grid_index::RenderedDocument;
 use datalib_etl_render::inputs::{Inputs, RenderUnit};
 use datalib_etl_render::section::{msg_class, Section, PAGE_PART};
 use datalib_etl_render::title::Title;
+use datalib_handle::Handle;
 use datalib_id::Identity;
 use datalib_schema::data_nodes::{DataNodeRow, Lineage};
 use datalib_schema::datalib_nodes::DatalibNode;
@@ -519,6 +520,7 @@ fn rendered(source_id: &str, key: &str, document: Document) -> RenderedDocument 
             .created_at(n.created_at.clone())
             .modified_at(n.modified_at.clone())
             .author(Some(ME.to_string()))
+            .author_handle(Some(Handle::me().as_str().to_string()))
             .source_url(n.url.clone())
             .geo(n.spot.map(|s| s.coordinates()))
             .words(words)
@@ -794,6 +796,7 @@ mod tests {
         assert_eq!(node.uuid, document.document_uuid);
         assert_eq!(node.name.as_deref(), Some("Ten Forward"));
         assert_eq!(node.author.as_deref(), Some("Me"));
+        assert_eq!(node.author_handle.as_deref(), Some("me:self"));
         assert_eq!(
             node.parent_uuid.as_deref(),
             Some(ids::product("gt", PRODUCT).uuid.as_str())
