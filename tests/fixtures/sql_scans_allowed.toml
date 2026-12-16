@@ -528,6 +528,11 @@ files = ["*/unified_grid_and_search_index/db.sqlite"]
 why = "Reads every row by design: the statement has no WHERE. One row per handle of each distinct record, a few thousand in a large library."
 
 [[scan]]
+statement = "/* sql:etl.render.terms.row_sources_is_empty_beside_people */ SELECT NOT EXISTS (SELECT 1 FROM row_sources) AND EXISTS (SELECT 1 FROM row_people)"
+files = ["*/unified_grid_and_search_index/db.sqlite"]
+why = "Once per index pass; each `EXISTS` stops at the first row it finds."
+
+[[scan]]
 statement = "/* sql:etl.render.terms.list_account_lines */ SELECT DISTINCT p.handle, g.source_id FROM row_people p INDEXED BY row_people_accounts JOIN datalib_nodes g ON g.rowid = p.row_id WHERE p.role = 'account'"
 files = ["*/unified_grid_and_search_index/db.sqlite"]
 why = "Reads the partial index `row_people_accounts` whole by design: it holds only the account lines, one or two per document of a source that names its account, and `account_handles` is rewritten whole from them each pass."

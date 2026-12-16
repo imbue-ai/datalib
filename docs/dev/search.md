@@ -30,8 +30,8 @@ source together. Neither is doltlite.
 
 **The grid index**, `unified_grid_and_search_index/db.sqlite`, written by
 the `unified_grid_and_search_index` step alone. Its nodes and the tables
-beside them (`datalib_nodes`, `row_people`, `node_descendants`,
-`node_filings`, `contact_records`) are described in
+beside them (`datalib_nodes`, `row_people`, `row_sources`,
+`node_descendants`, `node_filings`, `contact_records`) are described in
 [`datalib_nodes.md`](datalib_nodes.md), its keyword tables (`search_*`)
 in [`search_index/README.md`](../../datalib/backend/search_index/README.md)
 §"Two files, two writers", and `edge_kinds` in [`edges.md`](edges.md).
