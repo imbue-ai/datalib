@@ -28,6 +28,7 @@ from filter_eval import (
     View,
     bound,
     climb,
+    dialled_at_home,
     grow,
     parse,
     slow_orders,
@@ -243,6 +244,14 @@ class TheOracle(WithALibrary):
         self.assertEqual(self.kept("to:picard@e"), {"log-2"})
         self.assertEqual(self.kept("with:email:picard@e"), {"log-1", "log-2", "log-3"})
         self.assertEqual(self.kept('with:"Jean-Luc"'), {"log-1", "log-2", "log-3"})
+
+    def test_a_number_is_found_on_a_card_that_leaves_out_its_country_code(self):
+        self.assertEqual(
+            dialled_at_home("tel:+12025550153"), {"12025550153", "2025550153"}
+        )
+        self.facts.say(self.facts.id["risa"], "about", "2025550153")
+        self.assertEqual(self.kept("with:tel:+12025550153"), {"risa"})
+        self.assertEqual(self.kept("with:tel:+12025550154"), set())
 
     def test_a_box_holds_its_photos_and_is_unsure_of_its_rim(self):
         box = "bbox:1.5,47.5,2.5,48.5"

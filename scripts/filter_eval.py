@@ -186,6 +186,15 @@ def bound(value: str, tz: datetime.tzinfo) -> str:
     return at.astimezone(datetime.UTC).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
 
 
+def dialled_at_home(handle: str) -> set[str]:
+    """What an address-book card may hold for a `tel:+…`: its digits, or
+    those without the country code, which for +1 and +7 is one digit and for
+    any other is two or three."""
+    digits = handle.removeprefix("tel:+")
+    codes = (0, 1) if digits[0] in "17" else (0, 2, 3)
+    return {digits[n:] for n in codes}
+
+
 def words_of(text: str) -> str:
     """The words of `text` as FTS5's `unicode61 remove_diacritics 2` reads
     them, between single spaces, so a phrase is a substring."""
@@ -554,6 +563,8 @@ class Oracle:
             }
         if value.startswith("contact:"):
             return {h.casefold() for h in self.contact(value.removeprefix("contact:"))}
+        if re.match(r"^tel:\+\d+$", value):
+            return lambda v: v == value or v in dialled_at_home(value)
         if re.match(r"^[a-z]+:\S+$", value):
             return {value.casefold()}
         if "@" in value and " " not in value:
