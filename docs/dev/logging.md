@@ -238,6 +238,28 @@ value can be anything, a secret included, so the line names its shape;
 one's own library; add `DATALIB_CHILD_ENV=DATALIB_SQL_VALUES` for it to
 reach the steps and applets too.
 
+**A statement that is still running says so.** The lines above are
+written when a statement ends, so one that takes half an hour would
+leave the log silent for all of it. Once a statement has run for thirty
+seconds, its process writes an `info` line, `a statement is still
+running`, under `datalib::sql_work`, and again each time it has run
+twice as long as when it was last said: at 30 s, one minute, two, four
+and so on. The line has `sql` (the statement's name, below), the `file`
+and `elapsed_secs`, and neither its text nor its values. The time counts
+what the statement waits for, so a lock another process holds, or code
+that is slow to take its rows, shows here too. Every process that counts
+its statements does this, from a thread of its own
+(`datalib/backend/sql_work/src/running.rs`, whose header says which runs
+it misses). What is stuck now:
+
+```sh
+sqlite3 -readonly <root>/system/runs/runs.sqlite \
+  "SELECT ts_utc, step, json_extract(fields, '$.sql') AS statement,
+          json_extract(fields, '$.elapsed_secs') AS seconds
+     FROM log WHERE target = 'datalib::sql_work' AND msg = 'a statement is still running'
+    ORDER BY seq DESC LIMIT 20"
+```
+
 **What every statement did is counted under its name.** Every statement
 Datalib runs carries a name (`sql!("runs.count_tables", …)`,
 `datalib/backend/sql`; AGENTS.md §"Every statement is a named `Sql`"),
@@ -293,6 +315,13 @@ of its `total_ms` and `write_ms`. A Claude Code or Codex render also
 says `where the render's time went`, in `load_ms` (the store's answer),
 `parse_ms` (that answer into values), `render_ms` (all the rest) and
 `write_ms`, with a `debug` line for each page.
+
+**The index step says which pass it is in.** After each source's
+keywords, `unified_grid_and_search_index` makes three passes over the
+whole search index: it removes the sources no longer searched, deletes
+the vectors no chunk names, and counts what search holds. Each is the
+step's status while it runs, and each ends with a line of its own with
+its `took_ms`, whether or not it changed anything.
 
 ## What is not a log line
 
@@ -375,12 +404,14 @@ GET /api/log?q=&limit=&after_seq=|before_seq=  lines, oldest first
 GET /api/log/{seq}                            one line, with its process row
 ```
 
-On `/api/log`, `q` is the whole of what is asked, in the search bar's
-grammar; any parameter but `q`, `limit`, `after_seq` and `before_seq`
-is refused. With no cursor the answer is the newest `limit` lines;
-`before_seq` pages back from the oldest one held, and `after_seq` is
-the tail cursor: remember the last `seq`, ask again on the live
-stream's `table_changed: log` frame.
+On `/api/runs`, a run an older build recorded has `"old": true`. On
+`/api/log`, `q` is the whole of what is asked, in the search bar's
+grammar (`process:http` is what the server itself said: its sync loop,
+the applets, requests that failed); any parameter but `q`, `limit`,
+`after_seq` and `before_seq` is refused. With no cursor the answer is
+the newest `limit` lines; `before_seq` pages back from the oldest one
+held, and `after_seq` is the tail cursor: remember the last `seq`, ask
+again on the live stream's `table_changed: log` frame.
 
 **From a shell**, since it is plain SQLite:
 
@@ -390,6 +421,35 @@ sqlite3 <root>/system/runs/runs.sqlite \
      FROM log l LEFT JOIN processes p USING (process_id)
     ORDER BY l.seq DESC LIMIT 50"
 ```
+
+### After a large sync
+
+When to read a real root's run store, and what to write down:
+[`testing.md`](testing.md) §"Auditing a real sync's logs". The run
+store and the grid index (with the search index's `search_*` tables)
+are plain SQLite: open them with `sqlite3 -readonly`. Invocations are
+in `invocations`, and which request each served in
+`invocation_requests`; the requests are in `system/supervisor.sqlite`.
+Where each question shows, one row per line to look for:
+
+| question | where it shows |
+|---|---|
+| how long each step really took | `invocations`, one row per process, `started_at_utc` to `finished_at_utc` |
+| why an invocation started | its first line, `started for <request ids>`, and those requests' rows in `supervisor.sqlite` (`opened_by`, `roots`) |
+| did a step redo everything, and why | `msg = 'rendering every document'`: `why`, and `changed`, which names the params that moved |
+| did the index re-key more than the sync changed | `"the source's keywords are done"`, one line per source the index step re-keyed: a `put` far above what the sync changed means its documents' content churned |
+| did an incremental render stay small | `reverse lookup from the changed rows to the render units`: `stale_render_units` far above `changed_rows` is a fan-out |
+| did a download stay small | its `the download is done` summary, compared run to run |
+| where a render's time went | `msg LIKE 'the render took%'` for any source, and `msg LIKE 'where the render%'` for Claude Code and Codex (above, "A render says where its time went") |
+| who a step reached | `target = 'http.outbound'` at `info`: per host, at the first request, each minute and in all |
+| where a download's time went | `event = 'http_request'` (`debug`), one line per request with its `url` (without the query), `status` and `duration_ms`. Summed per ten minutes, a sum close to the wall time means one request at a time. A Slack download also logs each batch of threads and of files with its `elapsed_ms` |
+| how fast an embed ran | its last line, `the search index's embeddings are done`: its chunks and KB per second |
+| what rate limits cost | `msg LIKE 'HTTP 429%'`, with its `retry_after_ms` |
+| would the ETA have been right | `event = 'eta_shown'` (`debug`): what a running step's Manage row showed, once a minute. `invocation_metric_samples` for `queued` and `done_total` say why: a flat `queued` while `done_total` climbs never converges, and a jump in `done_total` is free work inflating the pace |
+| is a migration repeating | `msg = 'migrated'` per store, across runs (above, "A migration says so from its start") |
+| what is slow to read | `msg LIKE '%slow statement%took %'`, one line per attempt (`top_statement`, `total_ms`), and `msg LIKE 'slow statement%'` at `debug` for each (`db.statement`, `elapsed`); above, "A slow statement is `debug`". Also `GET /api/manage/rows` request times, and the size of each `-wal` beside its file |
+| which statements walk many rows for few | `msg LIKE '%heavy statement%did%'`, one line per attempt (`top_statement`, `top_file`, `top_params`), and `target = 'datalib::sql_work'` for each; above, "A heavy statement is summed the same way" |
+| which requests read far more than they answer with | `target = 'http.request'` (`debug`): `rows_read` beside `bytes`, and the query under "A request line says what it read". A high count is right for a cache loaded whole; the ones to look at answer with little |
 
 ### From outside the app
 

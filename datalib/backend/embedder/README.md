@@ -23,10 +23,12 @@ having no GPU, is in § "Measured by hand".
 ## The model
 
 - **A vector is 768 numbers, and an input up to 2,048 tokens**
-  (`CONTEXT_TOKENS`). The model reads up to 8,192; a chunk is at most
-  about 1,000 (`search_index::chunk`), and a call's scratch memory grows
-  with the square of its tokens (§ "One call"), so the context is kept
-  at 2,048.
+  (`CONTEXT_TOKENS`). The model reads up to 8,192; a chunk's text is at
+  most 900 tokens (`search_index::chunk::MAX_TOKENS`), and its prompt
+  adds the `title: … | text: ` frame, the document's title and any head
+  or lead in front of it (`search_index::prompt`). A call's scratch
+  memory grows with the square of its tokens (§ "One call"), so the
+  context is kept at 2,048.
 - **Every input starts with BOS and ends with EOS**, which the tokenizer
   adds.
 - **Text that spells a special token is plain text**: `<eos>` written in a
@@ -165,33 +167,62 @@ PNG and a GIF), rather than by `embedding_facts`.
   one made after that fails. On a Linux build, with no Metal, this test
   cannot fail.
 
-## Measured by hand
+## CUDA
 
-CI has no GPU, so these were measured with `gpu_check`
-(`tools/gpu_check.rs`, built with the CUDA module by
-`.github/workflows/cuda.yml`) on Modal's GPUs and on an M-series Mac,
-over the TNG fixture's 484 prompts. The numbers and how they were taken
-are in [`docs/dev/embed_on_modal.md`](../../../docs/dev/embed_on_modal.md)
-§ "Measured on Modal". **They were taken on EmbeddingGemma 300M**, the
-model search ran before EmbeddingGemma 2, and have not been taken again
-on the new model.
+The CUDA module is llama.cpp's CUDA backend, `libggml-cuda.so`, built by
+Bazel (`third-party/llama_cpp/llama_cpp.BUILD`, with NVIDIA's toolkit
+from its redistributable manifest through `rules_cuda` in
+`MODULE.bazel`).
 
-- **CUDA comes as a module.** A gnu Linux build loads `libggml-cuda.so`
-  from `lib/` beside the running binary when it is there (the `-cuda`
-  image). Otherwise, where NVIDIA's driver library `libcuda.so.1` loads,
-  it loads the module the release tarball's `runtime.manifest` names,
-  fetched into `~/.cache/datalib/cuda/` on first use
-  (`datalib_runtime::cuda_module`, `docs/dev/runtime_fetch.md` § "The
-  CUDA module"). It runs on the CPU when neither gives a module that
-  loads, logging which and why (`cuda_module_report`). The module needs
-  the host's driver and cuBLAS 12 (`libcublas.so.12`,
-  `libcublasLt.so.12`).
+- **One binary runs on the CPU and on CUDA.** A gnu Linux build loads
+  `libggml-cuda.so` from `lib/` beside the running binary when it is
+  there (the `-cuda` image). Otherwise, where NVIDIA's driver library
+  `libcuda.so.1` loads, it loads the module the release tarball's
+  `runtime.manifest` names, fetched into `~/.cache/datalib/cuda/` on
+  first use (`datalib_runtime::cuda_module`,
+  [`docs/dev/runtime_fetch.md`](../../../docs/dev/runtime_fetch.md)
+  § "The CUDA module"). It runs on the CPU when neither gives a module
+  that loads, logging which and why (`cuda_module_report`). The module
+  takes ggml from the program that loads it, so the binaries stay
+  self-contained.
 - **Only a binary that passes in the lookup looks for the module.** The
   embedder links no install layout: `datalib-step`, `datalib-applet` and
   `gpu_check` pass `datalib_runtime::cuda_module::find` to `look_for_cuda_module`
   at start. `embed_prompts`, the fixture's embed, passes nothing and
   runs on the CPU on Linux, so a change to `datalib_runtime` does not
   make Bazel embed the fixture again.
+- **cuBLAS 12 comes from the host** (`libcublas.so.12`,
+  `libcublasLt.so.12`), as does the driver's `libcuda.so.1`; the small
+  CUDA runtime is linked in. Linked in statically, cuBLAS made the
+  module 939 MB. The `-cuda` image carries cuBLAS itself.
+- **Its kernels are for the GPUs Modal rents**: compute capability 7.5
+  (T4), 8.0, 8.6 and 8.9 (A100, A10G, L4, L40S) and 9.0 (H100, H200),
+  with 9.0's PTX for newer ones, which the driver compiles on first
+  load.
+- **musl stays CPU-only**: a static musl binary cannot load a glibc
+  library, and NVIDIA's are glibc builds.
+- **It cannot be built on a Mac**, where `nvcc` does not run. CI builds
+  it (`.github/workflows/cuda.yml`, and the release's `cuda` job:
+  [`docs/dev/release_steps.md`](../../../docs/dev/release_steps.md)).
+  CI has no GPU, so it is run on a GPU by hand with `gpu_check`
+  (`tools/gpu_check.rs`), which fails when a GPU's vectors and the
+  CPU's disagree (§ "Measured by hand").
+
+NVIDIA's libraries are not open source. The module carries the CUDA
+runtime and the `-cuda` image cuBLAS, both redistributable under the
+CUDA Toolkit EULA; each archive carries
+[`CUDA-NOTICE.md`](../../../third-party/llama_cpp/CUDA-NOTICE.md) and
+NVIDIA's own `LICENSE` for the component.
+
+## Measured by hand
+
+CI has no GPU, so these were measured with `gpu_check` on Modal's GPUs
+and on an M-series Mac, over the TNG fixture's 484 prompts. **They were
+taken on EmbeddingGemma 300M**, the model search ran before
+EmbeddingGemma 2, and have not been taken again on the new model. The
+runs:
+[`docs/dev/audits/2026-12-16_modal_embedding_measurements.md`](../../../docs/dev/audits/2026-12-16_modal_embedding_measurements.md).
+
 - **CUDA agrees with Metal** as closely as any two devices do (worst
   cosine 0.9991), and with the CPU to 0.9983 at worst, on one 26-token
   prompt; `gpu_check` holds it to 0.998.

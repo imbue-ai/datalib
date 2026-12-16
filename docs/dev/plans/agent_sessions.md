@@ -364,10 +364,11 @@ published schema. Skip.
 ## Decided (2026-09-16): three types over one engine
 
 The type question was settled against the `email` precedent
-(`docs/dev/email_download_modes.md` §1–2): transports share a type only
-when the same thing ingested two ways **dedupes** — `email_id` is the
-`Message-ID` in every mode. A Claude Code session, a Codex session and a
-Gemini CLI session are never the same thing, so they are three types;
+(`datalib/backend/etl/providers/email/DOWNLOAD_MODES.md` §1–2):
+transports share a type only when the same thing ingested two ways
+**dedupes** — `email_id` is the `Message-ID` in every mode. A Claude
+Code session, a Codex session and a Gemini CLI session are never the
+same thing, so they are three types;
 Claude Code and `claude` (claude.ai chats) never overlap either, so
 Claude Code is not a third table on `claude`. What the three share is
 machinery, on the `sqlite_mirror` / `timeseries_render` precedent:

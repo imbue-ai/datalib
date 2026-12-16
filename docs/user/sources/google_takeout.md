@@ -34,12 +34,18 @@ feed of. The Add source form ticks it; in a hand-written config, set
   is a `chat_attachments:<message>#<message>/<name>` row with reason
   `not_found`, and its `chat_attachments.blake3` stays NULL. Takeout
   often saves an attachment under another name than the message gives
-  (`?` and `%` become `_`, a long name is cut short), and the file is
-  found under that name; but where two names were cut to one and
+  (`?` and `%` become `_`, a long name is cut short with its extension
+  kept, a name with no extension gets one), and the file is found under
+  that name; but where two names were cut to one and
   Takeout numbered the files (`x.jpg`, `x(1).jpg`), nothing says which
   goes with which message, so neither is guessed and the warning says
   how many files it could be. Cause: the export format (Takeout also
   sometimes names files it did not include).
+- **Nothing from before May 2013 is in the export.** The oldest message
+  Takeout's Google Chat gives is from Hangouts' launch. Chats from
+  before it, in Google Talk, were kept by Gmail as one message per
+  conversation under the label `Chat`; an `email` source reading the
+  **Mail** product draws each as the chat it holds. Cause: the service.
 
 ## Google Takeout
 
@@ -58,27 +64,23 @@ Self-service export at <https://takeout.google.com>. Deselect all, then
 tick just what you want and request a `.zip` (or `.tgz`). Put every part
 of the export in a folder of its own and point the source at that
 folder; the parts are read as they are, with no need to unpack them.
-Keep one export per folder: a folder holding parts of two exports is
-refused. An export you have already unpacked works too: point the
-source at its `Takeout` folder.
+An export you have already unpacked works too: point the source at its
+`Takeout` folder.
 
 Useful products: **Chat**, **Voice**, **Maps**, **Saved** (Maps'
 lists), **My Maps**, **YouTube history**, **Play Books** and
 **Gemini** (read by this source), and **Mail**
 (a single `.mbox`, read by the [email](email.md#email-mbox-or-jmap) source instead). The
-Add source form ticks every product; untick what you want left out. In
-a hand-written config every feed is off until its flag beside
-`export.path` turns it on (`google_chat = true`, `google_voice = true`,
-…); [Google Chat](#google-chat-takeout) and
-[Google Voice](#google-voice-takeout) have sections of their own. A Takeout is
-a complete snapshot, so it is also the way to notice what Google has
-deleted since the last one: put a newer export in its place, and
-what it no longer holds leaves the mirror on the next sync. A product
-the newer export does not have at all deletes nothing, so an export
-requested for one product leaves the others alone. The one thing this
-cannot tell apart: a large Takeout comes as several zips, and a product
-missing some of them looks smaller, not missing, so keep every part in
-the folder (or, unpacking by hand, unpack every part).
+Add source form ticks every product, spam included; untick what you
+want left out. In a hand-written config every feed is off until its
+flag beside `export.path` turns it on: `google_chat`, `google_voice`,
+`gemini_apps`, `maps_reviews`, `maps_saved_places`, `maps_saved_lists`,
+`maps_photos`, `my_maps`, `play_books`, `youtube_watch_history`,
+`youtube_subscriptions`, and `google_voice_include_spam`, each `false`
+unless set. [Google Chat](#google-chat-takeout) and
+[Google Voice](#google-voice-takeout) have sections of their own. A
+Takeout is a complete snapshot, so putting a newer export in its place
+is also the way to notice what Google has deleted since the last one.
 
 ### Limitations
 
@@ -89,21 +91,16 @@ the folder (or, unpacking by hand, unpack every part).
   snapshot you download yourself); this source never reaches the
   network. Nothing in the config changes it.
 - **A hand-written config reads nothing until each product is turned
-  on.** Every feed switch (`google_chat`, `google_voice`, `gemini_apps`,
-  `maps_reviews`, `maps_saved_places`, `maps_saved_lists`,
-  `maps_photos`, `my_maps`, `play_books`, `youtube_watch_history`,
-  `youtube_subscriptions`) is `false` unless set, and so is
-  `google_voice_include_spam`. The Add source form ticks every one,
-  spam included. Cause: Datalib's own choice, so a missing key never
-  reads a product. Change it by setting the switch to `true`.
+  on.** Cause: Datalib's own choice, so a missing key never reads a
+  product. Change it by setting the product's switch to `true`.
 - **Much of a Takeout is never read.** Google Keep, Drive, Google
   Photos, Tasks, Chrome, every `My Activity` product except Gemini Apps,
   YouTube comments, playlists and uploads, the Gemini Gems and scheduled
   actions under `Gemini/`, the other folders under `Maps/` (questions
   and answers, followed places, vehicle settings), Voice's
-  `Phones.vcf`, and the books themselves beside Play Books' notes. Mail,
-  Calendar and Contacts are left to the `email`, `calendar` and
-  `contacts` sources. Each kind of file no feed reads is a
+  `Phones.vcf`, and the books themselves (the PDF or EPUB) beside Play
+  Books' notes. Mail, Calendar and Contacts are left to the `email`,
+  `calendar` and `contacts` sources. Each kind of file no feed reads is a
   `skipped:unread_files:…` row in `problems`, a warning where no feed of
   this source can read it. Cause: Datalib's implementation (no reader
   exists for those products). Nothing in the config changes it.
@@ -131,7 +128,12 @@ the folder (or, unpacking by hand, unpack every part).
   Takeout comes as several `.zip` parts; a part left out of the folder
   is not noticed, and the records only it held are deleted. Cause: the
   export format (the parts do not say how many there are). Keep every
-  part in the folder.
+  part in the folder (or, unpacking by hand, unpack every part).
+- **A Gemini or YouTube watch history that Google emptied is never
+  seen as emptied.** A page with no activity on it is refused as a
+  layout this reader does not know (`phase:<feed>`), and nothing of
+  that feed is deleted. Cause: Datalib's implementation; no emptied
+  export has been seen to tell the two apart.
 - **One folder holds one export.** A folder holding the parts of two
   exports is refused and the sync fails; so is one in which a part
   cannot be read. Cause: Datalib's implementation, on purpose (two
@@ -204,26 +206,7 @@ named `Google Chat`, `Google Voice`, `Gemini`, `YouTube`, `Google Maps`,
 `My Maps` or `Play Books`, which `project:` finds by that name
 (`project:"Google Chat"`).
 
-It renders no time series. The raw store is
-`<data_root>/<group id>/ingest/entities.doltlite_db`, with attachment
-bytes in `blobs.sqlite` beside it. Chat is `chat_messages` (with
-`chat_groups`, `chat_users`, `chat_attachments`), Voice is
-`voice_messages` (with `voice_attachments`), and each other feed has a
-table named after it. Things agents get wrong:
-
-- **Who is "me".** In Chat, the account is the address in
-  `chat_users.payload -> '$.user.email'`; compare it with
-  `chat_messages.sender_email`. In Voice, a text has
-  `payload -> '$.is_me'`; a call's `party` is always the other side,
-  and `kind` says the direction (`placed`, `received`, `missed`). Every
-  Gemini prompt, YouTube watch, Maps entry, list, map and book entry is
-  the account's own.
-- **Which Chat conversation a message is in.** `chat_messages.group_id`
-  is the export's folder name (`DM <id>`, `Space <id>`), which is
-  `chat_groups.id`. The space id is also the first `/`-separated part of
-  the message id.
-- **Times.** `occurred_at` keeps the offset it was written in; sort with
-  `datetime(occurred_at)`. It is NULL where the export's date did not read.
+It renders no time series.
 
 ## Google Voice (Takeout)
 
@@ -238,10 +221,9 @@ folder stays out unless `google_voice_include_spam = true`.
 
 ### Limitations
 
-- **The spam folder is left out of a hand-written config.** Set
-  `google_voice_include_spam = true` (with `google_voice = true`) to read
-  `Voice/Spam/`; the Add source form ticks it. Spam messages render in
-  the same conversation as the number's other messages.
+- **The spam folder is left out of a hand-written config.**
+  `google_voice_include_spam` reads `Voice/Spam/`. Spam messages render
+  in the same conversation as the number's other messages.
 - **A conversation is a phone number, or a set of numbers.** Texts and
   calls with one number are one conversation whatever name Takeout
   gives the file. A group text is keyed by its set of numbers, so a
@@ -265,7 +247,8 @@ folder stays out unless `google_voice_include_spam = true`.
 
 ## The raw store
 
-The store holds what one Takeout export said, feed by feed. There is
+The store, `<data_root>/<group id>/ingest/entities.doltlite_db`, holds
+what one Takeout export said, feed by feed. There is
 no API response: each `payload` is the export's own record, kept
 whole where the export is JSON and rebuilt as JSON where it is HTML or
 CSV. Chat's `payload` is the message object from `messages.json`, the
@@ -276,6 +259,12 @@ Play Books are read from HTML, CSV or KML into small JSON objects,
 described per table below. Attachment bytes (Chat files, Voice pictures
 and recordings, Gemini files, Maps photos, greetings) are in
 `blobs.sqlite`'s `cas_objects`, by `blake3`.
+
+Each feed writes its own tables: `google_chat` the four `chat_*`,
+`google_voice` the four `voice_*`, `gemini_apps` `gemini_activity` and
+`gemini_attachments`, `maps_photos` `maps_photos` and
+`maps_photo_files`, `my_maps` `my_maps_placemarks`, `play_books`
+`play_books_annotations`, and each other feed the table of its name.
 
 Most ids are minted by the ingest, as a uuidv5 of what the record says,
 because the export gives most records no id. A record that changes what
@@ -296,9 +285,15 @@ it is keyed by gets a new id.
 | a Maps photo's file name in `Maps/Photos and videos/` | `maps_photos.id`, and `maps_photo_files.name` for its media |
 | a Saved list, My Maps map or Play Books page | `maps_saved_lists.file`, `my_maps_placemarks.file`, `play_books_annotations.file`, its path under `Takeout/` |
 
-**Who is "me".** Chat: the address in `chat_users`' `user_info.json`.
-Voice: `payload -> '$.is_me'` on a text. The other feeds hold only the
-account's own records.
+**Who is "me".** Chat: the address in
+`chat_users.payload -> '$.user.email'`; compare it with
+`chat_messages.sender_email`. Voice: `payload -> '$.is_me'` on a text;
+a call's `party` is always the other side, and `kind` says the
+direction (`placed`, `received`, `missed`). The other feeds hold only
+the account's own records.
+
+**Times.** `occurred_at` keeps the offset it was written in; sort with
+`datetime(occurred_at)`.
 
 A Chat conversation, oldest first, with the account's messages marked:
 
@@ -393,12 +388,6 @@ ended. Check three things.
    A Voice attachment that is missing, or whose name matches several
    numbered files, has no row at all; it shows only as a
    `skipped:google_voice:…` warning.
-
-   Google changes a file's name on its way into the export: `?` and `%`
-   become `_`, a long name is cut short with its extension kept, a name
-   with no extension gets one, and names that come out the same are
-   numbered. Chat and Voice attachments are found through those changes;
-   a numbered file is never guessed at.
 
 3. **That the last sync ran to its end.** The store's newest commit
    message is the last download's summary, and names the feeds that

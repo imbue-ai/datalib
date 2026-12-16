@@ -4,8 +4,9 @@
 //!
 //! The `.eml` in the CAS is the canonical body; everything here is metadata
 //! around it, and there is deliberately no `email_attachments` table. What
-//! each table holds, and why the `.eml` hash lives on `email_blobs` rather
-//! than on `emails`, is in this provider's INGEST.md.
+//! each table holds is in `docs/user/sources/email.md` §"The raw store";
+//! why the `.eml` hash lives on `email_blobs` rather than on `emails` is
+//! in this provider's INGEST.md.
 
 use std::borrow::Cow;
 use std::path::Path;

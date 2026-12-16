@@ -403,6 +403,7 @@ function manageRow(over: Partial<ManageRow> & { id: string; kind: ManageRow["kin
     type: { id: "slack", label: "Slack" },
     group: over.kind === "step" ? over.id.split("/")[0] : null,
     function: over.kind === "step" ? over.id.split("/")[1] : null,
+    problems: [],
     actions: [
       { id: "browse", label: "Browse", enabled: true, hint: "", disabled_reason: null },
       { id: "sync", label: "Sync now", enabled: true, hint: "", disabled_reason: null },

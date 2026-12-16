@@ -8,7 +8,6 @@ import { agentSeedView } from "../src/cards/libs/agentSeedView";
 import { documentView } from "../src/cards/libs/documentView";
 import { logLineView } from "../src/cards/libs/logLineView";
 import { tableView } from "../src/cards/libs/tableView";
-import { GRID_TABLES, listedTable } from "../src/cards/tableUrls";
 import type { CardCtx, CardRender } from "../src/cards/types";
 
 /// A card's arguments come from whoever wrote its source, which may be a
@@ -220,8 +219,8 @@ describe("the agent seed card", () => {
   });
 });
 
-describe("a grid or table card", () => {
-  /// `gridView({url})` and `tableView({url})` fetched any path a link
+describe("a table card", () => {
+  /// `tableView({url})` fetched any path a link
   /// named, and drew its answer as columns, rows and an "Open source"
   /// link: a blob a stranger sent, served under `/data/`, became a table
   /// the link chose.
@@ -229,8 +228,8 @@ describe("a grid or table card", () => {
     "/data/0123abcd",
     "/applet/unified_grid_and_search_index/chat/x",
     "/applet/unified_grid_and_search_index/doc/x",
-    "/applet/unified_grid_and_search_index/problems/../../../data/x",
-    "/applet/unified_grid_and_search_index/problems?q=x",
+    "/applet/unified_grid_and_search_index/search/../../../data/x",
+    "/applet/unified_grid_and_search_index/search?q=x",
     "/api/manage/rows/../../data/x",
     "/api/remote_media?url=https://attacker.example/x.json",
     "//attacker.example/api/manage/rows",
@@ -241,8 +240,6 @@ describe("a grid or table card", () => {
 
   it("refuses a table it does not know, and asks for nothing", async () => {
     for (const url of hostile) {
-      // `gridView` itself asks this; GridCard does not load under jsdom.
-      expect(() => listedTable("gridView", url, GRID_TABLES), String(url)).toThrow(/gridView/);
       expect(() => loose(tableView)({ url }), String(url)).toThrow(/tableView/);
       const seen = await requestsDuring(() => openCard(() => loose(tableView)({ url })));
       expect(seen, String(url)).toEqual([]);
@@ -251,15 +248,9 @@ describe("a grid or table card", () => {
 
   it("still opens each table the app itself opens", () => {
     for (const url of [
-      "/applet/unified_grid_and_search_index/problems",
-      "/applet/unified_grid_and_search_index/search",
-    ]) {
-      expect(listedTable("gridView", url, GRID_TABLES), url).toBe(url);
-    }
-    for (const url of [
       "/api/manage/rows",
       "/api/remote_media/allow",
-      "/applet/unified_grid_and_search_index/problems",
+      "/applet/unified_grid_and_search_index/search",
     ]) {
       expect(() => tableView({ url }), url).not.toThrow();
     }

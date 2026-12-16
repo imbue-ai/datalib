@@ -45,49 +45,18 @@ lists every store's tables and columns. On a data root, ask a store for
 its `.schema`: the grid index is plain SQLite, and a render store opens
 as [`doltlite.md`](doltlite.md) says.
 
-## Producer side
+## Where the rows are written and read
 
 A source's render crate (`datalib/backend/etl/providers/<p>_render/`)
 builds its rows with `DatalibNode::builder()`, most of them through a
 shared layer ([parse and render §3](data_architecture_parse_and_render.md#unified-where-possible-per-provider-where-not)),
-and they are written to that source's render store.
-
-The `unified_grid_and_search_index` step (`build_grid_index` in
-`datalib/backend/etl/render/src/grid_index.rs`) copies them into the grid
-index. It asks each store for the `dolt_diff` between the commit the index
-last consumed and the store's HEAD, and applies each changed document's
-rows, 500 documents at a time (`LOAD_PAGE`). The cursor keeps that
-commit's tree too: when the store's history has been folded and the commit
-is gone, the diff starts from the commit that holds the same tree. Each
-source is one transaction with its cursor inside it, so a pass that stops
-or fails keeps every source it finished.
-
-**Each part of the file keeps its own cursor.** The file is in parts
-(`grid_index::Part`), and a part whose tables change shape is emptied
-alone. So each part records how far it has read each store in a table that
-is emptied with it; one table for all of them would go on saying a part
-holds rows it no longer does:
-
-1. `source_cursors`, in the nodes' part: the commit and tree the nodes are
-   in line with.
-2. `contact_cursors`, in the contacts' part: written in the same
-   transaction with the same commit. It is missing only after the
-   contacts' part alone was emptied, and the next pass then fills the
-   source's cards without reading its nodes again.
-3. `search_sources`, in the keyword part: the commit and text version the
-   keyword pass read the source at. That pass writes a source in many
-   short transactions, so it deletes this row before it writes anything of
-   the source and writes it again once every document is in. A pass that
-   stops halfway leaves no row, and the next one compares each of the
-   source's documents with what the index holds.
-
-## Consumer side
-
-How the index is searched, and which index answers which key, is
-[`search.md`](search.md). The keys are declared on the struct's own
-columns (`#[col(…, search = "source")]`; `etl/macros/README.md` §"Searched
-tables"), so a key, its column and the SQL that reads it cannot drift
-apart.
+and they are written to that source's render store. The
+`unified_grid_and_search_index` step copies every render store's rows
+into the grid index, reading only what each store changed since the
+commit it last read, and search reads them there
+([`search.md`](search.md)). The search keys are declared on the struct's
+own columns (`#[col(…, search = "source")]`), so a key, its column and
+the SQL that reads it cannot drift apart.
 
 ## Adding a column
 
@@ -526,7 +495,11 @@ by handle, `subject` by handle, else by name. A reactor and the account give
 none: `from:` finds a reaction by its own row, and `me` reads the account
 through `account_handles`. The grid index also keeps it as
 `row_people(row_id, role, handle, name)`, one line per person, so a message
-added to a long chat writes only its own.
+added to a long chat writes only its own, and the source of each row with a
+line as `row_sources(row_id, source_id)`. Who a handle is, and in which
+sources, reads those two and never the rows themselves: a person can be
+named by hundreds of thousands of rows, and a row of `datalib_nodes` is wide
+enough that each one read is a page from the disk.
 
 What may be a term:
 

@@ -6,6 +6,10 @@ through the MCP server Granola runs for AI clients
 (`public-api.granola.ai`), better documented, but it signs in with a key
 made in the desktop app and latchkey has no service for it; latchkey's
 built-in `granola-mcp` reaches the MCP server, so that is the way in.
+How to sign in, what is left out, and each table's columns are on the
+source's page,
+[`docs/user/sources/granola.md`](../../../../../docs/user/sources/granola.md)
+(`datalib-step help granola`); this file is how the download works.
 What becomes of a meeting is in
 [`../granola_render/TRANSLATE.md`](../granola_render/TRANSLATE.md).
 
@@ -15,10 +19,6 @@ playback tapes copy those shapes with made-up TNG values. What that
 account could not show is listed under "Not seen live".
 
 ## Signing in
-
-```sh
-latchkey auth browser granola-mcp
-```
 
 An OAuth login: the browser opens Granola's consent page, and latchkey
 keeps the token and refreshes it. `latchkey services info granola-mcp`
@@ -92,15 +92,15 @@ playback tape, is the same every time) and reads every answer;
    once (Granola allows five calls at a time to these tools across an
    account, two to the search). The meeting and its transcript are
    written together, ten meetings to a transaction, and the meeting is
-   then held at its listed version.
+   then held at its listed version. The `transcripts` row is written
+   only when pages came, so a transcript Granola has since deleted
+   (`transcript_deleted`) keeps the copy.
 
 A second run with nothing new costs the account, one listing page per
 hundred meetings, and nothing else.
 
 **What makes a meeting look changed** is only its `updated_at`, which
-Granola describes as when "the summary or content changed". Whether
-editing the notes you typed, or a transcript changing, moves it has not
-been seen.
+Granola describes as when "the summary or content changed".
 
 **A meeting that does not come** (an error, a page Granola cannot
 continue, a transcript still being made: `transcript_pending`) is a
@@ -111,50 +111,20 @@ After 25 requests in a row that come to nothing the run stops asking.
 A refused credential ends the run, as a sign-in problem when nothing
 came before it.
 
-## The store
-
-One `(id, payload)` table per kind, each keyed by Granola's own id; no
-promoted columns. Each has a `_bookkeeping` sidecar.
-
-**A meeting's id** is `not_` and fourteen lowercase letters and digits,
-which the note's link (`notes.granola.ai/d/<id>`) uses too. Granola has
-changed that shape once, and nothing tied the old ids to the new.
-
-| table | keyed by | payload |
-|---|---|---|
-| `account` | its `email` | `get_account_info`'s JSON, less `sign_out_url`; `current_time` in the sidecar |
-| `meetings` | the meeting's id | `{"meeting": "<meeting …>…</meeting>"}`, verbatim |
-| `transcripts` | the meeting's id | `{"pages": [...]}`, every page as answered |
-
-**Nothing is deleted.** A meeting that stops being listed keeps its
-rows, and a transcript Granola has deleted since (its auto-deletion
-setting answers `transcript_deleted`) keeps the copy: the `transcripts`
-row is written only when pages came.
-
 ## Not done, and not seen live
 
-- **Not done:** attachments (photos, screenshots) are not downloaded;
-  `<attachments>` is kept as written. The other captures of one
-  calendar event, which `search_meetings` groups behind one meeting
-  (`duplicate_recordings`), are not read.
+- **Not done:** the other captures of one calendar event, which
+  `search_meetings` groups behind one meeting (`duplicate_recordings`),
+  are not read.
 - **Not seen live:** a second page of the listing (the account had one
   meeting, so the cursor's place is read from the `<pagination>`
   element or a `<next_cursor>` element, whichever comes); a transcript
   over one page; a meeting shared with the account or visible to the
   workspace, and the flags it carries; `<folders>` and `<attachments>`
-  with anything in them; a rate-limit answer.
+  with anything in them; a rate-limit answer; whether editing the notes
+  you typed, or a transcript changing, moves `updated_at`.
 
-## Inspecting a store
-
-`datalib-doltlite` opens it (stock `sqlite3` cannot); the store is
-`<data root>/<source id>/ingest/entities.doltlite_db`.
-
-```sh
-datalib-doltlite -readonly <store> \
-  "SELECT m.id, b.held_version FROM meetings m JOIN meetings_bookkeeping b USING (id);"
-datalib-doltlite -readonly <store> \
-  "SELECT id, json_array_length(payload -> '\$.pages') AS pages FROM transcripts;"
-```
+## Tests
 
 The hermetic tests replay TNG tapes (`tests/granola_tests/tape.rs`);
 `bazel run //datalib/backend/etl/providers/granola:granola_live` runs a

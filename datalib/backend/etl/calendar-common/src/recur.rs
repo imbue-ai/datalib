@@ -8,9 +8,11 @@
 use jiff::civil::{Date, DateTime, Time, Weekday};
 use jiff::SignedDuration;
 
-/// No series is followed past this year: a rule that matches no date at
-/// all (`BYMONTH=2;BYMONTHDAY=30`) would otherwise run forever.
-const LAST_YEAR: i16 = 2200;
+/// The Gregorian calendar repeats every 400 years, so a rule's periods,
+/// `INTERVAL` apart, repeat within `400 * INTERVAL` years: a rule that
+/// matches no date in that long after its last match never will again
+/// (`BYMONTH=2;BYMONTHDAY=30`), and is followed no further.
+const CALENDAR_CYCLE_YEARS: i64 = 400;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Freq {
@@ -126,6 +128,7 @@ impl Rule {
             emitted: 0,
             first_done: false,
             exhausted: false,
+            last_year: first.year(),
         }
     }
 
@@ -196,7 +199,7 @@ impl Rule {
                     .collect::<Option<_>>()?
             }
         };
-        (days.first()?.year() <= LAST_YEAR).then_some(days)
+        Some(days)
     }
 
     fn day_matches(&self, d: Date) -> bool {
@@ -227,9 +230,12 @@ impl Rule {
                 }))
     }
 
-    fn period(&self, first: Date, k: i64) -> Option<Vec<DateTime>> {
+    /// The year period `k` begins in, and the starts in it.
+    fn period(&self, first: Date, k: i64) -> Option<(i16, Vec<DateTime>)> {
         let mut out = Vec::new();
-        for d in self.period_days(first, k)? {
+        let days = self.period_days(first, k)?;
+        let year = days.first()?.year();
+        for d in days {
             if !self.day_matches(d) {
                 continue;
             }
@@ -242,7 +248,7 @@ impl Rule {
             }
         }
         if self.by_set_pos.is_empty() {
-            return Some(out);
+            return Some((year, out));
         }
         let len = out.len() as i64;
         let mut picked: Vec<DateTime> = self
@@ -259,7 +265,7 @@ impl Rule {
             .collect();
         picked.sort_unstable();
         picked.dedup();
-        Some(picked)
+        Some((year, picked))
     }
 }
 
@@ -273,6 +279,8 @@ pub struct Starts {
     emitted: u32,
     first_done: bool,
     exhausted: bool,
+    /// The year of the last start given.
+    last_year: i16,
 }
 
 impl Iterator for Starts {
@@ -296,8 +304,16 @@ impl Iterator for Starts {
                 return None;
             }
             match self.rule.period(self.first.date(), self.period) {
-                Some(mut starts) => {
+                Some((year, mut starts)) => {
                     starts.retain(|t| *t > self.first);
+                    if let Some(last) = starts.last() {
+                        self.last_year = last.year();
+                    }
+                    let barren = i64::from(year) - i64::from(self.last_year);
+                    if barren > CALENDAR_CYCLE_YEARS * i64::from(self.rule.interval) {
+                        self.exhausted = true;
+                        continue;
+                    }
                     starts.reverse();
                     self.pending = starts;
                     self.period += 1;
@@ -572,6 +588,23 @@ mod tests {
             dates("FREQ=WEEKLY;BYDAY=MO;COUNT=3", "20260107T090000", 9),
             ["20260107", "20260112", "20260119"]
         );
+    }
+
+    /// A series in the 24th century was cut off in 2200, with no word of it.
+    #[test]
+    fn a_series_runs_as_far_as_it_is_followed() {
+        let last = Rule::parse("FREQ=WEEKLY")
+            .unwrap()
+            .starts(at("23690101T190000"))
+            .nth(60)
+            .unwrap();
+        assert_eq!(last.date(), jiff::civil::date(2370, 2, 25));
+    }
+
+    #[test]
+    fn a_leap_day_rule_waits_out_a_century() {
+        let days = dates("FREQ=YEARLY;BYMONTH=2;BYMONTHDAY=29", "20960229T090000", 3);
+        assert_eq!(days, ["20960229", "21040229", "21080229"]);
     }
 
     #[test]

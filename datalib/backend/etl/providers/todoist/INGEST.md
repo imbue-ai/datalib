@@ -3,7 +3,11 @@
 The `todoist` source copies one Todoist account through Todoist's API
 v1 (`https://api.todoist.com/api/v1/`). Each kind of Todoist object
 gets its own table of `(id, payload)` rows, keyed by Todoist's id; the
-payload is the object as the API sent it. What becomes of them is in
+payload is the object as the API sent it. How to sign in, what is
+left out, and each table's columns are on the source's page,
+[`docs/user/sources/todoist.md`](../../../../../docs/user/sources/todoist.md)
+(`datalib-step help todoist`); this file is how the download works.
+What becomes of the rows is in
 [`../todoist_render/TRANSLATE.md`](../todoist_render/TRANSLATE.md).
 
 **Most of this comes from Todoist's published reference** (read
@@ -20,20 +24,7 @@ API".
 Todoist is built into latchkey (`latchkey services info todoist`: type
 `built-in`, base URL `https://api.todoist.com/`, browser and pasted
 sign-in, and it detects the login account). The browser login reads the
-personal API token from Settings → Integrations → Developer:
-
-```sh
-latchkey auth browser todoist
-```
-
-Or paste the token yourself:
-
-```sh
-latchkey auth set todoist -H "Authorization: Bearer $(pbpaste)"
-```
-
-The token gives full read and write access; Todoist has no read-only
-personal token. The download only reads.
+personal API token from Settings → Integrations → Developer.
 
 ## What one run does
 
@@ -69,20 +60,6 @@ window reads that window again, and a task already held at its
 
 ## The store's shape
 
-| table | key | written from | notes |
-|---|---|---|---|
-| `user` | Todoist's user id | `/sync` `user` | one row, the account. `token`, `websocket_url` and `urgent_reminder_device` are dropped before storing: the first two carry the API token. |
-| `projects` | project id | `/sync` | |
-| `sections` | section id | `/sync` | |
-| `items` | task id | `/sync` | open tasks, and any task completed or deleted after the first sync, as `/sync` reported it (`checked`, `is_deleted`) |
-| `notes` | comment id | `/sync` | comments on tasks |
-| `project_notes` | comment id | `/sync` | comments on projects |
-| `labels` | label id | `/sync` | personal labels only; shared labels appear only by name on the tasks that carry them |
-| `collaborators` | user id | `/sync` | people who share a project with the account: their names and emails, for showing who wrote what |
-| `completed_items` | task id | the completed-tasks endpoint | its own shape (`completed_by_uid`, `note_count`, `postponed_count`), so kept apart from `items` |
-| `sync_state` | `sync` | `/sync` | the token the next sync sends, and when the last full sync was generated |
-| `coverage` | `(scope, lo)` | the completed walk | spans of completion time read, `YYYY-MM-DDTHH:MM:SSZ` |
-
 Each record table has its `<table>_bookkeeping` sidecar. Every key is
 Todoist's own id, which API v1 makes an opaque string.
 
@@ -95,15 +72,7 @@ changed or not, so its sidecar is stamped only the first time
 
 Fields that move without anyone editing the record are volatile
 ([`etl/README.md`](../../README.md#volatile-fields-split-them-out-dont-diff-them));
-the lists are in `src/ingest/schema_raw.rs`:
-
-- a task's `day_order`, its place in the Today and Upcoming views,
-  which moves as other tasks come and go there;
-- the account's `karma`, `karma_trend`, `completed_count`,
-  `completed_today`, `status` and `features`.
-
-A task's `labels`, which Todoist promises in no order, are sorted
-before storing.
+the lists are in `src/ingest/schema_raw.rs`, and the page names them.
 
 ## What a second run costs
 
@@ -118,30 +87,6 @@ Todoist's limits (reference, "Request limits"): 1000 incremental and
 timeout on an ordinary request. A 429 is retried after the
 `Retry-After` header, or the `error_extra.retry_after` Todoist puts in
 its error body.
-
-## Deletion
-
-Nothing is deleted from the store. `/sync` sends a deleted project,
-section, task, comment or label with `is_deleted: true`; that record is
-stored as sent.
-
-## What it deliberately does not do
-
-- **Comments on tasks completed before the first sync.** `/sync` sends
-  comments on active tasks; the completed-tasks endpoint carries only
-  each task's `note_count`. Comments on a task completed after the
-  first sync are kept, since they arrived while it was open. Fetching
-  the rest is a `GET /comments?task_id=` per task, which is not done.
-- **File attachments.** A comment's `file_attachment` is kept as
-  Todoist sent it, URL included; the file is not downloaded.
-- **Archived projects.** A full sync sends "active resource data"; an
-  archived project's own row may not come (`GET /projects/archived` is
-  not read). Its completed tasks still come.
-- **Filters, reminders, view options, workspaces, activity log.** Not
-  asked for.
-- **Recurring tasks.** Completing a recurring task moves its due date
-  and leaves it open; whether the completed-tasks endpoint lists each
-  such completion under the same task id has not been seen.
 
 ## Not verified against the live API
 
@@ -184,20 +129,3 @@ first run short).
 It runs a full sync, checks no API token reached the store, and runs
 again to check the second run is incremental. It prints only counts and
 the store's path.
-
-## How to inspect the result
-
-Stock `sqlite3` cannot open a `.doltlite_db`; use the doltlite shell
-(`bazelisk build //third-party/doltlite:doltlite`):
-
-```sh
-S=<data root>/todoist/ingest/entities.doltlite_db
-datalib-doltlite -readonly "$S" "SELECT sync_token, full_sync_date_utc FROM sync_state"
-datalib-doltlite -readonly "$S" "SELECT id, json_extract(payload, '$.name') FROM projects"
-datalib-doltlite -readonly "$S" \
-  "SELECT json_extract(payload, '$.content'), json_extract(payload, '$.checked') FROM items LIMIT 20"
-datalib-doltlite -readonly "$S" "SELECT scope, lo, hi FROM coverage"
-datalib-doltlite -readonly "$S" \
-  "SELECT COUNT(*), MIN(json_extract(payload, '$.completed_at')) FROM completed_items"
-```
-

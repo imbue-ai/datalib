@@ -1,7 +1,7 @@
 // The rules for a group or step chip: what it shows, what its hover and
 // copy say, and what its menu and double-click open.
 
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ManageRow } from "@/api";
 
 import {
@@ -17,6 +17,7 @@ import {
   movesEntities,
   type EntityView,
 } from "./entities";
+import { countsOf, setCounts } from "./problems";
 
 /** The nodes of the group `slack` and its step `slack/ingest`, as the
  *  server names them. */
@@ -45,6 +46,19 @@ const view = (
     detail,
   } as EntityView["status"],
 });
+
+/** The problems the index found in the source `slack`. */
+const count = (...found: [number, string][]) =>
+  setCounts(
+    countsOf(
+      found.map(([count, severity]) => ({
+        count,
+        sample: { source_id: "slack", step_id: null, severity },
+      })),
+      [],
+    ),
+  );
+afterEach(() => setCounts(new Map()));
 
 // Each chip's answer has landed: what `entryOf` reads.
 vi.spyOn(entities, "get").mockImplementation((uri) =>
@@ -107,13 +121,12 @@ describe("entityLook", () => {
     const v: EntityView = {
       ...view(SLACK, "Work Slack", "slack", "succeeded"),
       row: {
-        problems: [
-          { kind: "error", text: "1", title: "1 error in the problems list" },
-          { kind: "warning", text: "6", title: "6 warnings in the problems list" },
-          { kind: "metric", text: "2", title: "2 passes failed" },
-        ],
-      } as EntityView["row"],
+        kind: "group",
+        id: "slack",
+        problems: [{ kind: "metric", text: "2", title: "2 passes failed" }],
+      } as unknown as EntityView["row"],
     };
+    count([1, "error"], [6, "warning"]);
     const look = entityLook(SLACK, "", v, null);
     expect(look.counts).toEqual([
       { kind: "error", text: "1" },
@@ -137,12 +150,13 @@ describe("entityLook", () => {
     expect(mark.getAttribute("aria-hidden")).toBe("true");
     expect(running.querySelector(".chip-text")?.nextElementSibling).toBe(mark);
 
+    count([3, "error"]);
     const failed = entityCell(
       SLACK,
       "",
       {
         ...view(SLACK, "Work Slack", "slack", "failed"),
-        row: { problems: [{ kind: "error", text: "3", title: "" }] } as EntityView["row"],
+        row: { kind: "group", id: "slack" } as EntityView["row"],
       },
       null,
     );

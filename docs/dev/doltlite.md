@@ -231,8 +231,9 @@ Each row is one `dolt_commit()` call from the ETL — e.g.
 `download slack: msgs=29 replies=51 media[...]` for a successful Slack
 sync, or `checkpoint slack: entities` for a seal partway through one.
 A cancelled download stops at its next consistent point and commits
-there under the same `download …` message; whatever a *killed* run
-wrote after its last commit is discarded by the next writer's `open`.
+there under the same `download …` message; what a *killed* run wrote
+after its last commit, the next writer's `open`
+[discards](#a-writers-open-discards-the-working-set).
 `dolt_log()` walks back from `HEAD` on the active branch
 (use `active_branch()` to check which one that is); `dolt_log('<branch>')`
 walks another branch's commits without switching to it.
@@ -548,10 +549,10 @@ doltlite repo, at the pinned tag.
   The `branch-read` scenarios in `doltlite_two_process_test` measure it.
 - **Two writers on branches of their own** take turns under the same
   lock: a shell probe with a 5 s busy timeout saw none fail, but that
-  has not been measured through `commit_run` ([Not yet
-  measured](#not-yet-measured)). Our reason for one writer per file does
-  not rest on it: `main` moves only by force-move, which is right only
-  while one process moves it.
+  has not been measured through `commit_run`
+  ([`plans/doltlite_unmeasured.md`](plans/doltlite_unmeasured.md)). Our
+  reason for one writer per file does not rest on it: `main` moves only
+  by force-move, which is right only while one process moves it.
 - **A pool of more than one connection** lands statements on
   connections that disagree about the tree: a `dolt_commit` whose hash
   never appears in `dolt_log`, or a commit refused as conflicting.
@@ -799,37 +800,33 @@ pages stay in the file until `dolt_gc()` finds nothing that reaches
 them. A commit is a small chunk naming one root; it makes that root's
 pages reachable, forever, and does nothing else.
 
-Three consequences, each measured with `scripts/doltlite_commit_cost.py`
-(100k rows of ~100 bytes):
+Four consequences. A number below that names no test comes from
+`scripts/doltlite_commit_cost.py` (100k rows of ~100 bytes):
 
 - **A SQL transaction rewrites each page it touched once, at
   `COMMIT`.** 200 statements in 200 transactions wrote 439 MB of pages
-  for 15 MB of rows; the same 200 statements in one transaction wrote
-  25 MB.
+  for 15 MB of rows; the same 200 in one transaction wrote 25 MB.
 - **The pages a transaction touches are the pages its keys fall in.**
-  The tree is sorted by primary key. Rows whose keys are adjacent land
-  in one or two leaves; the same number of rows with random keys land in
-  one leaf each (400 rows: 39 KB against 1.75 MB written). Which of our
-  keys are which: the repo's `datalib/backend/etl/README.md` § "What a
-  write costs". The order is the whole key's, a text composite key
-  included: with a document leading the key, rewriting every row of 400
-  documents (3,148 rows of 320k) wrote 756 bytes a row, against 4,771
-  with the same rows keyed by their own id and spread through the table
-  (0.51.13; `rows_keyed_by_their_document_sit_together`). On rows
-  modelled on a Slack render store, whose ids are time-ordered so most
-  of a thread's rows already sit together, keying by document still read
-  5,000 documents of 930k rows 2.5× faster cold and re-rendered them in
-  2.25 s against 5.84 s, writing 55 MB against 96 MB. Those are rewrites
-  of existing documents; replaying a real incremental render that was
-  96% new documents, keying by document was only 10–13% faster and wrote
-  2–17% less (`scripts/doltlite_key_by_document.py`).
+  The tree is sorted by primary key, the whole key's order, a text
+  composite key included. Rows whose keys are adjacent land in one or
+  two leaves; as many rows with random keys land in one leaf each (400
+  rows: 39 KB against 1.75 MB written). Rewriting every row of 400
+  documents in a table keyed by document wrote 756 bytes a row, against
+  4,771 with the same rows keyed by their own id
+  (`rows_keyed_by_their_document_sit_together`). What that saves a
+  render depends on how many documents it rewrites rather than adds: on
+  a model of a Slack render store, re-rendering 5,000 documents wrote
+  55 MB against 96 MB, and a real incremental render, 96% new
+  documents, wrote 2–17% less (`scripts/doltlite_key_by_document.py`).
+  Which of our keys are which: the repo's
+  `datalib/backend/etl/README.md` § "What a write costs".
 - **A row is stored whole.** Changing one small column rewrites the
-  row and the leaf it sits in, whatever else the row holds: in 400
-  rows, one integer changed on a 4 KB row grew the file by 15 KB, and
-  50 changed beside 1 KB payloads by 235 KB, against 9 KB for the same
-  50 in a table of `(id, mark)` alone. A value that changes often and
-  on its own, such as a read mark, belongs in a narrow table of its
-  own (`a_small_column_change_rewrites_its_whole_row`).
+  row and the leaf it sits in, whatever else the row holds: one integer
+  changed in each of 50 rows beside 1 KB payloads grew the file by
+  235 KB, against 9 KB for the same 50 in a table of `(id, mark)`
+  alone. A value that changes often and on its own, such as a read
+  mark, belongs in a narrow table of its own
+  (`a_small_column_change_rewrites_its_whole_row`).
 - **A commit pins whatever its transaction wrote.** Commit once at the
   end and `dolt_gc()` reclaims every intermediate page (439 MB → 15 MB).
   Commit after each of 200 transactions and gc reclaims nothing
@@ -837,15 +834,14 @@ Three consequences, each measured with `scripts/doltlite_commit_cost.py`
 
 The time is small either way: a statement outside a transaction costs
 well under a millisecond, and a `dolt_commit` after the transaction has
-written its pages takes about a fifth of a millisecond, whatever it
-seals. Sealing on a branch and then moving `main` costs about 0.8 KB
-more per seal than committing on `main`. A transaction holds its writes
-in memory at about twice their size, and splitting it buys little: 150
-MB of rows peaked at 323 MB RSS in one transaction and 239 MB in ten,
-and 456 MB of rows at about 570 MB in one or thirty.
+written its pages about a fifth of a millisecond, whatever it seals.
+Sealing on a branch and then moving `main` costs about 0.8 KB more per
+seal than committing on `main`. A transaction holds its writes in
+memory at about twice their size, and splitting it buys little (150 MB
+of rows peaked at 323 MB RSS in one transaction and 239 MB in ten).
 
 A diff costs what changed, not the table's size: one changed row in a
-million-row table diffs in under 10 ms. And branches in one file share
+million-row table diffs in under 10 ms. Branches in one file share
 every chunk they have in common: a second branch holding 999k of the
 same 1M rows added 3.5 MB to a 133 MB store after gc.
 
@@ -877,15 +873,14 @@ Creating and dropping a table in one open still appends chunks, though
   gc reclaims what only they reached (419 MB → 15 MB). It deletes commit
   hashes, so a consumer whose cursor named one falls back to a full
   pass, and a later read at one of them has nothing to read. (An
-  already-open connection kept reading its commit in a shell probe;
-  see [Not yet measured](#not-yet-measured).)
-- **On a real render store most of the file is history.** A Slack render
-  store of 12.15 GB, after 84 commits over three weeks, three of them
-  full re-renders, came to 9.00 GB after `dolt_gc()` alone (296 s) and
-  1.78 GB after its history was folded into one commit and gc ran (49 s);
-  exported to plain SQLite it is 1.91 GB. So doltlite holds the live rows
-  in about what SQLite does, and gc alone gives back only the pages no
-  commit reached (0.51.13, measured on copies, 2026-11-19).
+  already-open connection kept reading its commit in a shell probe; see
+  [`plans/doltlite_unmeasured.md`](plans/doltlite_unmeasured.md).)
+- **On a real render store most of the file is history.** gc alone
+  gives back only the pages no commit reached; folding the history into
+  one commit first leaves the live rows in about what SQLite takes. On a
+  copy of a 12.15 GB Slack render store after three weeks of syncs, gc
+  alone left 9.00 GB, fold and gc 1.78 GB, and a plain SQLite export is
+  1.91 GB (0.51.13).
 - **`dolt_gc()` may run before or after `dolt_commit`**; at a million
   uncommitted rows both orders work.
 - **A pinned commit survives gc**: a `dolt_at_` read of an old commit
@@ -970,16 +965,14 @@ index over the term's text alone, `content=''` and
   detached `<file>@<hash>` open and through a held read transaction
   alike.
 
-**What it costs to write, measured** (shell, 0.50.14, 732k synthetic
-terms for 122k rows; not a test). One transaction built the table and
-its index in 2.2 s into a 375 MB store; the same build into a plain
-SQLite file took 1.1 s and 97 MB. Then 200 one-document replaces, each
-its own transaction and, in the store, its own commit: about 1 ms each
-in both, but the store grew 35.5 MB (about 180 KB a commit, every one
-pinning the index pages it rewrote) and the plain file 0.7 MB.
-`dolt_gc()` took the store to 144 MB. An exact address matched in
-0.3 ms in the store and 0.1 ms in the plain file; a prefix with the
-join back, 27 ms and 6 ms.
+**What it costs.** An FTS5 index in a doltlite store takes about four
+times the disk it takes in a plain SQLite file (one and a half after
+`dolt_gc()`) and twice the time to build, and every committed
+one-document replace pins the index pages it rewrote, about 180 KB a
+commit, where the plain file grows by almost nothing. A match is three
+to five times slower: 0.3 ms for an exact address, 27 ms for a prefix
+with the join back. Measured once in the shell on 0.50.14 (732k
+synthetic terms for 122k rows); no test or script repeats it.
 
 ### Vector search: vec1
 
@@ -1115,30 +1108,24 @@ Upstream freezes chunk-store format 12 for the DoltLite beta: every
 version-12 file stays readable and writable by later version-12 builds,
 so a bump that stays on 12 needs no store migration. A file whose
 format differs is refused at open (`SQLITE_NOTADB`, "written by an
-incompatible doltlite version"). The procedure for a bump is the
-repo's `third-party/doltlite/README.md` § "Upgrading doltlite".
-
-What the recent pins were taken for, newest first:
-
-| version | what it brought us |
-|---|---|
-| 0.51.16 | a read-only open replays the store without holding its read lock (dolthub/doltlite#5257), so a writer's commit does not wait for a reader to finish opening a large store. Its PyPI wheel's `import doltlite` raises `DoltliteLoadError` where it did not take over the `sqlite3` module |
-| 0.51.13 | the amalgamation compiles BLAKE3's SIMD kernels itself (dolthub/doltlite#4956) |
-| 0.51.12 | a plain SQLite file in WAL mode is checkpointed by itself (dolthub/doltlite#4402), and a writer waiting on one gets in between another process's transactions |
-| 0.50.16 | a plain SQLite file honours `journal_mode` (dolthub/doltlite#3740). It does not reuse chunks 0.50.14 or earlier wrote: refilling such a table with the same rows appends about a copy of it once, which `datalib-pipeline compact` takes back |
-| 0.50.0 | the beta and its frozen format |
+incompatible doltlite version"). Within the format, a store written by
+0.50.14 or earlier shares no chunks with what 0.50.16 and later write:
+refilling one of its tables with the same rows appends about a copy of
+the table once, which `datalib-pipeline compact` takes back. The
+procedure for a bump, and what
+each recent pin was taken for, are in the repo's
+[`third-party/doltlite/README.md`](../../third-party/doltlite/README.md#upgrading-doltlite).
 
 ## Operational notes
 
 ### Build doltlite at `-O2`
 
 For contributors: `third-party/doltlite/BUILD.bazel` compiles doltlite
-at `-O2` whatever `--compilation_mode` says. At Bazel's `-O0` default a
-3.5 GB raw store once took ~60 s to open, past sqlx's 30 s acquire
-timeout, against 2.4 s for the upstream CLI. Don't add
-`-DSQLITE_DEFAULT_FOREIGN_KEYS=1`: the upstream CLI builds without it,
-and a caller that wants foreign keys turns them on after connect (sqlx
-does).
+at `-O2` whatever `--compilation_mode` says, because at Bazel's `-O0`
+default opening a multi-GB store takes longer than sqlx's 30 s acquire
+timeout. Don't add `-DSQLITE_DEFAULT_FOREIGN_KEYS=1`: the upstream CLI
+builds without it, and a caller that wants foreign keys turns them on
+after connect (sqlx does).
 
 ### A writer's open discards the working set
 
@@ -1181,33 +1168,8 @@ cause (network timeout, panic, OOM, etc.).
   from Python through `imbue-datalib-reader`
   ([Reading a store from Python](#reading-a-store-from-python)); the
   CLI is for ad-hoc inspection.
-- **To "fix" a store a writer left half-written.** The next writer's `open` discards the
+- **To "fix" a store a writer left half-written.** The next writer's
+  `open` [discards](#a-writers-open-discards-the-working-set) the
   uncommitted state itself. Only reach for `dolt_reset` /
   `dolt_checkout` against a copy of the file, never against the live
   one.
-
-## Not yet measured
-
-Claims that were true on an older doltlite, or seen only in a shell
-probe, and that nothing in the tree checks:
-
-- **Two writers, each on a branch of its own, through `commit_run`.**
-  Needs a harness role that seals on a named branch.
-- **An open reader after a peer's `dolt_gc()`.** A shell probe saw an
-  open read-only connection stay on the pre-gc state for good, even
-  across transactions. Nothing runs gc on a store a reader holds open,
-  but confirm through sqlx before relying on either answer.
-- **How long a large store takes to open while it is being written.**
-  On a real library during a sync, with a 1–5 GB render store, the first
-  statement on each reopen took 1.1–2.8 s on 0.51.13, whose open held
-  the read lock through its replay; not measured on 0.51.16. The
-  Manage counts skip a running step's stores on the strength of that
-  number (`datalib/backend/problem_mutes/README.md`).
-- **Full-size numbers.** The 1.3 GB read-transaction measurement and
-  the multi-GB open time were taken on 0.50.3 and earlier against real
-  stores, and re-checked only on synthetic ones since. A 197 MB store
-  opens in 0.01 s on the shipped build, and a synthetic 2.6 GB one (one
-  table, 15 million rows in 300 commits, its writer still open) in
-  about 2 ms on 0.51.13 and 0.51.16 alike: a writer saves a checkpoint
-  every 8 MB of log, which keeps the replay short. Whether a real
-  store's open grows with its size is not known.

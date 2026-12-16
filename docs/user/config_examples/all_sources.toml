@@ -2248,7 +2248,7 @@ locks = ["embedder"]
 
 # A folder of music, photos and video on disk, with every option set. Files
 # are keyed on content hash, so one song in three folders is one row with
-# three locations. See the provider's INGEST.md for queries.
+# three locations. `datalib-step help media` has queries.
 [[groups]]
 id = "media"
 name = "Media"

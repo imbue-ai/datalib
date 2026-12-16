@@ -23,7 +23,7 @@ host-local cache rather than in the provider's versioned store:
   the files on disk.
 - **It would be half the store**, since the cursor repeats the full path
   as its own primary key
-  (`providers/file_inventory/src/ingest/STORAGE_NOTES.md` measures it).
+  (`providers/file_inventory/src/ingest/STORAGE_NOTES.md`, decision 3).
 
 It is plain SQLite (via the `doltlite_engine=sqlite` URI parameter, the same
 way `datalib_runs::store` opens its file), because losing a cache costs a rehash

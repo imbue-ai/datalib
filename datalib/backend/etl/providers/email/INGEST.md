@@ -2,14 +2,17 @@
 
 The `email` source has four download modes writing one raw schema:
 JMAP, the Gmail API, an mbox and Apple Mail.
-[`docs/dev/email_download_modes.md`](/docs/dev/email_download_modes.md)
-says what each mode is and how they meet in one store. This file is
+[`DOWNLOAD_MODES.md`](DOWNLOAD_MODES.md) is the Gmail API, mbox and
+Apple Mail modes and how the modes meet in one store. This file is
 the JMAP mode (RFC 8620 core + RFC 8621 mail, `[steps.params.jmap]`),
 tested against Fastmail and meant for any conformant server (Stalwart,
 etc.), and what every mode shares: listed, held and owed, whole
-threads, the problems a sync records, and the raw store's shape. Where a
-thread sits and what the label filter renders is in
-[`TRANSLATE.md`](../email_render/TRANSLATE.md).
+threads, the problems a sync records, and the raw store's shape. How to
+sign in, the options, what is left out, and each table's columns are on
+the source's page,
+[`docs/user/sources/email.md`](../../../../../docs/user/sources/email.md)
+(`datalib-step help email`). Where a thread sits and what the label
+filter renders is in [`TRANSLATE.md`](../email_render/TRANSLATE.md).
 
 Each phase upserts upstream payloads as JSONB into per-type tables;
 the full RFC 5322 `.eml` source of every email lands in the per-source
@@ -27,27 +30,15 @@ the steps are in
 [its page](/docs/user/sources/email.md#fastmail), and which Fastmail credential reaches what is in
 [`latchkey.md`](/docs/dev/latchkey.md#fastmail).
 
-For another JMAP server (Stalwart, etc.), register a latchkey service
-for its host and store its token (the service name is only a label;
-the URL host drives routing):
-
-```sh
-latchkey services register mail-example --base-api-url="https://mail.example.com/"
-latchkey auth set mail-example -H "Authorization: Bearer $(pbpaste)"
-```
-
-Blob bytes come from the session's `downloadUrl`, which may be on a
-different host than the API (Fastmail's is `www.fastmailusercontent.com`);
-that host needs a credential too. Then set `jmap.hostname =
-"mail.example.com"`; session discovery does the rest. Every key the
-mode takes is in `../email_config/examples/complete_jmap.toml`.
+Another JMAP server signs in as the page says: a latchkey service of
+its own, whose name is only a label, since the URL host drives
+routing. Session discovery from `jmap.hostname` does the rest. Every
+key the mode takes is in `../email_config/examples/complete_jmap.toml`.
 
 The state token from `Email/changes` is kept per account in
 `sync_scope_state`, so a run touches only the emails created, updated
 or destroyed since the last one (§"Incrementality"). To list and fetch
 the account again from nothing, reset the step (`datalib-pipeline reset`).
-To mirror only some mailboxes, name them by their full label path
-(`Work/Projects`) in `only_extract_labels`.
 
 ## API surface used
 
@@ -145,9 +136,7 @@ its row goes, the same as one `Mailbox/changes` reports destroyed.
 ## Whole threads
 
 Under a label filter, every mode keeps whole threads by default
-(`whole_threads`, a sibling of `only_extract_labels`, on unless set to
-false): a message the filter keeps brings every other message of its
-thread, whatever its labels or mailboxes. Archiving takes `INBOX` off
+(`whole_threads`). Archiving takes `INBOX` off
 the start of a conversation, so the filter alone would mirror only its
 newest messages.
 
@@ -272,7 +261,7 @@ with nothing listed to go on with.
   and the next run walks it again; until a walk reaches its end, no
   thread's count changes.
 - A Takeout the source starts from
-  ([`email_download_modes.md`](/docs/dev/email_download_modes.md)
+  ([`DOWNLOAD_MODES.md`](DOWNLOAD_MODES.md)
   §"Starting from a Takeout") reports a file it cannot read as a
   `listing:mbox <file>` row, as the mbox mode does, and messages with
   no Gmail id as one `skipped:takeout` row per file. Neither stops the
@@ -478,17 +467,11 @@ over the size limit has what upstream said or, with nothing said, NULL.
 
 ### Gmail's own ids and labels
 
-For Gmail, `id` and `thread_id` are Gmail's message and thread ids,
-spelled one way whether the API or a Takeout named them: lowercase hex
-zero-padded to 16 digits (`envelope::GmailId::key`). Gmail's web URLs
-and the API spell the same hex without the padding, which only an id
-from Gmail's first months has. A row the Gmail API answered for also
-carries `label_ids`, Gmail's label ids as a sorted JSON array
-(`["INBOX","STARRED"]`). The labels are read back from the row's
-mailboxes and keywords, so `STARRED` and `IMPORTANT` are among them;
-`UNREAD` is the email's read mark and is not. A label filter naming
-`UNREAD` keeps the emails whose mark says unread. It is NULL for JMAP
-and mbox rows, and for a Takeout's until Gmail sends its labels.
+For Gmail, `id` and `thread_id` are spelled one way whether the API or
+a Takeout named them, padded as the page says
+(`envelope::GmailId::key`). `label_ids` is read back from the row's
+mailboxes and keywords, so `STARRED` and `IMPORTANT` are among them and
+`UNREAD`, the email's read mark, is not.
 
 ### The `.eml` hash lives on `email_blobs`, not on `emails`
 
@@ -514,15 +497,42 @@ stored as it came. Fastmail adds keys of its own to a mailbox
 it has been seen to drop them from one mailbox between two syncs, so a
 changed mailbox row does not mean its name or parent moved.
 
+### Google Talk chats
+
+Before Hangouts (May 2013), Gmail kept each Google Talk chat as one
+email under the label `Chat`, and an import of that mail (Fastmail's
+"Gmail Import", a Takeout mbox) keeps them as ordinary emails. Such an
+email:
+
+- has no `Subject`, no `Date`, and a `Message-ID` ending in
+  `.chat@gmail.com`;
+- is `From` the other person, named by their address (`"addr" <addr>`,
+  which the render shows once), and `To` the account;
+- is `multipart/alternative`: a `text/xml` part holding the chat, and a
+  `text/html` copy of it as bold names and lines.
+
+The XML is a `<conversation>` in the namespace
+`google:archive:conversation`, holding one Jabber `<message>` per line
+said, each with `from` and `to` (bare addresses, or with a `/resource`),
+a plain `<body>`, sometimes an XHTML copy of it, and
+`<time ms="…" xmlns="google:timestamp"/>`, Unix milliseconds.
+
+The render (`email_render/src/render/google_talk.rs`) draws each line as
+a `Google Talk Message` of the email's thread, after the email's own
+row. That row keeps the email's ids and labels and says how many lines
+follow, in place of the HTML copy. A line's uuid is
+`ids::talk_message`, the email's id and the line's place in the chat. A
+thread of chats alone, with no subject, is named after the person the
+chats are from. An XML part the render cannot read leaves the email as
+it was, with a problem on it.
+
 ### Tables
 
-| table | shape |
-|---|---|
-| `accounts`, `mailboxes`, `threads`, `emails` | payload-shaped entity tables, each with a paired `<table>_bookkeeping` sidecar; a mailbox's counts live in the sidecar's `volatile_payload` |
-| `listed_messages` | JMAP and Gmail API modes: a row per message upstream named, with the token that last named it as changed; its `_bookkeeping` sidecar counts the fetches and holds, in `held_version`, the token the email was fetched for |
-| `messages_listings` | JMAP and Gmail API modes: the mailboxes or labels (or `*`) an enumeration has listed to its end, and `#threads` for a whole `thread_members` |
-| `thread_members` | JMAP and Gmail API modes under a label filter: a row per message in the account, keyed by upstream's id, naming its `threads` row; see "Whole threads" |
-| `email_mailboxes`, `email_keywords` | N:M join tables with a synthesized `id` PK, refreshed delete-then-insert per email upsert; no sidecars. Indexed on `email_id` and on the other side (`mailbox_id`, `keyword`). `email_keywords` never holds `$seen` |
-| `read_marks` | one row per email: whether it was read (`read`) and whether its thread is muted (`muted`), keyed by the email's id; written with the email, gone with it |
-| `email_blobs` | CAS edge carrying the `.eml` `blake3`, NULL until the bytes land; one per email (`owner_id`), named by its blob id (`name`) |
-| `ingested_files` | the shared per-file stamps (`datalib_etl_files`): `email/mbox_read` (an mbox read through), `email/takeout_seed` (a Takeout seeded beside `gmail`) and `email/apple_mail` (Mail's message files); JMAP writes none |
+Each entity table has its `<table>_bookkeeping` sidecar.
+`email_mailboxes` and `email_keywords` have none: they are N:M joins
+with a made-up `id`, rewritten delete-then-insert with their email, and
+indexed on `email_id` and on the other side (`mailbox_id`, `keyword`).
+`ingested_files` holds the shared per-file stamps (`datalib_etl_files`):
+`email/mbox_read` (an mbox read through), `email/takeout_seed` (a
+Takeout seeded beside `gmail`) and `email/apple_mail` (Mail's message
+files); JMAP writes none.

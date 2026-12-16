@@ -21,13 +21,20 @@ latchkey auth browser chatgpt
 ```
 
 The second command opens chatgpt.com, waits for you to log in, and
-stores the token itself — nothing to copy or paste. The token lasts
-about ten days. When it runs out, a sync runs that same `auth browser`
-line for you: while the browser is still signed in to chatgpt.com, a
-window opens and closes by itself within seconds. If the browser has
-been signed out too, the window waits on the sign-in page for two
-minutes; sign in there, or run the line yourself later. **Test
-connection** does not do this, and says `HTTP 401 token_expired`.
+stores the token itself — nothing to copy or paste. It needs latchkey
+3.11.0 or later; with an older one the sign-in waits forever. The token
+lasts about ten days. When it runs out, a sync runs that same `auth
+browser` line for you: while the browser is still signed in to
+chatgpt.com, a window opens and closes by itself within seconds. If the
+browser has been signed out too, the window waits on the sign-in page
+for two minutes; sign in there, or run the line yourself later. A sync
+does this only once it knows the account (from the copy, or from this
+sync's first request), so an expired token on a source's first sync
+fails it. **Test connection** does not do it either, and says `HTTP 401
+token_expired`. The new token is used only if it signs in to that
+account; a sync signed in to any other account fails before it lists
+anything. `latchkey_settings` picks which stored latchkey account to
+sign in as when there is more than one.
 
 If it still says `token_expired` right after a fresh login, look for
 a *second* service on the same address: `latchkey curl` picks the
@@ -63,25 +70,42 @@ latchkey auth set chatgpt -H "Authorization: Bearer $(pbpaste)"
 As with Claude, the impersonating curl clears Cloudflare, so no
 `cf_clearance` cookie is needed.
 
-The API fetches one conversation per request, and chatgpt.com
-rate-limits a large account's first sync: each run gets as far as the
-limit lets it and the next picks up the rest. To skip that wait, ask
-for a data export in ChatGPT's Settings → Data controls → Export data
-and give the source an `export` table whose `path` is the downloaded
-`.zip` (no need to unzip it). On its own it needs no sign-in, and it
-brings the attached files too, though not the tool steps (code
-output, file reads, image generation) the API shows.
+Or ask for a data export in ChatGPT's Settings → Data controls →
+Export data and give the source an `export` table whose `path` is the
+downloaded `.zip` (no need to unzip it) or the folder it was unzipped
+into. On its own it needs no sign-in, and it
+brings the attached files too.
 
 Better, give one source both an `api` table and the `export` table:
 in the wizard, the ChatGPT form's **Start from an export?** question.
 The first sync fills in every conversation from the export, with its
 files, then the API downloads only what changed after the export was
 taken; later syncs skip the export until you point it at a new one.
-`since` then limits only what the API keeps fresh. Only the API's
-listing deletes a conversation, so an export getting older never costs
-you one. Don't later drop the `api` table and keep `export`: an export
-alone is a complete snapshot, and reading an older one drops every
-conversation it predates.
+`since` then limits only what the API keeps fresh. A source that has
+read only exports takes an `api` table beside them the same way.
+
+The `api` table's options, each unset by default:
+
+- `since`: only conversations updated at or after this: a day
+  (`YYYY-MM-DD`), an RFC 3339 instant, or an offset from the sync such
+  as `"-30d"`.
+- `max_listing_pages`: stop listing after this many pages of 100
+  conversations.
+- `max_conversations_per_run`: fetch at most this many conversations a
+  run, the ones never fetched first.
+- `refetch_newest_conversations`: fetch this many of the most recently
+  updated conversations again every run.
+- `seconds_between_requests`: wait this long between requests, 0 to
+  3600.
+- `conv_uuids`: fetch exactly these conversations every run, by id or
+  `https://chatgpt.com/c/<id>` URL, with no listing. `since`,
+  `max_listing_pages`, `max_conversations_per_run` and
+  `refetch_newest_conversations` are then ignored, each with a warning
+  in `problems`.
+
+`when_deleted_upstream` is `"delete_local_copy"` unless set;
+`"keep_local_copy"` keeps a conversation deleted on chatgpt.com, or
+left out of a newer export, as last fetched.
 
 ### Limitations
 
@@ -105,9 +129,8 @@ conversation it predates.
   deleted. Unset both (the default) to have deletions followed; then
   each run lists every page, one request per 100 conversations.
 - **Without them, a deletion is followed at the next run.**
-  `when_deleted_upstream = "keep_local_copy"` (default
-  `"delete_local_copy"`) keeps the deleted copy. With `conv_uuids` set,
-  no listing is read and no deletion is noticed.
+  `when_deleted_upstream = "keep_local_copy"` keeps the deleted copy.
+  With `conv_uuids` set, no listing is read and no deletion is noticed.
 - **The listing can briefly leave out conversations that still exist,
   and a sync then deletes them from the copy.** Measured once: for about
   fifteen minutes after a conversation was unarchived, the listing named
@@ -123,8 +146,8 @@ conversation it predates.
   newest message, and for some conversations trails the conversation's
   own time by up to about two days (measured on one account), which is
   why a copy at or after the listed time counts as current. The cause
-  is the API. `refetch_newest_conversations` (unset, so 0) fetches that
-  many of the most recently updated conversations on every run anyway.
+  is the API. `refetch_newest_conversations` fetches that many of the
+  most recently updated conversations on every run anyway.
 - **`since` limits which conversations are fetched, and stops the
   listing walk once it pages past the cutoff.** A conversation already
   in the copy stays, and moving `since` earlier fetches the older ones
@@ -143,8 +166,8 @@ conversation it predates.
   and the next carries on. Conversations are fetched one request at a
   time. The cause is the API's rate limit. Starting from a data export
   (the `export` table beside `api`) skips most of the wait;
-  `max_conversations_per_run` (unset, no cap) and
-  `seconds_between_requests` (unset, no wait) bound or slow a run.
+  `max_conversations_per_run` and `seconds_between_requests` bound or
+  slow a run.
 - **A run that stops at `max_conversations_per_run` still reports
   `ok`.** This is Datalib's implementation.
 - **On the page, ChatGPT's file and web citations are dropped, and a
@@ -170,7 +193,19 @@ conversation it predates.
   account. Pointing an `export`-only source at an older export deletes
   every conversation made after it. `when_deleted_upstream =
   "keep_local_copy"` keeps them. Beside an `api` table the export
-  deletes nothing; only the API's listing does.
+  deletes nothing; only the API's listing does, so an export getting
+  older never costs you a conversation while the `api` table stays.
+- **Beside an `api` table, a changed export brings back a conversation
+  deleted on chatgpt.com** if it still holds it. It stays until the
+  next complete listing deletes it again, and no listing is complete
+  while `since` or `max_listing_pages` is set. Cause: the export fills
+  in every conversation the copy does not hold. Unchanged, the export
+  is not read, so this happens only when it changes.
+- **An export of another account is refused**, before anything is
+  written, and so is an export folder holding a symbolic link or a zip
+  that expands too far. The message says which. This is Datalib's
+  implementation: an export can be made by anyone, and reading another
+  account's would delete every conversation of this one.
 - **An export that has not changed is not read again.** Its files'
   fingerprints are kept, and a run that finds them the same skips it.
   To have it read again, change the file (or point `path` at a new
@@ -187,22 +222,10 @@ Project or custom GPT sits in a place of kind `ChatGPT Project`
 or `Custom GPT`, which has no name. Nothing is rendered as a time
 series or occurrences.
 
-The raw store is `<data_root>/<group id>/ingest/entities.doltlite_db`,
-with file bytes in `blobs.sqlite` beside it. Conversations are in
-`conversations`, the account in `account`.
-
-Two things agents get wrong:
-
-- **"Me"** is every message whose `author.role` is `user`; `account`
-  holds the account.
-- **A conversation is a tree, not a list.** `payload -> '$.mapping'` is
-  an object of nodes keyed by id. Follow each node's `parent` back from
-  `current_node` to read the branch the page shows; a conversation
-  stored from an export has no `children`, so walk `parent`, never
-  `children`. A message id is unique only within its conversation: a
-  chat branched into a new one repeats the original's ids.
-
 ## The raw store
+
+The store is `<data_root>/<group id>/ingest/entities.doltlite_db`, with
+file bytes in `blobs.sqlite` beside it.
 
 `payload` is chatgpt.com's own JSON. A conversation is the answer of
 `/backend-api/conversation/{id}`, with two changes so that an unchanged
@@ -227,6 +250,12 @@ answer of `/backend-api/me`, or the export's `user.json`.
 **Me.** `account` holds the account. A message whose `author.role` is `user`
 is the account's; `assistant` is ChatGPT, and `tool` and `system` are
 the machinery's.
+
+**A conversation is a tree, not a list.** `payload -> '$.mapping'` is
+an object of nodes keyed by id. Follow each node's `parent` back from
+`current_node` to read the branch the page shows; a conversation stored
+from an export has no `children`, so walk `parent`, never `children`. A
+chat branched into a new one repeats the original's message ids.
 
 **Times.** `conversations.update_time` is the conversation's own
 `update_time`, a Unix time in seconds with a fraction, stored as text
@@ -291,7 +320,7 @@ The `scope_key` says what is missing:
   copy.
 - `chatgpt_attachments:<conversation>#<file>` — a file without its
   bytes. `reason = 'not_found'` is a file chatgpt.com answered 404 or
-  410 for; it is not asked for again until its conversation changes.
+  410 for.
 - `listing:conversations` — a listing page failed. Conversations past
   that page were not seen this run, and no deletion was followed.
 - `phase:conversations`, `phase:attachments` — the run stopped there
@@ -339,9 +368,9 @@ SELECT run_id, started_at_utc, finished_at_utc, status,
   FROM sync_runs ORDER BY run_id DESC LIMIT 1;
 ```
 
-`partial` means the run stopped early and the next carries on. A run
-that stopped at `max_conversations_per_run` still says `ok`: when that
-is set and `fetched + errors` equals it, more may be owed. A source with
+`partial` means the run stopped early and the next carries on. When
+`max_conversations_per_run` is set and `fetched + errors` equals it,
+more may be owed, though the run says `ok`. A source with
 only an `export` table has a row per read of the export, with no
 `listing` or `fetched` in its `summary`; a row in `ingested_files` with
 scope `chatgpt:export` means the last read of the export finished

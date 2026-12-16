@@ -764,6 +764,19 @@ async fn main() {
     }
 }
 
+/// The fix-it hint for a failed step, with the source's page's sign-in
+/// commands, which only this crate can read.
+fn emit_hint_on_failure(
+    emitter: &Emitter,
+    source_type: source_type::SourceType,
+    res: &Result<Vec<events::OutputClaim>>,
+) {
+    if res.is_err() {
+        let sign_in = datalib_agent_docs::sources::sign_in(source_type.as_str());
+        hints::emit_hint_on_failure(emitter, source_type, &sign_in, res);
+    }
+}
+
 /// What every SQL statement this step ran did, by the name it carries, as
 /// the step's metrics (`datalib_metrics::SQL_RUNS` and its kin).
 fn report_statements(emitter: &Emitter) {
@@ -877,7 +890,7 @@ async fn run_function(
                 params,
             )?;
             let res = ingest::run(&planned, data_root, &env.step, now, control, emitter).await;
-            hints::emit_hint_on_failure(emitter, planned.source_type, &res);
+            emit_hint_on_failure(emitter, planned.source_type, &res);
             res
         }
         Function::RenderMarkdown if env.is_diff_group() => {
@@ -921,7 +934,7 @@ async fn run_function(
                 render::run(planned, &env, &raw_rel, data_root, now, emitter, control).await
             }
             .await;
-            hints::emit_hint_on_failure(emitter, source_type, &res);
+            emit_hint_on_failure(emitter, source_type, &res);
             res
         }
         Function::UnifiedGridAndSearchIndex => {

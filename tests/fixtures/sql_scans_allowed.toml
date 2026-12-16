@@ -223,11 +223,6 @@ files = ["*/unified_grid_and_search_index/db.sqlite"]
 why = "Reads this follow's own staging table, `temp.descendants_from`, whole by design."
 
 [[scan]]
-statement = "/* sql:etl.render.descendants.redo_below_moved */ INSERT OR IGNORE INTO temp.descendants_redo (uuid) SELECT uuid FROM temp.descendants_from"
-files = ["*/unified_grid_and_search_index/db.sqlite"]
-why = "Reads this follow's own staging table, `temp.descendants_from`, whole by design."
-
-[[scan]]
 statement = "/* sql:etl.render.descendants.walk_touched */ INSERT INTO temp.descendants_from (uuid) SELECT uuid FROM temp.descendants_touched"
 files = ["*/unified_grid_and_search_index/db.sqlite"]
 why = "Reads this follow's own staging table, `temp.descendants_touched`, whole by design."
@@ -531,6 +526,11 @@ why = "Reads every row by design: the statement has no WHERE."
 statement = "/* sql:etl.render.terms.list_contact_handles_with_json */ SELECT h.handle, r.contact_json FROM contact_record_handles h JOIN contact_records r ON r.record_id = h.record_id"
 files = ["*/unified_grid_and_search_index/db.sqlite"]
 why = "Reads every row by design: the statement has no WHERE. One row per handle of each distinct record, a few thousand in a large library."
+
+[[scan]]
+statement = "/* sql:etl.render.terms.row_sources_is_empty_beside_people */ SELECT NOT EXISTS (SELECT 1 FROM row_sources) AND EXISTS (SELECT 1 FROM row_people)"
+files = ["*/unified_grid_and_search_index/db.sqlite"]
+why = "Once per index pass; each `EXISTS` stops at the first row it finds."
 
 [[scan]]
 statement = "/* sql:etl.render.terms.list_account_lines */ SELECT DISTINCT p.handle, g.source_id FROM row_people p INDEXED BY row_people_accounts JOIN datalib_nodes g ON g.rowid = p.row_id WHERE p.role = 'account'"
@@ -1055,6 +1055,11 @@ files = ["*/render_markdown/indexed_markdown.doltlite_db"]
 why = "Reads every row by design: the statement has no WHERE. A sweep after a full walk compares everything the store holds a record of, documents, nodes in no document and whatever carries a filing, with what the walk produced; the node rows are one range of `nodes_by_document`."
 
 [[scan]]
+statement = "/* sql:search_index.store.find_no_document_of_this_version */ SELECT EXISTS (SELECT 1 FROM search_documents) AND NOT EXISTS (SELECT 1 FROM search_documents WHERE text_version = ?)"
+files = ["*/unified_grid_and_search_index/db.sqlite"]
+why = "Once per index pass, and stops at the first document this build drew: the first row, but after a new text version, when the pass rewrites every row anyway."
+
+[[scan]]
 statement = "/* sql:search_index.store.list_documents_of_dropped_sources */ SELECT document_uuid FROM search_documents WHERE source_id NOT IN (SELECT value FROM json_each(?))"
 files = ["*/unified_grid_and_search_index/db.sqlite"]
 why = "Suspect: once per index pass this reads every searched document to find those of sources no longer configured; a read by the sources that went would seek."
@@ -1096,16 +1101,6 @@ why = "Reads every row by design: the statement has no WHERE."
 
 [[scan]]
 statement = "/* sql:etl.scope_state.list_last_seen */ SELECT scope, COALESCE(token, last_seen_at_utc) FROM sync_scope_state"
-files = ["*/ingest/entities.doltlite_db"]
-why = "Reads every row by design: the statement has no WHERE."
-
-[[scan]]
-statement = "/* sql:etl.doltlite_raw.count_problems_by_severity_at_path */ SELECT severity, COUNT(*) FROM problems GROUP BY severity"
-files = ["*/ingest/entities.doltlite_db"]
-why = "Reads every row by design: the statement has no WHERE."
-
-[[scan]]
-statement = "/* sql:etl.raw_store.count_problems_by_severity */ SELECT severity, COUNT(*) FROM problems GROUP BY severity"
 files = ["*/ingest/entities.doltlite_db"]
 why = "Reads every row by design: the statement has no WHERE."
 
@@ -1493,11 +1488,6 @@ why = "Walks the index from its newest end and stops at the LIMIT, once per star
 statement = "/* sql:claude.list_project_docs_listing_ages */ SELECT id, fetched_at_utc FROM project_docs_listings_bookkeeping WHERE fetched_at_utc IS NOT NULL"
 files = ["*/ingest/entities.doltlite_db"]
 why = "The table stays small: one row per project, a handful per account."
-
-[[scan]]
-statement = "/* sql:etl.render.grid.count_unreadable_store_problems */ SELECT severity, COUNT(*) FROM problems WHERE scope_kind = ? AND scope_key = ? GROUP BY severity"
-files = ["*/unified_grid_and_search_index/db.sqlite"]
-why = "The table stays small: the grid index keeps only its own problems here, at most one per source (a render store it could not read). Copies an older build made are cleared by the first pass that reads each source. Once per source per pass."
 
 [[scan]]
 statement = "/* sql:dag.supervisor.list_turned_off */ SELECT step, turned_off_by FROM turned_off"

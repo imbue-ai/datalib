@@ -30,6 +30,25 @@ source's keyword index, and a new keyword table costs no node
 (`datalib/backend/store_meta/README.md`). Every table this crate owns starts
 with `search_` (`TABLE_PREFIX`).
 
+**Each part of the file keeps its own cursor**, in a table emptied with
+it, since one table for every part would go on saying an emptied part
+holds rows it no longer does:
+
+1. `source_cursors`, in the nodes' part (`Part::Grid`): the render store
+   commit and tree the nodes are in line with. The grid's writer
+   (`build_grid_index` in `etl/render/src/grid_index.rs`) reads each
+   store's `dolt_diff` from that commit to HEAD and applies each changed
+   document's rows, 500 documents at a time (`LOAD_PAGE`). After a
+   compaction folds the store's history and the commit is gone, the diff
+   starts from the commit that holds the same tree. Each source is one
+   transaction with its cursor inside it, so a pass that stops or fails
+   keeps every source it finished.
+2. `contact_cursors`, in the contacts' part: written in the same
+   transaction with the same commit. It is missing only after the
+   contacts' part alone was emptied, and the next pass then fills the
+   source's cards without reading its nodes again.
+3. `search_sources`, in the keyword part: below.
+
 **Several writers share the grid index's file.** Every write transaction
 begins `IMMEDIATE`, so a writer waits for the other's lock rather than
 failing when the other commits between its read and its write. The grid
@@ -57,7 +76,29 @@ pass), or when a place that documents sit under was renamed or moved,
 since that moves the `In:` line of every document below it and the
 render store keeps no index to find them by. The tree names the commit
 again after a compaction folds the store's history, as the grid
-index's cursor does.
+index's cursor does. A pass writes a source in many short transactions,
+so it deletes the source's `search_sources` row before it writes
+anything of the source and writes it again once every document is in
+(`keyword_pass` in `datalib_step/lib/src/search_index.rs`): a pass that
+stops halfway leaves no row, and the next one compares each of the
+source's documents with what the index holds.
+
+**A new text version empties the keyword tables once.** Every document's
+key and every node's hash hold `INDEX_TEXT_VERSION`, so a build that
+raises it owes every row. FTS5 takes longer to clear a batch's old rows
+than to write the new ones: it marks them deleted, and each time a tenth
+of a segment is marked it rewrites the segment, looking every posting up
+among the marks. So when no document in the index is in this build's
+drawing, the step empties the tables before its passes
+(`empty_if_all_owed` in `datalib_step/lib/src/search_index.rs`).
+Until a source's pass has put its documents back, search finds none of
+them, by words or by meaning. A pass stopped part way leaves documents
+in this build's drawing, so the next step keeps them and puts the rest.
+`search_sources` is emptied in the same transaction: an `embed` deletes
+the chunks of documents a finished pass left out, and the sweep then
+their vectors. Nothing is emptied while a searched source's render store
+is in a shape this build cannot read, since no pass would put that
+source back.
 
 **Rows are named by uuid**, the message's `datalib_nodes.uuid`, not by the
 index's integer row id. A row removed and written again (a source reset,
@@ -101,10 +142,11 @@ words, which decides whether a chunk that is only the head is dropped
 it on purpose.** Each has one row per document, with its source, text
 hash and text version, and while every source's `embed` is current the
 two agree row for row. The text hash is the rendering's
-`node_renders.text_hash_blake3` hashed with the names of the places the
-document sits in (`IndexKey::drawn_now_at`), since its text's `In:` line
-names them: a document moved or whose folder is renamed is drawn again
-though its rendering did not change. They record different things: `search_documents`
+`node_renders.text_hash_blake3` hashed with its front matter and the
+names of the places the document sits in (`IndexKey::drawn_now_of`),
+since its title and facts come from the first and its text's `In:` line
+from the second: a pull request closed, or a document whose folder is
+renamed, is drawn again though its pieces did not change. They record different things: `search_documents`
 is the rendering the keyword index holds, and `search_chunked` is the
 rendering an `embed` cut the chunks beside it from. The cache cannot
 read the second from the first:
@@ -144,6 +186,8 @@ another's. The title is on a document's first section: the `title` its
 renderer put in `node_renders.front` where it wrote one (a name it cut, whole), else its
 row's name (`text::title`).
 
+Every word typed is required, each quoted, so none is matched as a
+prefix (`fts5_query` in `unified_grid_and_search_index/src/hits/lex.rs`).
 A conversation matches where one message holds every word, and the hit
 lands on that message: the words are ranked per message, not per thread,
 so a thread whose words are spread over several messages is found by
@@ -232,33 +276,20 @@ index, never throws embedding work away.
 **A cache in another shape is emptied; one a newer line wrote is
 refused.** Opening the cache as its writer (`InferenceCache::open`)
 drops every table when the tables `_datalib_meta` records are not this
-build's, and makes them again. Four shapes it moves instead, one after
-the other, the open (and the `unified_grid_and_search_index` step's
-`--prepare`, which says so on its progress line) doing each in one
-transaction; a reader refuses any of them until then:
+build's, and makes them again. Four older shapes it moves instead, one
+after the other, each in one transaction, keeping every vector; a reader
+refuses any of them until then:
 
-1. **Before the vectors file**, the `vectors` table held each model's
-   32-bit vector. Every row is read in key order, written to
-   `vectors.1.f16` scaled to unit length and in half precision, and
-   given a slot, and the table is dropped (`cache::convert`).
-2. **One vectors file for every model**, `vectors.<generation>.f16`,
-   named by a `vector_file` table of one row, and chunks that name no
-   model. Every build that wrote it embedded with one model,
-   EmbeddingGemma 300M (`cache::MODEL_BEFORE_KEYS`), so the file and
-   every chunk are named for it; another model's vector, which those
-   builds' sweep deleted, is deleted. The file is hard-linked under its
-   new name before the commit and its old name removed after it, so
-   neither an interrupted move nor a failed commit loses it
-   (`cache::key_by_model`).
-3. **No `search_images` table.** The table and its index are made, and
-   nothing else moves (`cache::add_images`).
-4. **Chunks filed by document, not by node.** `search_chunked` and
-   `search_chunks` are dropped and made in the shape that files each
-   chunk under its node; the vectors, the vectors files and the
-   pictures stay (`cache::cut_by_node`). Each source's next `embed` cuts
-   every document again, which costs the tokenizer's time, and finds
-   every vector it needs already cached under its prompt's hash, since
-   the prompts are the same: no chunk is embedded again.
+1. Vectors in the `vectors` table, before the vectors file (`cache::convert`).
+2. One vectors file for every model, and chunks naming none: all are
+   named for EmbeddingGemma 300M (`cache::key_by_model`).
+3. No `search_images` table (`cache::add_images`).
+4. Chunks filed by document, not by node: remade empty, so each `embed`
+   cuts again and finds every vector cached (`cache::cut_by_node`).
+
+The open then rewrites the file in 16 KB pages (`cache::PAGE_SIZE`). The
+`unified_grid_and_search_index` step's `--prepare` does the first two
+and the pages (`cache::rewrite`), and says so on its progress line.
 
 A cache whose `datalib_version` is a
 newer `major.minor` than this build's is refused before that, with the

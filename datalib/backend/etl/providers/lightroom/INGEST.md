@@ -15,9 +15,12 @@ document is where the engine is explained.
 
 The result is an incremental, versioned backup that costs one pass over
 the catalog per run and stores only what actually changed, with every
-prior state still queryable. What becomes of a photo, and which table
-holds which of its facts, is in
-[`../lightroom_render/TRANSLATE.md`](../lightroom_render/TRANSLATE.md).
+prior state still queryable. Where to point it, what the copy leaves
+out, and the store's tables are on the source's page,
+[`docs/user/sources/lightroom.md`](../../../../../docs/user/sources/lightroom.md)
+(`datalib-step help lightroom`); this file is how the mirror works.
+What becomes of a photo, and which table holds which of its facts, is
+in [`../lightroom_render/TRANSLATE.md`](../lightroom_render/TRANSLATE.md).
 
 A source reads `catalog.path`, a `.lrcat` or one backup `.zip`,
 mirrored again on every run; `backups.path`, a folder of Lightroom's
@@ -42,7 +45,8 @@ schema and rows is no change to doltlite
 ([doltlite.md § Diffs](/docs/dev/doltlite.md#diffs)), so mirroring an
 unchanged catalog changes **no row at all**
 (`sqlite_mirror/tests/mirror_roundtrip.rs::unchanged_source_produces_no_commit`).
-The sync's commit then holds its own `sync_runs` row and nothing else.
+The sync's commits then hold its own `sync_runs` row and nothing else,
+so `main` moves and `datalib_content` does not.
 The ingester never has to know how Lightroom marks rows dirty.
 
 ### The copy runs inside SQLite
@@ -197,16 +201,13 @@ holds flattened search strings rebuilt from the harvested EXIF/IPTC
 tables.
 
 The search strings are wholly derived from columns that stay. The XMP
-mostly is too, but not entirely: a photo's title and headline, and the
-UTC offset of the time it was taken, are only there. `skip_xmp = true`
-drops both. The column is **absent** from the mirrored table, not
-blanked.
+mostly is too, but not entirely: a photo's headline is only there, as
+are its title and capture offset. With `skip_xmp` the column is
+**absent** from the mirrored table, not blanked.
 
 It is **off by default**: a backup should be a faithful mirror unless you
-say otherwise. Turn it on when catalog size matters more than being able
-to reconstruct the `.lrcat`.
-
-Arbitrary `Table.column` globs work too, via `exclude_columns`.
+say otherwise, and without the XMP the `.lrcat` cannot be rebuilt from
+the store. `exclude_columns` takes arbitrary `Table.column` globs.
 
 ## How Lightroom keeps a capture time
 
@@ -406,16 +407,9 @@ so the two shapes never compare equal.
 
 When the source drops a column, HEAD stops having it, and
 `dolt_history_<table>` / `dolt_diff_<table>` project rows through HEAD's
-schema — so it is missing from those views too. It is **not** lost.
-Open any earlier commit by path and the old schema and values read
-straight back
-([doltlite.md § Opening a revision by path](/docs/dev/doltlite.md#opening-a-revision-by-path)):
-
-```sh
-doltlite -readonly '<db>/<commit-hash>' \
-  "SELECT parentId FROM AgLibraryFolder;"   # the column HEAD no longer has
-```
-
+schema — so it is missing from those views too. It is **not** lost:
+an earlier commit opened by path reads the old schema and values back
+([doltlite.md § Opening a revision by path](/docs/dev/doltlite.md#opening-a-revision-by-path)).
 `a_dropped_columns_values_survive_at_their_commit` pins both halves.
 
 ## Large values
@@ -438,10 +432,7 @@ freelist, so the snapshot is usually a little smaller than the catalog.
 If the read-only open fails — the classic case being a WAL catalog whose
 `-shm` file we're not allowed to touch — it falls back to copying the
 catalog and its `-wal` / `-shm` / `-journal` sidecars, warns, and carries
-on. That copy can be torn if Lightroom writes mid-copy. **Close Lightroom
-for a guaranteed-clean backup.**
-
-`snapshot = false` reads the file in place.
+on.
 
 ## Verified against four real catalogs
 
@@ -464,72 +455,40 @@ Lightroom Classic writes each backup into a folder named for when it was
 taken, holding a zip of the catalog:
 `Backups/2026-09-27 1650/Lightroom Catalog-v13-3.zip` (older versions
 name it `<catalog>.lrcat.zip`). Point `backups.path` at `Backups/` and
-each sync mirrors every backup the store does not hold yet, oldest
-first, **one commit per backup**. Each backup is mirrored exactly as a
-catalog is; any two commits then diff like any two runs.
+each backup the store does not hold yet is mirrored exactly as a
+catalog is, one commit each; any two commits then diff like any two
+runs.
 
-**HEAD always ends on the newest state.** Every sync ends by mirroring
-it again, under the filters it was given, as its last commit: the live
-catalog when `catalog.path` is set too, so the backups are the history
-and the catalog is HEAD; otherwise the newest backup. When HEAD already
-is that state the mirror changes nothing, and the sync commits only its
-`sync_runs` row, so nothing has to be recorded about whether HEAD is
-behind. That keeps
-things simple when a backup turns up late, older than what is already
-committed: it is replayed like any other, the history detours back to
-it for one commit, and the next commit returns to the present. A run
-that fails or is stopped before that last commit leaves HEAD behind, and
-the next sync puts it right.
+**HEAD always ends on the newest state**, mirrored again as the sync's
+last commit. When HEAD already is that state the mirror changes
+nothing, so nothing has to be recorded about whether HEAD is behind.
+That keeps things simple when a backup turns up late, older than what
+is already committed: it is replayed like any other, the history
+detours back to it for one commit, and the next commit returns to the
+present. A run that fails or is stopped before that last commit leaves
+HEAD behind, and the next sync puts it right.
 
-When the newest backup the store holds is no longer in the folder, it
-cannot be mirrored again, and mirroring an older one on top would take
-its state out of HEAD; so HEAD stays where the last sync left it, and
-that backup is a `problems` row until a newer one arrives.
+When the newest backup the store holds is no longer in the folder,
+HEAD stays where the last sync left it: mirroring an older one on top
+would take the newest state out of HEAD.
 
 - **Which file is a backup.** The folder is scanned with `file_changes_scan`. A
   backup is known by its hash (below), so every run needs every
   backup's hash; the host's fingerprint cache answers that with a
   `stat` for a file it has hashed before. Each entry in the folder is
   one backup: a folder with a catalog in it, or a catalog file on its
-  own. Its time comes from the start of its name (`YYYY-MM-DD HHMM`),
-  so a note added after it (`2019-12-14 0731 - Before restoring
-  captions`) is fine. When a folder has both the `.zip` and an unpacked `.lrcat`, the
-  zip is used: it is what Lightroom wrote, and the unpacked copy may
-  have been opened since. An entry with no catalog in it is ignored; a
-  folder holding two catalogs, or one whose name does not start with a
-  date, is a `problems` row.
-- **A backup is known by its bytes, not its name.** Renaming a backup's
-  folder by hand — adding a note — changes nothing: its hash is already
-  in the store. A backup whose file changed after it was committed is
-  new bytes, so it is replayed.
-- **Each commit names its file and is dated when its backup was taken.**
-  The message's first line is the backup's file, relative to the folder
-  (`download lightroom: backup 2026-09-27 1650/Lightroom Catalog-v13-3.zip`),
-  and the mirror's counts follow below it. The date is the folder's time
-  (`dolt_commit('--date', …)`) read in this machine's time zone, so
-  `dolt_history_<table>.commit_date` reads as the catalog's own history.
-  The catalog's commits, a backup mirrored again to go back on top, and
+  own, its time from the start of its name. When a folder has both the
+  `.zip` and an unpacked `.lrcat`, the zip is used: it is what Lightroom
+  wrote, and the unpacked copy may have been opened since. An entry with no catalog in it is ignored.
+- **A backup is known by its bytes, not its name.** A backup whose file
+  changed after it was committed is new bytes, so it is replayed.
+- **A commit's date is set with `dolt_commit('--date', …)`.** The
+  catalog's commits, a backup mirrored again to go back on top, and
   the store's own bookkeeping commits are dated when they were made.
-- **`lightroom_snapshots` lists the backups the store holds**: `snapshot`
-  (the entry's name), `taken_at` (from the name, local time), `file`
-  (relative to the folder) and `blake3` (the file's hash), each row
-  landing in the commit that mirrored it.
-- **A changed filter reaches HEAD without waiting for a backup.**
-  `include_tables`, `exclude_tables`, `exclude_columns`, `skip_xmp`,
-  `stable_key_columns` and `primary_keys` shape every mirror from then
-  on, and the sync's last commit is the newest state mirrored under
-  them. Earlier commits keep the filters they were made with.
-- **A folder with no backups fails the run**, as does one that cannot
-  be read (a backup drive that is not mounted), and so does a
-  `catalog.path` that is not there. An entry inside the folder the walk
-  could not read is a `listing:backups` row, a backup it found and could
-  not open a `backups:<path>` row, and the rest is mirrored.
-- **A backup that will not mirror is a problem on that backup**, keyed
-  `lightroom_snapshots:<entry name>` — a zip that will not open,
-  a catalog that is not one — and the backups after it are still
-  mirrored. It is not in `lightroom_snapshots`, so every sync tries it
-  again, replaying it like a late backup once it mirrors, and HEAD ends
-  on the newest backup that did mirror. The exception is a failure
+- **A backup that will not mirror** is not in `lightroom_snapshots`, so
+  every sync tries it again, replaying it like a late backup once it
+  mirrors, and HEAD ends on the newest backup that did mirror. The
+  backups after it are still mirrored. The exception is a failure
   after the mirror engine has emptied the mirror's tables: committing
   anything on top of that would publish half a catalog, so that fails
   the run, and the next run's open discards the half-written state.
@@ -612,43 +571,6 @@ To run it with no config, run `datalib-step run ingest lightroom` by
 hand with those params as JSON in `DATALIB_DAG_PARAMS`; [`first_time_dev.md`](/docs/dev/first_time_dev.md) §"One
 source's download, with no config" has this exact case. The backup is
 then `<root>/lightroom/ingest/entities.doltlite_db`.
-
-## Reading the backup
-
-Use the doltlite shell ([`docs/dev/doltlite.md`](/docs/dev/doltlite.md)
-has where to get it and the general recipes):
-
-```sh
-bazelisk build //third-party/doltlite:doltlite
-dl=bazel-bin/third-party/doltlite/doltlite
-db=~/lr-root/lightroom/ingest/entities.doltlite_db
-
-# What has this backup captured?
-$dl -readonly $db "SELECT commit_hash, date, message FROM dolt_log;"
-
-# Which photos were re-rated?
-$dl -readonly $db "SELECT to_id_global, from_rating, to_rating FROM dolt_diff_Adobe_images
-         WHERE diff_type = 'modified' AND to_commit = 'abc123…';"
-
-# Every value a photo's row has ever held.
-$dl -readonly $db "SELECT commit_date, rating, pick FROM dolt_history_Adobe_images
-         WHERE id_global = '49AFB3AB-…' ORDER BY commit_date;"
-
-# A photo deleted from the catalog months ago.
-$dl -readonly $db "SELECT * FROM dolt_history_Adobe_images WHERE id_global = '…';"
-```
-
-`dolt_history_<table>` carries the full row at every commit, which is
-how a deleted photo's metadata is recovered. One table as it was at a
-commit is `dolt_at_<table>('<commit-ish>')`.
-
-To see a whole catalog as it was — including columns or tables that HEAD
-no longer has — open that commit by path; it is read-only and writes
-nothing to the store:
-
-```sh
-$dl -readonly "$db/abc123…" "SELECT COUNT(*) FROM Adobe_images;"
-```
 
 ## Scaling caveat
 

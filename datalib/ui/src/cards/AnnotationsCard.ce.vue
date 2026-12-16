@@ -22,6 +22,7 @@ import {
   labelWithFiled,
   makeLabel,
   MARK,
+  NO_APP,
   pick,
   rate,
   recent,
@@ -239,7 +240,7 @@ const chipHost = { openCard: (source: string) => void props.ctx.host.open(source
 
 function onDblClick(ev: MouseEvent) {
   const el = chipElAt(ev.target);
-  const chip = el ? chipOf(el) : null;
+  const chip = el ? chipOf(el, ev.target) : null;
   if (!chip) return;
   ev.preventDefault();
   void runChipAction("open", chip, chipHost);
@@ -260,10 +261,7 @@ onBeforeUnmount(() => stop?.());
 
 <template>
   <div class="annotations-card" @dblclick="onDblClick">
-    <p v-if="absent" class="annotations-muted">
-      This library does not run the Annotations app. Turn it on in
-      <b>Add data source</b> &rarr; Annotations app.
-    </p>
+    <p v-if="absent" class="annotations-muted">{{ NO_APP }}</p>
     <p v-else-if="error" class="annotations-error">{{ error }}</p>
 
     <template v-else-if="mode === 'thing'">

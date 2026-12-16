@@ -39,7 +39,7 @@ use datalib_sql::{sql, sql_id, Sql};
 
 /// Bump when what this crate writes for a document changes, so that the
 /// documents already stored are rendered again.
-pub const RENDER_VERSION: u32 = 10;
+pub const RENDER_VERSION: u32 = 11;
 
 pub const STAMP_PRECISION: RecordStampPrecision = RecordStampPrecision::Seconds;
 
@@ -357,6 +357,22 @@ impl Pass<'_> {
     }
 }
 
+/// The handles the account holding a chat goes by: `me:self`, which its
+/// own messages are written under, and the address or number its
+/// `account_login` names (`E:` or `P:` before it). None for a login of
+/// another shape.
+fn account_handles(login: Option<&str>) -> Vec<Handle> {
+    let own = login.and_then(|l| match l.split_once(':') {
+        Some(("E" | "e", address)) => Handle::email(address),
+        Some(("P" | "p", number)) => Handle::tel(number),
+        _ => None,
+    });
+    match own {
+        Some(handle) => vec![Handle::me(), handle],
+        None => Vec::new(),
+    }
+}
+
 /// What every chat looks up, read whole: one row per chat, per person
 /// and per person in a chat, but none per message.
 struct Chats {
@@ -377,6 +393,9 @@ struct ChatRow {
     guid: String,
     identifier: Option<String>,
     display_name: Option<String>,
+    /// The Apple ID or number the chat was held under: `E:` an address,
+    /// `P:` a number.
+    account_login: Option<String>,
 }
 
 impl Chats {
@@ -393,7 +412,7 @@ impl Chats {
         .collect();
         let rows: Vec<ChatRow> = sql!(
             "apple_messages_render.list_chats",
-            "SELECT ROWID, guid, chat_identifier, display_name FROM chat ORDER BY ROWID"
+            "SELECT ROWID, guid, chat_identifier, display_name, account_login FROM chat ORDER BY ROWID"
         )
         .query()
         .fetch_all(pool)
@@ -405,6 +424,7 @@ impl Chats {
             guid: r.get("guid"),
             identifier: r.get("chat_identifier"),
             display_name: r.get("display_name"),
+            account_login: r.get("account_login"),
         })
         .collect();
         let by_rowid = rows.iter().enumerate().map(|(i, r)| (r.rowid, i)).collect();
@@ -475,6 +495,7 @@ impl Chats {
             guid: row.guid.clone(),
             identifier: row.identifier.clone(),
             display_name: row.display_name.clone(),
+            account_login: row.account_login.clone(),
             participants,
             items: Vec::new(),
             reactions: Vec::new(),
@@ -629,6 +650,7 @@ struct ChatBuild {
     guid: String,
     identifier: Option<String>,
     display_name: Option<String>,
+    account_login: Option<String>,
     participants: Vec<String>,
     items: Vec<NormalizedChatItem>,
     reactions: Vec<Tapback>,
@@ -745,6 +767,7 @@ impl ChatBuild {
             kind_label: None,
             source_ref: Some(UpstreamRef::new(KIND_MESSAGE, guid)),
             is_aside: false,
+            message_id_header: None,
             branch: Vec::new(),
             unread,
             replies: None,
@@ -813,7 +836,7 @@ impl ChatBuild {
             .unwrap_or_else(|| self.guid.clone());
         NormalizedChat {
             named_after,
-            account_handles: Vec::new(),
+            account_handles: account_handles(self.account_login.as_deref()),
             inputs: self.inputs.declared(),
             containers: Vec::new(),
             filed_under: Vec::new(),
@@ -913,6 +936,26 @@ mod tests {
         assert_eq!(apple_date_ms(Some(797_073_300)), Some(1_775_380_500_000));
         assert_eq!(apple_date_ms(Some(0)), None);
         assert_eq!(apple_date_ms(None), None);
+    }
+
+    #[test]
+    fn the_account_login_names_the_account() {
+        let names = |login| -> Vec<String> {
+            account_handles(login)
+                .iter()
+                .map(|h| h.as_str().to_string())
+                .collect()
+        };
+        assert_eq!(
+            names(Some("E:picard@enterprise.example")),
+            ["me:self", "email:picard@enterprise.example"]
+        );
+        assert_eq!(
+            names(Some("P:+12025550101")),
+            ["me:self", "tel:+12025550101"]
+        );
+        assert!(names(Some("picard")).is_empty());
+        assert!(names(None).is_empty());
     }
 
     #[test]

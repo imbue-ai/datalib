@@ -15,7 +15,7 @@ latchkey signs in through, then sign in:
 
 ```sh
 latchkey auth browser-prepare google-chat
-latchkey auth browser google-chat
+latchkey auth browser google-chat --scopes https://www.googleapis.com/auth/chat.spaces.readonly,https://www.googleapis.com/auth/chat.messages.readonly,https://www.googleapis.com/auth/chat.memberships.readonly,https://www.googleapis.com/auth/chat.messages.reactions.readonly
 ```
 
 The prepare step also sets up the Chat app Google requires before it
@@ -24,17 +24,28 @@ sync still works, more slowly; see the limitations below.
 
 An empty `api` table copies every space you are in. `spaces` narrows it
 to the ones it names, each by name, by `spaces/<id>` or by a pasted
-link. A space with years of history is read 100 messages a request, so
-set `since` (a day, or an offset from the sync such as `"-90d"`) on a
-big one. After the first sync, each sync reads only what changed: a
-space whose last activity is newer than what the copy holds has its new
-messages read, and then its edits, reactions, deletions and member
-changes since the last sync, from the space's events. A quiet space has
-its events read every 6 hours (`refresh_every_minutes`), and its members
-listed every 6 hours (`list_every_hours`).
+link (`/room/`, `/dm/` or `/space/`). `since` (a day, an RFC 3339
+instant, or an offset from the sync such as `"-90d"`) sets how far back
+a space is read; unset, the whole of it. `media` (default on) downloads
+the files people uploaded. After the first sync, each sync reads only
+what changed: a space whose last activity is newer than what the copy
+holds has its new messages read, and then its edits, reactions,
+deletions and member changes since the last sync, from the space's
+events. A quiet space has its events read every 6 hours
+(`refresh_every_minutes`, 360 unless set, `0` every sync), and its
+members listed every 6 hours (`list_every_hours`, 6 unless set, `0`
+every sync).
 
 ### Limitations
 
+- **Only a Google Workspace account can be copied.** Cause: the API,
+  which a consumer `@gmail.com` account cannot use. Nothing in the
+  config changes it.
+- **Nothing from before May 2013 is copied.** Cause: the service. The
+  oldest message the API gives is from Hangouts' launch. Chats from
+  before it, in Google Talk, were kept by Gmail as one message per
+  conversation under the label `Chat`; an `email` source reading a
+  Takeout of Mail draws each as the chat it holds.
 - **A direct message with a deleted account keeps its messages, from
   "Deleted User", and nothing else about it.** Cause: the API. Google
   still lists the space and its messages, each from `users/<id>` named
@@ -42,14 +53,17 @@ listed every 6 hours (`list_every_hours`).
   events, and Google Chat's own app shows the space as a spinner. The
   copy keeps the messages, names the sender as Google does, links them
   to no contact, and reads the space's newest messages again in place
-  of its events. No problem is recorded: there is nothing to mend.
+  of its events. No problem is recorded: there is nothing to mend. A
+  Takeout of the account leaves such a conversation out, so this source
+  is the only way left to read it.
 - **Edits, reactions and deletions come from a space's events, which
   Google keeps for 28 days.** Cause: the API. A space whose events were
   last read more than 27 days ago, or whose events Google refuses, has
   its messages from a week before that point read again instead; a
   stored message in that stretch that Google no longer returns is
-  deleted from the copy. An edit or a deletion of a message older than
-  that stretch is not seen. `when_deleted_upstream` is not offered.
+  deleted from the copy (the store's history keeps it). An edit or a
+  deletion of a message older than that stretch is not seen.
+  `when_deleted_upstream` is not offered.
 - **Without the Chat app, every space's changes are found by reading
   its newest messages again.** Cause: the API. Google answers "Google
   Chat app not found" for events unless the OAuth client's project has
@@ -59,23 +73,35 @@ listed every 6 hours (`list_every_hours`).
   were last read.
 - **A quiet space's edits and deletions can arrive up to 6 hours
   late.** Cause: Datalib's implementation. A space with no new message
-  has its events read at most every `refresh_every_minutes` (360 unless
-  set; `0` reads them every sync).
+  has its events read at most every `refresh_every_minutes`; lower it
+  to see them sooner.
 - **A space you leave, or that is deleted, stays in the copy as it
   was.** Cause: the API stops listing it and says nothing more.
 - **Nothing older than `since` is read.** Cause: Datalib's
-  implementation. Unset, `since` is the whole history, read 100
-  messages a request, one request at a time.
+  implementation. Unset, a space's whole history is read, 100 messages
+  a request, one request at a time, so set `since` on a big one.
+  Moving `since` earlier, or naming another space, has the next sync
+  read only what the copy lacks; turning `media` on has it fetch the
+  files left out without reading any space again.
 - **Some content is not captured.** Who reacted (only how many: Google's
   message carries a count per emoji, and naming them is a request per
   message); custom emoji pictures; what you have and have not read;
-  pins; cards and widgets an app posted (their text is kept); a Drive
+  pins; space sections; cards and widgets an app posted (their text is
+  kept); a Drive
   file a message links, which stays a link (reading it needs Drive's
   own sign-in; the [Google Drive](google_drive.md#google-drive) source copies Drive).
   File bytes are not fetched with `media = false`, or for a file over
   `common.blob_size_limit_bytes` (no limit unless set). A file held
   back by the size limit shows as "not downloaded"; right-click it and
   choose **Fetch this file**, and the next sync fetches that one file.
+- **A file over the size limit is downloaded again on every sync.**
+  Cause: the API, which names no size before it sends the bytes, so
+  each sync downloads the file to judge it, then does not store it.
+  Raise `common.blob_size_limit_bytes`, or fetch the file by hand as
+  above.
+- **A sender who left a space, or whose account is deleted, keeps the
+  name Google gave their message.** Cause: the API: no membership names
+  them, and Google's directory needs another scope.
 
 ### Reading the copy
 
@@ -90,29 +116,7 @@ everyone who chose it together. A space with no name is named after its
 members, or where it lists none, after who wrote in it. Every member
 with an address has a `Contact` card, with the name and address their
 memberships give, under the source's one `People` place (kind
-`People`). No time series. The raw store is
-`<data_root>/<id>/ingest/entities.doltlite_db`: messages in `messages`
-(keyed `<space>#<createTime in microseconds, padded to 20
-digits>#<message id>`, with `space` and `name` columns), spaces in
-`spaces`, each space's members in `members` (with `space` and `user`
-columns), and the name Google gave each sender in `users`.
-
-- **Me** is not named by the API: Google Chat says nothing of who is
-  signed in. Your messages are the ones whose sender is your own
-  `users/<id>`, which a direct message's `members` show beside the
-  other person's.
-- **A message's sender name is not in the message.** The payload keeps
-  only `sender.name` (`users/<id>`) and `sender.type`; the name is the
-  space's `members` row for that user (`member.displayName`, with
-  `member.email`), else the `users` row.
-- **A thread is not its own record.** A message carries
-  `thread.name`; a reply also has `threadReply = true`. The thread's
-  first message is the earliest one with that `thread.name` and no
-  `threadReply`.
-- **A file a person uploaded** is a `google_chat_attachments` row keyed
-  by the message's key and the file's
-  `attachment[].attachmentDataRef.resourceName`; its `blake3` names the
-  bytes in the source's blob store, and is null until they are held.
+`People`). No time series.
 
 ## The raw store
 
@@ -142,8 +146,10 @@ since 1970, padded to 20 digits, so they sort as times do.
 | a file a person uploaded | `google_chat_attachments.name`, a message's `$.attachment[*].attachmentDataRef.resourceName` |
 
 **Me** is `account.id`: the name latchkey gives the account you signed
-in as, which for a browser sign-in is your address. Your memberships
-are the `members` rows whose `$.member.email` it is.
+in as, which for a browser sign-in is your address; the Chat API itself
+says nothing of who is signed in. Your memberships are the `members`
+rows whose `$.member.email` it is, and your messages are the ones whose
+sender is that membership's `user`.
 
 **Who wrote a message.** The payload keeps only the sender's `name` and
 `type`. Their name and address are on the space's `members` row; the

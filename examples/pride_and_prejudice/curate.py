@@ -81,6 +81,8 @@ class Found:
 
     def beat(self, b: Beat) -> str:
         source, kind = SOURCE_OF_KIND[b.kind]
+        if b.kind == "whatsapp" and b.get("reaction"):
+            kind = "WhatsApp Reaction"
         if b.kind == "day":
             uuid = self.days.get(b.at.strftime("%Y-%m-%d"))
         else:

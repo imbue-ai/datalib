@@ -5,7 +5,11 @@ A [Google Takeout](https://takeout.google.com) export, read off
 the `.zip` or `.tgz` parts of one export as Google sent them. The feed
 switches sit beside it in the same table. There is no API and no
 network: the download step walks files the user exported themselves.
-What becomes of them is in
+What to export, what is left out, and each table's columns are on the
+source's page,
+[`docs/user/sources/google_takeout.md`](../../../../../docs/user/sources/google_takeout.md)
+(`datalib-step help google_takeout`); this file is how the download
+works. What becomes of the rows is in
 [`../google_takeout_render/TRANSLATE.md`](../google_takeout_render/TRANSLATE.md).
 
 A feed **stamps** a file once it has read it: it writes the file's path
@@ -21,9 +25,7 @@ stamp is not read again.
 Takeout's parts with it too). When `export.path` holds archive parts directly
 (`takeout-<stamp>-<n>-<nnn>.zip`, `.tgz` or `.tar.gz`), they are the
 export, and anything else in the folder, an unpacked `Takeout/`
-included, is ignored. Parts of two exports in one folder are refused:
-they are two snapshots, and read as one they would hide what the newer
-one deleted.
+included, is ignored. Parts of two exports in one folder are refused.
 
 Each run hashes the parts through the fingerprint cache, so an unchanged
 part costs a `stat`. The `google_takeout/archives` cursor holds the
@@ -55,13 +57,12 @@ and like any walk error it keeps the cursor from being written.
 
 `SyncFlags` (`src/ingest/mod.rs`) is one boolean per feed, mirrored by
 the `export` table in `google_takeout_config`, and `Default` sets every
-one of them to `false`. A config that names no feed reads nothing, so a
-feed is never read because a key was left out.
+one of them to `false`, so a feed is never read because a key was left
+out.
 
-The "Add source" form ticks every box, spam included, and writes each
-flag out, because an export holds what its owner asked Google for and
-reading all of it is what they expect; unticking is how to leave a
-product out. `google_voice_include_spam` stays a second switch under
+The "Add source" form writes each flag out, ticked, because an export
+holds what its owner asked Google for and reading all of it is what
+they expect. `google_voice_include_spam` stays a second switch under
 `google_voice`: spam is bulky and rarely worth searching.
 
 `tests/fixture_walk.rs`'s `sync_flags_default_disables_everything` is
@@ -71,20 +72,6 @@ feeds land nothing. `datalib/ui/tests/export_wizards.test.ts` pins the
 form's.
 
 ## The feeds and what they write
-
-| flag | raw tables |
-|---|---|
-| `maps_reviews` | `maps_reviews` |
-| `maps_saved_places` | `maps_saved_places` |
-| `maps_photos` | `maps_photos`, `maps_photo_files` (the media's edge; bytes in the blob CAS) |
-| `youtube_watch_history` | `youtube_watch_history` |
-| `youtube_subscriptions` | `youtube_subscriptions` |
-| `google_chat` | `chat_groups`, `chat_users`, `chat_messages`, `chat_attachments` |
-| `gemini_apps` | `gemini_activity`, `gemini_attachments` |
-| `google_voice` | `voice_messages`, `voice_bills`, `voice_greetings`, `voice_attachments` |
-| `maps_saved_lists` | `maps_saved_lists` |
-| `my_maps` | `my_maps_placemarks` |
-| `play_books` | `play_books_annotations` |
 
 `DATA_TABLES` and `EDGE_TABLES` in `src/ingest/schema_raw.rs` list the
 tables the store is created with. Google Voice keeps its own
@@ -122,7 +109,7 @@ gives it:
   three lines, `Last modified on`, the date and the zone in words
   (`Pacific Time`), read as that place's clock
   (`time::parse_play_books_stamp`), with that place's daylight rules
-  however far ahead the date is. The book itself (a PDF or EPUB beside the page) is left out.
+  however far ahead the date is.
 
 ## What no feed reads is a problem row
 
@@ -248,10 +235,8 @@ follows Google:
 
 - A timestamp in an HTML page or in Chat ends with the name the
   account's English locale has for its zone (`PDT`, `CEST`, `AEST`),
-  or, for a zone with no name, its offset (`GMT+2`, `GMT+5:30`). A name
-  two zones share (`IST`) is not guessed (`src/ingest/time.rs`). An
-  entry whose date does not read is stored with no `occurred_at` and its
-  date as written.
+  or, for a zone with no name, its offset (`GMT+2`, `GMT+5:30`).
+  `src/ingest/time.rs` reads them; the page says which it knows.
 - A Voice file is named `<who> - <Type> - <stamp>.html`, except where
   Google leaves the type out (`<who> - <stamp>.html`, mostly placed
   calls; `Group Conversation - <stamp>.html`) or cuts a long name short
@@ -261,15 +246,12 @@ follows Google:
   `rel="tag"` links name (`…/voice#placed`), else its title's first
   word. A file that is neither is a `skipped:google_voice` row.
 - A Chat attachment's or a Voice picture's file is not always named as
-  its record names it (`src/ingest/attachment_path.rs`). Google writes
-  `?` and `%` as `_` (a Chat name that was a URL's query), cuts a long
-  name short and keeps its extension, and adds an extension to a name
-  that has none (a Voice picture's `<img src>`). The file is the one
-  whose name, so rewritten, is the longest prefix of the record's. Where
-  two names were cut to one, Google numbers the later files (`x.jpg`,
-  `x(1).jpg`) and nothing says which file was which; that attachment is
-  a `not_found` warning saying how many files it could be, rather than
-  a guess.
+  its record names it (`src/ingest/attachment_path.rs`; the page lists
+  how Google rewrites a name). A `?` or `%` comes from a Chat name that
+  was a URL's query, and a name with no extension from a Voice
+  picture's `<img src>`. The file is the one whose name, so rewritten,
+  is the longest prefix of the record's; a numbered one is never
+  guessed.
 - A Maps photo's sidecar is named after its media, extension and all:
   `<photo>.jpg.json` describes `<photo>.jpg`.
 - A Gemini entry's links are percent-encoded (`Prime%20Directive.pdf`), and

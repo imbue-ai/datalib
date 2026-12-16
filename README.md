@@ -91,23 +91,20 @@ Three ways in, from least to most hands-on:
    of the latest release. It asks which folder to keep your data in,
    then opens the app; you add your first source with **Add source** on
    the **Manage** tab.
-2. **The command-line tools** (macOS or Linux). One line installs them:
+2. **The command-line tools** (macOS or Linux):
 
    ```sh
    curl -LsSf https://raw.githubusercontent.com/imbue-ai/datalib/main/scripts/install.sh | sh
    ```
 
-   It picks the build for your machine, checks its hash, and links the
-   tools into `~/.local/bin`. The
-   [**first-time user guide**](docs/user/first_time_user.md) walks
-   through the install's options, credentials, the config file, and
-   your first sync.
+   The [**first-time user guide**](docs/user/first_time_user.md) takes
+   it from there: credentials, the config file and your first sync.
 3. **Hand it to your agent.** Point an AI coding agent at this
    repository and ask it to set you up.
    [`docs/agent_user.md`](docs/agent_user.md) is written for an agent
    running Datalib on your behalf, and once the tools are installed
-   `datalib-step help` prints it and every doc it links to, no checkout
-   needed; [`AGENTS.md`](AGENTS.md) is for one working on the code.
+   `datalib-step help` prints it and every doc it links to;
+   [`AGENTS.md`](AGENTS.md) is for one working on the code.
 
 Just looking? Every release publishes a
 [**sample library**](docs/user/sample_library.md),
@@ -117,12 +114,10 @@ synced. Unzip it and open the folder in the app to try search, the
 documents, contacts and annotations without handing Datalib anything of
 yours; syncing it reaches nothing outside the folder.
 
-The sample library also shows that a library is nothing but its files.
-A release's build machine syncs it and zips the folder; you unzip it on
-another computer, at whatever path you like, and it opens with nothing
-to rebuild. Backing up, moving and restoring your own library is the
-same copy, made while the app is quit
-([Backing up a library](docs/user/backing_up.md)).
+A library is nothing but its files: the sample was synced on a build
+machine and opens on yours, at any path, with nothing to rebuild.
+Backing up, moving and restoring your own library is the same copy,
+made while the app is quit ([Backing up a library](docs/user/backing_up.md)).
 
 Cautious? The [Docker image](docs/user/docker.md) keeps the binaries
 and your credentials inside a container that sees only the folders
@@ -163,11 +158,13 @@ place — and most of it was written by other people. Three things follow:
   content. And remember that an agentic harness sends what it reads to a
   model provider: ask yourself whether the people who wrote you those
   messages would be fine with that.
-- **Terms of service.** The Claude.ai, ChatGPT and Garmin sources talk
-  to the same undocumented APIs those services' own apps use, signed in
-  as you.
-  It is your data, but check the terms of the services you use, and know
-  that those APIs can change without notice.
+- **Terms of service.** Discord's rules forbid automating a personal
+  account, and Discord can close an account that does
+  ([its page](docs/user/sources/discord.md#discord)). The Claude.ai,
+  ChatGPT, Garmin and Baby Connect sources, signed in as you, make the
+  same undocumented requests those services' own apps and web pages
+  make, and those can change without notice. It is your data, but check
+  the terms of the services you use.
 
 ## Supported data sources
 
@@ -346,59 +343,25 @@ Two mechanisms carry it here:
 
 ## What we are aiming for
 
-Near term, we want to be able to ingest and understand many data sources:
-
-- **Big tent** — popular and unpopular sources alike, discovering each
-  one's schema rather than forcing it into ours.
-- **Local-first** — file-based storage; views and processing work
-  offline.
-- **Portable** — a library is one folder, so copying the folder backs
-  it up, moves it to another machine, or restores it. Every release's
-  sample library is such a copy, made on the build machine and opened
-  on yours.
-- **Incremental** — cheap to keep up to date.
-- **Stable identity** — a message keeps its id through content edits, so
-  links to it survive.
-- **Versioned** — notice when the upstream loses or edits data. The
-  history is in the stores, and a diff group renders what changed
-  between two syncs as a source of its own.
-- **Legible** — render raw data from many schemas into markdown.
-- **Findable** — search by metadata, keywords, and vectors.
-- **Read-only (for now)** — ingest-only views of every source.
-
-Longer term: all your data in one place instead of one app per data
-type; your own apps that join data across sources; as much of your data
-as possible in your own hands, in formats you can use; and publishing it
-back into other apps.
+Every source, popular or not, kept in its own schema on your own disk:
+incremental, versioned, with links that survive edits and one search
+over all of it. Read-only for now; later, your own apps across sources, and
+publishing your data back into other apps.
 
 ## Getting your data out again
 
-A mirror you can't leave is just another silo, so the exits are plain:
+A mirror you can't leave is just another silo, so the exits are plain
+([Getting your data back out](docs/user/first_time_user.md#8-getting-your-data-back-out)
+has the commands, and what an export leaves behind):
 
-- **Markdown** — `datalib-step markdown <data_root> --out <folder>`
-  writes every conversation or document as an ordinary `.md` file, one
-  each, from the render stores that keep them.
-- **Search** — `datalib-applet search <data_root> '<query>'` answers as
-  the app's search box does, as JSON, with no server: for scripts and
-  agents.
-- **SQL** — the table of every node, `datalib_nodes` in `unified_grid_and_search_index/unified_grid_and_search_index/db.sqlite`,
-  is plain SQLite. Each source's own stores are doltlite:
-  `datalib-doltlite` ships with the tools and is a `sqlite3` shell that
-  understands the versioned format, and one pipe writes a plain SQLite
-  file for any tool that wants one:
-
-  ```sh
-  datalib-doltlite -readonly slack/ingest/entities.doltlite_db .dump | sqlite3 slack.sqlite
-  ```
-
-  From Python, `uv add imbue-datalib-reader` reads a store directly
+- **Markdown**: `datalib-step markdown <data_root> --out <folder>`
+  writes every conversation or document as an ordinary `.md` file.
+- **Search**: `datalib-applet search <data_root> '<query>'` answers as
+  the app's search box does, in JSON, with no server running.
+- **SQL**: `datalib-doltlite`, installed with the tools, opens any store
+  or exports it to a plain SQLite file; from Python,
+  `imbue-datalib-reader` reads one in place
   ([Reading the raw stores](docs/user/raw_stores.md)).
-
-What an export carries and what it leaves behind, and the GUIs that open
-a store, are in the first-time user guide's
-[Getting your data back out](docs/user/first_time_user.md#8-getting-your-data-back-out);
-the commit history and per-sync diffs in
-[`docs/dev/doltlite.md`](docs/dev/doltlite.md).
 
 ## Documentation
 

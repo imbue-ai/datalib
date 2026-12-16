@@ -183,6 +183,27 @@ pub fn page_of(source_type: &str) -> Page {
     parse(doc).unwrap_or_else(|wrong| panic!("{}", wrong.join("\n")))
 }
 
+/// How to sign a source in, as a person copies it: for each way in, its
+/// heading and each fenced block in its opening text whose first line
+/// runs `latchkey` (other than `latchkey curl`). A hint after a refused
+/// credential prints these, so the page is the one copy.
+pub fn sign_in(source_type: &str) -> Vec<(&'static str, String)> {
+    page_of(source_type)
+        .ways_in
+        .iter()
+        .flat_map(|way| {
+            let (opening, _) = subsections(way);
+            crate::fenced_blocks(opening)
+                .into_iter()
+                .filter(|b| {
+                    let first = b.body.lines().next().unwrap_or_default();
+                    first.starts_with("latchkey ") && !first.starts_with("latchkey curl")
+                })
+                .map(|b| (heading(way), b.body))
+        })
+        .collect()
+}
+
 fn located(doc: &Doc, wrong: Vec<String>) -> Vec<String> {
     wrong
         .into_iter()

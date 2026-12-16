@@ -301,7 +301,8 @@ async fn a_conversation_names_its_people_from_its_own_document() {
 
 /// The Library tree titles a conversation by the people it is named
 /// after: the place a level lists and the node a link opens each carry
-/// them, read as the search grid reads them, the most active first.
+/// them, read as the search grid reads them, the most active first. A
+/// message in it is not called by them.
 #[tokio::test]
 async fn a_conversations_place_carries_its_people() {
     let mut chat = document("t-1", None);
@@ -311,6 +312,7 @@ async fn a_conversations_place_carries_its_people() {
         member(TROI, Some("Deanna Troi")),
     ]);
     let chat = wrote(chat, TROI, "Deanna Troi", 3, "2369-01-01T10:00:00+00:00");
+    let message = chat.rows.last().expect("what Troi wrote").uuid.clone();
     let mut named = document("t-2", None);
     named.rows[0].is_place = true;
     let (repo, _w) = index_of(&[chat, named]).await;
@@ -339,6 +341,14 @@ async fn a_conversations_place_carries_its_people() {
         .expect("t-1 is a node");
     assert_eq!(order(&node.named_after), [TROI, RIKER]);
     assert_eq!(node.named_after[0].name.as_deref(), Some("Deanna Troi"));
+
+    let message = repo
+        .node(&message)
+        .await
+        .expect("read the message")
+        .expect("the message is a node");
+    assert_eq!(message.document_uuid.as_deref(), Some("t-1"));
+    assert!(order(&message.named_after).is_empty());
 }
 
 /// A card's own row is its contact, by the name it shows, and gets the
@@ -421,7 +431,9 @@ async fn a_person_in_many_documents_is_not_read_once_per_document() {
 }
 
 /// Who a handle is reads that handle's cards, the lines naming it and
-/// what it wrote by the author index, and no table whole.
+/// what it wrote by the author index, and no table whole; and never a row
+/// of `datalib_nodes` itself, which took 20 s for the people of one page
+/// when a name's source was read there.
 #[tokio::test]
 async fn who_a_handle_is_is_read_by_its_handle() {
     let (_repo, w) = index_of(&[]).await;
@@ -440,7 +452,7 @@ async fn who_a_handle_is_is_read_by_its_handle() {
             vec![
                 "SEARCH datalib_nodes USING COVERING INDEX nodes_by_author (author_handle=?)",
                 "SEARCH p USING INDEX row_people_by_handle (handle=?)",
-                "SEARCH g USING INTEGER PRIMARY KEY (rowid=?)",
+                "SEARCH s USING INTEGER PRIMARY KEY (rowid=?)",
             ],
         ),
         (
@@ -465,6 +477,15 @@ async fn who_a_handle_is_is_read_by_its_handle() {
         assert!(
             !plan.iter().any(|d| d.starts_with("SCAN ") && !d.contains("json_each")),
             "{plan:#?}"
+        );
+        // Each statement's other tables go by one letter, and `g` was
+        // `datalib_nodes`.
+        assert!(
+            !plan.iter().any(|d| {
+                d.starts_with("SEARCH g ")
+                    || (d.starts_with("SEARCH datalib_nodes ") && !d.contains("COVERING"))
+            }),
+            "reads whole rows: {plan:#?}"
         );
     }
 }

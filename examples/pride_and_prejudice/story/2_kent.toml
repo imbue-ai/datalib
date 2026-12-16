@@ -522,17 +522,13 @@ text = "OFF TO BRIGHTON 🌊🌊 do not expect me to write, kisses to everybody 
 
 [[beat]]
 kind = "photo"
-at = 1812-06-14T15:40:00+00:00
+at = 1812-06-14T15:43:00+00:00
 image = "brighton_camp"
 title = "From Lydia: the camp at Brighton"
-caption = """Sent from Brighton, with no message but "SEE ‼️". Mr. Wickham is
-still with the regiment, and Lydia is still with Mr. Wickham."""
-place = "brighton"
+caption = """Saved from Lydia's message to the family. Mr. Wickham is still
+with the regiment, and Lydia is still with Mr. Wickham."""
 people = ["lydia", "wickham"]
 album = "Lydia's"
-spot = "The camp, above Brighton"
-lat = 50.8312
-lon = -0.1196
 
 [[beat]]
 kind = "whatsapp"

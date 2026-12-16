@@ -121,14 +121,12 @@ second scan indexes the first scan's store.
 
 ## Can doltlite's prolly diff work across two separate files?
 
-**No, not directly.** Ordinary SQL crosses an `ATTACH` fine, but a
-diff reads only the connection's main database and resolves commit
-hashes only against its own chunk store: a hash from the attached file
-is `ref not found`, and `other.dolt_diff_files(…)` is refused
-([diffs](/docs/dev/doltlite.md#diffs)).
-
-**But the files can be unified without rescanning anything.** A
-`.doltlite_db` works as a `file://` remote for another one:
+**Not directly.** A diff reads only the connection's main database and
+resolves commit hashes only against its own chunk store, so a hash from
+an `ATTACH`ed file is `ref not found`, and `other.dolt_diff_files(…)`
+is refused ([diffs](/docs/dev/doltlite.md#diffs)). **But the files can
+be unified without rescanning anything**: a `.doltlite_db` works as a
+`file://` remote for another one.
 
 ```sql
 SELECT dolt_remote('add','left','file:///abs/path/before.doltlite_db');
@@ -139,21 +137,19 @@ SELECT dolt_fetch('right');
 SELECT * FROM dolt_diff_files('<left-head>','<right-head>');
 ```
 
-This is what the tool does, into a **throwaway scratch database** in a
-temp dir. Neither input is opened for writing, copied, or modified; they
-are read as remotes and the scratch file is deleted on exit (keep it
-with `--keep-scratch`). The two histories share no ancestor, and the
-diff does not need one — it is a tree diff, not a merge.
-
-Fetching is cheap, because identical subtrees are the same
-content-addressed chunks: a second scan of 20 000 rows that differed by
-one moved directory added 35 KB to the scratch file, 1.9% of its own size.
+The tool fetches both into a scratch database in a temp dir, deleted
+on exit unless `--keep-scratch` is given, and never opens an input for
+writing. The histories share no ancestor, and a tree diff needs none.
+Identical subtrees are the same chunks, so a fetch is cheap: a second
+scan of 20 000 rows that differed by one moved directory added 35 KB,
+1.9% of its own size.
 
 ### Two commits in one file work directly
 
-If both refs already live in one file — branches, or any two commit
-hashes — there is nothing to unify and the tool skips the scratch
-database entirely. The viewer accepts any mix:
+If both refs live in one file, there is nothing to unify and the tool
+skips the scratch database. Each side is `PATH[#REF]`, where `REF` is
+a branch, `HEAD~2` or a commit hash, resolved with `dolt_hashof` in its
+own file before anything is unified; `#REF` defaults to `HEAD`.
 
 ```sh
 # two independent scan files (unified via file:// fetch)
@@ -163,26 +159,17 @@ datalib-dirtree-diff --left before.doltlite_db --right after.doltlite_db -o d.ht
 datalib-dirtree-diff --left a.doltlite_db#main --right b.doltlite_db#9447a1f5… -o d.html
 ```
 
-Each side is `PATH[#REF]`, where `REF` is a branch, `HEAD~2`, or a
-commit hash, resolved with `dolt_hashof` inside its own file before
-anything is unified. `#REF` defaults to `HEAD`.
-
 ### Writing several roots into one file
 
 `datalib-file-inventory --branch <name>` scans a root into its own
-branch of a shared file, as in §"The short version". Each scan's
-`scan_meta.id` defaults to its root's directory name, so standalone runs
-need no identifier. Pass `--source-id` when you want to choose one — the
-pipeline does, because there a source's identity comes from its config
-entry and outlives any particular path.
-
-The checkout is file_inventory's `RawDb::checkout_branch`
-(`etl/providers/file_inventory/src/ingest/db.rs`), covered by file_inventory's
-`tests/file_inventory_tests/branch_scan.rs`. It connects to the branch with
-`dolt_connect_branch`, which writes nothing, and creates the branch
-with `dolt_checkout('-b', …)` only when that connect fails, then reads
-the active branch back. The branch
-is per connection, so the pool keeps its one connection for good
+branch of a shared file (file_inventory's
+[INGEST.md](../etl/providers/file_inventory/INGEST.md) §"Several roots
+in one file: branches"). A scan's `scan_meta.id` defaults to its root's
+directory name; the pipeline passes `--source-id`, because a source's
+identity comes from its config entry. The checkout is
+`RawDb::checkout_branch` (`etl/providers/file_inventory/src/ingest/db.rs`,
+tested by `tests/file_inventory_tests/branch_scan.rs`). The branch is
+per connection, so the pool keeps its one connection for good
 ([branches, HEAD and the working set](/docs/dev/doltlite.md#branches-head-and-the-working-set);
 `etl/README.md` §"Every pool is size 1 and never recycled").
 
@@ -341,7 +328,7 @@ Distinguishing `deleted` from `gone (copy remains)` is not free: it asks
 whether a digest exists *anywhere* on the other side, and neither table
 carries a secondary index on `blake3` (deliberately —
 [`STORAGE_NOTES.md`](../etl/providers/file_inventory/src/ingest/STORAGE_NOTES.md)
-§2 measures what one costs). A directory digest is
+decision 2 says what one costs). A directory digest is
 looked up in `dirs`, which is small enough not to matter; a file digest
 costs one whole-corpus scan of `files`, however many digests are
 wanted, since they go in as one bound array. It runs only for
@@ -399,36 +386,18 @@ diff across each other.
 
 ## What a subtree move costs, and why
 
-Both tables are keyed by **root-relative path**, which is what makes
-any of this possible: two scans taken at different absolute locations
-compare directly, with the absolute root kept separately in
-`scan_meta`.
-
-The trade-off shows up on exactly the operation this tool exists for.
-Because the path *is* the key, renaming a directory rewrites the key of
-every descendant, so in `files` a subtree move lands as two rows per
-file. Measured against synthetic scans where one top-level directory
-was renamed and nothing else changed:
-
-| files under the moved dir | `dolt_diff_files` rows | `dolt_diff_dirs` rows |
-|---|---|---|
-| 5 000 | 10 000 | 23 |
-| 50 000 | 100 000 | 23 |
-
-Linear in the files, and constant in the directories — which is why
-directories have their own table and why this tool reads that table
-first (§"Directories first"). The alternative —
-an index on `kind` — would not have helped: a diff pushes no predicate
-down and `dolt_at_<t>` seeks only a primary-key equality
-([query plans](/docs/dev/doltlite.md#query-plans-and-indexes)), so a
-filter on `kind` saves transfer and never the walk, and a secondary
-index on a TEXT-keyed table re-stores the path per row.
-
-Keying on path components instead (parent id + name) would turn the
-100 000-row diff into a single changed row. It would also cost the
-property the prolly diff currently leans on — a full-path PK means the
-clustered order *is* depth-first tree order, so a subtree is contiguous
-— and it would make every path read a recursive walk.
+Both tables are keyed by **root-relative path**, so scans taken at
+different absolute locations compare directly; the absolute root is in
+`scan_meta`. The price: a renamed directory rewrites every
+descendant's key, so a subtree move is two `files` diff rows per file
+(100 000 for a 50 000-file directory, on synthetic scans) while the
+`dirs` diff stayed at 23 rows. Hence the `dirs` table, read first
+(§"Directories first"). An index on `kind` would not help, since a diff
+pushes no predicate down
+([query plans](/docs/dev/doltlite.md#query-plans-and-indexes)). Keying
+on parent id and name would make a move one changed row, but lose the
+depth-first order that keeps a subtree contiguous, and make every path
+read a recursive walk.
 
 ## Limits
 

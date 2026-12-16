@@ -29,7 +29,7 @@ import {
   people,
   linkHandle,
   unlinkHandle,
-  whoFrom,
+  sourcesSay,
   peopleTitle,
   contactLook,
   decorateHandles,
@@ -37,6 +37,7 @@ import {
 } from "./contacts";
 import { chipMenuOf, chipName, chipOf, everythingWith } from "./chipActions";
 import type { BodyPiece } from "@/api";
+import type { LiveHandlers } from "@/live";
 import { renderDocument } from "./renderDocument";
 
 function dom(html: string): HTMLElement {
@@ -569,6 +570,128 @@ describe("an edit to a link", () => {
   });
 });
 
+/** One Yes to an agent's suggestion asked the index again about everyone
+ *  the page had drawn. The index does not know your contacts, so every
+ *  answer came back the same, and on a large library each took 20 seconds
+ *  that every other read of the index waited behind. */
+describe("what an edit to a contact asks again", () => {
+  const RIKER = "email:riker@enterprise.test";
+  const WORF = "email:worf@enterprise.test";
+  const mine = contact("datalib_contacts", "Will Riker", [[RIKER, null]]);
+  const atIndex = contact("mail", "William Riker", [[RIKER, null]]);
+
+  /** A page of its own over a server that counts what it is asked. */
+  async function page() {
+    const server = {
+      asked: { people: 0, resolve: 0 },
+      resolved: {} as Record<string, NormalizedContact[]>,
+      atIndex,
+      /** What `/people` waits for before it answers. */
+      index: Promise.resolve(),
+      indexStatus: 200,
+    };
+    vi.stubGlobal("fetch", async (url: string) => {
+      const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
+      if (url.endsWith("/people")) {
+        server.asked.people++;
+        await server.index;
+        return json(indexAnswer({ [RIKER]: [server.atIndex] }), server.indexStatus);
+      }
+      if (url.endsWith("/resolve")) {
+        server.asked.resolve++;
+        return json({ resolved: server.resolved });
+      }
+      return json({ confirmed: 1 });
+    });
+    let live: LiveHandlers = {};
+    vi.resetModules();
+    vi.doMock("@/live", async () => ({
+      ...(await vi.importActual<typeof import("@/live")>("@/live")),
+      subscribeLive: (handlers: LiveHandlers) => {
+        live = handlers;
+        return () => {};
+      },
+    }));
+    const contacts = await import("./contacts");
+    return { server, live: () => live, ...contacts };
+  }
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.doUnmock("@/live");
+  });
+
+  it("is the contacts app, and not the index", async () => {
+    const { server, people, confirmReview } = await page();
+    await people.ask([RIKER, WORF]);
+    expect(server.asked).toEqual({ people: 1, resolve: 1 });
+    const told: string[][] = [];
+    people.subscribe((handles) => told.push([...handles]));
+
+    server.resolved = { [RIKER]: [mine] };
+    await confirmReview([RIKER]);
+    await people.ask([RIKER, WORF]);
+
+    expect(people.get(RIKER)).toEqual({ mine: [mine], sourceContacts: [atIndex] });
+    expect(told).toEqual([[RIKER]]);
+    expect(server.asked).toEqual({ people: 1, resolve: 2 });
+  });
+
+  it("is the same for an edit made elsewhere, and everything after missed frames", async () => {
+    const { server, live, people } = await page();
+    await people.ask([RIKER]);
+
+    server.resolved = { [RIKER]: [mine] };
+    live().root?.({ kind: "table_changed", table: "curated" });
+    await people.ask([RIKER]);
+    expect(people.get(RIKER)?.mine).toEqual([mine]);
+    expect(server.asked).toEqual({ people: 1, resolve: 2 });
+
+    live().resync?.();
+    await people.ask([RIKER]);
+    expect(server.asked).toEqual({ people: 2, resolve: 3 });
+  });
+
+  it("is not what a sync does: that asks the index alone, once for a burst", async () => {
+    const { server, live, people } = await page();
+    await people.ask([RIKER]);
+    const told: string[][] = [];
+    people.subscribe((handles) => told.push([...handles]));
+
+    const renamed = { ...atIndex, names: ["Captain Riker"] };
+    server.atIndex = renamed;
+    live().root?.({ kind: "index_changed" });
+    live().root?.({ kind: "index_changed" });
+    await vi.waitFor(() => expect(people.get(RIKER)?.sourceContacts).toEqual([renamed]));
+    expect(told).toEqual([[RIKER]]);
+    expect(server.asked).toEqual({ people: 2, resolve: 1 });
+  });
+
+  it("shows while the index is still answering about someone else", async () => {
+    const { server, people, linkHandle } = await page();
+    await people.ask([RIKER]);
+
+    server.index = new Promise(() => {});
+    people.lookup(WORF);
+    await vi.waitFor(() => expect(server.asked).toEqual({ people: 2, resolve: 2 }));
+    server.resolved = { [RIKER]: [mine] };
+    await linkHandle(RIKER, mine.key);
+    await people.ask([RIKER]);
+    expect(people.get(RIKER)).toEqual({ mine: [mine], sourceContacts: [atIndex] });
+    expect(people.get(WORF), "only half answered").toBeUndefined();
+  });
+
+  it("leaves someone the index could not answer about unknown, to be asked again", async () => {
+    const { server, people } = await page();
+    server.indexStatus = 500;
+    await people.ask([RIKER]);
+    expect(people.get(RIKER)).toBeUndefined();
+
+    server.indexStatus = 200;
+    await people.ask([RIKER]);
+    expect(people.get(RIKER)?.sourceContacts).toEqual([atIndex]);
+  });
+});
+
 describe("a conversation titled by its people", () => {
   /** A chat named after its people was titled with the text the source
    *  showed, so a WhatsApp stranger read as a raw id and a group as a
@@ -751,7 +874,7 @@ describe("your contact's name", () => {
 
 /** An answer about one handle that held another's numbers would change with
  *  whatever chips happened to be drawn beside it. */
-describe("whoFrom", () => {
+describe("sourcesSay", () => {
   it("takes only what the answer says of its handle", () => {
     const gomez = { ...contact("book", "Sonya Gomez", []), handles: [] };
     const written = (value: string): NormalizedContact => ({
@@ -764,18 +887,16 @@ describe("whoFrom", () => {
       pages: {},
       full_numbers: { "555-0147": ["tel:+12025550147"], "555-0199": ["tel:+12025550199"] },
     };
-    expect(whoFrom(answer, "email:a@b.org", [])).toEqual({
-      mine: [],
+    expect(sourcesSay(answer, "email:a@b.org")).toEqual({
       sourceContacts: [written("555-0147")],
       fullNumbers: { "555-0147": ["tel:+12025550147"] },
     });
-    expect(whoFrom(answer, "tel:+12025550199", [])).toEqual({
-      mine: [],
+    expect(sourcesSay(answer, "tel:+12025550199")).toEqual({
       sourceContacts: [],
       sameDigits: [written("555-0199")],
       fullNumbers: { "555-0199": ["tel:+12025550199"] },
     });
-    expect(whoFrom(answer, "email:nobody@b.org", [])).toEqual({ mine: [], sourceContacts: [] });
+    expect(sourcesSay(answer, "email:nobody@b.org")).toEqual({ sourceContacts: [] });
   });
 });
 

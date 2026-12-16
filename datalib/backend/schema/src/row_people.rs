@@ -147,6 +147,14 @@ pub const ROW_PEOPLE_DDL: &[&str] = &[
      WHERE role = 'account'",
 ];
 
+/// The source of each row [`ROW_PEOPLE_DDL`] holds a line of, by the row's
+/// id: how often a source showed a name reads it here rather than from
+/// `datalib_nodes`, whose rows are so wide that each one read is a page
+/// from the disk. Apart from `row_people`, and a part of the index's file
+/// of its own, so that adding it refills it alone.
+pub const ROW_SOURCES_DDL: &str = "CREATE TABLE IF NOT EXISTS row_sources (\
+     row_id INTEGER PRIMARY KEY, source_id TEXT NOT NULL)";
+
 #[cfg(test)]
 mod tests {
     use super::*;

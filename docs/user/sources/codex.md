@@ -9,8 +9,7 @@ outputs folded away.
 
 No credentials and nothing to export: an empty `sessions` table reads
 the standard home, `~/.codex`. Give it a `path` for a copy of that
-folder from another machine. A thread Codex later deletes stays in the
-mirror.
+folder from another machine.
 
 ### Limitations
 
@@ -19,8 +18,7 @@ mirror.
   machine, from the oldest Codex still keeps.** A rollout is the file
   Codex writes for one thread, in the terminal, `codex exec` or an IDE;
   a sub-agent thread is a rollout of its own. This source takes no
-  `since`: everything on disk is read. `path` points it at another
-  Codex home, such as a copy from another machine.
+  `since`: everything on disk is read.
 - **A Codex home somewhere else is not read unless `path` names it.**
   The `CODEX_HOME` variable, which moves Codex's home, is not read.
   Tasks run on Codex cloud are not read. This is Datalib's
@@ -94,21 +92,6 @@ typed, by "Me"), `LLM Response` (by the turn's model), `LLM Thinking`, `Tool Cal
 `System` (a compaction note). Nothing is rendered as a time series or
 occurrences.
 
-The raw store is `<data_root>/<group id>/ingest/entities.doltlite_db`.
-`transcripts` has one row per rollout, `records` one row per line of it,
-every kind of line kept.
-
-Two things agents get wrong:
-
-- **"Me"**: a `response_item` of type `message` and role `user` is not
-  always the person; Codex puts its AGENTS.md and other notes there too.
-  From 0.155, the person's parts are tagged `user.text` in
-  `internal_chat_message_metadata_passthrough.content_item_kinds`; before
-  that, an `event_msg` of type `user_message` is the one record of what
-  was typed.
-- **Order is `records.line_no`**, not `id`: `id` is text
-  (`<thread id>#<line>`), so `#10` sorts before `#9`.
-
 ## The raw store
 
 The store holds the rollout files Codex keeps on this machine.
@@ -142,9 +125,15 @@ written.
 | a turn | `payload.turn_id` of a `turn_context` line |
 | the file on disk | `transcripts.rel_path`, under the Codex home (`sessions/…` or `archived_sessions/…`) |
 
-**Me.** What the person typed is, from Codex 0.155, a `message` whose
-parts are tagged `user.text`; before that, an `event_msg` of type
-`user_message`. There is no account: a rollout names none.
+Order a thread by `records.line_no`, not `id`: `id` is text, so `#10`
+sorts before `#9`.
+
+**Me.** A `message` with role `user` is not always the person: Codex
+puts its AGENTS.md and other notes there too. What the person typed is,
+from Codex 0.155, a `message` whose parts are tagged `user.text` (in
+`internal_chat_message_metadata_passthrough.content_item_kinds`);
+before that, an `event_msg` of type `user_message`, the one record of
+what was typed. There is no account: a rollout names none.
 
 **What the person typed in one thread, Codex 0.155 and later:**
 

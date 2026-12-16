@@ -1151,8 +1151,7 @@ async fn entries<'a>(
 /// Every label a person made, read from the Annotations store without
 /// being its writer; `None` on a library with no Annotations store. The
 /// Annotations applet places them, but no applet can ask another, so this
-/// one reads its store, as `datalib-http` reads the mutes: fine while we
-/// own both.
+/// one reads its store: fine while we own both.
 async fn all_labels(root: &Path) -> anyhow::Result<Option<Vec<Label>>> {
     let Some(reader) = datalib_annotations::read::AnnotationsReader::open(root).await? else {
         return Ok(None);

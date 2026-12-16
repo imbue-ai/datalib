@@ -24,7 +24,7 @@ use crate::tree;
 
 /// The render unit the albums, keywords and people are emitted under,
 /// read from their tables whole. Each photo is a render unit of its own,
-/// keyed by its `ZUUID` (`apple_photos/INGEST.md` § "Rendering").
+/// keyed by its `ZUUID` (`apple_photos_render/TRANSLATE.md`).
 const CONTAINERS: &str = "containers";
 
 pub fn plan_render(

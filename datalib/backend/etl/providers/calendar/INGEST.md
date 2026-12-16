@@ -1,30 +1,19 @@
 # calendar — what each upstream does
 
-What the downloaders rely on, and how each fact was established. How the
-events read is in
+What the downloaders rely on, and how each fact was established. How to
+sign in, what is left out, and each table's columns are on the source's
+page, [`docs/user/sources/calendar.md`](../../../../../docs/user/sources/calendar.md)
+(`datalib-step help calendar`). How the events read is in
 [`calendar-common/README.md`](../../calendar-common/README.md).
 
 ## The raw store
 
-One row per event in the upstream's own shape, keyed
-`{calendar_id}#{event id}`:
-
-- `ics_objects` — an iCalendar object per `UID`: the event, or a series
-  with its changed occurrences, exactly as CalDAV stores a resource.
-  The `.ics` method splits a file into the same shape, carrying the
-  `VTIMEZONE`s each event names.
-- `google_events` — a Google event resource verbatim. A changed or
-  cancelled occurrence is its own row naming its series. Its `etag`
-  and `updated` are in the sidecar's `volatile_payload`: Google bumps
-  them on hundreds of events at once with nothing else changed. The
-  summary's `updated` counts only an event whose payload differs from
-  the stored one, so such a re-stamp is not counted.
-- `calendly_events` — a Calendly scheduled event as the listing sent
-  it, its `event_memberships` and `event_guests` put in a fixed order
-  (by user URI, by address). `listing_hash` is the blake3 of that
-  payload. Its calendar is the signed-in user (below).
-- `calendly_invitees` — the invitees of one scheduled event, keyed
-  like the event, payload `{"invitees": [...]}` in booking order.
+The `.ics` method splits a file into the shape CalDAV stores a
+resource in, one object per `UID`, carrying the `VTIMEZONE`s each
+event names. The summary's `updated` counts only a Google event whose
+payload differs from the stored one, so Google's re-stamping of `etag`
+and `updated` is not counted. A Calendly event's `event_memberships`
+are sorted by user URI and its `event_guests` by address.
 
 Calendly's own shape is kept, rather than turned into iCalendar or
 Google's, because two of the things it holds have no place in either:
@@ -51,20 +40,15 @@ absence until a later run carries the listing to its end. Both tables are
 
 ## A window (`since` / `until`)
 
-Measured live. Neither service can resume a time-bounded
-listing from a sync token — Google refuses `syncToken` beside
-`timeMin`/`timeMax`, and CalDAV's `sync-collection` has no time bound —
-so a windowed calendar is listed whole every run, whatever the listing
-no longer names is dropped, and the calendar's token is cleared.
+That neither service can resume a time-bounded listing from a sync
+token was measured live. A windowed calendar's token is cleared.
 
-Either end may be an offset from the run's day (`since = "-2d"`,
-`until = "+21d"`; the grammar is
-[`config_model.md`](/docs/dev/config_model.md#time-windows-since-and-until)),
-which the processor turns into dates each run (`Window::resolve`). Such a window slides, and
-since what the listing no longer names is dropped, the store holds the
-window as it stands on the last run: an event that has slid out of it
-goes, the same as one deleted upstream. The listing cannot tell the
-two apart without expanding each stored series' recurrence.
+An offset (the grammar is
+[`config_model.md`](/docs/dev/config_model.md#time-windows-since-and-until))
+is turned into dates each run by the processor (`Window::resolve`). An
+event that has slid out of the window goes the same as one deleted
+upstream: the listing cannot tell the two apart without expanding each
+stored series' recurrence.
 
 - **Google**: `singleEvents=false` with `timeMin`/`timeMax` returns
   every series with an occurrence in the window (one from 2016 that
@@ -120,13 +104,15 @@ Which credential to use, and how to make it read-only, is in
 The loop is `datalib_etl_web::dav::sync`, which CardDAV shares: each page
 of a listing is one transaction (what it names, what came with its
 data, the deletions, the token), then what is listed and not held is
-fetched by `multiget` through `datalib_etl_web::owed`. A listing that stops
-short leaves a `listing:calendar <name>` problem and deletes nothing
-until a later run carries it to the end. An object with no `VEVENT`
-`UID` is held at its etag with a warning on its `listed_dav_resources` row,
-and not asked for again until the listing names it at a new etag. A
-server without `sync-collection` fails the calendar: there is no second
-way to list one, apart from the window's `calendar-query` above.
+fetched by `multiget` through `datalib_etl_web::owed`. A server
+without `sync-collection` can be listed only by the window's
+`calendar-query` above.
+
+The home's listing of calendars (or address books) is whole by nature:
+a collection it no longer names is deleted with everything stored for
+it. A `Depth: 1` listing answers for the home itself too, so one that
+names nothing at all (a 200 with an empty body) is not an empty home:
+it fails the run and deletes nothing (`dav::list_members`).
 
 ## Google Calendar — measured against a live account
 
@@ -138,7 +124,11 @@ latchkey permission (or a gateway's) has to allow both:
 
 - `/users/me/calendarList`, every run, even with `calendars` set: it
   is how a calendar is found by name and how one removed from the
-  account is noticed.
+  account is noticed. A calendar the list no longer names is deleted
+  with its events, unless the list held a calendar with no `id`, which
+  could be any stored one: then nothing is deleted and a
+  `listing:calendars` row says so. A reply with no `items` fails the
+  run.
 - `/calendars/<id>/events`, for each calendar mirrored.
 
 The events call is
@@ -158,11 +148,9 @@ listing cut off before its last page kept no token and starts again.
 - **An invalid or expired sync token** is a `410` whose error reason is
   `fullSyncRequired`.
 - **Every event had an `id`**, across about 7,500 on the first pages of
-  7 calendars. One without cannot be stored, and could be any stored
-  event, so a listing that meets one deletes nothing it did not name,
-  leaves the sync token where it was, says so on the calendar's
-  `listing:` row and ends the run `incomplete`; the next run lists the
-  calendar again.
+  7 calendars. One without could be any stored event, so a listing that
+  meets one ends the run `incomplete`; the page says what else it
+  does.
 - **Pages come in no particular order.** A full listing names a deleted
   series as a `cancelled` resource, and its occurrences may come on
   either side of it, so what a listing cancelled is carried across its
@@ -215,12 +203,10 @@ Sources relied on:
   [rate limits](https://developer.calendly.com/api-docs/overview/rate-limits.md)
   and [personal access tokens](https://developer.calendly.com/docs/authentication/how-to-authenticate-with-personal-access-tokens.md).
 
-**Sign-in.** latchkey's built-in `calendly` service holds a personal
-access token (`latchkey auth set calendly -H "Authorization: Bearer
-<token>"`); it has no browser login, so the wizard offers only the
-paste. The reference names the scopes the three calls need:
-`users:read` and `scheduled_events:read`. A `401` or `403` ends the
-run and says how to store a token.
+**Sign-in.** latchkey's built-in `calendly` service has no browser
+login, so the wizard offers only the paste. The reference names the
+scopes the three calls need. A `401` or `403` ends the run and says
+how to store a token.
 
 **What one run does.**
 
@@ -252,10 +238,9 @@ run and says how to store a token.
    failures in a row end the loop for the run.
 
 So a second run with nothing new costs `1 + ⌈meetings / 100⌉`
-requests. Rate limits are 500 requests a minute per user on a paid
-plan and 50 on the free one; a `429` is waited out for the
-`X-RateLimit-Reset` seconds Calendly sends (the reference names that
-header, not `Retry-After`).
+requests. A `429` is waited out for the `X-RateLimit-Reset` seconds
+Calendly sends (the reference names that header, not `Retry-After`);
+the page gives the limits.
 
 **Unverified, and worth checking on the first live run:**
 
@@ -277,15 +262,3 @@ header, not `Retry-After`).
   (the first host as organizer), it is lost.
 - `start_time`'s precision (`2020-01-02T03:04:05.678123Z` in the
   reference) and that it is always UTC.
-
-**Inspecting the result.** Stock `sqlite3` cannot open the store;
-`datalib-doltlite` can (or `.dump` it into plain SQLite first):
-
-```sh
-db=<root>/<source id>/ingest/entities.doltlite_db
-datalib-doltlite -readonly $db "SELECT id, start_time, status FROM calendly_events ORDER BY start_time;"
-# Meetings whose invitees are owed: never fetched, or fetched for an older listing.
-datalib-doltlite -readonly $db "SELECT e.id FROM calendly_events e LEFT JOIN calendly_invitees_bookkeeping b ON b.id = e.id WHERE b.held_version IS NOT e.listing_hash OR b.fetched_at_utc IS NULL;"
-# Every answer to a booking question.
-datalib-doltlite -readonly $db "SELECT i.id, json_extract(q.value, '$.question'), json_extract(q.value, '$.answer') FROM calendly_invitees i, json_each(json_extract(i.payload, '$.invitees')) v, json_each(json_extract(v.value, '$.questions_and_answers')) q;"
-```

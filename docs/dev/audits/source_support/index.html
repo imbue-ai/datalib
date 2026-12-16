@@ -1,0 +1,325 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Source support audit</title>
+<meta name="claude:search" content="An internal grid of data sources: every product a person keeps data in, each way to get that data out (public API, MCP server, undocumented web API, export, local database), and how well Latchkey and Datalib support each. Rows regroup by company, category or mechanism by dragging columns into the group bar, like a pivot table. Lens buttons narrow it to what Latchkey lacks, what Datalib lacks, and what rests on undocumented APIs.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@100..125,400..800&display=swap" rel="stylesheet">
+<style>
+/* VOICE: a timetable office's working sheet: exact, dense, unadorned.
+   IDEA: a departures board for data: every product, every way out, and whether our trains run there.
+   PICTURE: the grid itself, with a linear userbase bar that lets the giants dwarf the rest.
+   COLOUR and TYPE: white and black, one signal red for thin ice, one grey; Archivo wide for heads.
+   LAYOUT: one thick top rule, title and counts on the left edge, lenses and groupings in a row, grid to the bottom. */
+:root{color-scheme:light dark;--bg:light-dark(#fff,#0e0e0e);--ink:light-dark(#111,#eee);--mute:light-dark(#6b6b6b,#9a9a9a);--rule:light-dark(#111,#eee);--red:#e4002b;--ok:light-dark(#0b6b3a,#5fd08f);--part:light-dark(#8a5a00,#e0b050);--chip:light-dark(#f1f1f1,#1d1d1d)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html{height:100%}
+body{height:100vh;height:100dvh;margin:0;background:var(--bg);color:var(--ink);font:15px/1.45 Archivo,system-ui,sans-serif;display:flex;flex-direction:column;overflow-x:clip}
+header{border-top:8px solid var(--rule);padding:14px max(2vw,14px) 8px}
+h1{font:800 clamp(22px,2.6vw,34px)/1.05 Archivo,sans-serif;font-stretch:112%;margin:0 0 4px;text-wrap:balance}
+.sub{color:var(--mute);margin:0 0 10px;max-width:110ch;font-size:13px}
+.stats{display:grid;gap:4px;margin:0 0 10px}
+.stats .line{display:flex;flex-wrap:wrap;align-items:baseline;gap:2px 10px}
+.stats .who{font:800 14px Archivo,sans-serif;font-stretch:112%;min-width:7.5em}
+.stats .line div{display:flex;align-items:baseline;gap:5px}.stats b{font:800 19px/1.1 Archivo,sans-serif;font-stretch:112%;font-variant-numeric:tabular-nums}
+.stats span{color:var(--mute);font-size:13px}.stats i{font-style:normal;color:var(--mute)}
+.bar-row{display:flex;flex-wrap:wrap;gap:8px 18px;align-items:center}
+.bar-row .lab{font-size:13px;color:var(--mute)}
+.seg{display:flex;flex-wrap:wrap;gap:4px}
+.seg button{font:600 13px Archivo,sans-serif;min-height:32px;padding:0 10px;border:1.5px solid var(--ink);background:transparent;color:var(--ink);cursor:pointer}
+.seg button[aria-pressed=true]{background:var(--ink);color:var(--bg)}
+.seg button.red[aria-pressed=true]{background:var(--red);border-color:var(--red);color:#fff}
+.seg button:focus-visible,input:focus-visible{outline:3px solid var(--red);outline-offset:2px}
+input[type=search]{font:16px Archivo,sans-serif;min-height:32px;padding:0 10px;border:1.5px solid var(--ink);background:var(--bg);color:var(--ink);width:min(260px,100%)}
+.lens-note{font-size:13px;color:var(--mute);margin:6px 0 0}.lens-note:empty{display:none}
+main{flex:1 1 0;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,320px);grid-template-rows:minmax(0,1fr);min-height:360px;border-top:1.5px solid var(--rule)}
+#grid{height:100%;min-height:0}
+aside{border-left:1.5px solid var(--rule);padding:14px 16px;overflow:auto;font-size:14px}
+aside h2{font:800 20px/1.1 Archivo,sans-serif;font-stretch:112%;margin:0 0 4px}
+aside h3{font:700 13px Archivo,sans-serif;margin:14px 0 4px;color:var(--mute)}
+aside ul{margin:0;padding-left:18px}aside a{color:inherit;overflow-wrap:anywhere}
+aside .empty{color:var(--mute)}
+@media(max-width:1000px){main{grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,1fr) minmax(0,30vh)}aside{border-left:0;border-top:1.5px solid var(--rule)}}
+.ub{display:flex;align-items:center;gap:6px;height:100%}
+.ub i{display:block;height:10px;background:var(--ink);flex:none}
+.ub em{font-style:normal;font-variant-numeric:tabular-nums;color:var(--mute);font-size:12px;flex:none}
+.c-yes{color:var(--ok);font-weight:700}.c-part{color:var(--part);font-weight:700}.c-no{color:var(--mute)}.c-red{color:var(--red);font-weight:700}
+#status{padding:20px;color:var(--mute)}
+</style>
+</head>
+<body>
+<header>
+  <h1>Where a person's data lives, and how we reach it</h1>
+  <p class="sub" id="asof">Each row is one way to get data out of one product. Drag a column header into the bar above the grid to group by it.</p>
+  <div class="stats" id="stats"></div>
+  <div class="bar-row">
+    <span class="lab">Show</span>
+    <div class="seg" id="lenses">
+      <button data-lens="all" aria-pressed="true">Everything</button>
+      <button data-lens="lk_gap">Latchkey is missing</button>
+      <button data-lens="lk_other">Another way in</button>
+      <button data-lens="dl_gap">Datalib is missing, Latchkey can</button>
+      <button data-lens="thin" class="red">On thin ice</button>
+    </div>
+    <span class="lab">Group by</span>
+    <div class="seg" id="groups">
+      <button data-g="company,product" aria-pressed="true">Company</button>
+      <button data-g="category,product">Category</button>
+      <button data-g="kind,product">Mechanism</button>
+      <button data-g="service,product">Service</button>
+      <button data-g="">Nothing</button>
+    </div>
+    <input type="search" id="q" placeholder="Search" aria-label="Search the grid">
+  </div>
+  <p class="lens-note" id="lensnote"></p>
+</header>
+<main>
+  <div id="grid"><div id="status">Loading the audit…</div></div>
+  <aside id="detail"><p class="empty">Pick a row to see its notes, caveats and sources.</p></aside>
+</main>
+<!-- BAKED DATA -->
+<script src="https://cdn.jsdelivr.net/npm/ag-grid-enterprise@36.3.0/dist/ag-grid-enterprise.min.js"></script>
+<script>
+{
+const LENSES = {
+  all: ['Everything', () => true],
+  lk_gap: ['Products Latchkey cannot sign in to at all, and each live way in over HTTP (an API, an MCP server, a protocol or a private web API) that anyone, or anyone on a paid plan, could use. Ways open only to businesses, approved partners or some regions are left out; see the Audience column.', r => r.lk_standing === 'missing'],
+  lk_other: ['Live ways in over HTTP that Latchkey has no service for, on a product it already signs in to some other way: an MCP server beside a REST API, for example.', r => r.lk_standing === 'other_way'],
+  dl_gap: ['A mechanism Latchkey already signs in to that no Datalib source reads.', r => r.datalib_gap],
+  thin: ['A mechanism Latchkey or Datalib relies on today that could break without notice: a private web API, a captured browser session, bot protection, a token that cannot be refreshed, a reverse-engineered format, a ToS risk, a legacy endpoint, or an announced policy change.', r => r.on_thin_ice],
+};
+const REACHABLE = new Set(['public_api', 'mcp_server', 'standard_protocol', 'undocumented_web_api']);
+let SERIOUS = new Set();
+const LK_HAS = new Set(['built_in', 'plugin', 'registered']);
+const DL_HAS = new Set(['supported', 'partial']);
+let lens = 'all', grid, vocab = {};
+
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const human = n => !n ? '' : n >= 1e9 ? (n / 1e9) + 'B' : n >= 1e6 ? (n / 1e6) + 'M' : n >= 1e3 ? (n / 1e3) + 'K' : String(n);
+
+const OPEN = new Set(['anyone', 'paid_plan']);
+function standing(m, productHasLatchkey) {
+  const s = (m.latchkey || {}).support;
+  if (LK_HAS.has(s)) return 'signs_in';
+  if (s === 'not_applicable') return 'no_web_sign_in';
+  if (!REACHABLE.has(m.kind) || !(m.status === 'ga' || m.status === 'beta')) return 'other';
+  if (productHasLatchkey) return 'other_way';
+  return OPEN.has(m.audience) ? 'missing' : 'restricted';
+}
+
+function flatten(doc) {
+  const rows = [];
+  for (const co of doc.companies) for (const p of co.products) {
+   const productHasLatchkey = p.mechanisms.some(m => LK_HAS.has((m.latchkey || {}).support));
+   for (const m of p.mechanisms) {
+    const lk = m.latchkey || {}, dl = m.datalib || {};
+    const thin = (m.thin_ice || []).map(t => t.kind);
+    const lkHas = LK_HAS.has(lk.support), dlHas = DL_HAS.has(dl.support);
+    rows.push({
+      company: co.company, product: p.product, category: p.category,
+      userbase: p.estimated_userbase, userbase_basis: p.userbase_basis, product_notes: p.notes,
+      kind: m.kind, name: m.name, status: m.status, docs_url: m.docs_url,
+      incremental: m.incremental, incremental_how: m.incremental_how,
+      solid_incremental: m.incremental === 'yes',
+      write: m.write_access, write_how: m.write_how, auth: m.auth,
+      audience: m.audience, service: m.service, lk_standing: standing(m, productHasLatchkey),
+      undocumented: m.kind === 'undocumented_web_api',
+      lk_support: lk.support, lk_services: (lk.services || []).join(', '), lk_notes: lk.notes,
+      dl_support: dl.support, dl_source: [dl.source_type, dl.method].filter(Boolean).join(' / '), dl_notes: dl.notes,
+      thin_ice: thin.join(', '), thin_list: m.thin_ice || [], caveats: m.caveats || [], sources: m.sources || [],
+      on_thin_ice: (lkHas || dlHas) && thin.some(k => SERIOUS.has(k)),
+      datalib_gap: lkHas && !dlHas,
+    });
+   }
+  }
+  return rows;
+}
+
+function pill(map) {
+  return p => {
+    const v = p.value; if (v == null || v === '') return '';
+    const cls = map[v] || 'c-no';
+    return `<span class="${cls}">${esc(String(v).replace(/_/g, ' '))}</span>`;
+  };
+}
+const tri = pill({yes: 'c-yes', partial: 'c-part', no: 'c-no', unknown: 'c-no'});
+const lkPill = pill({built_in: 'c-yes', plugin: 'c-yes', registered: 'c-part', none: 'c-no', not_applicable: 'c-no'});
+const dlPill = pill({supported: 'c-yes', partial: 'c-part', none: 'c-no'});
+const boolCell = red => p => p.value === true ? `<span class="${red ? 'c-red' : 'c-yes'}">yes</span>` : p.value === false ? '<span class="c-no">no</span>' : '';
+
+let maxUserbase = 1;
+function userbaseCell(p) {
+  const v = p.value; if (!v) return '';
+  const w = Math.max(0.5, 100 * v / maxUserbase);
+  return `<div class="ub"><i style="width:${w * 0.7}%"></i><em>${esc(human(v))}</em></div>`;
+}
+const sameOrBlank = p => { const vs = new Set(p.values.filter(v => v != null && v !== '')); return vs.size === 1 ? [...vs][0] : null; };
+const anyTrue = p => p.values.some(v => v === true);
+const bestOf = order => p => p.values.reduce((best, v) => (order.indexOf(v) >= 0 && (best == null || order.indexOf(v) < order.indexOf(best)) ? v : best), null);
+const AUDIENCE_ORDER = ['anyone', 'paid_plan', 'business', 'partner', 'region'];
+const audPill = pill({anyone: 'c-yes', paid_plan: 'c-part', business: 'c-no', partner: 'c-no', region: 'c-no'});
+const BEST_NOTE = 'On a group row: the best across all its mechanisms, including any the lens hides.';
+
+function columns() {
+  const g = { enableRowGroup: true };
+  return [
+    { field: 'company', ...g, filter: 'agSetColumnFilter', width: 140, aggFunc: sameOrBlank },
+    { field: 'product', ...g, filter: 'agSetColumnFilter', width: 170 },
+    { field: 'category', ...g, filter: 'agSetColumnFilter', width: 140, aggFunc: sameOrBlank },
+    { field: 'userbase', headerName: 'Users (linear)', width: 170, aggFunc: 'max', cellRenderer: userbaseCell, filter: 'agNumberColumnFilter', sort: 'desc' },
+    { field: 'kind', headerName: 'Mechanism', ...g, filter: 'agSetColumnFilter', width: 165, valueFormatter: p => (p.value || '').replace(/_/g, ' ') },
+    { field: 'lk_support', headerName: 'Latchkey', ...g, width: 115, cellRenderer: lkPill, aggFunc: bestOf(['built_in', 'plugin', 'registered', 'none', 'not_applicable']), headerTooltip: BEST_NOTE, filter: 'agSetColumnFilter' },
+    { field: 'dl_support', headerName: 'Datalib', ...g, width: 110, cellRenderer: dlPill, aggFunc: bestOf(['supported', 'partial', 'none']), headerTooltip: BEST_NOTE, filter: 'agSetColumnFilter' },
+    { field: 'incremental', headerName: 'Incremental', ...g, width: 115, cellRenderer: tri, aggFunc: bestOf(['yes', 'partial', 'unknown', 'no']), headerTooltip: BEST_NOTE, filter: 'agSetColumnFilter', tooltipField: 'incremental_how' },
+    { field: 'write', headerName: 'Write', ...g, width: 90, cellRenderer: tri, aggFunc: bestOf(['yes', 'partial', 'unknown', 'no']), headerTooltip: BEST_NOTE, filter: 'agSetColumnFilter', tooltipField: 'write_how' },
+    { field: 'undocumented', headerName: 'Undocumented', ...g, width: 125, cellRenderer: boolCell(true), aggFunc: anyTrue, filter: 'agSetColumnFilter' },
+    { field: 'on_thin_ice', headerName: 'Thin ice', ...g, width: 100, cellRenderer: boolCell(true), aggFunc: anyTrue, filter: 'agSetColumnFilter' },
+    { field: 'thin_ice', headerName: 'Risks', width: 200, tooltipField: 'thin_ice' },
+    { field: 'audience', headerName: 'Audience', ...g, width: 110, cellRenderer: audPill, aggFunc: bestOf(AUDIENCE_ORDER), headerTooltip: 'Who among the product\'s users can use it. ' + BEST_NOTE, filter: 'agSetColumnFilter' },
+    { field: 'name', headerName: 'Name', width: 220, tooltipField: 'name' },
+    { field: 'service', headerName: 'Service', ...g, width: 200, tooltipField: 'service', filter: 'agSetColumnFilter' },
+    { field: 'status', ...g, width: 95, filter: 'agSetColumnFilter' },
+    { field: 'lk_services', headerName: 'Latchkey service', width: 150, tooltipField: 'lk_services' },
+    { field: 'dl_source', headerName: 'Datalib source', width: 150, tooltipField: 'dl_source' },
+    { field: 'lk_standing', headerName: 'Latchkey standing', ...g, width: 150, filter: 'agSetColumnFilter', valueFormatter: p => (p.value || '').replace(/_/g, ' '), hide: true },
+    { field: 'datalib_gap', headerName: 'Datalib gap', ...g, width: 115, cellRenderer: boolCell(false), aggFunc: anyTrue, hide: true },
+    { field: 'auth', width: 200, tooltipField: 'auth', hide: true },
+  ];
+}
+
+function li(items, f) { return items.length ? '<ul>' + items.map(f).join('') + '</ul>' : '<p class="empty">None recorded.</p>'; }
+function link(u) { return /^https?:\/\//.test(u) ? `<a href="${esc(u)}" target="_blank" rel="noopener">${esc(u)}</a>` : esc(u); }
+function showDetail(r) {
+  const el = document.getElementById('detail');
+  if (!r) { el.innerHTML = '<p class="empty">Pick a row to see its notes, caveats and sources.</p>'; return; }
+  const kv = (k, v) => v ? `<h3>${esc(k)}</h3><p>${esc(v)}</p>` : '';
+  el.innerHTML = `<h2>${esc(r.product)}</h2><p>${esc(r.company)} · ${esc(r.category)}${r.userbase ? ' · about ' + esc(human(r.userbase)) + ' users' : ''}</p>`
+    + `<h3>Mechanism</h3><p><b>${esc(r.name)}</b> (${esc((r.kind || '').replace(/_/g, ' '))}, ${esc(r.status)})${r.docs_url ? '<br>' + link(r.docs_url) : ''}</p>`
+    + kv('Incremental: ' + (r.incremental || ''), r.incremental_how)
+    + kv('Write access: ' + (r.write || ''), r.write_how)
+    + kv('Sign-in', r.auth)
+    + kv('Audience: ' + (r.audience || '').replace(/_/g, ' '), (vocab.audience || {})[r.audience])
+    + kv('Service', r.service)
+    + kv('Latchkey: ' + (r.lk_support || '').replace(/_/g, ' ') + (r.lk_services ? ' (' + r.lk_services + ')' : ''), r.lk_notes)
+    + kv('Datalib: ' + (r.dl_support || '') + (r.dl_source ? ' (' + r.dl_source + ')' : ''), r.dl_notes)
+    + '<h3>Risks</h3>' + li(r.thin_list, t => `<li><b>${esc(t.kind.replace(/_/g, ' '))}</b>: ${esc(t.note)}</li>`)
+    + '<h3>Caveats</h3>' + li(r.caveats, c => `<li>${esc(c)}</li>`)
+    + kv('About the product', r.product_notes)
+    + kv('Userbase estimate', r.userbase_basis)
+    + '<h3>Sources</h3>' + li(r.sources, s => `<li>${link(s)}</li>`);
+}
+
+function stats(rows) {
+  const products = new Set(rows.map(r => r.company + '\u0000' + r.product)).size;
+  const n = f => rows.filter(f).length;
+  const lkHas = r => LK_HAS.has(r.lk_support), dlHas = r => DL_HAS.has(r.dl_support);
+  const lkOther = rows.filter(r => r.lk_standing === 'other');
+  const missing = rows.filter(r => r.lk_standing === 'missing');
+  const distinct = (rs, f) => new Set(rs.map(f)).size;
+  const officialRoute = new Set(missing.filter(r => !r.undocumented).map(r => r.product));
+  const scrapeOnly = distinct(missing.filter(r => !officialRoute.has(r.product)), r => r.product);
+  const missingLabel = `missing: no route into ${distinct(missing, r => r.product)} products (${distinct(missing, r => r.service)} services), ${scrapeOnly} of them reachable only by a private web API`;
+  const why = r => r.status === 'none' ? 'that do not exist' : r.status === 'deprecated' ? 'deprecated' : (r.kind || '').replace(/_/g, ' ') + 's';
+  const otherParts = Object.entries(lkOther.reduce((a, r) => (a[why(r)] = (a[why(r)] || 0) + 1, a), {}))
+    .sort((a, b) => b[1] - a[1]).map(([k, v]) => `${v} ${k}`).join(', ');
+  const item = (v, l) => `<div><b>${v}</b><span>${esc(l)}</span></div>`;
+  const line = (label, items) => `<div class="line"><span class="who">${esc(label)}</span>${items.join('<i>+</i>')}</div>`;
+  const reads = n(dlHas), both = n(r => lkHas(r) && dlHas(r)), relied = n(r => lkHas(r) || dlHas(r));
+  document.getElementById('stats').innerHTML = [
+    line(`${products} products, ${rows.length} mechanisms`, []),
+    line('Latchkey', [item(n(lkHas), 'signs in'), item(missing.length, missingLabel),
+      item(n(r => r.lk_standing === 'other_way'), 'another way in to a product it signs in to'),
+      item(n(r => r.lk_standing === 'restricted'), 'missing, open only to businesses, partners or some regions'),
+      item(n(r => r.lk_support === 'not_applicable'), 'no web sign-in: local, exports, not HTTP'),
+      item(lkOther.length, 'other: ' + otherParts)]),
+    line('Datalib', [item(both, 'reads, signing in through Latchkey'), item(reads - both, 'reads without Latchkey'),
+      item(n(r => lkHas(r) && !dlHas(r)), 'Latchkey signs in, Datalib does not read'),
+      item(n(r => !lkHas(r) && !dlHas(r)), 'neither')]),
+    line(`Relied on by either: ${relied}`, [item(n(r => r.on_thin_ice), `on thin ice, through ${distinct(rows.filter(r => r.on_thin_ice), r => r.service)} services`)]),
+  ].join('');
+}
+
+function theme() {
+  const attr = document.documentElement.dataset.theme;
+  const dark = attr ? attr === 'dark' : matchMedia('(prefers-color-scheme: dark)').matches;
+  const base = agGrid.themeQuartz.withParams({ fontFamily: 'Archivo, system-ui, sans-serif', fontSize: 13, headerFontWeight: 700, borderRadius: 0, wrapperBorderRadius: 0, accentColor: '#e4002b' });
+  return dark ? base.withPart(agGrid.colorSchemeDark) : base;
+}
+
+function setPressed(box, btn) { for (const b of box.querySelectorAll('button')) b.setAttribute('aria-pressed', String(b === btn)); }
+
+async function main() {
+  const status = document.getElementById('status');
+  let doc;
+  try {
+    const baked = document.getElementById('baked-data');
+    if (baked) {
+      doc = JSON.parse(baked.textContent);
+    } else {
+      const res = await fetch('source_support.json');
+      if (!res.ok) throw new Error(res.status + ' ' + res.statusText);
+      doc = await res.json();
+    }
+  } catch (e) {
+    status.textContent = 'Could not load source_support.json (' + e.message + '). Serve this folder over http, for example: python3 -m http.server -d docs/dev/audits/source_support';
+    return;
+  }
+  if (typeof agGrid === 'undefined') { status.textContent = 'AG Grid did not load from cdn.jsdelivr.net.'; return; }
+  vocab = doc.vocabulary || {};
+  SERIOUS = new Set(Object.entries(vocab.thin_ice || {}).filter(([, v]) => v.serious).map(([k]) => k));
+  document.getElementById('asof').textContent = `Checked ${doc.as_of} against Latchkey ${doc.latchkey.version_checked} (Datalib pins ${doc.latchkey.version_pinned_by_datalib}) and Datalib at ${doc.datalib_commit}. Each row is one way to get data out of one product. Drag a column header into the bar above the grid to group by it.`;
+  const rows = flatten(doc);
+  maxUserbase = Math.max(...rows.map(r => r.userbase || 0));
+  stats(rows);
+  status.remove();
+  grid = agGrid.createGrid(document.getElementById('grid'), {
+    theme: theme(),
+    rowData: rows,
+    columnDefs: columns(),
+    defaultColDef: { resizable: true, sortable: true, filter: true, enableRowGroup: false },
+    autoGroupColumnDef: { minWidth: 260, pinned: 'left', cellRendererParams: { suppressCount: false } },
+    rowGroupPanelShow: 'always',
+    suppressAggFuncInHeader: true,
+    suppressAggFilteredOnly: true,
+    alwaysShowHorizontalScroll: true,
+    groupDefaultExpanded: 0,
+    groupDisplayType: 'singleColumn',
+    sideBar: { toolPanels: ['columns', 'filters'], hiddenByDefault: false, defaultToolPanel: '' },
+    tooltipShowDelay: 300,
+    animateRows: true,
+    isExternalFilterPresent: () => lens !== 'all',
+    doesExternalFilterPass: node => LENSES[lens][1](node.data),
+    onRowClicked: e => { if (e.data) showDetail(e.data); },
+    onGridReady: e => applyGroups('company,product', e.api),
+  });
+  document.getElementById('lenses').addEventListener('click', e => {
+    const b = e.target.closest('button'); if (!b) return;
+    lens = b.dataset.lens; setPressed(e.currentTarget, b);
+    document.getElementById('lensnote').textContent = lens === 'all' ? '' : LENSES[lens][0] + ' A group row still shows the best support across all of its mechanisms, including the ones this lens hides.';
+    grid.onFilterChanged();
+    if (lens !== 'all') grid.expandAll(); else grid.collapseAll();
+  });
+  document.getElementById('groups').addEventListener('click', e => {
+    const b = e.target.closest('button'); if (!b) return;
+    setPressed(e.currentTarget, b); applyGroups(b.dataset.g, grid);
+  });
+  document.getElementById('q').addEventListener('input', e => grid.setGridOption('quickFilterText', e.target.value));
+  new MutationObserver(() => grid.setGridOption('theme', theme())).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
+  matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => grid.setGridOption('theme', theme()));
+}
+
+function applyGroups(spec, api) {
+  const cols = spec ? spec.split(',') : [];
+  api.applyColumnState({ state: cols.map((c, i) => ({ colId: c, rowGroup: true, rowGroupIndex: i, hide: true })), defaultState: { rowGroup: false } });
+  const all = ['company', 'product', 'category', 'kind', 'service'];
+  api.applyColumnState({ state: all.filter(c => !cols.includes(c)).map(c => ({ colId: c, hide: false })) });
+}
+
+main();
+}
+</script>
+</body>
+</html>

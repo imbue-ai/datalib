@@ -1074,6 +1074,45 @@ mod tests {
         assert_eq!(pages, sorted);
     }
 
+    /// A refused credential's hint prints the page's sign-in commands, so a
+    /// source that signs in through latchkey must show them in a fenced
+    /// block. Slack's hint once said to paste a token while its page had
+    /// moved to the browser login.
+    #[test]
+    fn every_latchkey_source_page_shows_how_to_sign_in() {
+        let missing: Vec<&str> = SourceType::VARIANTS
+            .iter()
+            .filter(|t| t.uses_latchkey_account())
+            .map(|t| t.as_str())
+            .filter(|t| datalib_agent_docs::sources::sign_in(t).is_empty())
+            .collect();
+        assert!(
+            missing.is_empty(),
+            "no fenced `latchkey …` block in a way in's opening text on these pages: {missing:?}"
+        );
+    }
+
+    /// A page's browser login is the one the wizard runs, scopes and all.
+    #[test]
+    fn a_pages_browser_login_is_the_wizards() {
+        let mut wrong = Vec::new();
+        for t in SourceType::VARIANTS {
+            for (way, block) in datalib_agent_docs::sources::sign_in(t.as_str()) {
+                for line in block.lines() {
+                    let Some(rest) = line.strip_prefix("latchkey auth browser ") else {
+                        continue;
+                    };
+                    let service = rest.split_whitespace().next().unwrap_or_default();
+                    let wizard = datalib_runtime::latchkey_login::browser_login_command(service);
+                    if line != wizard {
+                        wrong.push(format!("{t} ({way}): {line:?}, the wizard runs {wizard:?}"));
+                    }
+                }
+            }
+        }
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    }
+
     /// The README's source grid has one cell per way into a source,
     /// linking to that way's section of the source's page. It is kept by
     /// hand, and the table it replaced had quietly dropped three sources.

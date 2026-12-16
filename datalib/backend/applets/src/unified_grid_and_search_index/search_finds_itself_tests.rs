@@ -677,11 +677,47 @@ async fn by_each_number_however_written(f: Arc<Fixture>) -> Findings {
 }
 
 /// A term that is an id or a handle finds its row when pasted as free
-/// text, among whatever else names it.
+/// text, among whatever else names it. An email's `Message-ID` is found
+/// by `id:` instead, and never pasted. What people call a pull request is
+/// found by `id:`, and typed bare finds it before what mentions it.
 async fn by_each_id_pasted(f: Arc<Fixture>) -> Findings {
     let s = index_over(&f.root).await;
     let mut found = Findings::default();
     for ((kind, value), holding) in terms_of(&f.root).await {
+        let called = kind == SearchTermKind::Reference.as_str();
+        if called || kind == SearchTermKind::MessageId.as_str() {
+            let query = format!("id:{value}");
+            let got: BTreeSet<String> = every_uuid(&s, &query, None)
+                .await
+                .into_iter()
+                .map(|r| r.uuid)
+                .collect();
+            if got != holding {
+                found
+                    .failures
+                    .push(format!("`{query}` found {got:?}, not {holding:?}"));
+            }
+            for uuid in &holding {
+                found
+                    .coverage
+                    .checked(&format!("id: its {kind}"), &f.source_of(uuid));
+            }
+            if called {
+                let first = every_uuid(&s, &value, None).await.into_iter().next();
+                let first = first.map(|r| r.uuid);
+                if !first.as_ref().is_some_and(|u| holding.contains(u)) {
+                    found
+                        .failures
+                        .push(format!("`{value}` found {first:?} first, not {holding:?}"));
+                }
+                for uuid in &holding {
+                    found
+                        .coverage
+                        .checked(&format!("first, by its {kind}"), &f.source_of(uuid));
+                }
+            }
+            continue;
+        }
         // A person pastes an address or a number as written, not as the
         // handle it is filed under. A handle spelled with another namespace
         // (`slack:T/U`) reads as a key, and one with a space as two words:
@@ -760,6 +796,21 @@ async fn by_each_id_pasted(f: Arc<Fixture>) -> Findings {
         found
             .coverage
             .checked("pasted: its own uuid", &f.source_of(&uuid));
+        // `id:` takes it too, and keeps that row alone.
+        let query = format!("id:{uuid}");
+        let got: BTreeSet<String> = every_uuid(&s, &query, None)
+            .await
+            .into_iter()
+            .map(|r| r.uuid)
+            .collect();
+        if got != BTreeSet::from([uuid.clone()]) {
+            found
+                .failures
+                .push(format!("`{query}` found {got:?}, not its own row"));
+        }
+        found
+            .coverage
+            .checked("id: its own uuid", &f.source_of(&uuid));
     }
     found
 }

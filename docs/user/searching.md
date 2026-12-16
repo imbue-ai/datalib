@@ -118,8 +118,19 @@ role, newest first. A source's own id for a record counts too, where it is
 a uuid, dashed or not, and so does a link that ends in one: paste a Notion
 page's link to find the page, or a link a 🔗 in the document viewer
 copied (`datalib:node/…`) to find that document or message. A source id
-that is not a uuid, such as a Gmail id, is not read this way; search for
-it with `id:` (below).
+that is not a uuid, such as a Gmail id, is not read this way, and nor is
+an email's `Message-ID`, though it looks like an address: search for
+either with `id:` (below).
+
+### A pull request, by what people call it
+
+`warp-core#1701`, `enterprise/warp-core#1701`, GitLab's `warp-core!1701`
+and a link to any of them find the same things: the pull request, and
+whatever mentions it in any of those spellings. Typed alone, it is
+searched by words and not by meaning, which would add everything that
+talks of the repository (`semantic:on` asks for that too); with other words
+it counts as one more word. `"warp-core#1701"` in quotes keeps only that
+spelling, and `id:warp-core#1701` only the pull request itself.
 
 ### The text a search reads
 
@@ -151,8 +162,9 @@ The keys for what a row is and where it lives are `source:` (a
 source by its id in the config), `kind:` (`Email`,
 `Slack Message`, …), `subject:`, `channel:`,
 `account:` (an email account), `calendar:`, `project:` (a project, a
-repository, a folder a source files its conversations in), `id:` (a row
-by the id its source gave it),
+repository, a folder a source files its conversations in), `id:` (one
+thing, by the id its source gave it, by Datalib's, or by what people call
+a pull request),
 `under:` (anything in the Library by Datalib's id for it, and
 everything under it), `at:` (what is
 directly in a place, below), `org:` (an organization: a Claude org, a
@@ -165,22 +177,26 @@ dashes, match the same uuid however it is written and however its
 source stored it, dashed or not, in capitals or not.
 
 A problem, something Datalib could not fully fetch or show, is a node
-under what it is about, and three keys are its alone: `severity:`
+under what it is about, and four keys are its alone: `severity:`
 (`error`, when the thing is not in your library, or `warning`, when part
 of it is not or it was changed), `code:` (what went wrong in one word,
-`render_failed`) and `step:` (the step that found it,
+`render_failed`), `step:` (the step that found it,
 `slack/ingest` for the download, `slack/render_markdown` for making it
-readable). `kind:Problem under:<uuid>` lists what went wrong with a
-thing and with everything under it, and `-kind:Problem` leaves problems
-out of a search. What a download could not fetch is under the message,
-page or file it belongs to, or under the nearest thing that would hold
-it; what went wrong with the download as a whole, such as a channel your
-config names that is not there, is under its step. So is what any other
-step could not do: a picture that could not be embedded is under its
-message, and a program that tried to reach the network under the step
-that ran it. A download's problems show once the source's
-`render_markdown` has run after it; those of a source that is only
-downloaded (Linear, `media`, `file_inventory`) once the index has.
+readable) and `muted:` (`no`, or `yes` for one you muted: muting files it
+under *Muted problems* in the Annotations app). The red and yellow
+numbers on a source or a step are searches like these: each is how many
+`kind:Problem source:slack muted:no` finds, and double-clicking it opens
+them. `kind:Problem under:<uuid>` lists what went wrong with a thing and
+with everything under it, and `-kind:Problem` leaves problems out of a
+search. What a download could not fetch is under the message, page or
+file it belongs to, or under the nearest thing that would hold it; what
+went wrong with the download as a whole, such as a channel your config
+names that is not there, is under its step. So is what any other step
+could not do: a picture that could not be embedded is under its message,
+and a program that tried to reach the network under the step that ran
+it. A download's problems show once the source's `render_markdown` has
+run after it; those of a source that is only downloaded (Linear,
+`media`, `file_inventory`) once the index has.
 
 `under:` and `at:` also take a uuid at the end of a slug or a link,
 such as the one a chip copies. A link to a Notion page carries Notion's
@@ -210,8 +226,10 @@ workspace or a Discord server, `account:` an email account and
 mention Klingons.
 
 `id:` takes the id as the source spells it: an email's id in Gmail or
-on a JMAP server (not its `Message-ID` header), a Notion page's id, a
-Claude or ChatGPT conversation's. A Notion page's id can be copied from
+on a JMAP server, a Notion page's id, a Claude or ChatGPT
+conversation's. An email is also found by the `Message-ID` its sender
+stamped on it, without the angle brackets:
+`id:briefing-001@enterprise.starfleet`. A Notion page's id can be copied from
 the end of its link, where Notion leaves out the dashes:
 `id:1701d000abcd4e00a0000000000000ef` finds the page whose id Notion's
 API writes `1701d000-abcd-4e00-a000-0000000000ef`. Any id that is not a
@@ -246,6 +264,23 @@ no thread: `under:` finds those. A place picked in the Library is
 searched `under:` it, and its chip's menu in the search box switches to
 `at:` and back; `GET /library/children` ([the route](applets.md#places))
 lists the ids.
+
+### Several filters at once
+
+Every filter in a search holds at once, whatever order you write them
+in, and the same key twice is two filters:
+
+| you write | it keeps |
+|---|---|
+| `under:A under:B` | what is under both: B's rows when B is inside A, a photo filed in two albums, or nothing when the two share nothing |
+| `under:A -under:B` | A with B cut out of it |
+| `after:2026-01 after:2026-03` | from March: the later start holds, and the earlier end |
+| `-after:2026-03` / `-before:2026-03` | what was last active before March / since March began, and what has no time |
+| `kind:Email kind:Photo` | nothing, since no row is both |
+| `-kind:Email -kind:Photo` | everything else |
+
+So there is no "or". `is:document` and `-is:document` are the exception:
+the last one written is the one that counts.
 
 ### Writing a time
 
@@ -289,19 +324,6 @@ A person is found by the part they played:
 | `mention:` | was mentioned, where the source marks mentions up |
 | `with:` (also `involves:`) | played any of those parts, or took part in the conversation the row is or is named after (a direct message's other party, even where only you wrote), or is who an address-book card is about, or is tagged in a photo |
 | `pictured:` | is tagged in a photo, on a face or by a person keyword. A tag is a name and no address, so the value matches the name |
-| `label:` (also `in:`, as Gmail writes `in:sent`) | (not a person) an email's labels and mailboxes; a photo's keywords (and the keywords above them), the people tagged in it and its albums; and what you filed under a label of your own, or a label inside it, in the Annotations app (below) |
-| `place:` | (not a person) where a photo was taken: a city or a landmark; or, given an [H3](https://h3geo.org) cell at any resolution (`place:86283082fffffff`), every row whose location falls in it |
-| `near:` | (not a person) given an H3 cell, every row in it or in one of its six neighbours: what the photo card's "photos in this area" writes. `place:` with a cell can miss a row just inside the cell's edge, because H3's coarse cells do not exactly hold their finer ones; `near:` never does, and also finds some rows just outside |
-| `bbox:` | (not a person) a box of longitude and latitude, `bbox:west,south,east,north` in degrees as GeoJSON orders it (`bbox:-122.52,37.70,-122.35,37.83`): every row located in it, and a few just outside, since the box is covered by H3 cells. A west greater than its east crosses the antimeridian. The places map's "Search this area" writes one |
-| `caption:` | a phrase in the text, as if quoted: `caption:"shore leave"` finds what `"shore leave"` finds. A photo's caption is in its document, so free text finds it; the key is kept for searches saved with it |
-| `keyword:` (also `tag:`) | (not a person) a photo's keywords, and the keywords above them in the keyword tree |
-| `rating:` | (not a person) a photo's stars, and the stars you gave anything, `1` to `5`: `rating:4` exactly, or compared, `rating:>=3`, `rating:<2` (`>`, `>=`, `<`, `<=`). `-rating:*` is the unrated ones |
-| `pick:` | (not a person) `pick:up` or `pick:down`: a Lightroom photo picked or rejected, and what you gave a thumbs up or down |
-| `comment:` | (not a person) what you wrote a comment on whose words hold the value: `comment:"warp nine"` |
-| `time_zone:` | (not a person) `time_zone:unknown`: a photo whose camera recorded no time zone, in a source that names none (Lightroom's `capture_time_zone`), so its time was read as UTC. The one value it takes |
-| `collection:` (also `album:`) | (not a person) the collections a photo is in: in Lightroom its collections, the Quick Collection, a saved book, slideshow, print or web gallery, and a publish service's collections (Flickr, Hard Drive, …). A collection inside a set answers to its own name, each set's name above it, and its whole path, `"Trips › Japan"`. A smart collection is a saved search, not a list of photos, and is not one |
-| `camera:` | (not a person) the camera model a photo was taken with, as the camera named it: `camera:"Canon EOS R5"` |
-| `lens:` | (not a person) the lens a photo was taken with, as the camera named it: `lens:"50.0 mm f/1.8"` |
 
 The value can be:
 
@@ -325,6 +347,40 @@ The value can be:
   contacts app. The app writes this for
   you when you pick a person from the search box's suggestions.
 - **`me`**: you. See below.
+
+## Where it was
+
+| key | finds rows |
+|---|---|
+| `place:` | where a photo was taken: a city or a landmark; or, given an [H3](https://h3geo.org) cell at any resolution (`place:86283082fffffff`), every row whose location falls in it |
+| `near:` | given an H3 cell, every row in it or in one of its six neighbours: what the photo card's "photos in this area" writes. `place:` with a cell can miss a row just inside the cell's edge, because H3's coarse cells do not exactly hold their finer ones; `near:` never does, and also finds some rows just outside |
+| `bbox:` | a box of longitude and latitude, `bbox:west,south,east,north` in degrees as GeoJSON orders it (`bbox:-122.52,37.70,-122.35,37.83`): every row located in it, and some outside it by up to about a quarter of its width, since the box is covered by H3 cells. A west greater than its east crosses the antimeridian. The places map's "Search this area" writes one |
+
+What has a location is a photo whose camera recorded one, a message that
+shares one, and a note's section that names one. Everything else has
+none, so it is in no box, and `-bbox:` keeps it:
+`-bbox:-12,35,40,72` is everything but what was in Europe, most of it
+with no location at all. Add `source:` or `kind:` to ask about photos
+alone.
+
+Two boxes keep what is in both, so a second one narrows the first, and
+`bbox:-170,5,50,75 -bbox:-12,35,40,72` is a box with a piece cut out of
+it. A box's edge is not exact, in or out.
+
+## Labels, photos and what is in them
+
+| key | finds |
+|---|---|
+| `label:` (also `in:`, as Gmail writes `in:sent`) | an email's labels and mailboxes; a photo's keywords (and the keywords above them), the people tagged in it and its albums; and what you filed under a label of your own, or a label inside it, in the Annotations app (below) |
+| `caption:` | a phrase in the text, as if quoted: `caption:"shore leave"` finds what `"shore leave"` finds. A photo's caption is in its document, so free text finds it; the key is kept for searches saved with it |
+| `keyword:` (also `tag:`) | a photo's keywords, and the keywords above them in the keyword tree |
+| `rating:` | a photo's stars, and the stars you gave anything, `1` to `5`: `rating:4` exactly, or compared, `rating:>=3`, `rating:<2` (`>`, `>=`, `<`, `<=`). `-rating:*` is the unrated ones |
+| `pick:` | `pick:up` or `pick:down`: a Lightroom photo picked or rejected, and what you gave a thumbs up or down |
+| `comment:` | what you wrote a comment on whose words hold the value: `comment:"warp nine"` |
+| `time_zone:` | `time_zone:unknown`: a photo whose camera recorded no time zone, in a source that names none (Lightroom's `capture_time_zone`), so its time was read as UTC. The one value it takes |
+| `collection:` (also `album:`) | the collections a photo is in: in Lightroom its collections, the Quick Collection, a saved book, slideshow, print or web gallery, and a publish service's collections (Flickr, Hard Drive, …). A collection inside a set answers to its own name, each set's name above it, and its whole path, `"Trips › Japan"`. A smart collection is a saved search, not a list of photos, and is not one |
+| `camera:` | the camera model a photo was taken with, as the camera named it: `camera:"Canon EOS R5"` |
+| `lens:` | the lens a photo was taken with, as the camera named it: `lens:"50.0 mm f/1.8"` |
 
 ## What you said
 

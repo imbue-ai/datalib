@@ -76,9 +76,6 @@ pub enum StoreKind {
     /// `datalib_curated/datalib_contacts/contacts.doltlite_db`: contacts a person
     /// made and the handles they linked to them.
     Contacts,
-    /// `datalib_curated/datalib_problem_mutes/mutes.doltlite_db`: the
-    /// problem rows a person muted.
-    ProblemMutes,
     /// `datalib_curated/datalib_home/home.doltlite_db`: the folders a
     /// person made in the Library tree and the links in them.
     Home,

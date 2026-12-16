@@ -618,6 +618,7 @@ fn build_item(
             msg_id.natural_key.clone(),
         )),
         is_aside: false,
+        message_id_header: None,
         branch: Vec::new(),
         unread,
         replies: None,

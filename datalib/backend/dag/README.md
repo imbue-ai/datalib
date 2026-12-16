@@ -52,18 +52,18 @@ one tree it writes, so an input is simultaneously a step reference and an
 artifact path, and nothing has to be matched against anything.
 
 One input may name many steps: `*/render_markdown` is every step whose id has
-two parts, the second `render_markdown`. The loader expands it to those ids before anything
+two parts, the second `render_markdown`. The loader expands it to those ids, in
+the file's order and never to the step itself, before anything
 else sees the step (`datalib/backend/config/src/input_pattern.rs`), so the graph, the fingerprint and
 the step's `DATALIB_DAG_INPUTS` hold ids only, and a source added to the file is read
 without its readers being edited. A pattern is still written in the config:
 the edges stay where a person can read them, and `check` prints what each
 pattern stood for.
 
-Validation is correspondingly small: group ids are one segment and
-unique, every part of a step id is a usable directory name, step ids
-are unique and un-nested, no step writes under `system/` or
-`datalib_curated/`, every lock a step holds is declared, every input
-names a declared step, no step consumes its own output, no cycles.
+Validation is correspondingly small: ids usable as directory names and
+unique, every lock declared, every input naming a declared step other
+than itself, no cycles. Every rule is in
+[`config_model.md`](../../../docs/dev/config_model.md#what-the-loader-checks).
 
 **A step that breaks one of those is left out of the graph, not carried in
 it with a failed status.** The scheduler's invariant is that every artifact
@@ -153,14 +153,15 @@ starts** in a tick, visited in topological order, iff:
    again. One that says it failed has failed, whatever it was sent;
 5. **it is due**: it is **stale** (it has never succeeded, an input's
    version differs from the one it read at its last success, its
-   fingerprint — its id, argv, params, env, declared inputs and
-   `code_version` — differs from the one recorded then, or its
-   `--prepare` run at the loop's start reported `needs_rerun` and it
-   has not succeeded since), or it declares no inputs and has not run since the
-   request opened, since a source's real input is outside the graph. A
-   fan-in whose `inputs` are patterns that match no step yet (`*/embed`
-   where no source is searched by meaning) reads nothing too, but it
-   declared inputs, so it is no source: it runs only when stale;
+   fingerprint differs from the one recorded then
+   ([`step_protocol.md`](../../../docs/dev/step_protocol.md#the-config-entry)
+   lists what it covers), or its `--prepare` run at the loop's start
+   reported `needs_rerun` and it has not succeeded since), or it
+   declares no inputs and has not run since the request opened, since
+   a source's real input is outside the graph. A fan-in whose `inputs`
+   are patterns that match no step yet (`*/embed` where no source is
+   searched by meaning) reads nothing too, but it declared inputs, so it
+   is no source: it runs only when stale;
 6. **no producer it reads keeps it waiting**: none is running without
    streaming (or with this step reading its files), and none is about to
    run, waiting only for a lock or a reader, since that one would
@@ -396,12 +397,8 @@ one of four things:
    person turned off keeps its switch.
 
 Beside its outcome, a step's `--prepare` may name files its runs read,
-one `needs_file` line each (`docs/dev/step_protocol.md` § "Files your
-runs read"). The loop keeps what each step named for as long as it
-runs, and before each of the step's runs it puts every file in the
-models folder, downloading what is missing (`needed_files.rs`). A run
-whose files cannot be put in place, because the line names a pin the
-runner refuses or the download failed, fails without starting.
+which the loop puts in place before each run (`needed_files.rs`;
+[`step_protocol.md`](../../../docs/dev/step_protocol.md#files-your-runs-read)).
 
 A step whose `--prepare` fails costs that step only, and the other
 steps' `--prepare` still run. What `datalib-step`'s `--prepare` does to
@@ -454,6 +451,11 @@ follows from it:
   Whether a consumer may *start* on a producer that is still running is
   not a lock but rule 6: only on a producer that declares
   `streams_output`, so a seal it reads is a whole one.
+- **`start` is not a lock either**, but rule 6. With
+  `start = "after_inputs_settle"` a step starts only once nothing
+  upstream is running or waiting; once it runs it keeps no writer from
+  starting, and if one moves what it read, it runs again when upstream
+  settles. The default, `"on_each_seal"`, starts on each seal.
 - **A named lock** is a `[[locks]]` entry: a `name` and `slots` (default
   1, a mutex). A step names what it holds: `locks = ["quota"]` takes one
   slot, `locks = { gpu = "exclusive" }` takes them all. For what the
@@ -471,9 +473,9 @@ follows from it:
 What a Datalib config declares for `datalib-step`'s steps is in
 [`config_model.md`](../../../docs/dev/config_model.md#the-kinds-of-entry).
 
-None of `locks`, `reads` and `start` is in the fingerprint: they change
-when a step may run, not what it makes. A config edit that changes only
-them still reaches the loop mid-sync, like any other.
+`locks`, `reads` and `start` change when a step may run, not what it
+makes, so they are not in its fingerprint. A config edit that changes
+only them still reaches the loop mid-sync, like any other.
 
 ## What a sink owes its consumers
 
@@ -581,14 +583,13 @@ colon (`<fingerprint>:<version>`) and never equals `UNKNOWN`.
 
 ## Diagnostics: severity is blast radius, not mood
 
-The loader returns a list of diagnostics rather than an `Err`, so that
-one stray key in one step cannot take down every other step and applet
-in the file. The loader is two parts: `datalib_config`
-(`datalib/backend/config/`) reads the file and checks each entry, and
-`datalib_step_graph` (`datalib/backend/step_graph/`) builds the graph
-from what it kept and adds what the graph drops. The runner, the server,
-`datalib-step` and `datalib-migrate-config` all read a config through
-it.
+The loader returns a list of diagnostics rather than an `Err`, so one
+stray key cannot take down every other entry. `datalib_config`
+(`datalib/backend/config/`) checks each entry, and `datalib_step_graph`
+(`datalib/backend/step_graph/`) builds the graph from what it kept;
+the runner, the server, `datalib-step` and `datalib-migrate-config` all
+read a config through them. What each rule drops is in
+[`config_model.md`](../../../docs/dev/config_model.md#what-the-loader-checks).
 
 The four severities say what a problem *costs*:
 
@@ -599,39 +600,20 @@ The four severities say what a problem *costs*:
 | `Blocked` | this entry is fine and cannot run anyway | dropped too, but the fix is elsewhere in the file |
 | `Warning` | valid, probably not what was meant | nothing is dropped |
 
-`Rejected` and `Blocked` have the same consequence for the scheduler and
-deliberately different consequences for what the reader is told. Merging
-them would be the cheaper code and the worse error message.
+A group whose id is bad costs the group and every step under it, which
+are `Blocked`. The warnings:
 
-A group whose id is bad costs the group *and* every step under it, and
-those steps are `Blocked`, not `Rejected`: nothing is wrong with them,
-and the fix is on the group's line. The warnings: a group nothing is
-filed under, an applet filed under a group that does not exist, a verb a
-`[[programs]]` entry lists that the runner does not know, and each
-warning a step's `--check` reports (`src/check.rs`). A config in the
-shape from before the runner stopped knowing `datalib-step` is refused
-entry by entry, each refusal naming the rewrite
-(`datalib_config::RETIRED_SHAPE_HELP`). The app rewrites such a config
-when it next reads it, and `datalib-migrate-config` does from a terminal
-([`config_model.md`](../../../docs/dev/config_model.md#the-retired-shapes)).
-The full list of what the loader drops is in
-[`config_model.md`](../../../docs/dev/config_model.md) § "What the
-loader checks". A warning passes the strict door too
-(`datalib_config::parse`, and the `PUT /api/config` behind the editor):
-it changes nothing about what runs, and refusing it would make the
-editor unable to save a config the app is happily running on.
+- a group nothing is filed under;
+- an applet filed under a group that does not exist;
+- a verb a `[[programs]]` entry lists that the runner does not know,
+  which is ignored;
+- each warning a step's `--check` reports (`src/check.rs`).
 
-Every located diagnostic carries a **byte span** into the config text, not a
-line number: the terminal wants `file:line:col` plus an excerpt and the UI
-editor wants a selection range. Deriving a span from a line loses the column
-and the length; deriving line and column from a span is exact. Diagnostics
-raised during graph assembly know a step id but not where it sits in the
-file, so the loader — which holds both — lends them the location rather than
-threading the config text through graph assembly.
-
-The excerpt is drawn by us rather than taken from the TOML parser's own
-rendering, so a diagnostic the parser never saw (a duplicate id, an input
-naming no step) looks exactly like one it did.
+A warning passes the strict door too (`datalib_config::parse`, and
+`PUT /api/config`). Every located diagnostic carries a byte span into
+the config text, which the loader lends to those raised in graph
+assembly. The excerpt is drawn by us, not by the TOML parser, so every
+diagnostic looks alike.
 
 ## Two locks, two files
 
@@ -905,9 +887,12 @@ does not wait for the sync to end. What it decides is in
   store (`invocation_requests`), each with its `verb`.
 - **Then it does it, in the loop.** A reset invokes each step whose
   program takes the verb with `--reset`, deletes the tree of any other,
-  and replaces each step's `steps` row with one that keeps only the
-  version the reset reported and who turned it off, then opens a request
-  for what reads it (`wipe::after_reset`). A purge waits until the loop
+  and replaces each step's `steps` row with one that has never
+  succeeded and keeps only who turned it off and the version the reset
+  reported, or a new one if it reported none. Then it opens a request
+  for what reads it (`wipe::after_reset`): a step with inputs runs again
+  at once and what reads it follows; a download is not refilled, so only
+  what reads it runs. A purge waits until the loop
   is running the config without the group, then deletes
   `<root>/<group>/` and the `steps` rows of the group's steps.
 - **Refused, with why**, against the config on disk: a reset of a step it
@@ -994,13 +979,11 @@ the job that started it, and the run store keeps that as
 `--request-id` (`--run-id` is the old spelling) to give its request or
 job an id of its own, for a fixture that looks it up.
 
-`DATALIB_DAG_NOW` is the time the oldest open request an invocation
-serves was opened, to the second, or for one a job started (a
-`--prepare`, a reset's `--reset`, a compaction's `--compact`), the time
-the job was opened. So every output a sync stamps agrees on its time,
-and a sync opened while another runs gets its own. `--now` replaces it
-for every invocation. The runner's own stamps for an invocation and its
-log lines stay on the wall clock.
+`DATALIB_DAG_NOW` is when the oldest open request an invocation serves
+was opened, or the job that started it
+([`step_protocol.md`](../../../docs/dev/step_protocol.md#what-your-command-receives)),
+so a sync opened while another runs gets its own. The runner's own
+stamps for an invocation and its log lines stay on the wall clock.
 
 The run store also holds rows from builds that filed everything between
 being idle and being idle again under one id: `runs` and `step_runs`.

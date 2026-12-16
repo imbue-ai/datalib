@@ -77,9 +77,11 @@ rust_test(
     proc_macro_deps = ["@datalib_crates//:async-trait"],
     deps = [
         "//datalib/backend/columns:datalib_columns",
+        "//datalib/backend/sql_work:datalib_sql_work",
         "//datalib/backend/image_decode:datalib_image_decode",
         "//datalib/backend/lightroom_previews:datalib_lightroom_previews",
         "//datalib/backend/sqlite_open:datalib_sqlite_open",
+        "//datalib/backend/uri:datalib_uri",
         "@datalib_crates//:runfiles",
         "@datalib_crates//:tempfile",
     ],

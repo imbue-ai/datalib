@@ -10,6 +10,28 @@
 //! `assert!`s around them — step statuses, layout invariants, the
 //! run-3 content-stability check — are the pass/fail part, and they
 //! hold in update mode exactly as they would in compare mode.
+//!
+//! Three pipeline runs, at the real time, so a source that reads a
+//! window that moves with today differs between two bakes:
+//!
+//! 1. **Cold.** Snapshots every file the groups produce, one per
+//!    document a render store holds, a manifest and the layout, and
+//!    deletes the snapshots of what the bake no longer writes. Then
+//!    checks the curated stores laid over the root (`datalib_curated/`
+//!    beside the config) fit the data, and snapshots what each reaches
+//!    (`overlay.snap`) and the Library tree as the app opens it
+//!    (`library_tree.snap`).
+//! 2. **Incremental.** Snapshots each source's `sync_runs.summary`, whose
+//!    `deltas` back at first-run scale mean the run re-fetched the world,
+//!    and asserts no store's `problems` changed.
+//! 3. **`reset`, then sync.** Asserts the content tables come back
+//!    byte-identical (a per-fetch field in a payload belongs in
+//!    `volatile_payload`) and the curated stores unchanged.
+//!
+//! Before run 1 the config is upgraded as `datalib-http` would, and a
+//! rewrite is written back over `dag.toml`, as a store this build
+//! migrated is written back over `datalib_curated/` after run 3, so the
+//! data repo's diff shows both. The search index is not snapshotted.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -718,8 +740,8 @@ fn manual_e2e_live_sync_golden() {
          bytes, so a drifting field is per-fetch bookkeeping leaking into \
          a content payload — declare it in that entity's \
          *_VOLATILE_PATHS and route the upsert through \
-         bulk_upsert_with_tape_split (see data_architecture_ingestion.md \
-         §\"Volatile-field split\").\n\n{}",
+         bulk_upsert_with_tape_split (see datalib/backend/etl/README.md \
+         §\"Volatile fields: split them out\").\n\n{}",
         drifts.join("\n")
     );
 

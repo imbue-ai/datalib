@@ -12,7 +12,8 @@ import { iconUrl } from "@/config/icons";
 import { PLACE_GLYPH, STATUS_GLYPHS, STEP_GLYPHS, glyphSvg } from "@/config/glyphs";
 import { filterToken } from "@/grid/query";
 import { handleNamedBy, uriFromHandle } from "./chipLinks";
-import { Resolver } from "./resolver";
+import { Resolver, type Listener } from "./resolver";
+import { throttled } from "./throttled";
 import { pushToast } from "@/toasts";
 import { UNIFIED_GRID_AND_SEARCH_INDEX, appletAbsent, type ColumnSpec } from "@/api";
 import { changed, subscribeLive, type RootEvent } from "@/live";
@@ -570,7 +571,7 @@ export async function createContact(name: string, handles: string[]): Promise<st
  *  each one's answer carries the contacts, and with them their handles. */
 function withItsContacts(handle: string, contactIds: string[]): string[] {
   const ids = new Set(contactIds);
-  return [handle, ...people.keysWhere((who) => who.mine.some((c) => ids.has(c.key)))];
+  return [handle, ...people.onContactsWhere((c) => ids.has(c.key))];
 }
 
 /** The contacts `handle` is on, as answered so far. */
@@ -811,14 +812,16 @@ export function noteContactsApp(there: boolean): void {
   contactsApp = there;
 }
 
+/** What the sources say of someone: `Who` without your own contacts. */
+type SourcesSay = Omit<Who, "mine">;
+
 /** What `answer` says of `handle`, and no more: an answer about one handle
  *  that held another's numbers would change with what it was asked beside. */
-export function whoFrom(answer: PeopleAnswer, handle: string, mine: NormalizedContact[]): Who {
+export function sourcesSay(answer: PeopleAnswer, handle: string): SourcesSay {
   const sourceContacts = answer.people[handle] ?? [];
   const sameDigits = answer.same_digits[handle] ?? [];
   const fullNumbers = numbersOf([...sourceContacts, ...sameDigits], answer.full_numbers);
   return {
-    mine,
     sourceContacts,
     ...(sameDigits.length ? { sameDigits } : {}),
     ...(Object.keys(fullNumbers).length ? { fullNumbers } : {}),
@@ -831,19 +834,64 @@ export function numbersOf(contacts: NormalizedContact[], full: FullNumbers): Ful
   return Object.fromEntries(written.map((h) => [h.value, full[h.value]]));
 }
 
+// The toast dedupes itself, so a page of chips failing says so once.
+const sayFailed = (e: Error) => pushToast(`Contacts: ${e.message}`);
+
+/// Your contacts with each handle, as the contacts app answers.
+const yourContacts = new Resolver<NormalizedContact[]>(async (handles) => {
+  followLive();
+  const mine = await resolveHandles(handles);
+  noteContactsApp(mine !== null);
+  return new Map(handles.map((h) => [h, mine?.[h] ?? []]));
+}, sayFailed);
+
+/// Every source's record of who has each handle, as the index answers,
+/// which can be slow on a large library. The index knows handles and
+/// never contacts, so an edit to a contact cannot change it.
+const inSources = new Resolver<SourcesSay>(async (handles) => {
+  const answer = await peopleFor(handles);
+  return new Map(handles.map((h) => [h, sourcesSay(answer, h)]));
+}, sayFailed);
+
 /** Who each handle is: the contact a person made, if any, and every
- *  source's record of them. One resolver for every document and grid
- *  (`resolver.ts`). */
-export const people = new Resolver<Who>(
-  async (handles) => {
-    followLive();
-    const [mine, answer] = await Promise.all([resolveHandles(handles), peopleFor(handles)]);
-    noteContactsApp(mine !== null);
-    return new Map(handles.map((h) => [h, whoFrom(answer, h, mine?.[h] ?? [])]));
+ *  source's record of them. One for every document and grid, with a
+ *  `Resolver`'s methods (`resolver.ts`) over the two that know: a handle
+ *  has no answer until both have one. `dropAnswers` and `revalidate` are
+ *  for an edit to a contact, so they reach your contacts alone. */
+export const people = {
+  get(handle: string): Who | undefined {
+    const mine = yourContacts.get(handle);
+    const sources = inSources.get(handle);
+    return mine && sources && { mine, ...sources };
   },
-  // The toast dedupes itself, so a page of chips failing says so once.
-  (e) => pushToast(`Contacts: ${e.message}`),
-);
+  lookup(handle: string): Who | undefined {
+    yourContacts.lookup(handle);
+    inSources.lookup(handle);
+    return people.get(handle);
+  },
+  async ask(handles: Iterable<string>): Promise<void> {
+    const asked = [...handles];
+    await Promise.all([yourContacts.ask(asked), inSources.ask(asked)]);
+  },
+  /** Every handle answered so far on a contact of yours that passes `test`. */
+  onContactsWhere(test: (contact: NormalizedContact) => boolean): string[] {
+    return yourContacts.keysWhere((mine) => mine.some(test));
+  },
+  dropAnswers: (handles: Iterable<string>) => yourContacts.dropAnswers(handles),
+  revalidate: () => yourContacts.revalidate(),
+  subscribe(listener: Listener): () => void {
+    // Half an answer is none, so a half that lands alone changes nothing.
+    const onceAnswered = (other: Resolver<unknown>) => (handles: ReadonlySet<string>) => {
+      const moved = new Set([...handles].filter((h) => other.get(h) !== undefined));
+      if (moved.size > 0) listener(moved);
+    };
+    const stops = [
+      yourContacts.subscribe(onceAnswered(inSources)),
+      inSources.subscribe(onceAnswered(yourContacts)),
+    ];
+    return () => stops.forEach((stop) => stop());
+  },
+};
 
 /** Each contact by its id, as the contacts app answers `GET /contact/{id}`;
  *  one it does not have, or a root with no contacts app, is absent. */
@@ -932,21 +980,30 @@ export function movesPeople(e: RootEvent): boolean {
   return changed(e, "curated");
 }
 
+/// How often, at most, the index is asked again about everyone drawn. A
+/// sync commits to it every few seconds, and asking reads every row that
+/// names them.
+const ASK_INDEX_EVERY_MS = 30_000;
+
 /// Subscribed on the first question, for the life of the page, as
-/// `entities` does: an edit made elsewhere is asked about again, each
-/// chip keeping its answer drawn until the new one lands.
+/// `entities` does: an edit made elsewhere, or what a sync changed, is
+/// asked about again, each chip keeping its answer drawn until the new
+/// one lands.
 let following = false;
 function followLive() {
   if (following) return;
   following = true;
+  const indexMoved = throttled(() => inSources.revalidate(), ASK_INDEX_EVERY_MS);
   subscribeLive({
     root: (e) => {
+      if (e.kind === "index_changed") indexMoved();
       if (movesPeople(e)) {
         people.revalidate();
         contactsById.revalidate();
       }
     },
     resync: () => {
+      inSources.revalidate();
       people.revalidate();
       contactsById.revalidate();
     },

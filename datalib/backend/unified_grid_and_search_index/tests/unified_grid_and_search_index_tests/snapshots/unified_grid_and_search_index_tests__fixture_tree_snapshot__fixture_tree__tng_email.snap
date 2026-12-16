@@ -9,6 +9,7 @@ Email Account "picard@enterprise.starfleet"  00000000-0000-8570-90c4-e54c531f3ff
   Email Label "Sent"  00000000-0000-890d-8589-3128ce7edcd0 [place]
   Email Label "Inbox"  00000000-0000-8a60-b70f-b5e8e609eaab [place]
   Email Label "Category Promotions"  00000000-0000-8c34-a0c1-4371cac63ae7 [place]
+  Email Label "Chat"  00000000-0000-8f3e-a820-50a1ae7179cf [place]
   Email Thread "Mission Briefing — Sector 001"  00000000-0000-8ce7-94d1-18948b029452 [document]
     also under 00000000-0000-890d-8589-3128ce7edcd0 (Email Label)
     also under 00000000-0000-8a60-b70f-b5e8e609eaab (Email Label)
@@ -34,3 +35,9 @@ Email Account "picard@enterprise.starfleet"  00000000-0000-8570-90c4-e54c531f3ff
   Email Thread "Your bar tab"  00000000-0000-89ac-8ef1-ba5e79d09b76 [document]
     also under 00000000-0000-8a60-b70f-b5e8e609eaab (Email Label)
     Email  019ba48f-1880-8caa-a85b-c2355321c4d0
+  Email Thread "riker@enterprise.starfleet"  00000000-0000-8f7d-9c2c-0d472e9e7e01 [document]
+    also under 00000000-0000-8f3e-a820-50a1ae7179cf (Email Label)
+    Email  00000000-0000-8108-97ff-ff40b98bebe3
+    Google Talk Message  019ba9f9-47c8-8b99-86cc-f3c1e7056c67
+    Google Talk Message  019ba9fa-2288-8bff-8425-a424c87f13fa
+    Google Talk Message  019ba9fa-93d0-8655-9ee4-0f77b42fe138

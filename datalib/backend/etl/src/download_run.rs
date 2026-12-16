@@ -165,7 +165,9 @@ async fn compute_deltas(
     };
     let tables: Vec<String> = match sql!(
         "etl.download_run.list_tables_for_deltas",
-        "SELECT name FROM sqlite_master WHERE type = 'table'"
+        // `sqlite_sequence`, the counter behind `sync_runs`' AUTOINCREMENT,
+        // moves on every run and holds nothing a reader asked for.
+        "SELECT name FROM sqlite_master WHERE type = 'table' AND name != 'sqlite_sequence'"
     )
     .query_scalar()
     .fetch_all(pool)
@@ -393,6 +395,10 @@ mod tests {
         assert_eq!(
             sync_runs["added"], 1,
             "sync_runs should show 1 added row; got {sync_runs}"
+        );
+        assert!(
+            !deltas.contains_key("sqlite_sequence"),
+            "SQLite's AUTOINCREMENT counter is no table of the store's; got {deltas:?}"
         );
     }
 

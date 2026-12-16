@@ -13,9 +13,9 @@ annotation:
 3. **A pick**: thumbs up or thumbs down.
 4. **A comment**: text. A reply is a comment on a comment.
 
-The app starts with two labels: *Bookmarks*, an ordinary label a
-person may rename or remove, and the label with the role `real`
-(§"`real`").
+The app starts with three labels: *Bookmarks*, an ordinary label a
+person may rename or remove, and two it finds by a role, `real`
+(§"`real`") and `muted` (§"`muted`").
 
 What a source says itself stays the source's: a Gmail label, an IMAP
 mailbox, a Lightroom keyword, star rating or pick flag. Search finds a
@@ -140,3 +140,20 @@ in when they are someone the person deals with, or a machine they want
 card's *Unfiled* tab hides a sender filed out of it, which is what *Hide
 this sender* does. Find it by `role`, never by its name: the person may
 rename it.
+
+## `muted`
+
+The label with the role `muted`, first called *Muted problems*, holds
+the problems a person has seen and does not want counted. A problem is a
+node (`kind:Problem`, [Searching your mirror](searching.md)); filed here
+it is still found and still shown, faded, but it is in no source's or
+step's count and not in the Dashboard's *Needs you*. Suggest one by its
+node:
+
+```json
+{"target": "datalib:node/<uuid>", "shown_as": "a missing photo",
+ "kind": "filing", "role": "muted", "reason": "the backup never held it"}
+```
+
+`muted:yes` in a search finds them and `muted:no` leaves them out,
+whatever the person calls the label.

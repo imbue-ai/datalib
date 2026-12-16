@@ -217,39 +217,33 @@ Microsoft's [Fluent Emoji](https://github.com/microsoft/fluentui-emoji)
 
 ## A protected library
 
-On macOS 15 or later, "New library" can put the library in a folder only
-Datalib opens without asking: the app group container
-`~/Library/Group Containers/LDDYAR29MP.com.imbue.datalib/Libraries/`.
-macOS guards a group container: any other app that reaches in
-(Terminal, an AI agent's shell, Finder) makes it ask the person first,
-and a yes lasts as long as that app runs. An app with Full Disk Access
-is the exception: a Terminal holding it got in with no prompt, and so
-can whatever that Terminal runs. An app gets into its own
-group container without asking when the group's name starts with the
-Team ID that signed it, so only the Imbue-signed app can use this; a
-build from source is asked too, or refused. The option is marked
-experimental; who it defends against, and who not, is in
+What a person sees and is asked, and what each library protects:
+[Keeping your library private](../../docs/user/keeping_your_library_private.md).
+Who it defends against, and who not:
 [`security_posture.md`](../../docs/dev/security_posture.md) §"What we
 defend".
 
+On macOS 15 or later, "New library" can put the library in the app
+group container
+`~/Library/Group Containers/LDDYAR29MP.com.imbue.datalib/Libraries/`.
+macOS makes any other app that reaches in ask first. An app gets into
+its own group container without asking when the group's name starts
+with the Team ID that signed it, so only the Imbue-signed app can use
+this; a build from source is asked too, or refused.
+
 > **The keychain does not protect a protected library's sign-ins. Only
 > the folder does.** A library's keychain item lets in the app's Node,
-> and macOS judges a program by who signed it, not by who started it. So
-> any program running as you, an AI agent's shell included, can run that
-> Node and get the key without a prompt. All that stands between that
-> program and the sign-ins is macOS keeping it out of
-> `<library>/system/latchkey`. So anything that lets a program reach
-> those files gives it the sign-ins too: saying **Allow** for that
-> program, Full Disk Access, or any copy of the files outside the folder.
-> That is why deleting a protected library skips the Trash. Check any
-> change to where this store lives, or who may read it, against this.
+> and macOS judges a program by who signed it, not by who started it, so
+> any program running as you can run that Node and get the key without
+> a prompt. Anything that lets a program reach `<library>/system/latchkey`
+> gives it the sign-ins. That is why deleting a protected library skips
+> the Trash. Check any change to where this store lives, or who may read
+> it, against this.
 
-- **Before macOS 15 the folder is not offered.** macOS only guards a group
-  container from 15 on, so on an earlier version the option is greyed out
-  and says why, and the shell refuses to make one
-  (`make_protected_container`). A library already in the folder, made by
-  an earlier build or on a newer macOS, still opens with its own latchkey
-  store, and its row says "Not protected on this macOS".
+- **Before macOS 15 the folder is not offered**: the shell refuses to
+  make one (`make_protected_container`). A library already in the
+  folder still opens with its own latchkey store, marked as not
+  protected.
 - **The server's output stays in the library** (`system/server-output.log`),
   since a log line can quote what a library holds. The URL with the token
   stays out of it. The server prints that URL to stderr only at a terminal,
@@ -288,34 +282,20 @@ defend".
   naming `<library>/system/latchkey` and
   `LATCHKEY_KEYRING_SERVICE_NAME` naming a keychain item of its own,
   `Datalib Latchkey - <library's folder name>`, and every latchkey it runs
-  inherits both (`protected::server_env`). Nothing comes from
-  `~/.latchkey` or latchkey's shared `latchkey` item, which stay as they
-  were; a person signs in through the wizard. latchkey makes the item
-  the first time it needs a key, and the program that makes an item is
-  on its list, so macOS has no reason to ask.
-- **The wizard offers no terminal command in one.** A latchkey run from
-  a terminal has neither variable, so it signs in to `~/.latchkey`. The
-  server tells the wizard through `protected_library` in `/api/health`,
-  set by `DATALIB_PROTECTED_LIBRARY`. A source whose only sign-in is
-  those commands (CalDAV and CardDAV on a server of your own) says it
-  cannot sign in here yet.
-- **Deleting one is permanent.** After a confirmation that says so, the
-  app removes the folder, then the keychain item with
-  `/usr/bin/security`, and nothing goes to the Trash, because there the
-  sign-ins would sit outside the folder with the key still available
-  (`launcher_delete`). If only the item is left, the app says so and
-  names it.
-- **The item goes by the folder's name.** A folder given a new name
-  looks for a new item, and latchkey refuses its store until the old
-  name is back.
+  inherits both (`protected::server_env`). latchkey makes the item the
+  first time it needs a key, and the program that makes an item is on
+  its list, so macOS has no reason to ask. Because the item is named
+  for the folder, a renamed folder looks for a new item.
+- **The wizard offers no terminal command in one**, since a latchkey run
+  from a terminal has neither variable. The server tells the wizard
+  through `protected_library` in `/api/health`, set by
+  `DATALIB_PROTECTED_LIBRARY`.
+- **Deleting one** removes the folder, then the keychain item with
+  `/usr/bin/security` (`launcher_delete`).
 - **An earlier build copied `~/.latchkey` to `<container>/latchkey`.**
-  Nothing reads that copy now, so a library that used it signs in again;
-  its raw stores are untouched. The copy stays where it is until someone
-  removes it from Terminal, and macOS asks first.
-- **Nothing hands it to another app.** The folder button is disabled on
-  a protected row, and Browse refuses a protected library's raw stores
-  (`refuse_if_protected`): Finder or Terminal would have to be let in,
-  and stay in.
+  Nothing reads that copy now.
+- **Nothing hands it to another app**: the folder button is disabled on
+  a protected row, and Browse refuses (`refuse_if_protected`).
 - **The release checks the signed app starts** (`datalib-tauri
   --version` in `build-signed-app.sh`): macOS kills a program whose
   signature cannot back its entitlements, before any window.
@@ -336,11 +316,13 @@ app's folder lets it in too: Terminal, allowed into Docker's group container,
 then listed this one with no second dialog (macOS 26.7.2). Run those checks from a
 Terminal without Full Disk Access: one that holds it got in with no
 prompt (macOS 26.7.2), so it proves nothing. A person can list what they have
-granted with the query in `docs/user/first_time_user.md`, "Which apps
-have you let in?".
+granted with the query in
+[Keeping your library private](../../docs/user/keeping_your_library_private.md#which-apps-have-you-let-in-macos).
 
 ## An encrypted library
 
+What a person does with one, and what it protects:
+[Keeping your library private](../../docs/user/keeping_your_library_private.md#an-encrypted-library-macos-experimental).
 On macOS, "New library" can make the library encrypted. Its folder then
 holds an encrypted disk image and the file that unlocks it:
 
@@ -366,36 +348,25 @@ The plan it follows, with what was measured and what is not yet:
 - **The key is in `unlock.json` and nowhere else.** What the Secure Enclave
   hands back is the key encrypted by the chip itself, usable on this Mac
   only; nothing goes in the keychain. The file holds no secret in the clear.
-- **Opening one** (`unlock_encrypted`): macOS's prompt names the app and
-  says "open the library “<name>”". With a fingerprint or the password the
-  passphrase comes back, `hdiutil` attaches the volume at `data/`, hidden
-  from Finder (`-nobrowse`), and the server starts there. Cancel leaves the
-  libraries screen up, saying the library is still locked. A volume already
-  attached (a crash left it so) is used as it is.
+- **Opening one** (`unlock_encrypted`): after the prompt, `hdiutil`
+  attaches the volume at `data/`, hidden from Finder (`-nobrowse`), and
+  the server starts there. A volume already attached (a crash left it
+  so) is used as it is.
 - **Closing one** (`lock_encrypted`): the server is stopped, the shell waits
   until nothing holds the library's `system/lock` and `system/runner-lock`,
   then detaches the volume, retrying while `hdiutil` says a file on it is
   still open, for up to a minute. It never forces a detach, which could cut
-  off a store's write. If something still holds a file, the volume stays
-  attached and the app says so. Quitting closes it the same way.
-- **On another Mac, or when Touch ID cannot open it,** the recovery key
-  does: in Finder, Control-click the library, choose Show Package
-  Contents, double-click `library.sparsebundle` and type it. Datalib has
-  no field for it yet.
-- **Deleting one** moves its folder to the Trash, which is safe: what goes
-  there is encrypted. It is refused while the volume is attached.
+  off a store's write. Quitting closes it the same way.
+- **Deleting one** moves its folder to the Trash, and is refused while
+  the volume is attached.
 - **A library can be both protected and encrypted**: its folder, with
   the disk image, is in the protected folder, and the volume is attached
   at `data/` there. Its latchkey store and temp files are then on the
-  volume (`data/system/`), its keychain item is still named for the
-  library's folder, and deleting it is permanent, as for any protected
-  library. **Not measured:** whether macOS makes another app ask before
-  it reads the attached volume, as it does for the protected folder. The
-  volume calls itself a removable disk, so macOS's "Removable Volumes"
-  permission may apply instead. Until that is known, treat the pair as
-  no better protected while open than an encrypted library alone.
-- **What it does not protect:** the library while it is open. The attached
-  volume is an ordinary folder to every program running as you.
+  volume (`data/system/`), and its keychain item is still named for the
+  library's folder. **Not measured:** whether macOS makes another app
+  ask before it reads the attached volume. The volume calls itself a
+  removable disk, so macOS's "Removable Volumes" permission may apply
+  instead.
 
 ## Behaviour worth knowing
 

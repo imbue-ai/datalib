@@ -93,6 +93,7 @@ fn text(uuid: &str, author: &str, at: i64, body: &str) -> NormalizedChatItem {
         kind_label: None,
         source_ref: None,
         is_aside: false,
+        message_id_header: None,
         branch: Vec::new(),
         unread: false,
         replies: None,
@@ -106,6 +107,7 @@ fn aside(uuid: &str, at: i64, body: &str) -> NormalizedChatItem {
     NormalizedChatItem {
         kind_label: Some(crate::kinds::TOOL_CALL),
         is_aside: true,
+        message_id_header: None,
         branch: Vec::new(),
         ..text(uuid, "claude-opus-5", at, body)
     }

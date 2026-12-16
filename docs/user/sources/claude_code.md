@@ -9,8 +9,9 @@ per subagent, with tool calls and results folded away.
 
 No credentials and nothing to export: an empty `sessions` table reads
 the standard store, `~/.claude/projects`. Give it a `path` for a copy
-of that folder from another machine. A session Claude Code later
-deletes stays in the mirror.
+of that folder from another machine. The render step's
+`max_tool_result_bytes` (16 KiB unless set) is where a tool result or a
+tool call's input is cut on the page.
 
 ### Limitations
 
@@ -19,8 +20,7 @@ deletes stays in the mirror.
   Code still keeps.** Every session run in the terminal, the desktop
   app or an IDE extension writes there, and each subagent's transcript
   is a file of its own. This source takes no `since`: everything on
-  disk is read. `path` points it at another folder, such as a copy from
-  another machine.
+  disk is read.
 - **Sessions Claude Code keeps somewhere else are not read.** The
   `CLAUDE_CONFIG_DIR` variable, which moves Claude Code's folder, is not
   read; set `path` to that folder's `projects` instead. Sessions run on
@@ -73,9 +73,8 @@ deletes stays in the mirror.
   versions appear one after the other. The raw store keeps each line's
   `parentUuid`. This is Datalib's render.
 - **On the page, a tool result and a tool call's input are cut at 16
-  KiB.** The raw store keeps them whole. The render step's
-  `max_tool_result_bytes` (16 KiB unless set) changes the cut, and a
-  re-render backfills.
+  KiB.** The raw store keeps them whole. `max_tool_result_bytes`
+  changes the cut, and a re-render backfills.
 - **A picture whose base64 does not decode is not shown.** The download
   moves each picture (one pasted into a prompt, or one a tool returned)
   into the blob store, and the page shows it as an attachment of the
@@ -98,22 +97,10 @@ model), `LLM Thinking`, `Tool Call`, `Tool Result`, `Harness Message`
 (what Claude Code wrote in the person's place), `Agent Prompt` (a subagent's brief) and `System`. Nothing is
 rendered as a time series or occurrences.
 
-The raw store is `<data_root>/<group id>/ingest/entities.doltlite_db`.
-`transcripts` has one row per file, `records` one row per kept line.
-
-Two things agents get wrong:
-
-- **"Me"** is a `user` line whose content is text (not a `tool_result`)
-  and which Claude Code did not write itself: not `isMeta`, not
-  `isCompactSummary`, not `isSidechain`, and with `origin.kind` absent
-  or `human`. A `user` line is just as often a tool result.
-- **A subagent's lines carry the parent session's `sessionId`.** Group
-  by `records.transcript_id`, which is `<session id>#<agent id>` for a
-  subagent, never by `payload ->> '$.sessionId'`.
-
 ## The raw store
 
-The store holds the session files Claude Code keeps on this machine.
+The store, `<data_root>/<group id>/ingest/entities.doltlite_db`, holds
+the session files Claude Code keeps on this machine.
 `records.payload` is one line of a file, as Claude Code wrote it: the
 `user`, `assistant` and `system` lines, each with its `uuid`,
 `parentUuid`, `sessionId`, `timestamp`, `cwd`, `gitBranch` and the
@@ -123,6 +110,10 @@ The store holds the session files Claude Code keeps on this machine.
 (a string, or `text` and `image` blocks) or a `tool_result` block, with
 the structured result beside it as `toolUseResult`. The other kinds of
 line are not stored; `transcripts.payload` sums them up.
+
+**A subagent's lines carry the parent session's `sessionId`.** Group by
+`records.transcript_id`, which is `<session id>#<agent id>` for a
+subagent, never by `payload ->> '$.sessionId'`.
 
 **Images are not in the line.** Where Claude Code wrote an image's
 base64 — an `image` block's `source.data`, or `toolUseResult.file.base64`
@@ -142,8 +133,11 @@ is kept in the line as written.
 | a claude.ai cloud session id `cse_…` | `$.cloud_session_id` in `transcripts.payload` |
 | the file on disk | `transcripts.rel_path`, under the folder the source reads |
 
-**Me.** A `user` line is the person's when its content is text and
-Claude Code did not write it: see the query below. There is no account
+**Me.** A `user` line is the person's when its content is text (not a
+`tool_result`, which a `user` line is just as often) and Claude Code
+did not write it: not `isMeta`, not `isCompactSummary`, not
+`isSidechain`, and with `origin.kind` absent or `human`, as the query
+below checks. There is no account
 row; the account a session was bridged to claude.ai under is
 `$.account_uuid` in `transcripts.payload`.
 
@@ -202,13 +196,15 @@ SELECT severity, scope_key, sample FROM problems ORDER BY scope_key;
 
 - `ingested_files:claude_code/sessions:<path>` — lines inside that file were
   skipped (not JSON, no `type`, or a content line with no `uuid`); the
-  rest of the file is in the copy. It stays until the file changes.
+  rest of the file is in the copy. It stays until the file changes or
+  is gone.
 - `claude_code/sessions:<path>` and `transcripts:<path>`
   — a file that could not be opened or read; nothing of its latest
   content is in the copy. Every sync tries it again.
 - `listing:claude_code/sessions` — the folder could not be walked in
   full (a folder it may not list, a dangling link), or is gone; what
-  was read before is kept.
+  was read before is kept. A folder that is gone before anything was
+  read from it fails the sync instead.
 
 **2. Whether a file on disk has lines the copy lacks.**
 `ingested_files` holds each file's size and hash as it was when last

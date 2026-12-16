@@ -11,6 +11,7 @@ import { oneAtATime, subscribeLive } from "@/live";
 import { iconUrl } from "@/config/icons";
 import { ensureFrontend } from "./frontendRegistry";
 import { thumbnailUrl } from "./photos";
+import { openRow } from "./rowCard";
 import { freeText, markWords, titleWithin } from "./search";
 import { datesInText, listDateText } from "./dates";
 import { contactPageCell, contactPages } from "./contactPages";
@@ -220,25 +221,18 @@ watch(
 
 // ── Opening what is picked, in the tab's view.
 
-function docSource(row: SearchRow): string | null {
-  if (!row.document_uuid) return null;
-  const args = [row.document_uuid, row.is_document ? null : row.uuid];
-  return `documentView(${args.map((a) => JSON.stringify(a)).join(", ")})`;
-}
-
 // Arrowing down the list opens each result it stops on, once it stops.
 const SETTLE_MS = 120;
 let opening: ReturnType<typeof setTimeout> | undefined;
 
-function openRow(row: SearchRow) {
+function openPicked(row: SearchRow) {
   clearTimeout(opening);
-  const src = docSource(row);
-  if (src) props.ctx.host.open(src);
+  void openRow(row, (source) => props.ctx.host.open(source));
 }
 
 function pick(row: SearchRow) {
   picked.value = row;
-  openRow(row);
+  openPicked(row);
 }
 
 /// A photo's row leads with its picture rather than its source's mark.
@@ -264,7 +258,7 @@ function onListKey(e: KeyboardEvent) {
   if (e.key === "Enter" && !e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey) {
     if (!picked.value) return;
     e.preventDefault();
-    openRow(picked.value);
+    openPicked(picked.value);
     return;
   }
   const at = results.value.findIndex((r) => r.uuid === picked.value?.uuid);
@@ -295,7 +289,7 @@ function pickAt(i: number, open = false) {
   picked.value = row;
   if (open) {
     clearTimeout(opening);
-    opening = setTimeout(() => openRow(row), SETTLE_MS);
+    opening = setTimeout(() => openPicked(row), SETTLE_MS);
   }
   void nextTick(() => {
     const el = rowsEl.value?.querySelectorAll<HTMLElement>(".sc-result")[i];

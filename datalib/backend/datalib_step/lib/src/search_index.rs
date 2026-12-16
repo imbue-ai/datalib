@@ -19,7 +19,7 @@ use datalib_etl::stop::StopFlag;
 use datalib_etl_render::indexed_markdown::{self, IndexKeys, IndexedMarkdownStore};
 use datalib_runtime::layout;
 #[cfg(test)]
-use datalib_search_index::text::{self, Piece, INDEX_TEXT_VERSION};
+use datalib_search_index::text::{self, Piece};
 use datalib_search_index::{
     ChunkedDoc, FiledChunk, Index, IndexDoc, IndexKey, InferenceCache, OwedChunk, ReadAt,
 };
@@ -105,6 +105,70 @@ async fn draw_batch(root: &Path, group: &str, uuids: Vec<String>) -> Result<Vec<
     .context("render store read panicked")?
 }
 
+/// A source's render store, as a keyword pass finds it.
+enum Rendered {
+    /// A source in the config whose render has not run yet has no file; it
+    /// is read as a store with nothing in it, like the grid pass does.
+    NotYet,
+    Store(Arc<IndexedMarkdownStore>),
+    /// Another build's, which its source's next render rewrites.
+    InAnotherShape(anyhow::Error),
+}
+
+async fn open_rendered(root: &Path, group: &str) -> Result<Rendered> {
+    let render_root = datalib_etl::layout::render_markdown_root(root, group);
+    if !indexed_markdown::path_for(&render_root).is_file() {
+        return Ok(Rendered::NotYet);
+    }
+    let opened = tokio::task::spawn_blocking(move || {
+        IndexedMarkdownStore::open_for_reading(&render_root, None)
+    })
+    .await
+    .context("render store open panicked")?;
+    match opened {
+        Ok(store) => Ok(store.map_or(Rendered::NotYet, |s| Rendered::Store(Arc::new(s)))),
+        Err(e) if datalib_store_meta::other_shape(&e).is_some() => Ok(Rendered::InAnotherShape(e)),
+        Err(e) => Err(e),
+    }
+}
+
+async fn close_rendered(store: Arc<IndexedMarkdownStore>) -> Result<()> {
+    let Some(store) = Arc::into_inner(store) else {
+        return Ok(());
+    };
+    tokio::task::spawn_blocking(move || store.close())
+        .await
+        .context("render store close panicked")
+}
+
+/// Empties the keyword index when the passes over `searched` would
+/// rewrite all of it, as after a change of the index text's version:
+/// clearing each batch's old rows out of FTS5 took longer than writing
+/// the new ones. Until its pass has run, a source is found by neither its
+/// words nor its meaning. A source whose render store no pass can read yet
+/// would stay that way, so while there is one nothing is emptied. Whether
+/// it emptied the index.
+pub(crate) async fn empty_if_all_owed(root: &Path, searched: &[String]) -> Result<bool> {
+    let index = Index::open(&layout::grid_index_db(root)).await?;
+    let out = async {
+        if !index.every_document_drawn_otherwise().await? {
+            return Ok(false);
+        }
+        for source in searched {
+            match open_rendered(root, source).await? {
+                Rendered::NotYet => {}
+                Rendered::Store(store) => close_rendered(store).await?,
+                Rendered::InAnotherShape(_) => return Ok(false),
+            }
+        }
+        index.empty().await?;
+        Ok(true)
+    }
+    .await;
+    index.close().await;
+    out
+}
+
 /// One source's documents in the search index, brought in line with its
 /// render store: the `unified_grid_and_search_index` step's keyword pass, once per searched source.
 /// The store is read at one commit for the whole pass, and a source whose
@@ -117,27 +181,15 @@ pub(crate) async fn update_keywords(
     progress: &Progress,
     stop: &StopFlag,
 ) -> Result<Done> {
-    let render_root = datalib_etl::layout::render_markdown_root(root, group);
-    // A source in the config whose render has not run yet has no file;
-    // it is read as a store with nothing in it, like the grid pass does.
-    let rendered = indexed_markdown::path_for(&render_root).is_file();
-    let store = match rendered {
-        false => None,
-        true => match tokio::task::spawn_blocking(move || {
-            IndexedMarkdownStore::open_for_reading(&render_root, None)
-        })
-        .await
-        .context("render store open panicked")?
-        {
-            Ok(store) => store.map(Arc::new),
-            // The grid pass files it as the source's problem, saying what
-            // to run; the search keeps the source as it had it until then.
-            Err(e) if datalib_store_meta::other_shape(&e).is_some() => {
-                tracing::debug!(group, error = %format!("{e:#}"), "left as the search had it");
-                return Ok(Done::default());
-            }
-            Err(e) => return Err(e),
-        },
+    let store = match open_rendered(root, group).await? {
+        Rendered::NotYet => None,
+        Rendered::Store(store) => Some(store),
+        // The grid pass files it as the source's problem, saying what
+        // to run; the search keeps the source as it had it until then.
+        Rendered::InAnotherShape(e) => {
+            tracing::debug!(group, error = %format!("{e:#}"), "left as the search had it");
+            return Ok(Done::default());
+        }
     };
     let index = Index::open(&layout::grid_index_db(root)).await;
     let out = match index {
@@ -148,10 +200,8 @@ pub(crate) async fn update_keywords(
         }
         Err(e) => Err(e),
     };
-    if let Some(store) = store.and_then(Arc::into_inner) {
-        tokio::task::spawn_blocking(move || store.close())
-            .await
-            .context("render store close panicked")?;
+    if let Some(store) = store {
+        close_rendered(store).await?;
     }
     out
 }
@@ -932,6 +982,7 @@ mod tests {
     use datalib_search_index::chunk::four_bytes_a_token;
 
     use datalib_sql::test_sql;
+    use datalib_step_protocol::{ConfigEntries, ConfigGroup};
     const GROUP: &str = "ten-forward";
 
     /// A second source, beside `GROUP`.
@@ -1301,6 +1352,14 @@ mod tests {
 
     /// The index step over these render inputs, as the runner runs it.
     async fn index_step(root: &Path, groups: &[&str]) -> Result<Vec<crate::events::OutputClaim>> {
+        index_step_with(root, groups, None).await
+    }
+
+    async fn index_step_with(
+        root: &Path,
+        groups: &[&str],
+        entries: Option<&ConfigEntries>,
+    ) -> Result<Vec<crate::events::OutputClaim>> {
         let env = crate::source::StepEnv {
             step: "unified_grid_and_search_index/unified_grid_and_search_index".into(),
             group: "unified_grid_and_search_index".into(),
@@ -1312,15 +1371,77 @@ mod tests {
                 .map(|g| format!("{g}/render_markdown"))
                 .collect(),
         };
-        crate::unified_grid_and_search_index::run(
+        crate::unified_grid_and_search_index::run_with_config(
             root,
             &env,
             &crate::unified_grid_and_search_index::Params::default(),
+            entries,
             Some("2026-01-01T00:00:00+00:00"),
             &crate::events::Emitter::new("test".into()),
             &StopFlag::new(),
         )
         .await
+    }
+
+    /// The config's nodes are above every document. Written after the
+    /// documents, they moved each one, so a build from nothing placed the
+    /// whole library under its ancestors twice.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_build_from_nothing_places_each_document_once() {
+        let td = tempfile::tempdir().unwrap();
+        let root = td.path();
+        one_doc(root, GROUP, "d-tea", "Tea, Earl Grey");
+        let entries = ConfigEntries {
+            groups: vec![ConfigGroup {
+                id: GROUP.into(),
+                name: None,
+                r#type: Some("test".into()),
+            }],
+            steps: vec![format!("{GROUP}/render_markdown")],
+        };
+        let db = layout::grid_index_db(root);
+        let grid = datalib_etl_render::grid_index::open_index(&db)
+            .await
+            .unwrap();
+        for ddl in [
+            test_sql!("CREATE TABLE test_taken_back (node_uuid TEXT NOT NULL)"),
+            test_sql!(
+                "CREATE TRIGGER test_note_taken_back AFTER DELETE ON node_descendants \
+                 BEGIN INSERT INTO test_taken_back VALUES (old.node_uuid); END"
+            ),
+        ] {
+            ddl.query().execute(&grid).await.unwrap();
+        }
+        datalib_etl_render::grid_index::close_index(grid)
+            .await
+            .unwrap();
+
+        index_step_with(root, &[GROUP], Some(&entries))
+            .await
+            .unwrap();
+
+        let grid = datalib_etl_render::grid_index::open_index(&db)
+            .await
+            .unwrap();
+        let above: Vec<String> =
+            test_sql!("SELECT ancestor_uuid FROM node_descendants WHERE node_uuid = 'd-tea'")
+                .query_scalar()
+                .fetch_all(&grid)
+                .await
+                .unwrap();
+        assert!(
+            above.contains(&datalib_uri::library::Area::Data.uuid()),
+            "{above:?}"
+        );
+        let taken_back: Vec<String> = test_sql!("SELECT node_uuid FROM test_taken_back")
+            .query_scalar()
+            .fetch_all(&grid)
+            .await
+            .unwrap();
+        assert_eq!(taken_back, Vec::<String>::new());
+        datalib_etl_render::grid_index::close_index(grid)
+            .await
+            .unwrap();
     }
 
     /// A source added to the config is an input of the index step before
@@ -1411,10 +1532,7 @@ mod tests {
         let text = join(&tea.sections);
         assert_eq!(
             held["d-tea"],
-            IndexKey {
-                text_hash_blake3: blake3::hash(text.as_bytes()).to_hex().to_string(),
-                text_version: INDEX_TEXT_VERSION,
-            }
+            IndexKey::drawn_now_of(&blake3::hash(text.as_bytes()).to_hex(), None, &[],)
         );
 
         assert_eq!(update(root).await, Done::default(), "nothing changed");
@@ -1544,21 +1662,10 @@ mod tests {
         assert_eq!(update(root).await, Done::default(), "nothing changed");
     }
 
-    /// A render store an older build wrote has neither a document's hash
-    /// nor its layout, and its next render rewrites it. Until then the
-    /// keyword pass leaves the source as indexed: it neither fails the step
-    /// on the missing columns nor reads the store as empty and removes it.
-    #[tokio::test(flavor = "multi_thread")]
-    async fn a_render_store_in_an_older_shape_is_left_until_it_is_rendered_again() {
-        let td = tempfile::tempdir().unwrap();
-        let root = td.path();
-        let rr = render_root(root);
-        let tea = rendered_doc("d-tea", thread("Tea, Earl Grey"));
-        commit(root, &[tea], &[]);
-        assert_eq!(update(root).await.put, 1);
-
+    /// The render store at `render_root` as an older build left it.
+    async fn into_an_older_shape(render_root: &Path) {
         let writer = datalib_etl::doltlite_raw::open_derived(
-            &datalib_etl_render::indexed_markdown::path_for(&rr),
+            &datalib_etl_render::indexed_markdown::path_for(render_root),
             &[],
             datalib_etl::doltlite_raw::StoreKind::Render,
         )
@@ -1576,9 +1683,227 @@ mod tests {
             .await
             .unwrap();
         writer.close().await;
+    }
+
+    /// A render store an older build wrote has neither a document's hash
+    /// nor its layout, and its next render rewrites it. Until then the
+    /// keyword pass leaves the source as indexed: it neither fails the step
+    /// on the missing columns nor reads the store as empty and removes it.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_render_store_in_an_older_shape_is_left_until_it_is_rendered_again() {
+        let td = tempfile::tempdir().unwrap();
+        let root = td.path();
+        let rr = render_root(root);
+        let tea = rendered_doc("d-tea", thread("Tea, Earl Grey"));
+        commit(root, &[tea], &[]);
+        assert_eq!(update(root).await.put, 1);
+
+        into_an_older_shape(&rr).await;
 
         assert_eq!(update(root).await, Done::default());
         assert_eq!(indexed(root).await.keys().collect::<Vec<_>>(), ["d-tea"]);
+    }
+
+    /// Every document in the index as an earlier build drew it: another
+    /// text version, and so another hash on each node.
+    async fn age_the_index(root: &Path) {
+        let file = layout::grid_index_db(root);
+        let pool = sqlx::sqlite::SqlitePoolOptions::new()
+            .max_connections(1)
+            .idle_timeout(None)
+            .max_lifetime(None)
+            .connect_with(
+                sqlx::sqlite::SqliteConnectOptions::new()
+                    .filename(datalib_runtime::plain_sqlite::uri(&file)),
+            )
+            .await
+            .unwrap();
+        for sql in [
+            test_sql!("UPDATE search_documents SET text_version = text_version - 1"),
+            test_sql!("UPDATE search_sources SET text_version = text_version - 1"),
+            test_sql!("UPDATE search_nodes SET hash = 'older ' || hash"),
+        ] {
+            sql.query().execute(&pool).await.unwrap();
+        }
+        pool.close().await;
+    }
+
+    /// What searching for each of `words` finds: document, place, score.
+    async fn answers(root: &Path, words: &[&str]) -> Vec<Vec<(String, String, f64)>> {
+        let mut out = Vec::new();
+        for word in words {
+            let hits = datalib_unified_grid_and_search_index::search_index::word_hits(
+                root, word, None, None, 1_000,
+            )
+            .await
+            .unwrap()
+            .expect("an index");
+            out.push(
+                hits.into_iter()
+                    .map(|(document, hit)| (document, format!("{:?}", hit.place), hit.score))
+                    .collect(),
+            );
+        }
+        out
+    }
+
+    /// How many statements of `ran` carry `name`.
+    fn ran_named(ran: &[datalib_sql_work::Ran], name: &str) -> usize {
+        let tag = format!("/* sql:{name} */");
+        ran.iter().filter(|r| r.sql.starts_with(&tag)).count()
+    }
+
+    /// A pull request closed, or a title that changed, with every word of
+    /// the document as it was.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_document_whose_front_matter_alone_changed_is_indexed_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let titled = |title: &str| RenderedDocument {
+            front: datalib_etl_render::front_matter::Front::new().name("title", title),
+            ..rendered_doc("d1", thread("Engage."))
+        };
+        commit(root, &[titled("Ten Forward")], &[]);
+        update(root).await;
+        assert_eq!(answers(root, &["holodeck"]).await, [vec![]]);
+
+        commit(root, &[titled("Ten Forward (holodeck)")], &[]);
+        update(root).await;
+        assert_eq!(answers(root, &["holodeck"]).await[0].len(), 1);
+    }
+
+    /// A new version of the index text owes every document: the step
+    /// empties the keyword index once rather than clearing each batch's
+    /// old rows, and the rebuilt index answers as the one it replaced.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn an_index_rebuilt_for_a_new_text_version_answers_as_before() {
+        let td = tempfile::tempdir().unwrap();
+        let root = td.path();
+        one_doc(root, GROUP, "d-tea", "Tea, Earl Grey");
+        one_doc(root, GROUP, "d-hush", "Shields up, and no tea");
+        one_doc(root, OTHER, "d-hypo", "a hypospray, then tea");
+        let recording = datalib_sql_work::record_under(root);
+        index_step(root, &[GROUP, OTHER]).await.unwrap();
+        let words = ["tea", "shields", "hypospray", "romulan"];
+        let before = answers(root, &words).await;
+        assert_eq!(
+            before.iter().map(Vec::len).collect::<Vec<_>>(),
+            [3, 1, 1, 0]
+        );
+
+        age_the_index(root).await;
+        recording.take();
+        index_step(root, &[GROUP, OTHER]).await.unwrap();
+        assert_eq!(answers(root, &words).await, before);
+        let ran = recording.take();
+        assert_eq!(ran_named(&ran, "search_index.empty.delete_search_fts"), 1);
+        assert_eq!(ran_named(&ran, "search_index.clear.delete_search_fts"), 0);
+
+        index_step(root, &[GROUP, OTHER]).await.unwrap();
+        let ran = recording.take();
+        assert_eq!(
+            ran_named(&ran, "search_index.empty.delete_search_fts"),
+            0,
+            "nothing is owed"
+        );
+    }
+
+    /// A rebuild stopped part way, inside one source and before another,
+    /// keeps what it wrote; the next step finishes it, the search answers
+    /// as it did before the new version, and an embed run in between
+    /// deletes no chunks, so no vector is made twice.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_rebuild_stopped_part_way_is_finished_by_the_next_step() {
+        let td = tempfile::tempdir().unwrap();
+        let root = td.path();
+        let many = DOCUMENT_BATCH + 1;
+        let docs: Vec<RenderedDocument> = (0..many)
+            .map(|i| rendered_doc(&format!("d{i}"), thread(&format!("Log entry {i}"))))
+            .collect();
+        commit(root, &docs, &[]);
+        one_doc(root, OTHER, "d-hypo", "a hypospray log");
+        let searched = [GROUP.to_string(), OTHER.to_string()];
+        index_step(root, &[GROUP, OTHER]).await.unwrap();
+        let words = ["log", "entry", "hypospray"];
+        let before = answers(root, &words).await;
+        let embedded = Arc::new(AtomicUsize::new(0));
+        let embed = |group: &'static str| {
+            let local = embedded.clone();
+            async move {
+                embed_with(
+                    root,
+                    group,
+                    four_bytes,
+                    move || Ok(Fixed(local)),
+                    None,
+                    &Progress::noop(),
+                    &StopFlag::new(),
+                )
+                .await
+                .unwrap()
+            }
+        };
+        embed(GROUP).await;
+        embed(OTHER).await;
+        let vectors = embedded.load(Ordering::SeqCst);
+        assert_eq!(vectors, many + 1);
+
+        age_the_index(root).await;
+        assert!(empty_if_all_owed(root, &searched).await.unwrap());
+        let stop = StopFlag::new();
+        let stopping = Progress::new(Arc::new(StopAtFirstInc(stop.clone())));
+        let done = update_keywords(root, GROUP, &stopping, &stop)
+            .await
+            .unwrap();
+        assert_eq!(done.put, DOCUMENT_BATCH, "stopped after one batch");
+        assert_eq!(embed(GROUP).await.removed, 0);
+        assert_eq!(embed(OTHER).await.removed, 0);
+
+        assert!(
+            !empty_if_all_owed(root, &searched).await.unwrap(),
+            "what the stopped pass wrote is kept"
+        );
+        assert_eq!(indexed(root).await.len(), DOCUMENT_BATCH);
+        index_step(root, &[GROUP, OTHER]).await.unwrap();
+        assert_eq!(answers(root, &words).await, before);
+        embed(GROUP).await;
+        embed(OTHER).await;
+        assert_eq!(
+            embedded.load(Ordering::SeqCst),
+            vectors,
+            "every vector was kept"
+        );
+    }
+
+    /// Asks for a stop as soon as a pass has put its first batch.
+    struct StopAtFirstInc(StopFlag);
+
+    impl datalib_etl::progress::ProgressSink for StopAtFirstInc {
+        fn inc(&self, _delta: u64) {
+            self.0.request();
+        }
+    }
+
+    /// A source whose render store is in another build's shape is left as
+    /// the search had it, so an index holding one is not emptied: its
+    /// words would be gone until somebody renders it again.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn an_index_with_a_source_no_pass_can_read_is_not_emptied() {
+        let td = tempfile::tempdir().unwrap();
+        let root = td.path();
+        one_doc(root, GROUP, "d-tea", "Tea, Earl Grey");
+        one_doc(root, OTHER, "d-hypo", "a hypospray");
+        index_step(root, &[GROUP, OTHER]).await.unwrap();
+        age_the_index(root).await;
+        into_an_older_shape(&render_root_of(root, OTHER)).await;
+
+        let searched = [GROUP.to_string(), OTHER.to_string()];
+        assert!(!empty_if_all_owed(root, &searched).await.unwrap());
+        assert_eq!(update(root).await.put, 1, "the readable one is rewritten");
+        assert_eq!(update_of(root, OTHER).await, Done::default());
+        let found = answers(root, &["hypospray", "tea"]).await;
+        assert_eq!(found[0][0].0, "d-hypo");
+        assert_eq!(found[1][0].0, "d-tea");
     }
 
     /// The index draws a document's text from what the render store keeps:

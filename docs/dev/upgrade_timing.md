@@ -1,19 +1,16 @@
 # What an upgrade costs on a real library
 
-When a new build of Datalib first starts on a library an older build
-wrote, it runs the prepare pass and then re-runs what that pass could not
-bring up to date in place (`datalib/backend/dag/README.md` §"Upgrading a
-root"). On a large library that can take the better part of an hour, and
-no test notices when it grows: the fixtures are too small. This page says
-how to measure it on a real library with `scripts/upgrade_timing.py`, and
-what each number in its report means.
+A new build's first start on a library an older build wrote runs the
+prepare pass, then re-runs what the pass could not bring up to date in
+place (`datalib/backend/dag/README.md` §"Upgrading a root"). On a large
+library that can take the better part of an hour, and the fixtures are
+too small for a test to notice it growing. `scripts/upgrade_timing.py`
+measures it, in one of three ways:
 
-The script does one of three things:
-
-1. **`run`** clones a library, starts a newer build's `datalib-http` on
-   the clone, waits until the upgrade is over, stops it and reports.
+1. **`run`** upgrades a clone of a library with a newer build's
+   `datalib-http`, waits until the upgrade is over, and reports.
 2. **`report`** reports on an upgrade that already happened, from copies
-   of a library's run store and request store. The live library's last
+   of a library's run store and request store: the live library's last
    upgrade is the "before" for a clone's "after".
 3. **`compare`** prints two reports' headline numbers side by side.
 
@@ -167,8 +164,13 @@ start, end and peak RSS) and from the lines each step logs to `log`.
   | read+write rows | the process's start | `the index is built`, less the next phase |
   | search indexes | | the `took_ms` of every `built the search indexes over the new index` and `remade the search indexes` line: building the SQL indexes over the rows (`x2` when it built them twice) |
   | keywords | `the index is built` | the last `the source's keywords are done` |
-  | sweep | the last keywords line | `vectors no chunk names left the inference cache` |
-  | close | the last of those lines | the process's end (the WAL checkpoint and close) |
+  | sweep | the last keywords line | `vectors no chunk names left the inference cache`; the pass that removes the sources no longer searched is in here too |
+  | close | the last of those lines | the process's end (counting what search holds, then the WAL checkpoint and close) |
+
+  The index step's lines for its passes after the keywords each carry
+  their own `took_ms` ([`logging.md`](logging.md)), which splits these
+  two further. An older build writes the sweep's line only when the
+  sweep deleted something, and then its time is under "close".
 
   A phase whose line is missing shows `-`. A build that rewords one of
   these lines leaves it blank, so a change to one of them should change

@@ -1,8 +1,9 @@
 //! `DoltRepo` — production [`IndexRepo`](crate::repo::IndexRepo) backed
 //! by a `sqlx::SqlitePool` against the grid index on disk. Every request
 //! reads inside one read transaction, so it sees one state of the index
-//! (`docs/dev/datalib_nodes.md` § "Consumer side").
+//! (`docs/dev/search.md` §"What a search reads").
 
+use std::collections::BTreeSet;
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -19,10 +20,9 @@ use crate::group::{
 use crate::hits::DatalibNodeRef;
 use crate::kind_columns::{KindColumn, RowValue};
 use crate::places::{self, Key, Place, PlacesPage};
-use crate::problems::{Ids, ProblemsQuery};
 use crate::query::ParsedQuery;
 use crate::repo::{
-    DocRow, DocumentStore, EdgeRowOut, IndexRepo, Listing, LocatedProblem, MapDocRow,
+    DocRow, DocumentProblem, DocumentStore, EdgeRowOut, IndexRepo, Listing, MapDocRow,
 };
 use crate::search::{AboveNode, SearchRow};
 use crate::sort::{default_order, order_by, Sort};
@@ -34,7 +34,6 @@ use datalib_query::table::{Column, SearchTable};
 use datalib_schema::datalib_nodes::DatalibNodeColumn;
 use datalib_schema::edges::EdgeRow;
 use datalib_schema::problem_nodes::ProblemNodeRow;
-use datalib_schema::problems::{ProblemRow, ProblemRowColumn, ScopeKind};
 use datalib_sql::{sql, sql_id, Sql};
 
 /// The rows of one document, by the index the grid's document lookups
@@ -42,23 +41,14 @@ use datalib_sql::{sql, sql_id, Sql};
 /// The most rows one document's banner carries.
 const MAX_DOCUMENT_PROBLEMS: i64 = 10_000;
 
-/// A document's problems: those its own source's steps found with the
-/// document, and with one of its rows. A download's problem names the
-/// row it is about once the index has linked it.
+/// A document's problems, errors first, then the last changed.
 const DOCUMENT_PROBLEMS_SQL: Sql = sql!(
     "unified_grid_and_search_index.list_problems_of_document",
-    "WITH source AS ( \
-       SELECT source_id FROM datalib_nodes INDEXED BY nodes_by_document \
-        WHERE document_uuid = ?1 AND source_id IS NOT NULL LIMIT 1) \
-     SELECT p.* FROM step_problems p INDEXED BY step_problems_by_document \
-      WHERE p.scope_key = ?1 AND p.scope_kind = ?2 \
-        AND p.group_id = (SELECT source_id FROM source) \
-     UNION \
-     SELECT p.* FROM datalib_nodes g INDEXED BY nodes_by_document \
-       JOIN step_problems p INDEXED BY step_problems_by_item ON p.item_uuid = g.uuid \
-      WHERE g.document_uuid = ?1 AND p.scope_kind = ?3 \
-        AND p.group_id = (SELECT source_id FROM source) \
-     ORDER BY changed_at_utc DESC, problem_uuid LIMIT ?4"
+    "SELECT n.uuid, p.severity, p.code, n.name, n.parent_uuid, n.created_at \
+       FROM datalib_nodes n INDEXED BY nodes_by_document \
+       CROSS JOIN problem_nodes p INDEXED BY sqlite_autoindex_problem_nodes_1 ON p.uuid = n.uuid \
+      WHERE n.document_uuid = ?1 \
+      ORDER BY p.severity = ?2 DESC, n.modified_at_utc DESC, n.uuid LIMIT ?3"
 );
 
 /// SQLite/doltlite-backed implementation of [`IndexRepo`].
@@ -90,7 +80,6 @@ struct At {
     commit: String,
     datalib_nodes: &'static str,
     edges: &'static str,
-    problems: &'static str,
 }
 
 /// The rows `uuids` name, in that order, read inside `at`'s snapshot; one
@@ -119,7 +108,8 @@ async fn rows_in(at: &mut At, uuids: &[String]) -> Result<Vec<SearchRow>, RepoEr
     add_what_problems_have(at, &mut by_uuid).await?;
     let docs: Vec<String> = by_uuid.values().filter_map(document_above).collect();
     let documents = at.documents_as_nodes(&docs).await?;
-    let starts: Vec<String> = by_uuid.values().map(above_start).collect();
+    let starts: BTreeSet<String> = by_uuid.values().map(above_start).collect();
+    let starts: Vec<String> = starts.into_iter().collect();
     let above = at.nodes_above(&starts).await?;
     for row in by_uuid.values_mut() {
         row.above = above.get(&above_start(row)).cloned().unwrap_or_default();
@@ -131,7 +121,9 @@ async fn rows_in(at: &mut At, uuids: &[String]) -> Result<Vec<SearchRow>, RepoEr
 }
 
 /// A problem's own row gets its severity, its code and the step that found
-/// it, which are in `problem_nodes` (`crate::kind_columns`).
+/// it, which are in `problem_nodes` (`crate::kind_columns`). Its words are
+/// its name, the whole message: the index keeps no others for a node in no
+/// document.
 async fn add_what_problems_have(
     at: &mut At,
     rows: &mut std::collections::HashMap<String, SearchRow>,
@@ -159,6 +151,7 @@ async fn add_what_problems_have(
             row.severity = Some(p.severity);
             row.code = Some(p.code);
             row.step_id = Some(p.step_id);
+            row.snippet = row.name.clone().unwrap_or_default();
         }
     }
     Ok(())
@@ -264,11 +257,11 @@ pub const SHOWN_SQL: Sql = sql!(
      WHERE author_handle IN (SELECT value FROM json_each(?1)) \
      GROUP BY author_handle, source_id, shown_as \
     UNION ALL \
-    SELECT p.handle, g.source_id, p.name, 0 AS wrote, count(*) AS n \
+    SELECT p.handle, s.source_id, p.name, 0 AS wrote, count(*) AS n \
       FROM row_people p INDEXED BY row_people_by_handle \
-      JOIN datalib_nodes g ON g.rowid = p.row_id \
+      JOIN row_sources s ON s.row_id = p.row_id \
      WHERE p.handle IN (SELECT value FROM json_each(?1)) \
-     GROUP BY p.handle, g.source_id, p.name"
+     GROUP BY p.handle, s.source_id, p.name"
 );
 
 /// Every source's account handles.
@@ -561,6 +554,8 @@ fn search_row_from(r: &sqlx::sqlite::SqliteRow) -> Result<SearchRow, sqlx::Error
         severity: None,
         code: None,
         step_id: None,
+        muted: None,
+        muted_chip: Vec::new(),
         score: None,
         link: None,
     })
@@ -677,7 +672,6 @@ impl DoltRepo {
             commit,
             datalib_nodes: "datalib_nodes",
             edges: "edges",
-            problems: datalib_etl_render::grid_index::step_problems::TABLE,
         }))
     }
 }
@@ -983,57 +977,6 @@ impl At {
             .collect())
     }
 
-    /// The problems `keys` name, in that order; one the snapshot lacks is
-    /// left out.
-    async fn problems_in(&mut self, keys: &[String]) -> Result<Vec<ProblemRow>, RepoError> {
-        let mut by_key: std::collections::HashMap<String, ProblemRow> = self
-            .problem_rows(
-                " WHERE problem_uuid IN (SELECT value FROM json_each(?))",
-                &[json_array(keys)?],
-                keys.len(),
-            )
-            .await?
-            .into_iter()
-            .map(|row| (row.problem_uuid.clone(), row))
-            .collect();
-        Ok(keys.iter().filter_map(|k| by_key.remove(k)).collect())
-    }
-
-    /// `rows`, each with the document it is about.
-    async fn located(&mut self, rows: Vec<ProblemRow>) -> Result<Vec<LocatedProblem>, RepoError> {
-        let items: Vec<String> = rows
-            .iter()
-            .filter(|r| r.scope_kind == ScopeKind::Entity)
-            .filter_map(|r| r.item_uuid.clone())
-            .collect();
-        let documents = self.documents_of(&items).await?;
-        let located: Vec<(ProblemRow, Option<String>)> = rows
-            .into_iter()
-            .map(|row| {
-                let document_uuid = match row.scope_kind {
-                    ScopeKind::Markdown => Some(row.scope_key.clone()),
-                    ScopeKind::Entity => row
-                        .item_uuid
-                        .as_ref()
-                        .and_then(|item| documents.get(item).cloned()),
-                };
-                (row, document_uuid)
-            })
-            .collect();
-        let docs: Vec<String> = located.iter().filter_map(|(_, d)| d.clone()).collect();
-        let documents = self.documents_as_nodes(&docs).await?;
-        Ok(located
-            .into_iter()
-            .map(|(row, document_uuid)| LocatedProblem {
-                document_title: document_uuid
-                    .as_ref()
-                    .and_then(|d| documents.get(d)?.name.clone()),
-                row,
-                document_uuid,
-            })
-            .collect())
-    }
-
     /// The nodes above each of `starts` that has any, top first.
     async fn nodes_above(
         &mut self,
@@ -1096,62 +1039,6 @@ impl At {
             Err(e) => Err(RepoError::Internal(format!("read documents: {e}"))),
         }
     }
-
-    /// The document each of `uuids` is a row of, for the ones the
-    /// snapshot holds.
-    async fn documents_of(
-        &mut self,
-        uuids: &[String],
-    ) -> Result<std::collections::HashMap<String, String>, RepoError> {
-        // Audited: the table name is a literal; the uuids are bound.
-        Sql::dynamic(
-            sql_id!("unified_grid_and_search_index.find_documents_of_rows"),
-            format!(
-                "SELECT uuid, document_uuid FROM {} \
-                 WHERE uuid IN (SELECT value FROM json_each(?)) AND document_uuid IS NOT NULL",
-                self.datalib_nodes
-            ),
-        )
-        .query_as::<(String, String)>()
-        .bind(json_array(uuids)?)
-        .fetch_all(&mut *self.tx)
-        .await
-        .map(|rows| rows.into_iter().collect())
-        .map_err(|e| RepoError::Internal(e.to_string()))
-    }
-
-    /// `SELECT * FROM problems` in this read, with the caller's clause,
-    /// as typed rows; a row this build cannot parse is an error.
-    async fn problem_rows(
-        &mut self,
-        where_sql: &str,
-        params: &[String],
-        limit: usize,
-    ) -> Result<Vec<ProblemRow>, RepoError> {
-        let sql = Sql::dynamic(
-            sql_id!("unified_grid_and_search_index.list_problems_newest"),
-            format!(
-                "SELECT * FROM {}{where_sql} ORDER BY changed_at_utc DESC, problem_uuid LIMIT ?",
-                self.problems
-            ),
-        );
-        // Audited: the table name is a literal; `where_sql` splices only
-        // column names from a column enum's `as_str`, or literals, and
-        // binds every value.
-        let mut query = sql.query();
-        for p in params {
-            query = query.bind(p.clone());
-        }
-        let rows = query
-            .bind(limit as i64)
-            .fetch_all(&mut *self.tx)
-            .await
-            .map_err(|e| RepoError::Internal(e.to_string()))?;
-        rows.iter()
-            .map(ProblemRow::from_row)
-            .collect::<anyhow::Result<Vec<_>>>()
-            .map_err(|e| RepoError::Internal(format!("{e:#}")))
-    }
 }
 
 #[async_trait]
@@ -1181,13 +1068,12 @@ impl IndexRepo for DoltRepo {
             read.map_err(|e| RepoError::Internal(format!("list the places in {parent}: {e}")))?;
         let docs: Vec<&str> = read
             .iter()
-            .filter_map(|p| p.document_uuid.as_deref())
+            .filter(|p| p.document_uuid.as_deref() == Some(&p.uuid))
+            .map(|p| p.uuid.as_str())
             .collect();
         let mut named = named_after(&mut at, &docs).await?;
         for place in &mut read {
-            if let Some(doc) = &place.document_uuid {
-                place.named_after = named.remove(doc).unwrap_or_default();
-            }
+            place.named_after = named.remove(&place.uuid).unwrap_or_default();
         }
         Ok(places::page(read, limit, at.commit))
     }
@@ -1205,10 +1091,12 @@ impl IndexRepo for DoltRepo {
         let Some(mut node) = node else {
             return Ok(None);
         };
-        if let Some(doc) = node.document_uuid.clone() {
-            node.named_after = named_after(&mut at, &[&doc])
+        // Only the conversation is named after its people: what is in it, a
+        // message or a problem, has a name or a text of its own.
+        if node.document_uuid.as_deref() == Some(uuid) {
+            node.named_after = named_after(&mut at, &[uuid])
                 .await?
-                .remove(&doc)
+                .remove(uuid)
                 .unwrap_or_default();
         }
         Ok(Some(node))
@@ -1558,20 +1446,6 @@ impl IndexRepo for DoltRepo {
             .collect())
     }
 
-    async fn problem_value_counts(
-        &self,
-        q: &ProblemsQuery,
-        column: ProblemRowColumn,
-        typed: &str,
-    ) -> Result<Vec<(String, u64)>, RepoError> {
-        let Some(mut at) = self.pinned().await? else {
-            return Ok(Vec::new());
-        };
-        let (where_sql, params) = where_within(q, &[]);
-        at.value_counts(at.problems, &where_sql, &params, column, typed)
-            .await
-    }
-
     async fn cell_counts(
         &self,
         q: &ParsedQuery,
@@ -1672,69 +1546,36 @@ impl IndexRepo for DoltRepo {
         }))
     }
 
-    async fn problem_keys(
+    async fn document_problems(
         &self,
-        q: &ProblemsQuery,
-        ids: &Ids,
-        sort: &[Sort<ProblemRowColumn>],
-        within: &[Within<ProblemRowColumn>],
-    ) -> Result<Listing, RepoError> {
-        let Some(mut at) = self.pinned().await? else {
-            return Ok(Listing::default());
-        };
-        let uuids = at
-            .keys_where(at.problems, ids.narrow(where_within(q, within)), sort)
-            .await?;
-        Ok(Listing {
-            uuids,
-            at: Some(at.commit),
-        })
-    }
-
-    async fn problems_by_keys(&self, keys: &[String]) -> Result<Vec<LocatedProblem>, RepoError> {
+        document_uuid: &str,
+    ) -> Result<Vec<DocumentProblem>, RepoError> {
         let Some(mut at) = self.pinned().await? else {
             return Ok(Vec::new());
         };
-        let rows = at.problems_in(keys).await?;
-        at.located(rows).await
-    }
-
-    async fn problem_groups(
-        &self,
-        q: &ProblemsQuery,
-        ids: &Ids,
-        by: &[RowValue<ProblemRowColumn>],
-    ) -> Result<Grouping<LocatedProblem>, RepoError> {
-        let Some(mut at) = self.pinned().await? else {
-            return Ok(Grouping::default());
-        };
-        let (where_sql, params) = ids.narrow(where_within(q, &[]));
-        let (keys, truncated) = at.group_keys(at.problems, &where_sql, &params, by).await?;
-        let sample_keys: Vec<String> = keys.iter().map(|(_, _, key)| key.clone()).collect();
-        let samples = at.problems_in(&sample_keys).await?;
-        let samples = at.located(samples).await?;
-        Ok(grouping(keys, samples, truncated, at.commit))
-    }
-
-    /// The index's copy of the problems of the document's own source
-    /// that are about the document or one of its rows.
-    async fn document_problems(&self, document_uuid: &str) -> Result<Vec<ProblemRow>, RepoError> {
-        let Some(mut at) = self.pinned().await? else {
-            return Ok(Vec::new());
-        };
+        let failed =
+            |e: sqlx::Error| RepoError::Internal(format!("read the document's problems: {e}"));
         let rows = DOCUMENT_PROBLEMS_SQL
             .query()
             .bind(document_uuid)
-            .bind(ScopeKind::Markdown.as_str())
-            .bind(ScopeKind::Entity.as_str())
+            .bind(datalib_etl_render::problem::Severity::Error.as_str())
             .bind(MAX_DOCUMENT_PROBLEMS)
             .fetch_all(&mut *at.tx)
             .await
-            .map_err(|e| RepoError::Internal(format!("read the document's problems: {e}")))?;
+            .map_err(failed)?;
         rows.iter()
-            .map(ProblemRow::from_row)
-            .collect::<anyhow::Result<Vec<_>>>()
-            .map_err(|e| RepoError::Internal(format!("{e:#}")))
+            .map(|r| {
+                Ok(DocumentProblem {
+                    uuid: r.try_get("uuid")?,
+                    severity: r.try_get("severity")?,
+                    code: r.try_get("code")?,
+                    message: r.try_get::<Option<String>, _>("name")?.unwrap_or_default(),
+                    about: r.try_get("parent_uuid")?,
+                    first_seen_at: r.try_get("created_at")?,
+                })
+            })
+            .collect::<Result<_, _>>()
+            .map_err(failed)
     }
 
     async fn list_docs(&self, limit: usize) -> Result<Vec<DocRow>, RepoError> {

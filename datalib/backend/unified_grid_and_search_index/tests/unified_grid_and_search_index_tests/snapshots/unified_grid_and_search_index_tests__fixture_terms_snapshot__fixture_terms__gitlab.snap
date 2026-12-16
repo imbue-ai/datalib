@@ -22,6 +22,8 @@ expression: source.render()
   from: gitlab:gitlab.com/jlpicard
   title: Add Earl Grey, hot to replicator menu
   author: Jean-Luc Picard
+  reference: enterprise-d/holodeck!17
+  reference: holodeck!17
 0b75ba6b-b4e0-8a9c-8563-cd062e035a49  GitLab Discussion Note
   from: gitlab:gitlab.com/jlpicard
   author: Jean-Luc Picard
@@ -35,6 +37,8 @@ expression: source.render()
   from: gitlab:gitlab.com/jlpicard
   title: Holodeck safety interlock regression test
   author: Jean-Luc Picard
+  reference: enterprise-d/holodeck!18
+  reference: holodeck!18
 0b75bb4c-02c0-86d8-ad69-4f60cfb6bd9e  GitLab Discussion Note
   from: gitlab:gitlab.com/geordi-laforge
   author: Geordi La Forge

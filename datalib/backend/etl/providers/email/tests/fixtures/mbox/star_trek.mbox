@@ -231,3 +231,22 @@ Content-Disposition: attachment; filename="bar_tab.xsl"
 </body></html>
 
 --boundary-latinum--
+
+From 1853969656709127192@xxx Sat Jan 10 22:14:05 +0000 2026
+X-GM-THRID: 1853969656709127192
+X-Gmail-Labels: Chat
+Message-Id: <80124.7192.chat@enterprise.starfleet>
+From: "riker@enterprise.starfleet" <riker@enterprise.starfleet>
+To: picard@enterprise.starfleet
+Mime-Version: 1.0
+Content-Type: multipart/alternative; boundary="boundary-ten-forward"
+
+--boundary-ten-forward
+Content-Type: text/xml; charset=utf-8
+
+<con:conversation xmlns:con="google:archive:conversation"><cli:message to="picard@enterprise.starfleet" iconset="classic" from="riker@enterprise.starfleet" int:cid="1701" int:sequence-no="1" int:time-stamp="1768083245000" xmlns:cli="jabber:client" xmlns:int="google:internal"><cli:body>Poker in my quarters at 2100, Captain. Data is dealing.</cli:body><met:google-mail-signature xmlns:met="google:metadata">eF9tYmFsbG90</met:google-mail-signature><x stamp="20260110T22:14:05" xmlns="jabber:x:delay"/><time ms="1768083245000" xmlns="google:timestamp"/></cli:message><cli:message to="riker@enterprise.starfleet" iconset="classic" from="picard@enterprise.starfleet/gmail.80124" int:cid="1701" int:sequence-no="2" int:time-stamp="1768083301000" xmlns:cli="jabber:client" xmlns:int="google:internal"><cli:body>I'll bring the Earl Grey &amp; my best bluff.</cli:body><html xmlns="http://www.w3.org/1999/xhtml"><body>I'll bring the Earl Grey &amp; my <b>best</b> bluff.</body></html><time ms="1768083301000" xmlns="google:timestamp"/></cli:message><cli:message to="picard@enterprise.starfleet" iconset="classic" from="riker@enterprise.starfleet" int:cid="1701" int:sequence-no="3" int:time-stamp="1768083330000" xmlns:cli="jabber:client" xmlns:int="google:internal"><cli:body>Then I'll raise.</cli:body><time ms="1768083330000" xmlns="google:timestamp"/></cli:message></con:conversation>
+--boundary-ten-forward
+Content-Type: text/html; charset=utf-8
+
+<div><span style="font-weight:bold">riker</span>: Poker in my quarters at 2100, Captain. Data is dealing.</div><div><span style="font-weight:bold">me</span>: I'll bring the Earl Grey &amp; my <b>best</b> bluff.</div><div><span style="font-weight:bold">riker</span>: Then I'll raise.</div>
+--boundary-ten-forward--

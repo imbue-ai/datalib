@@ -168,3 +168,55 @@ async fn reading_a_documents_cut_nodes_costs_the_same_in_a_full_cache() {
         "rows walked beside 2,000 other documents, and alone"
     );
 }
+
+/// The steps a sweep's delete took to drop `unnamed` vectors from a cache
+/// where 2,000 documents' chunks name theirs.
+async fn sweeping(unnamed: usize) -> u64 {
+    datalib_sql_work::budget::start_counting();
+    let dir = tempfile::tempdir().unwrap();
+    let cache = InferenceCache::open(&dir.path().join("cache.sqlite"))
+        .await
+        .unwrap();
+    let model = datalib_search_index::model_key();
+    let docs: Vec<ChunkedDoc> = (0..2_000)
+        .map(|i| {
+            let mut doc = chat(1);
+            doc.document_uuid = format!("d{i}");
+            doc.sections[1].text = format!("Riker\n\nmessage {i} about the warp core\n\n");
+            ChunkedDoc::cut(&doc, &four_bytes_a_token).unwrap()
+        })
+        .collect();
+    cache.file_chunks(&model, &docs).await.unwrap();
+    let named = docs
+        .iter()
+        .flat_map(|d| &d.chunks)
+        .map(|c| c.hash.clone())
+        .collect::<std::collections::BTreeSet<_>>();
+    assert!(named.len() >= 2_000, "each document names its own vector");
+    let vectors: Vec<(String, Vec<f32>)> = named
+        .into_iter()
+        .chain((0..unnamed).map(|i| format!("unnamed{i}")))
+        .map(|hash| (hash, vec![1.0]))
+        .collect();
+    cache.put(&model, &vectors).await.unwrap();
+    let (gone, counted) =
+        datalib_sql_work::counted(cache.sweep(std::slice::from_ref(&model))).await;
+    assert_eq!(gone.unwrap(), unnamed as u64);
+    cache.close().await;
+    counted.expect("this test counts").statements["search_index.chunks.delete_unnamed_vectors"]
+        .vm_steps
+}
+
+/// The sweep after a change to what is embedded drops most of a cache's
+/// vectors. Each one dropped read every vector kept: 800,000 of them
+/// beside a million kept was a delete of 13 hours.
+#[tokio::test]
+async fn a_swept_vector_costs_the_same_whatever_is_kept() {
+    let none = sweeping(0).await;
+    let some = sweeping(500).await;
+    let each = (some - none) / 500;
+    assert!(
+        each < 200,
+        "{each} steps for each vector swept, beside 2,000 kept"
+    );
+}

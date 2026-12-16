@@ -286,6 +286,55 @@ impl Index {
         Ok(gone.len())
     }
 
+    /// Whether the index holds documents and this build's drawing is in
+    /// none of them, so every source's next keyword pass owes every one.
+    pub async fn every_document_drawn_otherwise(&self) -> Result<bool> {
+        sql!(
+            "search_index.store.find_no_document_of_this_version",
+            "SELECT EXISTS (SELECT 1 FROM search_documents) \
+                AND NOT EXISTS (SELECT 1 FROM search_documents WHERE text_version = ?)"
+        )
+        .query_scalar()
+        .bind(crate::text::INDEX_TEXT_VERSION)
+        .fetch_one(&self.pool)
+        .await
+        .context("look for a document drawn by this version")
+    }
+
+    /// Removes every document, and what every source's keyword pass last
+    /// read, in one transaction. The passes' rows go too because an embed
+    /// takes a source that has one as whole, and deletes the chunks of the
+    /// documents the index lacks ([`crate::Reader::pass_finished`]).
+    pub async fn empty(&self) -> Result<()> {
+        let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
+        for sql in [
+            sql!(
+                "search_index.empty.delete_search_fts",
+                "INSERT INTO search_fts (search_fts) VALUES ('delete-all')"
+            ),
+            sql!(
+                "search_index.empty.delete_search_sections",
+                "DELETE FROM search_sections"
+            ),
+            sql!(
+                "search_index.empty.delete_search_nodes",
+                "DELETE FROM search_nodes"
+            ),
+            sql!(
+                "search_index.empty.delete_search_documents",
+                "DELETE FROM search_documents"
+            ),
+            sql!(
+                "search_index.empty.delete_search_sources",
+                "DELETE FROM search_sources"
+            ),
+        ] {
+            sql.query().execute(&mut *tx).await?;
+        }
+        moved(&mut tx).await?;
+        tx.commit().await.context("commit the emptied index")
+    }
+
     /// What `source_id`'s last finished keyword pass read, as
     /// [`Index::set_read_at`] wrote it; `None` before its first.
     pub async fn read_at(&self, source_id: &str) -> Result<Option<ReadAt>> {

@@ -52,11 +52,12 @@ pub fn classify(e: &anyhow::Error) -> FailureKind {
 pub fn emit_hint_on_failure(
     emitter: &Emitter,
     source_type: SourceType,
+    sign_in: &[(&str, String)],
     res: &Result<Vec<OutputClaim>>,
 ) {
     let Err(e) = res else { return };
     let gateway = std::env::var_os(datalib_env::LATCHKEY_GATEWAY).is_some_and(|v| !v.is_empty());
-    let Some(msg) = hint_for(e, source_type, gateway) else {
+    let Some(msg) = hint_for(e, source_type, sign_in, gateway) else {
         return;
     };
     emitter.hint(msg);
@@ -66,13 +67,18 @@ pub fn emit_hint_on_failure(
 /// credentials live behind a gateway, where `latchkey auth browser` is
 /// refused and the gateway's own page is where a sign-in or a permission
 /// is granted.
-pub fn hint_for(e: &anyhow::Error, source_type: SourceType, gateway: bool) -> Option<String> {
+pub fn hint_for(
+    e: &anyhow::Error,
+    source_type: SourceType,
+    sign_in: &[(&str, String)],
+    gateway: bool,
+) -> Option<String> {
     Some(match classify(e) {
         FailureKind::Auth if Upstream::in_chain(e) == Some(Upstream::NotPermitted) => {
             NOT_PERMITTED_HINT.to_string()
         }
         FailureKind::Auth if gateway => GATEWAY_AUTH_HINT.to_string(),
-        FailureKind::Auth => auth_hint_for(source_type),
+        FailureKind::Auth => auth_hint_for(source_type, sign_in),
         FailureKind::Permission => PERMISSION_HINT.to_string(),
         _ => return None,
     })
@@ -82,8 +88,7 @@ const NOT_PERMITTED_HINT: &str = "\
 latchkey refused this request on its permissions before it reached the \
 service, so signing in again will not help. Grant the permission it \
 needs: behind a latchkey gateway, ask for it where the gateway is \
-managed; on this machine, edit latchkey's permissions file. The \
-source's INGEST.md lists the API calls it makes.";
+managed; on this machine, edit latchkey's permissions file.";
 
 const GATEWAY_AUTH_HINT: &str = "\
 The service did not accept the credential the latchkey gateway holds \
@@ -123,222 +128,53 @@ authenticates as it:\n\
 stored and none named, latchkey refuses the request as ambiguous \
 rather than guessing.";
 
-const GENERIC_AUTH_HINT: &str = "Provider returned an auth-failure status. \
-This usually means latchkey credentials are missing or expired. \
-See <provider>/INGEST.md for setup. Confirm the router curl and its \
-impersonator sibling are fetched (`bazel build \
-//third-party/latchkey-curl-shims`), or set \
+/// A source whose page shows no sign-in command, or a build that cannot
+/// find latchkey.
+const GENERIC_AUTH_HINT: &str = "\
+The service refused the credential, or latchkey holds none. \
+`datalib-step help {TYPE} setup` says how to sign in. \
+In a checkout, confirm the router curl and its impersonator sibling are \
+fetched (`bazel build //third-party/latchkey-curl-shims`), or set \
 $DATALIB_CURL_ROUTER / $LATCHKEY_CURL to the router explicitly, and \
 that `{LK} auth list` shows entries.";
 
-/// Per-provider fix-it text for auth failures. Every runnable latchkey
-/// command is written with a `{LK}` placeholder (plain `.replace`, not
-/// `format!` — several blocks contain literal braces) that resolves to
-/// the app-bundled `latchkey` launcher when running from the packaged
-/// app, else `npx -y latchkey@<pin>`, so the printed commands are
-/// copy-pasteable as-is in both worlds. `{GMAIL_SIGN_IN}` is the
-/// read-only login the wizard runs.
-pub fn auth_hint_for(source_type: SourceType) -> String {
-    let template: &str = match source_type {
-        // Prefer `auth browser` where the service has a login flow: the
-        // secret never leaves latchkey. Where a hint falls back to
-        // pasting one, it routes it through the macOS clipboard so it
-        // never lands in shell history — a one-liner copies the token
-        // to the pasteboard, then the printed `… auth set …` command
-        // expands `$(pbpaste)` at exec time. zsh/bash record the
-        // literal `$(pbpaste)`, not the resolved value.
-        SourceType::Chatgpt => {
-            "\
-chatgpt access token expired or missing.
-
-  1. Refresh it from the browser — latchkey opens chatgpt.com, waits
-     for the login, and stores the fresh token itself:
-       {LK} auth browser chatgpt
-  2. Smoke-test:
-       {LK} curl -s https://chatgpt.com/backend-api/me
-     Expect a JSON object with your account id.
-
-If step 1 says the service has no browser login, it was registered
-before the token-capture flow existed. `{LK} services info chatgpt`
-lists `authOptions`; a name that already exists cannot be
-re-registered, so drop it and register it again:
-  {LK} services deregister chatgpt
-  {LK} services register chatgpt --base-api-url=https://chatgpt.com/ --login-url=https://chatgpt.com/auth/login --login-flow=token-capture --login-flow-params='{\"tokenUrl\": \"https://chatgpt.com/api/auth/session\", \"tokenField\": \"accessToken\"}'
-
-To paste the token by hand instead, open https://chatgpt.com logged in
-and run in the DevTools console (clipboard write needs page focus, so
-it waits for a click on the page):
-  const r = await fetch('/api/auth/session');
-  const j = await r.json();
-  addEventListener('click', async () => {
-    await navigator.clipboard.writeText(j.accessToken);
-    console.log('  {LK} auth set chatgpt -H \"Authorization: Bearer $(pbpaste)\"');
-  }, { once: true });
-Then click anywhere on the chatgpt page and run the printed command;
-zsh/bash record the literal `$(pbpaste)`, not the token.
-
-If you still see a Cloudflare challenge, copy `cf_clearance` from
-DevTools → Application → Cookies → chatgpt.com and add a second
-`-H \"Cookie: cf_clearance=$(pbpaste)\"` to an `auth set` call.
-
-See datalib/backend/etl/providers/chatgpt/INGEST.md for details."
+/// The fix-it text for a refused credential. `sign_in` is the source's
+/// page's sign-in commands, by way in (`datalib_agent_docs::sources::sign_in`),
+/// so the hint and `datalib-step help` cannot disagree. `{LK}` resolves to
+/// the app-bundled `latchkey` launcher in the packaged app, else
+/// `npx -y latchkey@<pin>`, so the printed commands run as they are.
+pub fn auth_hint_for(source_type: SourceType, sign_in: &[(&str, String)]) -> String {
+    let name = source_type.as_str();
+    let mut hint = if sign_in.is_empty() {
+        GENERIC_AUTH_HINT.replace("{TYPE}", name)
+    } else {
+        let several = sign_in.iter().any(|(way, _)| *way != sign_in[0].0);
+        let mut text = String::from(
+            "The service refused the credential latchkey holds for this source, \
+             or latchkey holds none. Sign in again:\n",
+        );
+        for (way, block) in sign_in {
+            text.push('\n');
+            if several {
+                text.push_str(&format!("{way}:\n"));
+            }
+            for line in block.lines() {
+                let line = match line.strip_prefix("latchkey ") {
+                    Some(rest) => format!("{{LK}} {rest}"),
+                    None => line.to_string(),
+                };
+                text.push_str(&format!("  {line}\n"));
+            }
         }
-        SourceType::Claude => {
-            "\
-Claude sessionKey expired or missing.
-
-  1. One-time: make sure the claude-ai service is registered
-     (`{LK} services info claude-ai` errors if it isn't):
-       {LK} services register claude-ai --base-api-url=\"https://claude.ai/\"
-  2. Open https://claude.ai logged in. In DevTools → Application →
-     Cookies → claude.ai, copy the `sessionKey` value to the clipboard.
-  3. Run (uses `$(pbpaste)` so the token isn't recorded in shell history):
-       {LK} auth set claude-ai -H \"Cookie: sessionKey=$(pbpaste)\"
-  4. Smoke-test:
-       {LK} curl -s https://claude.ai/api/organizations | head -c 200
-
-See datalib/backend/etl/providers/claude/INGEST.md for details."
-        }
-        SourceType::Slack => {
-            "\
-slack token expired or missing.
-
-  1. Grab a user-scope OAuth token (xoxc/xoxp/xoxd) and copy it to the
-     clipboard.
-  2. Run (uses `$(pbpaste)` so the token isn't recorded in shell history):
-       {LK} auth set slack -H \"Authorization: Bearer $(pbpaste)\"
-  3. Smoke-test:
-       {LK} curl -s https://slack.com/api/auth.test | head -c 200
-
-See datalib/backend/etl/providers/slack/INGEST.md for details."
-        }
-        SourceType::Github => {
-            "\
-github PAT expired or missing.
-
-  1. Create a PAT at https://github.com/settings/tokens: classic with the
-     `repo` scope, or fine-grained with read access to pull requests on the
-     repositories to copy. Copy it to the clipboard.
-  2. Run (uses `$(pbpaste)` so the token isn't recorded in shell history):
-       {LK} auth set github -H \"Authorization: Bearer $(pbpaste)\"
-  3. Smoke-test:
-       {LK} curl -s https://api.github.com/user | head -c 200
-
-See datalib/backend/etl/providers/github/INGEST.md for details."
-        }
-        SourceType::Gitlab => {
-            "\
-gitlab token expired or missing.
-
-  1. Create a personal token at https://gitlab.com/-/profile/personal_access_tokens
-     with `read_api` scope; copy it to the clipboard.
-  2. Run (uses `$(pbpaste)` so the token isn't recorded in shell history):
-       {LK} auth set gitlab -H \"Authorization: Bearer $(pbpaste)\"
-  3. Smoke-test:
-       {LK} curl -s https://gitlab.com/api/v4/user | head -c 200
-
-See datalib/backend/etl/providers/gitlab/INGEST.md for details."
-        }
-        SourceType::Notion => {
-            "\
-notion integration token expired or missing.
-
-  1. Create an internal integration at https://www.notion.so/profile/integrations
-     and copy the secret to the clipboard.
-  2. Run (uses `$(pbpaste)` so the token isn't recorded in shell history):
-       {LK} auth set notion -H \"Authorization: Bearer $(pbpaste)\"
-  3. Smoke-test:
-       {LK} curl -s -X POST https://api.notion.com/v1/search \\
-         -H 'Notion-Version: 2022-06-28' -H 'Content-Type: application/json' \\
-         -d '{}' | head -c 200
-
-See datalib/backend/etl/providers/notion/INGEST.md for details."
-        }
-        SourceType::Email => {
-            "\
-Email source: JMAP (Fastmail / generic) auth missing or expired.
-
-Fastmail is a built-in latchkey service, covering both its API host
-and the host it serves blob bytes from:
-
-  1. Log in through the browser:
-       {LK} auth browser fastmail
-     Or, for a read-only credential, create an API token at
-     https://app.fastmail.com/settings/security/tokens with the
-     'Read-only access to mail' scope, copy it, and store it:
-       {LK} auth set fastmail -H \"Authorization: Bearer $(pbpaste)\"
-  2. Smoke-test:
-       {LK} curl -sS https://api.fastmail.com/jmap/session \\
-           | jq .primaryAccounts
-
-Another JMAP server needs its hosts registered as a latchkey service
-first; see datalib/backend/etl/providers/email/INGEST.md.
-
-For a **Gmail** account, prefer the REST API mode — it needs no service
-registration at all, because latchkey has a built-in `google-gmail`
-service and routes to it by URL host:
-
-  1. {LK} {GMAIL_SIGN_IN}
-     (If it says google-gmail requires preparation, latchkey has no
-      OAuth client for it yet: `{LK} auth browser-prepare google-gmail`
-      creates one in a few minutes, or `{LK} auth prepare google-gmail
-      '{\"clientId\":\"…\",\"clientSecret\":\"…\"}'` stores one you made.)
-  2. Smoke-test:
-       {LK} curl -s https://gmail.googleapis.com/gmail/v1/users/me/profile
-  3. Point the source at it — an empty table is a complete config:
-       [steps.params.gmail]
-     Signed in as more than one Google account? Name which one this
-     source mirrors — latchkey requires it once a service holds two:
-       [steps.params.latchkey_settings]
-       account = \"you@gmail.com\"
-
-  ACCESS_TOKEN_SCOPE_INSUFFICIENT means some scopes were not approved at
-  consent time — run `{LK} {GMAIL_SIGN_IN}` again and approve
-  all of them.
-
-See datalib/backend/etl/providers/email/INGEST.md for details."
-        }
-        SourceType::Garmin => {
-            "\
-Garmin Connect refused the credential, or latchkey holds none.
-
-The `garmin` service comes from latchkey's Garmin plugin, which the
-Add a source dialog installs the first time you sign in there.
-
-  1. Sign in again from the source's settings, or in a terminal:
-       {LK} auth browser garmin
-     A token folder garth wrote works too:
-       {LK} auth set-nocurl garmin ~/.garth
-  2. Re-run the sync.
-
-See datalib/backend/etl/providers/garmin/INGEST.md for details."
-        }
-        SourceType::Beeper => {
-            "\
-beeper download mirrors Beeper Texts' on-disk SQLite. No auth dance.
-
-  1. Make sure Beeper Texts is installed and has run at least once
-     so its data dir exists. Default path:
-       ~/Library/Application Support/BeeperTexts/index.db
-     (Set `path` in the source's `texts` table to override.)
-  2. Application Support is not Full Disk Access protected, so a
-     read should just work; a failure here is usually a wrong `path`.
-
-See datalib/backend/etl/providers/beeper/INGEST.md for details."
-        }
-        _ => GENERIC_AUTH_HINT,
+        text.push_str(&format!("\n`datalib-step help {name} setup` has the rest."));
+        text
     };
     // The multi-account note only makes sense where latchkey holds the
-    // credential; `beeper` reads an on-disk SQLite and has no service.
-    let hint = if source_type.uses_latchkey_account() {
-        format!("{template}{MULTI_ACCOUNT_NOTE}")
-    } else {
-        template.to_string()
-    };
-    let gmail_sign_in =
-        datalib_runtime::latchkey_login::browser_login_args("google-gmail").join(" ");
-    hint.replace("{GMAIL_SIGN_IN}", &gmail_sign_in)
-        .replace("{LK}", &datalib_core::node_runtime::latchkey_cli_hint())
+    // credential.
+    if source_type.uses_latchkey_account() {
+        hint.push_str(MULTI_ACCOUNT_NOTE);
+    }
+    hint.replace("{LK}", &datalib_core::node_runtime::latchkey_cli_hint())
 }
 
 #[cfg(test)]
@@ -471,32 +307,65 @@ mod tests {
         assert_eq!(classify(&e), FailureKind::Incomplete);
     }
 
+    fn email_sign_in() -> Vec<(&'static str, String)> {
+        vec![
+            ("Fastmail (JMAP)", "latchkey auth browser fastmail\n".into()),
+            (
+                "Gmail",
+                "latchkey auth browser google-gmail --scopes x\n".into(),
+            ),
+        ]
+    }
+
     /// latchkey's permissions refusing a call was advised as "log in
     /// again", which cannot help; and behind a gateway, `latchkey auth
     /// browser` is refused, so a hint naming it sends the person nowhere.
     #[test]
     fn a_hint_says_what_fixes_a_refusal_where_the_credential_lives() {
+        let sign_in = email_sign_in();
         let not_permitted = anyhow::Error::new(Upstream::NotPermitted).context("list calendars");
         assert_eq!(classify(&not_permitted), FailureKind::Auth);
         for gateway in [false, true] {
-            let hint = hint_for(&not_permitted, SourceType::Email, gateway).unwrap();
+            let hint = hint_for(&not_permitted, SourceType::Email, &sign_in, gateway).unwrap();
             assert!(hint.contains("permission"), "{hint}");
             assert!(!hint.contains("auth browser"), "{hint}");
         }
         let refused = anyhow::Error::new(Upstream::CredentialRefused);
-        let local = hint_for(&refused, SourceType::Email, false).unwrap();
+        let local = hint_for(&refused, SourceType::Email, &sign_in, false).unwrap();
         assert!(local.contains("auth browser"), "{local}");
-        let behind = hint_for(&refused, SourceType::Email, true).unwrap();
+        let behind = hint_for(&refused, SourceType::Email, &sign_in, true).unwrap();
         assert!(behind.contains("gateway"), "{behind}");
         assert!(!behind.contains("auth browser"), "{behind}");
     }
 
+    /// The commands are the page's, under the way in each belongs to, run
+    /// through the launcher this build has.
     #[test]
-    fn auth_hint_resolves_latchkey_placeholder() {
-        let hint = auth_hint_for(SourceType::Slack);
-        assert!(!hint.contains("{LK}"), "placeholder must be substituted");
-        assert!(hint.contains("auth set slack"));
-        // A type with no hint of its own gets the generic text.
-        assert!(auth_hint_for(SourceType::Perseus).contains("latchkey credentials"));
+    fn an_auth_hint_prints_the_pages_sign_in_by_way_in() {
+        let hint = auth_hint_for(SourceType::Email, &email_sign_in());
+        assert!(
+            !hint.contains("{LK}"),
+            "placeholder must be substituted: {hint}"
+        );
+        assert!(
+            !hint.contains("\n  latchkey "),
+            "the launcher replaces `latchkey`: {hint}"
+        );
+        assert!(hint.contains("Fastmail (JMAP):\n  "), "{hint}");
+        assert!(
+            hint.contains(" auth browser google-gmail --scopes x\n"),
+            "{hint}"
+        );
+        assert!(hint.contains("datalib-step help email setup"), "{hint}");
+        let one_way = auth_hint_for(
+            SourceType::Slack,
+            &[("Slack", "latchkey auth browser slack\n".into())],
+        );
+        assert!(
+            !one_way.contains("Slack:"),
+            "one way in needs no label: {one_way}"
+        );
+        let none = auth_hint_for(SourceType::Perseus, &[]);
+        assert!(none.contains("datalib-step help perseus setup"), "{none}");
     }
 }

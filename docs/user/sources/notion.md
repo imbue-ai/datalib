@@ -45,14 +45,16 @@ A `200` with a JSON user body means you're set. `latchkey auth list`
 reports this service's credential as `invalid` even when it works;
 only a real request tells you.
 
-To mirror only part of the workspace, list the pages in `api.roots`
-(page ids or paste-able URLs); every page linked under them comes
-along, and so does a database embedded in one of those pages, with its
-rows.
+To mirror only part of the workspace, list pages and databases in
+`api.roots` (ids or paste-able URLs; empty, the default, is the whole
+workspace). Everything under them comes along, at any depth, including
+databases inside those pages and their rows, and so do the pages a
+root's own body links or mentions: one hop, not what sits under those
+and not what they link.
 
 ### Limitations
 
-- **By default the copy holds every page the credential can see, database rows included.** With a personal access token that is everything its creator can see in the workspace. With an internal integration it is only the pages someone connected to the integration, and what sits under them. Cause: the Notion API (`POST /v1/search` lists what the credential can see). `api.roots` (default empty, meaning the whole workspace) narrows it to what sits under the named pages and databases, at any depth, including databases inside those pages and their rows, plus the pages a root's own body links or mentions (one hop: not what sits under those, and not what they link).
+- **By default the copy holds every page the credential can see, database rows included.** With a personal access token that is everything its creator can see in the workspace. With an internal integration it is only the pages someone connected to the integration, and what sits under them. Cause: the Notion API (`POST /v1/search` lists what the credential can see). `api.roots` narrows it to what sits under the named pages and databases.
 - **A page that was edited before the last sync, and only became visible to the credential afterwards, is not picked up.** Each sync lists only pages edited at or after the newest edit the store has already looked at. A page shared with the credential late, or moved under a root without being edited, has an older edit time and is skipped. Cause: Datalib's implementation, built on the search's newest-edit-first order. `refresh_window_days` (unset means 0) lists that many days of older edits again on every sync.
 - **An edit to a page is seen at the next sync.** A page is fetched again whenever its `last_edited_time` moves. Notion reports edit times to the minute, so every page edited in the same minute as the newest one already seen is listed again too. Cause: the Notion API. Nothing needs changing.
 - **A database's new name reaches the copy only when the search lists that database again.** Page titles follow each edit; a database's title is read once and refreshed only when the search returns it. Cause: Datalib's implementation.
@@ -66,7 +68,6 @@ rows.
 - **Only files in a page's body are downloaded.** A page's cover and icon, and files in a database's files property, are not. A file over 1 GiB is skipped with a warning. `blob_size_limit_bytes` is not read by this source. `attachments` (default `true`) turns file downloads off. Cause: Datalib's implementation.
 - **Most page authors are known only by an id.** A personal access token may read only its own user (`GET /v1/users/{id}` answers 403 for anyone else, and `GET /v1/users` is closed to it). A person is named when a people property or a comment names them; otherwise the copy holds the id alone. A user's name, once stored, is never read again, so a rename is not seen. Cause: the Notion API, and Datalib reading a user once.
 - **The text a comment was made on is read once.** If that block is later edited, the thread still quotes the old text. Cause: Datalib's implementation.
-- **Nothing in the copy says which Notion user the credential belongs to.** Cause: Datalib's implementation (it does not store `GET /v1/users/me`).
 - **An internal integration without the "read comments" capability gets no comments.** The sync records one warning and goes on. `comments` (default `true`) turns comments off. Cause: the Notion API.
 - **A first sync of a large workspace takes hours.** Notion allows about 3 requests a second (measured). After the listing, each page costs one request for its body and one for its comments, made one at a time. A later sync is usually two requests, one page of search results and the trash listing, plus two per edited page. Cause: the Notion API's rate limit; one request at a time is Datalib's.
 - **In roots mode, a database under a root with 10,000 rows or more makes that sync list the whole workspace.** Notion caps a database query at 10,000 results, so the rows past it are found through the search instead, which costs a request per 100 pages of the workspace once. Cause: the Notion API.
@@ -79,11 +80,8 @@ rows.
 - Each heading in a page body is a node of its own, kind `Heading`, named by its text. It sits under the nearest heading above it with fewer `#`s, or under the page when there is none, so `under:` on a heading finds it and the headings below it. A heading's node holds its text up to the next heading, whatever that heading's level, and a link to it opens the page there. A heading has no date or place of its own. A heading is known by its text, so renaming it makes a new node, and a link to the old one finds nothing. Cause: Datalib's implementation (the store keeps a page's body as Notion's markdown, which names no block).
 - One rendered document per comment discussion, separate from its page: the quoted text it was made on, then each comment. Grid kind `Notion Comment Thread` for the thread and `Notion Comment` for each comment.
 - The Library tree holds every page under the pages and databases above it. A database, or a page roots mode places and does not mirror, is a place there with no document of its own, shown when a mirrored page is under it.
+- The person a personal access token acts for has a card under the source's `People`; an internal integration's token acts for no one.
 - No time series and no occurrences.
-- The raw store is `<data_root>/<group id>/ingest/entities.doltlite_db`. `pages` holds the page objects (properties included), `page_markdown` the bodies, `comments` the comments, `tree` the title and parent of every page, database and block a page sits under.
-- A database row is a `pages` row whose `parent_id` is the database's id; the database's title is its `tree` row (`kind = 'database'`). A page's title is not a column of `pages`; read it from `tree.title` or from the payload's `title`-typed property.
-- A discussion is every `comments` row with the same `discussion_id`; `page_id` is the page it was collected for, and `parent_id` the block it hangs off when `parent_type = 'block_id'`.
-- There is no "me": the store does not record which user the credential belongs to.
 
 ## The raw store
 
@@ -115,10 +113,12 @@ has long expired.
 | a user id | `users.id`; `$.created_by.id` and `$.last_edited_by.id` in a page's or a comment's payload |
 | a file in a page's body | `notion_attachments.name` (its unsigned link); the row's `id` is `<page id>#<ref_id>` |
 
-**"Me".** The store does not record which user the credential belongs
-to.
+**"Me"** is the owner in `account` (below), for a personal access
+token.
 
-Pages with their titles and where they sit:
+A page's title is not a column of `pages`; read it from `tree.title` or
+from the payload's `title`-typed property. Pages with their titles and
+where they sit:
 
 ```sql
 SELECT p.id, t.title, p.parent_type, p.parent_id, p.last_edited_time, p.url, p.in_trash

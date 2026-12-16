@@ -6,8 +6,8 @@ into the Rust build as a statically-linked dependency. After the build,
 every binary that touches sqlx-sqlite ships doltlite inside itself; no
 runtime `brew install`, no system libsqlite3 dependency.
 
-This page is about the vendoring. What the engine does, and what each
-pin brought, is [`docs/dev/doltlite.md`](../../docs/dev/doltlite.md).
+This page is about the vendoring, and what each pin brought us. What
+the engine does is [`docs/dev/doltlite.md`](../../docs/dev/doltlite.md).
 
 ## Dependency graph
 
@@ -160,8 +160,8 @@ Steps:
    ([`release_steps.md`](../../docs/dev/release_steps.md) §"The reader wheels").
    Where a fact moved, fix
    [`docs/dev/doltlite.md`](../../docs/dev/doltlite.md) first, then the
-   test, and add a row to its § Versions table saying what the new pin
-   brought.
+   test, and add a row to [What each pin brought](#what-each-pin-brought)
+   saying what the new pin gave us.
    A failed count assertion elsewhere may be upstream getting *more*
    right; check before calling it a regression.
 10. Classify every function the new engine registers.
@@ -181,6 +181,18 @@ Steps:
    move any caller off it (`scripts/lint_repo.py` check 27 refuses one).
 12. Then `bazelisk test //...`: every store open goes through the new
    engine.
+
+## What each pin brought
+
+What the recent pins were taken for, newest first:
+
+| version | what it brought us |
+|---|---|
+| 0.51.16 | a read-only open replays the store without holding its read lock (dolthub/doltlite#5257), so a writer's commit does not wait for a reader to finish opening a large store. Its PyPI wheel's `import doltlite` raises `DoltliteLoadError` where it did not take over the `sqlite3` module |
+| 0.51.13 | the amalgamation compiles BLAKE3's SIMD kernels itself (dolthub/doltlite#4956) |
+| 0.51.12 | a plain SQLite file in WAL mode is checkpointed by itself (dolthub/doltlite#4402), and a writer waiting on one gets in between another process's transactions |
+| 0.50.16 | a plain SQLite file honours `journal_mode` (dolthub/doltlite#3740). It does not reuse chunks 0.50.14 or earlier wrote ([`docs/dev/doltlite.md` § Versions](../../docs/dev/doltlite.md#versions-the-storage-format-and-what-each-pin-brought)) |
+| 0.50.0 | the beta and its frozen format |
 
 ## Files in this package
 

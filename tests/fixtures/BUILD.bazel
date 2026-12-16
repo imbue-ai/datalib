@@ -19,6 +19,7 @@ TNG_NOW = "2369-04-15T00:00:00+00:00"
 # makes the curated stores, `//tests/fixtures/curated:tng`;
 # `library_sync_test.py` for the example libraries' tests under //examples.
 exports_files([
+    "filter_eval_tng.json",
     "lay_tng_root.sh",
     "library_sync_test.py",
     "quiet.sh",

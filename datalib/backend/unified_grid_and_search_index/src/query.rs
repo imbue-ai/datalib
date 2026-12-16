@@ -8,6 +8,7 @@ use datalib_schema::datalib_nodes::DatalibNodeColumn;
 
 use crate::at_node::Arms;
 use crate::db::ANY_VALUE;
+use crate::forge_reference;
 use crate::kind_columns::{self, KindColumn};
 use crate::terms_keys::{self, TermsKey, TermsValue, TERMS_KEYS};
 use crate::under_node::{self, Under};
@@ -39,6 +40,9 @@ pub enum Field<C: 'static> {
     At,
     /// A node and every row under it, however deep (`crate::under_node`).
     Under(Under),
+    /// `muted:yes`, the problems a person muted, or `muted:no`, every other
+    /// row ([`FilterTerm::said`] holds which are).
+    Muted,
 }
 
 /// One filter occurrence from the query string.
@@ -55,9 +59,9 @@ pub struct FilterTerm<C: 'static> {
     /// For `at:`, what puts a row there, read when the search
     /// runs.
     pub arms: Arms,
-    /// On a key that finds what a person said ([`terms_keys::Said`]), the
-    /// rows of what their matching annotations are about, read when the
-    /// search runs; `None` finds none of theirs.
+    /// On a key that finds what a person said ([`terms_keys::Said`], or
+    /// `muted:`), the rows of what that is about, read when the search
+    /// runs; `None` finds none of theirs.
     pub said: Option<SaidRows>,
 }
 
@@ -144,12 +148,12 @@ impl<C: Column> ParsedQuery<C> {
         let mut free_terms: Vec<String> = Vec::new();
         let mut refusal: Option<String> = None;
         // Multiple occurrences: the last one wins.
-        let mut semantic = Semantic::DEFAULT;
+        let mut semantic: Option<Semantic> = None;
         for tok in datalib_query::parse(s) {
             match tok {
                 datalib_query::Token::Term(t) if ranked && t.key == "semantic" => {
                     match Semantic::parse(&t.value, t.negate) {
-                        Ok(asked) => semantic = asked,
+                        Ok(asked) => semantic = Some(asked),
                         Err(why) => {
                             refusal.get_or_insert(why);
                         }
@@ -194,10 +198,21 @@ impl<C: Column> ParsedQuery<C> {
                 datalib_query::Token::Free(raw) => free_terms.push(raw),
             }
         }
+        // A pull request's name means nothing but that pull request: by
+        // meaning it is near everything that talks of its repository.
+        let only_names = !free_terms.is_empty()
+            && free_terms
+                .iter()
+                .all(|w| forge_reference::parse(w).is_some());
+        let unasked = if only_names {
+            Semantic::Off
+        } else {
+            Semantic::DEFAULT
+        };
         ParsedQuery {
             terms,
             free_text: free_terms.join(" "),
-            semantic,
+            semantic: semantic.unwrap_or(unasked),
             refusal,
         }
     }
@@ -273,6 +288,22 @@ impl<C: Column> ParsedQuery<C> {
         self
     }
 
+    /// Whether the search asks which problems are muted.
+    pub fn asks_muted(&self) -> bool {
+        self.terms.iter().any(|t| t.field == Field::Muted)
+    }
+
+    /// Each `muted:` term given the problems a person muted.
+    pub fn with_muted(mut self, muted: &[String]) -> Self {
+        for t in self.terms.iter_mut().filter(|t| t.field == Field::Muted) {
+            t.said = Some(SaidRows {
+                nodes: muted.to_vec(),
+                handles: Vec::new(),
+            });
+        }
+        self
+    }
+
     /// Whether a term names the owner (`from:me`).
     pub fn names_me(&self) -> bool {
         self.terms.iter().any(is_me)
@@ -308,14 +339,6 @@ impl<C: Column> ParsedQuery<C> {
         }
         self
     }
-
-    /// The first positive `before:` or `after:`, as typed.
-    pub fn bound(&self, field: Field<C>) -> Option<&str> {
-        self.terms
-            .iter()
-            .find(|t| t.field == field && !t.negate)
-            .map(|t| t.value.as_str())
-    }
 }
 
 impl ParsedQuery<DatalibNodeColumn> {
@@ -328,6 +351,25 @@ impl ParsedQuery<DatalibNodeColumn> {
 
 /// The key that holds a search to one node of the tree.
 pub const AT: &str = "at";
+
+/// The key that keeps or leaves out the problems a person muted.
+pub const MUTED: &str = "muted";
+pub const MUTED_WORDS: &[&str] = &[MUTED_YES, "no"];
+const MUTED_YES: &str = "yes";
+
+/// The rows a `muted:` term keeps, as one clause and what it binds.
+pub(crate) fn muted_clause<C>(pk: &str, term: &FilterTerm<C>) -> (String, Vec<String>) {
+    let muted = term.said.as_ref().map_or(&[][..], |said| &said.nodes);
+    let not = if (term.value == MUTED_YES) == term.negate {
+        "NOT "
+    } else {
+        ""
+    };
+    (
+        format!("{pk} {not}IN (SELECT value FROM json_each(?))"),
+        vec![serde_json::Value::from(muted.to_vec()).to_string()],
+    )
+}
 
 /// The key a row's kind is matched by, whose value may be a kind's old
 /// spelling.
@@ -423,6 +465,9 @@ fn field<C: Column>(
     }
     if let Some(under) = under_node::key(key).filter(|_| !terms.is_empty()) {
         return Ok(Field::Under(under));
+    }
+    if key == MUTED && !terms.is_empty() {
+        return within_vocabulary(key, Some(|| MUTED_WORDS.to_vec()), value).map(|()| Field::Muted);
     }
     if let Some(k) = kind_columns::key(key).filter(|_| !terms.is_empty()) {
         return within_vocabulary(key, k.vocabulary, value).map(|()| Field::OfKind(k));
@@ -580,7 +625,7 @@ mod tests {
     #[test]
     fn structured_filters_collected() {
         let q = parse_query("before:2025-01-01 channel:bridge hello");
-        assert_eq!(q.bound(Field::Before), Some("2025-01-01"));
+        assert_eq!(kept(&q, Field::Before), ["2025-01-01"]);
         assert_eq!(
             kept(
                 &q,
@@ -610,7 +655,7 @@ mod tests {
             assert_eq!(q.free_text, "hello", "{typed}");
         }
         let q = parse_query(r#"since:"April 3, 2029""#);
-        assert_eq!(q.bound(Field::After), Some("April 3, 2029"));
+        assert_eq!(kept(&q, Field::After), ["April 3, 2029"]);
         assert!(
             parse_query(r#"before:"Monday, April 3, 2029""#)
                 .refusal()
@@ -623,7 +668,7 @@ mod tests {
     fn a_bound_is_a_gmail_day_or_refused() {
         let q = parse_query("after:2026/11/01 hello");
         assert_eq!(q.refusal(), None);
-        assert_eq!(q.bound(Field::After), Some("2026/11/01"));
+        assert_eq!(kept(&q, Field::After), ["2026/11/01"]);
         let why = parse_query("before:yesterday")
             .refusal()
             .expect("an unreadable bound is refused, not dropped");
@@ -897,6 +942,16 @@ mod tests {
         );
         assert_eq!(Semantic::AtLeast(300).cutoff(), Some(0.3));
         assert_eq!(Semantic::Off.cutoff(), None);
+
+        // A pull request named and nothing else is not searched by meaning.
+        assert_eq!(semantic("warp-core#1701"), Semantic::Off);
+        assert_eq!(
+            semantic("https://github.com/enterprise/warp-core/pull/1701"),
+            Semantic::Off
+        );
+        assert_eq!(semantic("warp-core#1701 breach"), Semantic::DEFAULT);
+        assert_eq!(semantic("warp-core#1701 semantic:on"), Semantic::DEFAULT);
+        assert_eq!(semantic("from:data"), Semantic::DEFAULT);
 
         let q = parse_query("warp semantic:0.3");
         assert_eq!(q.free_text, "warp", "it is no part of the words");

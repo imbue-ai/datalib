@@ -18,7 +18,7 @@ Generate a token, start the demo, open it — on macOS, in one go:
 export DATALIB_TOKEN=$(openssl rand -hex 16)
 docker run -d --rm --name datalib-demo \
   -p 127.0.0.1:8731:8731 -e DATALIB_TOKEN \
-  ghcr.io/imbue-ai/datalib@sha256:26763e110664187f7ff84fdaee735b0cb2d651d673177240a5c5b6ddb509d0ea datalib-http /opt/datalib/demo &&
+  ghcr.io/imbue-ai/datalib@sha256:082f5355d399eaed4cb97aa8a55bfb1757d64b23225eacae972bc52c4adff616 datalib-http /opt/datalib/demo &&
   sleep 3 && open "http://127.0.0.1:8731/?token=$DATALIB_TOKEN"
 ```
 
@@ -56,7 +56,7 @@ page:
 
 <!-- doc-test: setup -->
 ```sh
-IMG=ghcr.io/imbue-ai/datalib@sha256:26763e110664187f7ff84fdaee735b0cb2d651d673177240a5c5b6ddb509d0ea
+IMG=ghcr.io/imbue-ai/datalib@sha256:082f5355d399eaed4cb97aa8a55bfb1757d64b23225eacae972bc52c4adff616
 PORT=8731                        # host port the web UI will be on
 TOKEN="$(openssl rand -hex 16)"  # the API token; the URL below carries it
 DATA_ROOT="$HOME/datalib-docker" # where your own data will go (step 2)
@@ -365,25 +365,10 @@ beside the model, at `/root/.cache/datalib/models/NOTICE`.
 ## Checking who built the image
 
 The digest says which image you run, and this page names the one the
-release made. To see for yourself that an image was built by Datalib's
-release workflow from a release's own commit, ask for its *build
-provenance attestation*, a statement that workflow signed when it
-pushed the image. You need GitHub's CLI, `gh`, signed in to any
-account, and the release tag (its version):
-
-```sh
-tag=v0.55.0
-gh attestation verify "oci://$IMG" -R imbue-ai/datalib \
-  --signer-workflow imbue-ai/datalib/.github/workflows/release.yml \
-  --source-ref "refs/tags/$tag"
-```
-
-The attestation is also stored next to the image on ghcr.io, so adding
-`--bundle-from-oci` reads it from there rather than from GitHub. Check
-the digest you run, as `$IMG` does: given a tag, `gh` checks whatever
-image the tag points at when you ask. Images up to v0.54.1 carry no
-attestation. The check says where the image came from, not that the
-code in it is good.
+release made. To see for yourself that Datalib's release workflow built
+it from the release's own commit, run the check in
+[Checking who built what you downloaded](first_time_user.md#checking-who-built-what-you-downloaded)
+with `IMG` set as above.
 
 ## What the container can see
 

@@ -6,10 +6,7 @@
 app on a Mac, read from Mail's own folder, `~/Library/Mail`. Copies
 every message Mail has downloaded, with its mailboxes (a Gmail account's
 labels among them), whether it was read, flagged or answered, and its
-attachments. No sign-in, and nothing is fetched from the mail server: a
-message or attachment Mail has not downloaded yet is copied by the sync
-after Mail has it, and until then the source shows a warning counting
-them.
+attachments. No sign-in, and nothing is fetched from the mail server.
 
 macOS protects Mail's folder. In the app, choose it with the picker in
 the "Apple Mail" form — that is what grants Datalib access (Cmd-Shift-G
@@ -17,11 +14,15 @@ in the dialog reaches `~/Library/Mail`). A terminal running
 `datalib-pipeline` needs Full Disk Access instead (System Settings → Privacy
 & Security).
 
-Each account is copied under its own id, made from the name of its folder
-under `~/Library/Mail/V10`; a message sent to two of your accounts is
-copied once for each. To copy just one account, set `apple_mail.account`
-to its folder's name. Mail keeps no Gmail ids, so a Gmail account copied
-through Mail and through [Gmail](#gmail) is two separate copies.
+`apple_mail.path` is Mail's folder (`~/Library/Mail` unless set; a
+copy of it, or the `V10` folder inside it, works too). Every account
+that holds mail is copied, each under its own id. To copy just one, set
+`apple_mail.account` to its folder's name under `~/Library/Mail/V10`;
+beside it, `account_id` (default `apple_mail_` and the start of Mail's
+id for it), `display_name` (default the `account_id`), `email_address`
+(unset) and `is_personal` (true) describe that account.
+`only_extract_labels` and `whole_threads` work as for an
+[mbox](#email-mbox-or-jmap).
 
 ### Limitations
 
@@ -48,7 +49,7 @@ through Mail and through [Gmail](#gmail) is two separate copies.
   mark your address as you on a contact.
 - **There is no `since`: everything Mail holds is copied.** Cause:
   Datalib's implementation (this method has no window setting).
-  `only_extract_labels` (unset: every mailbox) narrows it by mailbox.
+  `only_extract_labels` narrows it by mailbox.
 - **`blob_size_limit_bytes` is ignored.** Every message is stored whole,
   however large. Cause: Datalib's implementation (only the Gmail and
   JMAP methods read that setting). Nothing changes it.
@@ -63,7 +64,9 @@ through Mail and through [Gmail](#gmail) is two separate copies.
   format.
 - **Deletions are seen on the next sync.** A message Mail no longer
   lists, or marks deleted, leaves the copy, unless some message file
-  failed to read in that sync. `when_deleted_upstream` is not offered.
+  failed to read in that sync. The mail of an account the source does
+  not copy (once `apple_mail.account` names another) stays as it was.
+  `when_deleted_upstream` is not offered.
   Cause: Datalib's implementation (only `claude` and `chatgpt` offer
   it).
 - **Read, flagged and answered marks, and moves between mailboxes, are
@@ -74,23 +77,14 @@ through Mail and through [Gmail](#gmail) is two separate copies.
 
 One rendered document is one email conversation (thread) in one
 account. Its nodes are `kind = "Email Thread"` for the document
-and `kind = "Email"` for each message. Each account and each label is
+and `kind = "Email"` for each message. A Google Talk chat Gmail kept
+as an email (label `Chat`, from before 2013) also has a
+`kind = "Google Talk Message"` node for each line said, after its
+email's node. Each account and each label is
 also a place in the containers tree (`Email Account`, `Email Label`).
 The render step's `only_render_labels` (unset: every thread) limits
 which threads render; it does not limit the download. No time series or
 occurrences.
-
-The raw store is `<data_root>/<source id>/ingest/entities.doltlite_db`;
-each message's full `.eml` is in `blobs.sqlite` beside it. Messages are
-in `emails`, conversations in `threads`, labels in `mailboxes`, and
-which message is in which label in `email_mailboxes`; read and muted
-are in `read_marks`, not in the labels. A thread is the rows of
-`emails` with one `thread_id`; order them by `datetime(received_at)`,
-never by the text, which keeps each sender's UTC offset. "Me" is the
-account's address (`accounts.email_address`), which is unknown for an
-mbox or Apple Mail account unless the config sets it; compare it with
-the addresses in `from_json`. For Fastmail, `to_json`, `cc_json` and
-`in_reply_to` are NULL, so read recipients from the `.eml`.
 
 ## Email (mbox or JMAP)
 
@@ -98,21 +92,59 @@ the addresses in `from_json`. For Fastmail, `to_json`, `cc_json` and
 JMAP server other than Fastmail through latchkey (`jmap`). Mirrors mail
 messages and their attachments. [Gmail](#gmail), [Fastmail](#fastmail)
 and [Apple Mail](#apple-mail-local) have sections of their own; this one is the
-other two routes into the same source.
+other two routes into the same source. The Add source form has no form
+for these two: write the table in the config editor.
 
 
 **A Takeout `.mbox`.** Google Takeout's **Mail** product is a single
 `.mbox` file; see [Google Takeout](google_takeout.md#google-takeout) for requesting one.
 Point an `mbox` table's `path` at the folder holding the export's
 `.zip` or `.tgz` parts as Google sent them (no need to unpack them), or,
-unpacked, at the `.mbox`. No credentials. A sync reads the Takeout only
-when it, or the settings, changed since the last sync that read it
-through.
+unpacked, at the `.mbox`. No credentials. The rest of the `mbox` table
+names the account the mail is filed under: `account_id` (default the
+last part of `path` without its extension, lowercase with underscores;
+`takeout` for one `.zip` or `.tgz`), `display_name` (default the
+`account_id`), `email_address` (unset) and `is_personal` (true).
 
 **Another JMAP server.** Any RFC 8620/8621 server works the way
-Fastmail does: register its host as a latchkey service, store the
-credential it takes, and use a `jmap` table with its `hostname`.
-Fastmail is the one that is built in.
+Fastmail does. Register its host as a latchkey service and store the
+credential it takes (the service name is only a label):
+
+```sh
+latchkey services register mail-example --base-api-url="https://mail.example.com/"
+latchkey auth set mail-example -H "Authorization: Bearer $(pbpaste)"
+```
+
+The server's `downloadUrl`, where the messages themselves come from,
+may be on another host (Fastmail's is `www.fastmailusercontent.com`),
+which needs a credential too. Then use a `jmap` table with
+`hostname = "mail.example.com"`. Fastmail is the one that is built in.
+The `jmap` table also takes `account_id` (default the session's primary
+mail account) and `blob_download_concurrency`, how many messages are
+downloaded at once (8 unless set).
+
+A source takes one way in: a `gmail`, `jmap`, `mbox` or `apple_mail`
+table. The one pair allowed is an `mbox` beside `gmail`, a Takeout for
+the Gmail download to start from ([Gmail](#gmail)); any other pair is
+refused when the config loads. To copy one account two ways, add two
+sources.
+
+Every way into mail takes these, beside its own table:
+
+- `only_extract_labels` (unset: everything): copy only messages under
+  any of these labels or mailboxes, each named by its full path
+  (`Work/Projects`); a nested label must be listed itself. With Gmail a
+  label may also be named by Gmail's id for it (`INBOX`, `Label_7`),
+  and `UNREAD` keeps the unread mail.
+- `whole_threads` (true unless set): with a label filter, a message the
+  filter keeps brings the rest of its thread.
+- `common.blob_size_limit_bytes` (unset: no limit): for Gmail and JMAP,
+  a message larger than this is kept without its body.
+
+The render step takes `only_render_labels` (see
+[Reading the copy](#reading-the-copy)) and
+`outlink_format`, `"gmail"` or `"fastmail"`, for a ↗ link to that web
+app (unset: no link).
 
 ### Limitations
 
@@ -138,9 +170,9 @@ list.
   no message is deleted from the copy. The path you configure may itself
   be a link. Cause: Datalib's implementation, for safety: anyone can make
   an export, and a link in one could point at any file on this computer.
-- **Narrowing `only_extract_labels` (unset: every label) deletes
-  nothing.** Mail already copied under a label you stopped asking for
-  stays. Cause: Datalib's implementation.
+- **Narrowing `only_extract_labels` deletes nothing.** Mail already
+  copied under a label you stopped asking for stays. Cause: Datalib's
+  implementation.
 - **An mbox that is not from Gmail has no conversations: every message
   is a document of its own.** Threads come only from Gmail's
   `X-GM-THRID` header. `References` and `In-Reply-To` are not used to
@@ -154,12 +186,9 @@ list.
   is dropped without a problem row. A Gmail Takeout is keyed by Gmail's
   own id and does not have this problem. Cause: Datalib's
   implementation.
-- **The copy does not know your address unless you set it.**
-  `mbox.email_address` is unset by default, and the account is named
-  after the file (`account_id`, by default the file name in lowercase,
-  or `takeout` for a single `.zip`/`.tgz`). Until it is set, `from:me`
-  and `to:me` do not find this mail. Cause: the format. What changes it:
-  set `mbox.email_address`.
+- **The copy does not know your address unless you set it.** Until
+  `mbox.email_address` is set, `from:me` and `to:me` do not find this
+  mail. Cause: the format. What changes it: set `mbox.email_address`.
 - **There is no `since`, and `blob_size_limit_bytes` is ignored.** The
   whole file is copied, every message whole. Cause: Datalib's
   implementation.
@@ -208,11 +237,9 @@ Contacts](contacts.md#fastmail-contacts) and [Fastmail Calendar](calendar.md#fas
 
 - **By default every mailbox is copied, with no time limit.** There is
   no `since` for JMAP: setting one is refused. Cause: Datalib's
-  implementation. What changes it: `only_extract_labels` (unset: every
-  mailbox) narrows it to the mailboxes you name by their full path
-  (`Work/Projects`). With the default `whole_threads = true`, a message
-  in one of them also brings the rest of its conversation, whatever
-  mailbox it is in.
+  implementation. What changes it: `only_extract_labels` narrows it to
+  the mailboxes you name; with `whole_threads`, a message in one of them
+  also brings the rest of its conversation, whatever mailbox it is in.
 - **A sync after more than about two weeks away lists the whole account
   again.** Fastmail keeps less than two weeks of change history. When it
   can no longer say what changed, the next sync asks for every
@@ -249,10 +276,10 @@ Contacts](contacts.md#fastmail-contacts) and [Fastmail Calendar](calendar.md#fas
   body. Twenty download failures in a row stop that phase for the run,
   and the step ends `incomplete`; the next sync downloads the rest.
   Cause: the API (no bulk download). What changes it:
-  `jmap.blob_download_concurrency` (8 unless set).
-- **A message larger than `blob_size_limit_bytes` (unset: no limit) is
-  kept without its body and attachments**, with a warning. Cause:
-  Datalib's setting.
+  `jmap.blob_download_concurrency`.
+- **A message larger than `blob_size_limit_bytes` is kept without its
+  body and attachments**, with a warning. Cause: Datalib's setting.
+  Raising the limit has the next sync download what now fits.
 - **No ↗ link to Fastmail's web app unless the render step sets
   `outlink_format = "fastmail"`.** Cause: Datalib's implementation (the
   render step does not know the server).
@@ -274,12 +301,16 @@ latchkey auth browser google-gmail --scopes https://www.googleapis.com/auth/gmai
 The first time, latchkey needs an OAuth client to sign in with:
 [your own Google OAuth client](#your-own-google-oauth-client).
 
-Use a `gmail` table on the ingest step. Incremental sync is driven by
-Gmail's own change history, so deletions and label changes show up as
-events. The download stays under Google's per-minute quota, about 80
-messages a minute (`quota_units_per_minute`), and a slow link or large
-messages bring it lower, so a large mailbox
-backfills over several runs. With a Takeout
+Once `google-gmail` holds more than one Google account (work and
+personal, say), name the one this source copies; with two held and
+none named, the sync is refused rather than copy the wrong mailbox:
+
+```toml fragment
+[steps.params.latchkey_settings]
+account = "you@gmail.com"
+```
+
+Use a `gmail` table on the ingest step. With a Takeout
 of the same account, the first sync downloads only what is newer than
 it: put the folder holding the Takeout's `.zip` or `.tgz` parts (or,
 unpacked, its `Mail` folder) beside the `gmail` table,
@@ -292,12 +323,30 @@ path = "~/Downloads/gmail-takeout"
 or answer "Start from a Takeout?" in the Gmail form. The Takeout alone
 is the no-credentials route — see [Email](#email-mbox-or-jmap).
 
+Beside `gmail`, the Takeout's mail is filed under the account Gmail
+signs in as, so the `mbox` table's `account_id`, `display_name`,
+`email_address` and `is_personal` are refused. A message with no Gmail
+id on its `From ` line is not from this account's Takeout and is left
+out, with a `skipped:takeout` problem. The Takeout is read again only
+when its files, the account or `only_extract_labels` change; deleting
+it, or removing the `mbox` table, deletes nothing from the copy.
+
 To mirror only recent mail, set `since` in the `gmail` table: a day
 (`"2026-09-01"`), an RFC 3339 instant, or an offset from the sync
 (`"-30d"`); unset is every message. The first sync
 then lists only the mail after it, which takes minutes where a whole
-mailbox takes hours. Mail older than a sliding `since` stays mirrored,
-and an earlier `since` brings the older mail in on the next sync.
+mailbox takes hours. An earlier `since` brings the older mail in on the
+next sync.
+
+The `gmail` table's other settings: `quota_units_per_minute` (5000
+unless set), the most of Gmail's quota a minute the download spends;
+`message_budget` (unset: no limit), which ends a run after that many
+messages and leaves the rest for the next; `account_id` and
+`email_address` (default the address Gmail reports) and `display_name`
+(default the `account_id`), for the account; and `user_id` (`me`, the
+signed-in account; another address only under domain-wide
+delegation). `only_extract_labels`, `whole_threads` and
+`common.blob_size_limit_bytes` are as for [an mbox](#email-mbox-or-jmap).
 
 ### Different labels to different depths
 
@@ -334,9 +383,8 @@ What is fetched is the **union** of the sections:
 - **A label that does not exist takes nothing.** It shows as a problem on the
   source, and the other sections still run. If no label in any section
   exists, the sync fails rather than mirror the whole mailbox.
-- **`since` bounds the listing, not what happens later.** New mail under a
-  label always comes in. So does an older message that is relabeled, whatever
-  its age, and mail a sliding `since` moves past stays mirrored.
+- **`since` bounds the listing, not what happens later**, as the one
+  `since` does (see Limitations).
 - **An earlier `since` in one section walks only that section's labels on the
   next sync**, and fetches only the mail it newly reaches.
 
@@ -392,23 +440,23 @@ each one's permissions separately.
 ### Limitations
 
 - **By default the whole mailbox is copied, Spam and Trash included,
-  with no time limit.** What changes it: `since` (unset: everything),
-  `only_extract_labels` (unset: every label), or `fetch` sections, which
-  give each label its own `since` (the Add source form cannot write
-  those). Cause: Datalib's choice; the API is asked with
+  with no time limit.** What changes it: `since`,
+  `only_extract_labels`, or `fetch` sections, which give each label its
+  own `since`. Cause: Datalib's choice; the API is asked with
   `includeSpamTrash=true`.
 - **`since` limits only the listing; older mail still arrives.** A
   message in a conversation that also has newer mail is fetched whatever
   its age (with `whole_threads = true`, the default, under a label
   filter), and an old message that is relabeled is fetched again. Mail
-  that a sliding `since` (`"-30d"`) leaves behind stays in the copy.
+  that a sliding `since` leaves behind stays in the copy.
   Cause: Datalib's implementation, on top of the API (`history.list`
   covers the whole mailbox and has no date filter).
 - **A first sync of a large mailbox takes hours.** At the default
   limit of 5000 quota units a minute, Gmail serves about 80 messages a
   minute, so 100,000 messages take about 20 hours, spread over several
-  runs. Cause: the service's API (Gmail's per-user quota: 6000 units a
-  minute, 60 per full message). What changes it: a Takeout of the same
+  runs; a slow link or large messages bring it lower. Cause: the
+  service's API (Gmail's per-user quota: 6000 units a minute, 60 per
+  full message). What changes it: a Takeout of the same
   account beside the `gmail` table (only the mail newer than it is
   downloaded), or `since`. Raising `quota_units_per_minute` above 6000
   does not help.
@@ -438,9 +486,9 @@ each one's permissions separately.
   unmute shows on the next sync. If that search fails, a message fetched
   in that sync has no muted mark until the next one. Cause: the API
   (muting is not a label; it is the search `is:muted`).
-- **A message larger than `blob_size_limit_bytes` (unset: no limit) is
-  kept without its body and attachments**, with a warning, and is
-  fetched again once it fits under the limit. Cause: Datalib's setting.
+- **A message larger than `blob_size_limit_bytes` is kept without its
+  body and attachments**, with a warning, and is fetched again once it
+  fits under the limit. Cause: Datalib's setting.
 - **A spent daily quota, a refused sign-in or a retry loop that gives
   up stops the fetch for that run.** What was fetched is kept, the step
   ends `incomplete`, and the next sync continues. Cause: the API's
@@ -454,7 +502,9 @@ each one's permissions separately.
 
 ## The raw store
 
-Every way into mail writes one schema. Fastmail and other JMAP
+Every way into mail writes one schema, in
+`<data_root>/<source id>/ingest/entities.doltlite_db`, with
+`blobs.sqlite` beside it. Fastmail and other JMAP
 servers send JMAP's own objects; the Gmail API, Apple Mail and mbox
 files are made to look like them, so `payload` is a JMAP-shaped **envelope**: who,
 when, subject, labels. **There is no body in the envelope.** The message
@@ -525,8 +575,7 @@ SELECT e.id, e.subject, e.received_at
 
 **Which id is which, for mbox and Apple Mail.** A message's `emails.id`
 from an mbox that is not Gmail's is its `Message-ID` without angle
-brackets, or the blake3 of the `.eml` when it has none; a second message
-with the same id in one read is dropped. From Apple Mail it is
+brackets, or the blake3 of the `.eml` when it has none. From Apple Mail it is
 `<account id>:<Message-ID>`, or `<account id>:<blake3 of the .eml>`, and
 its `thread_id` is the `emails.id` of the earliest message in Mail's
 conversation.
@@ -582,8 +631,7 @@ asks whether a message is in the inbox.
 - **A muted thread is any of its messages being muted.** Muting belongs
   to a thread, and the mark is on each email: ask
   `EXISTS (SELECT 1 FROM read_marks r JOIN emails e ON e.id = r.id
-  WHERE e.thread_id = ? AND r.muted = 1)`. On Gmail a mute shows after
-  the next sync, which asks every time.
+  WHERE e.thread_id = ? AND r.muted = 1)`.
 
 ### Is the copy complete?
 
@@ -680,7 +728,7 @@ One row per mailbox or label.
 | `account_id` | the `accounts.id` it belongs to |
 | `name` | its name; for a Gmail label, a Takeout label and an Apple Mail mailbox, the full path (`Work/Projects`) |
 | `parent_id` | the parent mailbox's id, for a JMAP mailbox; NULL for the others, which nest only by the `/` in their name, so a level such as `Work` may have no row of its own |
-| `role` | `inbox`, `sent`, `drafts`, `trash`, `junk`, `archive`, or NULL |
+| `role` | `inbox`, `sent`, `drafts`, `trash`, `junk`, `archive`, or NULL; an Apple Mail mailbox may also be `all`, `important` or `flagged`, from the last part of its path |
 | `sort_order` | the server's sort order, where it has one |
 
 ### `threads`

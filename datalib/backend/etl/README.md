@@ -119,9 +119,9 @@ A reader finds a step's problems in the stores directly in its folder, each read
 commit has it, which is what the step last sealed
 (`datalib_step_problems::of_step`); a step with no store of its own
 keeps a `problems.sqlite` there instead (`docs/dev/step_protocol.md`
-§"Problems: what you could not do"). So a download's problem is seen at
-its next seal. The Manage counts read it there
-([`problem_mutes/README.md`](../problem_mutes/README.md)).
+§"Problems: what you could not do"). Nothing the app shows reads them
+there: it shows and [counts](#how-problems-are-counted) the nodes filed
+from them.
 
 A download mints its rows under its source's id, which `datalib-step`
 names once from its group (`datalib_problems::step_source`); a run first
@@ -166,7 +166,7 @@ unchanged.
 The `unified_grid_and_search_index` step copies every step's rows into
 its `step_problems` table at the end of each run
 (`render/src/grid_index/step_problems.rs`), so a problem found since is
-not in that copy yet.
+not in that copy yet. Only the index's own filing reads it.
 
 It then files a node for each problem no render store files
 (`render/src/grid_index/problem_filing.rs`): those kept in a
@@ -183,6 +183,35 @@ A test of any read of problems seeds problems the request has no
 business with and checks the request's statements against a
 `datalib_sql_work::Budget`: the rows they walked and how often each ran
 (`unified_grid_and_search_index_tests/problems_work.rs`).
+
+### How problems are counted
+
+A red or yellow number is **how many problems a search finds**, and
+double-clicking it opens that search (`ui/src/cards/problems.ts`):
+
+- on a source, `kind:Problem source:<its id> muted:no`: the problems in
+  its data, whichever step found them;
+- on a step, `kind:Problem step:<its id> muted:no`: the problems it found.
+
+The UI asks `GET /search/groups` once for how many problems each source,
+step and severity has, and adds them up for every row and chip; a second
+ask, for the muted ones, is what the hover says. The applet turns a
+`muted:` term into the nodes filed in the Annotations app's label for
+them ([muting](../annotations/README.md#muting-a-problem),
+`applets/src/unified_grid_and_search_index/mutes.rs`), so every search
+takes it. `every_count_is_the_problems_its_search_lists` there checks
+that each number is the rows its search lists.
+
+The nodes are the index's, so both the number and the list are as of the
+last time the index ran: a problem a download finds is counted once its
+render, and then the index, have read it. A mute is a commit to a store
+under `datalib_curated/`, which the app's watch reports as `curated`;
+that, and the index moving, make the counts and every open search read
+again.
+
+What is no problem is in neither. A step's process that failed and was
+started again in the same run is a grey number beside them, counted from
+the run's metrics (`http/src/manage/problems.rs`).
 
 ## Volatile fields: split them out, don't diff them
 
@@ -237,9 +266,8 @@ visible difference, so a provider's tests assert the encoding:
 **A store opens by its literal path: `datalib_sqlite_open::file(path)`, or
 `::revision(path, rev)` for `<file>@<rev>`.** sqlx's URL form,
 `SqliteConnectOptions::from_str("sqlite://…")`, percent-decodes the path and
-cuts it at the first `?`. So a data root under `x%41y` wrote its stores under a
-sibling `xAy` if one existed, and failed to open them if not, and a root with a
-`?` in its path failed every open. `//:lint_repo` refuses a URL or a bare
+cuts it at the first `?`, so under a data root whose path holds a `%` or
+a `?` it opens another file, or none. `//:lint_repo` refuses a URL or a bare
 `.filename(…)` outside a test. The one URI is
 `datalib_runtime::plain_sqlite::uri`, which makes a new plain SQLite file and
 escapes its path.
@@ -271,62 +299,46 @@ person typed past). So a reader's pool (`datalib_pin`) turns that ping
 off, and session state is set up on whichever connection a read holds,
 never once at open: a writer's branch in `after_connect`.
 
-Every *other* sqlx pool in the tree turns them off too, for a second
-reason: either setting gives the pool a maintenance task, and in sqlx
-0.9.0 that task can spin forever. It loops `for _ in
-0..pool.num_idle()`, and `num_idle` is an unsigned counter that
-`release` increments only after it has handed back the permit, so a
-concurrent `acquire` can decrement it first and wrap it to
-`usize::MAX` (sqlx issue
-[#3645](https://github.com/launchbadge/sqlx/issues/3645), fixed after
-0.9.0 by #4289). The task never leaves that poll, and dropping the tokio
-runtime waits on its worker forever — a step that has reported its
-outcome and will not exit. `lint_repo.py` check 12 refuses a pool
-built any other way.
+Every *other* sqlx pool in the tree turns them off too, and
+`lint_repo.py` check 12 refuses a pool built any other way. Either
+setting gives the pool a maintenance task, and dropping the tokio
+runtime waits on that task's worker. In sqlx 0.9.0 the task could spin
+forever on a wrapped idle count, leaving a step that had reported its
+outcome unable to exit
+([launchbadge/sqlx#3645](https://github.com/launchbadge/sqlx/issues/3645));
+the sqlx 0.9.1 the tree locks has the fix.
 
 ### One writer per file, by construction
 
-Doltlite does not refuse a second writer; it only makes it wait its
-turn. Two writers on one branch would then commit each other's rows.
-So `open`, `open_derived` and `open_curated` (a store a person
-writes by hand, which refuses a schema break like a raw store) are the
-only ways to a handle that can commit, and each takes the file's writer lock — `flock(2)` on the
-sibling `<store>.doltlite_db.lock`, `datalib_flock` — and gives it to
-the connection, which holds it until it closes. A second writer on the
-same file, in another process or in this one, is refused at open with
-the holder named (`<program> (pid N)`).
+Doltlite lets a second writer in and only makes it wait its turn
+([locks and writers](/docs/dev/doltlite.md#locks-and-writers)), so
+refusing one is ours. `open`, `open_derived` and `open_curated` (a store
+a person writes by hand, which refuses a schema break like a raw store)
+are the only ways to a handle that can commit. Each takes the file's
+writer lock, `flock(2)` on the sibling `<store>.doltlite_db.lock`
+(`datalib_flock`), and gives it to the connection, which holds it until
+it closes. A second writer on the same file, in another process or in
+this one, is refused at open with the holder named (`<program> (pid
+N)`). The lock is per file, not per root, so two runners may write two
+unrelated sources at once.
 
 The kernel releases the lock when the holder dies, so a killed run
-leaves no stale claim; the next `open` finds its dirty rows and
-**discards them**, so the store starts at its last commit
+leaves no stale claim, and the next `open` discards what it wrote since
+its last seal
 ([a writer's open discards the working set](/docs/dev/doltlite.md#a-writers-open-discards-the-working-set)).
-Those rows were never at a seal boundary — a row whose blobs are still
-in flight, half a channel — and no reader was promised them: readers
-pin commits. The delta since the last seal is refetched from the
-cursor, which is what idempotency is for. The same rule holds on
-Ctrl-C: nothing commits on the way out; the last seal stands.
 
-The lock lives exactly as long as the connection: `close().await` waits
-for the connection to close, and that is the moment the store is free.
-A dropped-but-never-closed handle keeps its connection, and so the lock,
-until sqlx's worker thread gets to it a moment later — the window the
-rule "close, not drop" has always been about. A writer that finds its
-own process still holding the lock waits up to two seconds for that
-close and logs that it had to, so a stray drop is a warning rather than
-a refusal that depends on the machine's speed; a second *live* writer in
-the same process is refused after the wait.
+**Close, not drop.** The lock lives as long as the connection:
+`close().await` returns once it is free, while a dropped handle holds it
+until sqlx's worker thread closes the connection a moment later. A
+writer that finds its own process still holding the lock waits up to two
+seconds and logs a warning; a second *live* writer in the same process
+is refused after the wait.
 
-Per file, not per root, so two sources with nothing in common can be
-written by two runners at once: the lock says who owns *this*
-store, and nothing about the others.
-
-`datalib-file-inventory` writes through `RawDb::open`, so it takes the
-lock; `datalib-dirtree-diff` reads the
-stores it is given through `datalib_pin::open_reader` and writes only
-its own scratch. `datalib-doltlite` is the raw shell and takes no lock
-of *ours*: run it `-readonly` against a store a sync may be writing.
-Doltlite's own lock sidecar, `.<name>.doltlite_db-lock`, is a different
-file and only makes writes take turns.
+`datalib-file-inventory` takes the lock through `RawDb::open`;
+`datalib-dirtree-diff` only reads, through `datalib_pin::open_reader`.
+The `datalib-doltlite` shell takes no lock of ours, so run it
+`-readonly` against a store a sync may be writing. Doltlite's own
+`.<name>.doltlite_db-lock` is another file.
 
 ### A writer works on its own branch and publishes when it seals
 
@@ -339,10 +351,11 @@ on the default branch would put half-finished work where every reader
 can see it.
 
 It gets there with **`dolt_connect_branch`, never `dolt_checkout`**,
-because `dolt_checkout` writes a few hundred bytes on every call and
-`dolt_connect_branch` writes nothing, so an untouched store stays
-byte-identical (`reopening_an_untouched_store_does_not_grow_it`).
-`dolt_checkout('-b', …)` still creates the branch, once per file.
+which writes to the file on every call
+([branches, HEAD and the working set](/docs/dev/doltlite.md#branches-head-and-the-working-set)),
+so an untouched store stays byte-identical
+(`reopening_an_untouched_store_does_not_grow_it`);
+`dolt_checkout('-b', …)` creates the branch, once per file.
 
 **Then it asks the connection back which branch it is on, and a wrong
 answer fails the open.** A selection that quietly did nothing is the one
@@ -356,19 +369,15 @@ notice, because the rows are all there and the commits all happen.
 `dolt_commit` on the branch and then `dolt_branch('-f', 'main', …)`.
 A force-move rather than a `dolt_merge`, because one writer per file
 means `main` only ever moves there: the branch is always a descendant,
-so a merge would be a fast-forward anyway. That force-move is also why a branch per writer is no way
-around the one-writer rule: it is right only while one process moves
-`main`.
+so a merge would be a fast-forward anyway. The force-move is right only
+while one process moves `main`, which is why a branch per writer is no
+way around the one-writer rule. A crash between the two halves leaves a
+commit the next `open` publishes.
 
-A process that only *moves a ref* is a writer too — a reader that keeps
-a branch of its own and fast-forwards it with `dolt_merge('main')`
-writes to the file on every refresh and waits behind the real writer's
-transactions ([locks and writers](/docs/dev/doltlite.md#locks-and-writers)).
-Read a commit instead (below).
-
-A crash between the commit and the publication leaves the branch ahead
-of `main`; that commit is a seal the last run meant to make, so the
-next `open` finishes it.
+A reader that keeps a branch of its own and fast-forwards it moves a
+ref, so it is a writer too
+([locks and writers](/docs/dev/doltlite.md#locks-and-writers)). Read a
+commit instead (below).
 
 **A raw store's version is a third branch, `datalib_content`**
 (`CONTENT_BRANCH`). Every sync commits its own record and stamps, so
@@ -397,13 +406,10 @@ the yolink fixture generator pins so `dolt_log()` does not report build
 time. That caller commits by hand and then publishes — a commit nobody
 can see is not a seal.
 
-**A reader lands on the file's stored default branch**, which is `main`
-because seeding set it there and nothing moves it. That is the rule;
-"a connection starts on `main`" is only its consequence. Nothing here
-calls `dolt_default_branch`, and if anything did, every reader would
-silently start on a writer's branch.
-`a_fresh_connection_starts_on_main` asserts the default itself for that
-reason.
+**A reader lands on the file's stored default branch, `main`**, and
+nothing here may move it: every reader would silently start on a
+writer's branch
+([branches, HEAD and the working set](/docs/dev/doltlite.md#branches-head-and-the-working-set)).
 
 ### Drafts: a record's unsaved edits on a branch of their own
 
@@ -431,7 +437,9 @@ commit later.
 
 **Whoever opens it also seals it.** `fetch` never commits, so a caller
 that closes without `commit_run` leaves a store a reader sees as empty
-and the next writer's open discards. The step's processor goes
+and the next writer's open
+[discards](/docs/dev/doltlite.md#a-writers-open-discards-the-working-set).
+The step's processor goes
 through `RunCtx::run_store`, which hands `fetch` a `Sealer`, commits on
 `Ok` and closes on every path; a test that drives `fetch` itself calls
 `commit_all` before it closes. There is no other caller: to run one
@@ -720,6 +728,13 @@ and cannot be a warning. A renamed table is therefore an orphan plus a
 new empty table — and the new table clears the cursors, which is what
 keeps the rename from being silent.
 
+A render store holds nothing a render cannot make again, so there the
+orphan goes: its owner's open drops every table `store_tables` does not
+name (`IndexedMarkdownStore::drop_tables_of_earlier_builds`). Retiring
+one is deleting it from that list. The file gets smaller once its
+history is folded (`datalib-pipeline compact
+--drop-old-versions-on-derived-data`).
+
 `declared_columns` learns a DDL's columns by parsing it into a probe table in
 an **in-memory** database. Never against the store being opened: a
 create+drop there still appends chunks to the file
@@ -728,24 +743,16 @@ every `open` would cost bytes whether or not anything was ingested.
 
 ## `_datalib_meta`: which build wrote this store
 
-`open` writes its rows into `_datalib_meta` before the schema commit:
-`datalib_version`, `git_hash`, `doltlite_version`, `schema_hash`
-(`recorded_shape`: blake3 over `_datalib_meta`'s DDL and the DDL the
-store was opened with), `index_hash` (blake3 over the lookup indexes,
-which change no row, so adding one costs making it rather than a
-rebuild: those `open_derived_indexed` was handed, and on a raw store
-`SHARED_LOOKUP_INDEXES`), `schema_version` (the
-migration ladder position, `0` until there is a ladder),
-`shared_schema_version` (the shared ladder's, above) and
-`store_kind`. Only a row whose value moved is rewritten, so an
-unchanged store costs no commit, and a schema commit that did move
-one is titled `schema: apply DDL (Datalib <version>)`. The table is in
+`open` writes the store's `_datalib_meta` rows before its schema commit.
+The keys, and the check every reader makes before it reads a row, are in
+[`store_meta/README.md`](../store_meta/README.md#what-a-store-records).
+What this crate puts in two of them: `schema_hash` is `recorded_shape`,
+blake3 over `_datalib_meta`'s own DDL and then the DDL the store was
+opened with, and `index_hash` covers the lookup indexes
+`open_derived_indexed` was handed, or on a raw store
+`SHARED_LOOKUP_INDEXES`. A schema commit that moved a row is titled
+`schema: apply DDL (Datalib <version>)`. The table is in
 `SHARED_TABLES`, so it is neither mirrored nor diffed nor counted.
-`datalib_store_meta::read` is how anyone asks. **Every reader checks the
-whole recorded shape before it reads a row, and refuses a store in any
-other shape, or in none** (`datalib_store_meta::require`;
-`datalib/backend/store_meta/README.md` lists each store's shape and the
-reader-open that checks it). Nothing probes for a table or a column.
 
 ## Writes: one UPSERT shape, everywhere
 
@@ -851,44 +858,30 @@ the planner is told"). When a lookup could use either of two
 one-column indexes, it rates them the same, and which one it takes
 depends on the order they were created in, not on which is selective.
 Every test passes either way, because a fixture of a few rows is fast
-under any plan. A real store is not:
+under any plan; a real store is not. So:
 
-- **#1165.** `email_keywords` and `email_mailboxes` had no index on
-  `email_id`, the column every lookup uses, so each email written
-  scanned both tables: a full sync quadratic in the mailbox's size.
-- **#1679.** A migration rung asked, for each email,
-  `EXISTS (… k.email_id = e.id AND k.keyword = '$seen')`. The planner
-  answered it from the *keyword* index and walked every `$seen` row once
-  per email: over an hour, unfinished, on 276k emails. Written as a set,
-  `e.id IN (SELECT email_id FROM email_keywords WHERE keyword = '$seen')`,
-  the same statement takes a few seconds.
-- **An unselective index is no better than a scan.** The grid index asked,
-  once per source, for that source's rows of a table with no index on
-  `source_id`, so the planner started from an index on a column with two
-  values and filtered to the source last: 11–20 s per source on a 1.2M-row
-  index. The plan held no `SCAN`, so a test that refuses one would have
-  passed it.
-
-So:
-
+- **Index the column a lookup filters on.** A table read by its
+  parent's id has an index on that id, or every write of a parent scans
+  it, and a full sync takes time quadratic in the store's size (#1165).
 - **Match a set as a set.** A statement over every row of one table that
   asks whether each row is in another (has a keyword, has a label) is
   `x IN (SELECT … WHERE …)`, which SQLite builds once. An `EXISTS` or
   scalar subquery that names the outer row runs once per row, and its
-  plan is the planner's guess.
+  plan is the planner's guess: hours against seconds on a large mailbox
+  (#1679).
 - **A lookup that has to run per row** goes by the primary key, or by an
   index whose columns cover every equality in the `WHERE`, so there is
-  only one good choice to make.
+  only one good choice to make. An index on a column with a handful of
+  values is no better than a scan, and its plan shows no `SCAN`.
 - **Name the index with `INDEXED BY`** in every statement that runs
   per row, per document or per source, or reads a wide table for a few
   of its columns. SQLite then uses exactly that index, and it errors if
   the index has been renamed or dropped instead of quietly picking
-  another: it fails loudly. On the store in #1679, the old statement
-  with `INDEXED BY email_keywords_by_email` took 6.6 s instead of hours.
-  It does not check that the index fits the `WHERE`: one that does not
-  is walked whole, without an error, so the plan test below still
-  applies. A named index has to exist wherever the statement runs: make
-  it on every open, outside the store's shape hash when it changes no
+  another: it fails loudly. It does not check that the index fits the
+  `WHERE`: one that does not is walked whole, without an error, so the
+  plan test below still applies. A named index has to exist wherever
+  the statement runs: make it on every open, outside the store's shape
+  hash when it changes no
   row (`grid_index::AUTHORS_INDEX`). A statement shared by many
   tables takes the index from its caller: a prune's
   `prune::Scope::By` and `prune::OwnedBy` (an edge table's is its
