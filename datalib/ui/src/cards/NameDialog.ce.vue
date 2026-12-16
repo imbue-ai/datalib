@@ -1,11 +1,15 @@
 <script setup lang="ts">
 // The question `useNameDialog` asks: a title, a box and OK. Enter answers
 // it; Escape, Cancel or a click outside answers nothing.
-import { ref } from "vue";
+import { onUnmounted, ref } from "vue";
+import { keepFocus } from "@/keyboardFocus";
 import type { Asking } from "./nameDialog";
 
 const props = defineProps<{ asking: Asking }>();
 const name = ref(props.asking.initial);
+
+const giveFocusBack = keepFocus();
+onUnmounted(giveFocusBack);
 
 const vFocusSelect = {
   mounted(el: HTMLInputElement) {

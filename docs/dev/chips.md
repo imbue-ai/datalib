@@ -536,8 +536,8 @@ decided**: which chip a press landed on (`chipElAt`, `chipOf`), what its
 double-click opens (`chipCardSource`), its menu (`chipMenuOf`, every
 kind's entries in the one order `CHIP_ACTIONS` gives), and what each
 entry does (`runChipAction`). A surface only draws the menu — the
-floating `ChipMenu.ce.vue` over a document or a card, a grid's context
-menu, the search field's tooltip — and hands it a `ChipHost` saying
+floating `ChipMenu.ce.vue` over a document, a card or a grid's row, the
+search field's tooltip — and hands it a `ChipHost` saying
 what it can do there: open a card, search in place. The
 search grid narrows its own query for "Everything with" and replaces it
 for a group chip's own Browse; everywhere else both open a search

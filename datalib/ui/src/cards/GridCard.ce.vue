@@ -2499,9 +2499,10 @@ onBeforeUnmount(() => {
       @keydown="rateOnKey"
     >
       <button
-        v-if="listPicked.length > 1 && canAnnotate()"
+        v-if="canAnnotate()"
         type="button"
         class="annotate-picked"
+        :class="{ 'annotate-picked--off': listPicked.length < 2 }"
         @click="annotatePicked"
       >
         Annotate ▾
@@ -2731,6 +2732,10 @@ onBeforeUnmount(() => {
   background: var(--datalib-border);
 }
 .go-now,
+/* Hidden, not removed: it showing never moves the rows under it. */
+.annotate-picked--off {
+  visibility: hidden;
+}
 .annotate-picked {
   margin-left: 0.4rem;
   padding: 0 0.5rem;

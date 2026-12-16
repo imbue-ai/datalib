@@ -36,6 +36,7 @@ import { copyToClipboard } from "@/clipboard";
 import { outsideLink } from "@/outsideLink";
 import { openRow, subjectOf } from "./rowCard";
 import { nodeCopyText } from "./nodeChip";
+import { chipElAt } from "./chipActions";
 import { startDrag } from "./nodeDrag";
 import { saidInShort } from "./annotateMany";
 import { canAnnotate, said } from "./annotating";
@@ -312,6 +313,8 @@ function aimedAt(row: SearchRow): SearchRow[] {
 }
 
 function onRowDrag(e: DragEvent, row: SearchRow) {
+  // A chip in a result not selected drags alone, as the link it is.
+  if (chipElAt(e.target) && !picks.value.ids.has(row.uuid)) return;
   startDrag(e, aimedAt(row).map(subjectOf));
 }
 
@@ -550,6 +553,7 @@ onBeforeUnmount(() => {
           class="sc-result"
           :class="{ 'is-picked': picks.ids.has(r.uuid) }"
           role="option"
+          :data-uuid="r.uuid"
           :aria-selected="picks.ids.has(r.uuid)"
           :tabindex="(currentRow ?? results[0])?.uuid === r.uuid ? 0 : -1"
           draggable="true"

@@ -583,6 +583,18 @@ adaptive visibility (`GridCard`) — takes its definitions and keeps its
 own grid, so that no component re-exposes a grid's options for the
 two to disagree on.
 
+### Labels, stars and thumbs on many things
+
+A table of things that have a `datalib:` name offers them on its menu:
+`cards/annotating.ts::annotating(subjects, askName)` gives the entries,
+to add to the table's own, and `TableGrid`'s `subject` prop says what a
+row is by name, which also lets its selected rows be dragged. What the
+entries show comes from what is already said about each thing
+(`cards/annotateMany.ts`), so every write reads that first and offers to
+put it back: `undo.ts` keeps the last twenty changes for ⌘Z. A card asks
+for a name with `useNameDialog`, never `window.prompt`, which the desktop
+app's webview does not implement.
+
 ### The grid, and how to swap it
 
 Every grid is SlickGrid, through `@slickgrid-universal/vanilla-bundle`
@@ -601,7 +613,13 @@ and the only ones that should know the grid's DOM or options:
   `components/RunLogPanel.ce.vue`, `components/ProbeItemPicker.vue` — the
   four places a grid is built.
 - `grid/menu.ts` and `grid/rowKeys.ts` — the row menu and the `data-key`
-  a row carries; `grid/query.ts` knows no grid at all.
+  a row carries; `grid/query.ts` knows no grid at all. The menu is
+  `cards/ChipMenu.ce.vue`, the same one chips and the Library tree open,
+  not SlickGrid's: `menuOnCells` turns a right-click into its entries. A
+  right-click on a selected row is about every selected row; on any other
+  it selects that one first.
+- `grid/dragRows.ts` — dragging a grid's selected rows onto a label or a
+  folder of Home. What a drag carries is `cards/nodeDrag.ts`.
 - `grid/copyRows.ts` — ⌘C (Ctrl+C) on a grid copies its selected rows
   as TSV, a header line first, in the columns shown; a text selection
   inside one selected row copies as the browser would. Each grid says
@@ -616,6 +634,9 @@ and the only ones that should know the grid's DOM or options:
   Ctrl or Shift adds. `GridCard` turns the grid's own keeping
   (`syncGridSelection`) off for this, since that one keeps a row a
   search hid even after a plain click.
+  The search's List view shares this selection. It draws no grid, so
+  what a click and a key select there is `grid/listSelection.ts`, and
+  `cards/rowMenu.ts` is the one menu of both views.
 - `grid/gridFrame.ts` — how a grid sits in its card: the resize options
   that make it follow the card's frame, and the theme test.
 - `grid/textOnly.ts` — `TEXT_ONLY_GRID`, which every grid spreads: what

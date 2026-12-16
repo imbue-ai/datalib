@@ -14,6 +14,7 @@ import {
   typedInMenu,
   type MenuItem,
 } from "@/grid/menu";
+import { keepFocus } from "@/keyboardFocus";
 import MenuRows from "./MenuRows.ce.vue";
 
 // `alignRight`: `x` is where the menu's right edge goes — under a button
@@ -101,6 +102,8 @@ function onKey(ev: KeyboardEvent) {
     ev.preventDefault();
     ev.stopPropagation();
   };
+  // A key that moves ends the word being typed.
+  if (ev.key.length !== 1) typed = "";
   const to = stepInMenu(ev.key, row, rows.length);
   if (to !== null) {
     take();
@@ -159,18 +162,12 @@ function closeSub() {
   el?.focus();
 }
 
-/// Where the keyboard was, through the cards' shadow roots.
-function deepFocus(): HTMLElement | null {
-  let el = document.activeElement as HTMLElement | null;
-  while (el?.shadowRoot?.activeElement) el = el.shadowRoot.activeElement as HTMLElement;
-  return el;
-}
-let before: HTMLElement | null = null;
+let giveFocusBack = () => {};
 
 onMounted(() => {
   const r = menu.value?.getBoundingClientRect();
   if (r) size.value = { width: r.width, height: r.height };
-  before = deepFocus();
+  giveFocusBack = keepFocus();
   menu.value?.focus({ preventScroll: true });
   // On the way down, before whatever the press lands in: VS Code's tree
   // (`<vs-tree>`) takes Escape for itself and stops it there.
@@ -179,12 +176,7 @@ onMounted(() => {
 onUnmounted(() => {
   clearTimeout(hovering);
   window.removeEventListener("keydown", onKey, true);
-  // What was picked may have taken the keyboard itself; only a menu that
-  // still had it gives it back.
-  const now = deepFocus();
-  if (before?.isConnected && (now === null || now === document.body || !now.isConnected)) {
-    before.focus({ preventScroll: true });
-  }
+  giveFocusBack();
 });
 </script>
 

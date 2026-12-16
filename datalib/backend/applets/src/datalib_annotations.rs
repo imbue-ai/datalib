@@ -796,6 +796,45 @@ mod tests {
         );
     }
 
+    /// Many things rated or given a thumb at once keep each its own name;
+    /// a list of the wrong length is refused before anything is written.
+    #[tokio::test]
+    async fn many_targets_keep_a_name_each() {
+        let root = tempfile::tempdir().unwrap();
+        let (router, _) = served(root.path()).await;
+        let other = "mailto:riker@enterprise.org";
+        for (path, what, value) in [("/rate", "stars", 4), ("/pick", "pick", 1)] {
+            let body = |names: serde_json::Value| {
+                let mut body = json!({"targets": [THREAD, other], "shown_as": names});
+                body[what] = json!(value);
+                body
+            };
+            let (s, why) = call(&router, "POST", path, body(json!(["Warp core log"]))).await;
+            assert_eq!(s, StatusCode::CONFLICT, "{path}");
+            assert!(why["error"].as_str().unwrap().contains("1 names for 2"));
+            let (s, done) = call(
+                &router,
+                "POST",
+                path,
+                body(json!(["Warp core log", "Riker"])),
+            )
+            .await;
+            assert_eq!(s, StatusCode::OK, "{path}: {done}");
+        }
+        let (_, said) = call(
+            &router,
+            "POST",
+            "/about",
+            json!({"targets": [THREAD, other]}),
+        )
+        .await;
+        for (target, name) in [(THREAD, "Warp core log"), (other, "Riker")] {
+            let of = said["about"][target].as_array().unwrap();
+            assert_eq!(of.len(), 2, "stars and a thumb: {said}");
+            assert!(of.iter().all(|a| a["shown_as"] == name), "{said}");
+        }
+    }
+
     /// `GET /` lists every route the router serves, each with what calling
     /// it means.
     #[tokio::test]
