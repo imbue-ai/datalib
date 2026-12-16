@@ -61,7 +61,7 @@ expression: source.render()
   label: Data
   upstream_id: 1a2b3c4d-0002-4000-8000-000000000002
   keyword: Bridge
-  pictured: Data
+  pictured: apple_photos:c1d2e3f4-0082-4000-8000-000000000082
   collection: Bridge crew
 00000000-0000-8c6c-bbd1-d0deaaf15fce  Video
   title: Holodeck, Dixon Hill
@@ -87,7 +87,7 @@ expression: source.render()
   label: Jean-Luc Picard
   upstream_id: 1a2b3c4d-0001-4000-8000-000000000001
   keyword: Bridge
-  pictured: Jean-Luc Picard
+  pictured: apple_photos:c1d2e3f4-0081-4000-8000-000000000081
   collection: Bridge crew
   camera: Tricorder Mk VII
   lens: 35mm f/1.4

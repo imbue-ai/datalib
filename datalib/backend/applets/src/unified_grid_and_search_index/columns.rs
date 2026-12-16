@@ -123,6 +123,8 @@ pub(crate) fn handle_mark(kind: HandleKind) -> &'static str {
         HandleKind::Gitlab => "gitlab",
         HandleKind::Notion => "notion",
         HandleKind::Whatsapp => "whatsapp",
+        HandleKind::ApplePhotos => "apple_photos",
+        HandleKind::Lightroom => "lightroom",
         HandleKind::Me => "contacts",
         HandleKind::AiModel => "system",
     }

@@ -18,9 +18,10 @@ use datalib_schema::kinds::Kind;
 use datalib_schema::node_filings::FilingRow;
 use datalib_schema::problems::{Problem, ProblemRow, Reason, Scope, Severity, Stage};
 use datalib_schema::providers::Provider;
+use datalib_schema::row_people::{PersonRole, RowPerson};
 
 use crate::rrule;
-use crate::types::{EventShape, NormalizedEvent};
+use crate::types::{Attendee, EventShape, NormalizedEvent};
 use crate::when::{EventTime, Unresolved};
 
 /// What a provider parameterizes.
@@ -434,7 +435,7 @@ fn build_datalib_node(
             .filter_map(|a| person_line(a.person.name.as_deref(), a.person.email.as_deref())),
     );
 
-    DatalibNode::builder()
+    let mut row = DatalibNode::builder()
         .node(own)
         .provider(profile.provider)
         .source_label(profile.source_label.clone())
@@ -465,7 +466,25 @@ fn build_datalib_node(
         .words(said.join("\n"))
         .source_url(event.source_url.clone())
         .document_uuid(Some(event.event_uuid.clone()))
-        .build_or_record(source_id, &event.event_uuid, problems)
+        .build_or_record(source_id, &event.event_uuid, problems)?;
+    row.set_people(event.attendees.iter().filter_map(guest));
+    Some(row)
+}
+
+/// An attendee as the row names them; a room is no guest.
+fn guest(a: &Attendee) -> Option<RowPerson> {
+    if a.resource {
+        return None;
+    }
+    let handle = a.person.email.as_deref().and_then(Handle::email);
+    // An invite often gives the address again as the name.
+    let name = a.person.label();
+    let name = name.filter(|n| handle.is_none() || Handle::email(n) != handle);
+    RowPerson::new(
+        PersonRole::Guest,
+        handle.map(|h| h.as_str().to_string()),
+        name.map(one_line).as_deref(),
+    )
 }
 
 /// A calendar, a place keyed by upstream's id for it. A source emits each
@@ -626,9 +645,7 @@ mod tests {
     }
 
     use super::*;
-    use crate::types::{
-        Attendee, EventLink, GuestAnswers, OccurrenceRef, Person, QuestionAnswer, SeriesRef,
-    };
+    use crate::types::{EventLink, GuestAnswers, OccurrenceRef, Person, QuestionAnswer, SeriesRef};
     use datalib_etl_render::section::join;
 
     const SERIES: &str = "11111111-1111-8111-8111-111111111111";
@@ -917,6 +934,66 @@ mod tests {
         assert!(row.preview.contains("Weekly on Monday and Thursday"));
         // What the event says comes before the guest list.
         assert!(row.preview.contains("Ship's status."));
+    }
+
+    /// Whoever was invited is found by `with:`, by their address, or by
+    /// name where the invite has none; the room it is in is nobody.
+    #[test]
+    fn the_row_names_its_guests() {
+        let mut event = series();
+        let guest = |name: Option<&str>, email: Option<&str>, resource| Attendee {
+            person: Person {
+                name: name.map(String::from),
+                email: email.map(String::from),
+            },
+            response: Some("declined".into()),
+            optional: false,
+            resource,
+        };
+        event.attendees.extend([
+            guest(
+                Some("data@enterprise.test"),
+                Some("Data@enterprise.test"),
+                false,
+            ),
+            guest(Some("Guinan"), None, false),
+            guest(
+                Some("Ten Forward"),
+                Some("ten-forward@enterprise.test"),
+                true,
+            ),
+        ]);
+        let row = build_datalib_node(
+            &profile(),
+            &event,
+            "tng_calendar",
+            None,
+            &own_node(&event, "tng_calendar"),
+            &mut Vec::new(),
+        )
+        .expect("valid row");
+        let people = row.people().unwrap();
+        let named: Vec<_> = people
+            .iter()
+            .map(|p| (p.role, p.handle.as_deref(), p.name.as_deref()))
+            .collect();
+        assert_eq!(
+            named,
+            [
+                (PersonRole::Guest, None, Some("Guinan")),
+                (PersonRole::Guest, Some("email:data@enterprise.test"), None),
+                (
+                    PersonRole::Guest,
+                    Some("email:troi@enterprise.test"),
+                    Some("Deanna Troi")
+                ),
+            ]
+        );
+        let terms: Vec<_> = people.iter().filter_map(RowPerson::term).collect();
+        assert_eq!(terms.len(), 3);
+        assert!(terms
+            .iter()
+            .all(|t| t.kind == datalib_schema::search_terms::SearchTermKind::Participant));
     }
 
     /// A booking form's answers are on the page under who gave them, and

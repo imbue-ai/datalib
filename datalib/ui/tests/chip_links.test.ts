@@ -41,6 +41,14 @@ describe("handleFromUri / uriFromHandle", () => {
         "datalib:handle/notion/00000001-1701-4d00-8000-000000000001",
       ],
       ["whatsapp:100000000000108", "datalib:handle/whatsapp/100000000000108"],
+      [
+        "apple_photos:c1d2e3f4-0081-4000-8000-000000000081",
+        "datalib:handle/apple_photos/c1d2e3f4-0081-4000-8000-000000000081",
+      ],
+      [
+        "lightroom:c1d2e3f4-0207-4000-8000-000000000207",
+        "datalib:handle/lightroom/c1d2e3f4-0207-4000-8000-000000000207",
+      ],
       ["me:self", "datalib:handle/me/self"],
       ["ai_model:claude-opus-4-7", "datalib:handle/ai_model/claude-opus-4-7"],
     ]) {
@@ -65,6 +73,7 @@ describe("handleFromUri / uriFromHandle", () => {
     expect(handleFromUri("datalib:handle/gitlab/jlpicard")).toBeNull();
     expect(handleFromUri("datalib:handle/notion/not-a-uuid")).toBeNull();
     expect(handleFromUri("datalib:handle/whatsapp/12ab")).toBeNull();
+    expect(handleFromUri("datalib:handle/lightroom/Deanna%20Troi")).toBeNull();
     expect(handleFromUri("datalib:handle/me/you")).toBeNull();
     expect(handleFromUri("datalib:handle/ai_model/an%20answer")).toBeNull();
     expect(handleFromUri("datalib:handle/facebook/name/Q%2")).toBeNull();

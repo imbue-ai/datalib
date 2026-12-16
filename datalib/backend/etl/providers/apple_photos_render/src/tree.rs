@@ -199,7 +199,7 @@ pub fn of(source_id: &str, asset: &AssetRow, lib: &Library) -> Tree {
         .map(|k| photo::uuid(source_id, KIND_KEYWORD, &k.uuid));
     let people = asset
         .people
-        .iter()
+        .keys()
         .filter_map(|pk| lib.people.get(pk))
         .map(|p| photo::uuid(source_id, KIND_PERSON, &p.uuid));
     let filings = albums
@@ -213,7 +213,7 @@ pub fn of(source_id: &str, asset: &AssetRow, lib: &Library) -> Tree {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::read::{Keyword, Person};
+    use crate::read::{InPhoto, Keyword, Person};
 
     fn lib() -> Library {
         let album = |uuid: &str, kind, parent, title: Option<&str>| Album {
@@ -329,7 +329,7 @@ mod tests {
             uuid: "IMG-1".into(),
             albums: vec![51, 52],
             keywords: vec![401],
-            people: vec![81],
+            people: [(81, InPhoto::default())].into(),
             ..AssetRow::default()
         };
         let t = of("ap", &asset, &lib);

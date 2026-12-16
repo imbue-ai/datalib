@@ -391,6 +391,58 @@ async fn a_listing_orders_filters_and_reads_back_by_uuid() {
     let _ = std::fs::remove_file(&db_path);
 }
 
+/// Where now falls in a listing newest first by a date is found by looking
+/// at a few of its rows: the same place wherever it lies, with rows that
+/// have no date last, and with rows a sync removed since the listing.
+#[tokio::test]
+async fn what_is_still_to_come_is_counted_off_the_listing() {
+    let db_path = unique_db_path();
+    let root = Arc::new(db_path.parent().unwrap().to_path_buf());
+    let writer = writer(&root).await;
+    let dated = |day: usize| {
+        chat_row_at(
+            &format!("day-{day}"),
+            "enterprise",
+            &format!("2026-01-{day:02}T09:00:00+00:00"),
+        )
+    };
+    let undated = ["undated-1", "undated-2"].map(|uuid| DatalibNode {
+        created_at: None,
+        ..chat_row(uuid, "enterprise")
+    });
+    let rows: Vec<DatalibNode> = (1..=9).map(dated).chain(undated).collect();
+    insert_rows(&writer, &rows).await;
+    commit(&writer, "rows").await;
+    let repo = DoltRepo::open(root.clone()).await.unwrap();
+    let listing = repo
+        .ordered_uuids(&parse_query(""), &order("created_at:desc"), &[])
+        .await
+        .unwrap();
+    let listed: Vec<&str> = listing.uuids.iter().map(String::as_str).collect();
+    assert_eq!((listed[0], listed[8], listed.len()), ("day-9", "day-1", 11));
+
+    async fn after(repo: &DoltRepo, listed: &[&str], day: usize) -> usize {
+        let noon = format!("2026-01-{day:02}T12:00:00.000000+00:00");
+        repo.count_after(listed, DatalibNodeColumn::CreatedAtUtc, &noon)
+            .await
+            .unwrap()
+    }
+    for day in 0..=10 {
+        let still_to_come = 9 - day.min(9);
+        assert_eq!(after(&repo, &listed, day).await, still_to_come, "day {day}");
+    }
+    assert_eq!(after(&repo, &[], 5).await, 0);
+    // Two rows gone wherever the search looks first: those are passed over.
+    let with_gone = ["day-9", "day-8", "gone-1", "gone-2", "day-2", "day-1"];
+    assert_eq!(after(&repo, &with_gone, 1).await, 5);
+    assert_eq!(after(&repo, &with_gone, 8).await, 1);
+    assert_eq!(after(&repo, &with_gone, 9).await, 0);
+    assert_eq!(after(&repo, &["gone-1", "gone-2"], 1).await, 0);
+
+    drop(repo);
+    let _ = std::fs::remove_file(&db_path);
+}
+
 /// What the search bar suggests for a key's value: the values holding
 /// what was typed, among the rows the rest of the query keeps, most rows
 /// first.
@@ -1224,6 +1276,70 @@ async fn a_narrowing_to_documents_reads_their_index_alone() {
     ] {
         let (sql, _) = matching_sql("datalib_nodes", KEPT_ROWS, &parse_query(q));
         assert!(!sql.contains("INDEXED BY"), "{q:?}: {sql}");
+    }
+}
+
+/// A listing in an order its index does not hold reads the rows themselves,
+/// and by row id, in the table's order: read in the order of the index that
+/// found them, 1.4M rows took 10 to 55 s on a cold disk. An order the index
+/// holds reads no row.
+#[tokio::test]
+async fn a_sorted_listing_reads_its_rows_in_the_tables_order() {
+    let db_path = unique_db_path();
+    let root = Arc::new(db_path.parent().unwrap().to_path_buf());
+    let writer = writer(&root).await;
+    commit(&writer, "schema").await;
+    const BY_ROW_ID: &str = "SEARCH datalib_nodes USING INTEGER PRIMARY KEY (rowid=?)";
+    // What is read of the table, but for the few rows `under:` looks up by
+    // their uuid.
+    let reads = |q: &str, sort: &str, within: Vec<Within>| {
+        let (sql, params) = listing_sql(&parse_query(q), &order(sort), &within);
+        let writer = writer.clone();
+        async move {
+            let mut plan = explain(&writer, &sql, &params).await;
+            plan.retain(|d| {
+                d.contains(" datalib_nodes")
+                    && !d.contains("COVERING INDEX")
+                    && !d.ends_with("sqlite_autoindex_datalib_nodes_1 (uuid=?)")
+            });
+            plan
+        }
+    };
+    let one_source = || Within {
+        by: RowValue::Column(DatalibNodeColumn::SourceId),
+        value: Some("x".to_string()),
+    };
+    let under = "under:00000000-0000-8000-a000-000000000002";
+    for q in [
+        under,
+        "source:x",
+        "is:document",
+        "after:2024-01-01",
+        "kind:x",
+    ] {
+        for sort in [
+            "created_at:desc",
+            "name_ref",
+            "size_bytes:desc",
+            "author_ref:desc",
+            "source_ref,created_at",
+        ] {
+            assert_eq!(reads(q, sort, vec![]).await, [BY_ROW_ID], "{q} by {sort}");
+        }
+    }
+    assert_eq!(
+        reads("after:2024-01-01", "kind", vec![one_source()]).await,
+        [BY_ROW_ID]
+    );
+    let none: [&str; 0] = [];
+    for (q, sort) in [
+        (under, "touched_at"),
+        (under, "source_ref"),
+        ("source:x", "touched_at:desc"),
+        ("after:2024-01-01", "kind"),
+        ("after:2024-01-01", "source_ref,kind:desc"),
+    ] {
+        assert_eq!(reads(q, sort, vec![]).await, none, "{q} by {sort}");
     }
 }
 
