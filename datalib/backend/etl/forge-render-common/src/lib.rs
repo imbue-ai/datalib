@@ -93,6 +93,13 @@ pub struct ChangeRequest {
     pub merged_at: Option<String>,
 }
 
+impl ChangeRequest {
+    /// What people call it: `enterprise/warp-core#1701`, `!` on GitLab.
+    pub(crate) fn reference(&self, profile: &ForgeProfile) -> String {
+        format!("{}{}{}", self.container, profile.number_sigil, self.number)
+    }
+}
+
 /// A repository or a project: the place its change requests are in.
 #[derive(Debug, Clone)]
 pub struct Container {

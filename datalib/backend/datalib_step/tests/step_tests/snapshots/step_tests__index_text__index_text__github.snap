@@ -9,9 +9,9 @@ In: People
 
 # Jean-Luc Picard
 
-=== github 0b75b9f9-4400-8626-ba5d-6e1ccc589fe2 Recalibrate replicator templates for Earl Grey, hot
+=== github 0b75b9f9-4400-8626-ba5d-6e1ccc589fe2 Recalibrate replicator templates for Earl Grey, hot (enterprise-d/replicator-firmware#42)
 --- chunk 0
-title: Recalibrate replicator templates for Earl Grey, hot | text: Source: GitHub
+title: Recalibrate replicator templates for Earl Grey, hot (enterprise-d/replicator-firmware#42) | text: Source: GitHub
 In: enterprise-d/replicator-firmware (GitHub Repository)
 Repository: enterprise-d/replicator-firmware
 Pull request: 42
@@ -38,7 +38,7 @@ LGTM, Captain. Make it so.
 Did you account for water temperature drift on long-duration replicator runs?
 
 --- chunk 1
-title: Recalibrate replicator templates for Earl Grey, hot | text: Source: GitHub
+title: Recalibrate replicator templates for Earl Grey, hot (enterprise-d/replicator-firmware#42) | text: Source: GitHub
 In: enterprise-d/replicator-firmware (GitHub Repository)
 Repository: enterprise-d/replicator-firmware
 Pull request: 42
@@ -57,9 +57,9 @@ Should be 85 degC, not 82. Earl Grey wants it HOT.
 
 Quite right, Number One. Fixed in the next push.
 
-=== github 0b75bad4-fe00-853f-a230-2a0dcdf8413f Add holodeck safety interlock for live phaser fire
+=== github 0b75bad4-fe00-853f-a230-2a0dcdf8413f Add holodeck safety interlock for live phaser fire (enterprise-d/replicator-firmware#43)
 --- chunk 0
-title: Add holodeck safety interlock for live phaser fire | text: Source: GitHub
+title: Add holodeck safety interlock for live phaser fire (enterprise-d/replicator-firmware#43) | text: Source: GitHub
 In: enterprise-d/replicator-firmware (GitHub Repository)
 Repository: enterprise-d/replicator-firmware
 Pull request: 43
@@ -87,7 +87,7 @@ Mr. Data, I will answer your second edge case once Geordi has run the numbers.
 I have run 47 simulations against this branch. Two edge cases warrant attention; see inline.
 
 --- chunk 1
-title: Add holodeck safety interlock for live phaser fire | text: Source: GitHub
+title: Add holodeck safety interlock for live phaser fire (enterprise-d/replicator-firmware#43) | text: Source: GitHub
 In: enterprise-d/replicator-firmware (GitHub Repository)
 Repository: enterprise-d/replicator-firmware
 Pull request: 43

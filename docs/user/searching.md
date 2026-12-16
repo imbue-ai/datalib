@@ -122,6 +122,16 @@ that is not a uuid, such as a Gmail id, is not read this way, and nor is
 an email's `Message-ID`, though it looks like an address: search for
 either with `id:` (below).
 
+### A pull request, by what people call it
+
+`warp-core#1701`, `enterprise/warp-core#1701`, GitLab's `warp-core!1701`
+and a link to any of them find the same things: the pull request, and
+whatever mentions it in any of those spellings. Typed alone, it is
+searched by words and not by meaning, which would add everything that
+talks of the repository (`semantic:on` asks for that too); with other words
+it counts as one more word. `"warp-core#1701"` in quotes keeps only that
+spelling, and `id:warp-core#1701` only the pull request itself.
+
 ### The text a search reads
 
 What the words and the meaning search over is each item drawn plainly:
@@ -153,7 +163,8 @@ source by its id in the config), `kind:` (`Email`,
 `Slack Message`, …), `subject:`, `channel:`,
 `account:` (an email account), `calendar:`, `project:` (a project, a
 repository, a folder a source files its conversations in), `id:` (one
-thing, by the id its source gave it or by Datalib's),
+thing, by the id its source gave it, by Datalib's, or by what people call
+a pull request),
 `under:` (anything in the Library by Datalib's id for it, and
 everything under it), `at:` (what is
 directly in a place, below), `org:` (an organization: a Claude org, a

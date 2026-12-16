@@ -2,6 +2,7 @@
 //! WHERE-builder and the [`ChatMeta`] row shape the impl returns. All SQL goes through `sqlx` against
 //! [`crate::dolt_repo::DoltRepo`].
 
+use crate::forge_reference;
 use crate::group::like_pattern;
 use crate::query::{Field, FilterTerm, ParsedQuery, SaidRows};
 use crate::terms_keys::{self, Cells, TermsKey, TermsValue};
@@ -158,17 +159,19 @@ pub fn build_where<C: Column>(q: &ParsedQuery<C>) -> (String, Vec<String>) {
             continue;
         }
         let value = uuid.unwrap_or_else(|| term.value.clone());
-        // `id:` also takes the id an email's sender stamped on it.
+        // `id:` also takes the id an email's sender stamped on it, and
+        // what people call a pull request.
         if col == DatalibNodeColumn::UpstreamId.as_str() {
-            let by_message_id = format!(
-                "rowid IN (SELECT t.row_id FROM terms t WHERE t.kind = {} \
+            let by_another_id = format!(
+                "rowid IN (SELECT t.row_id FROM terms t WHERE t.kind IN ({}, {}) \
                  AND t.val_id IN (SELECT val_id FROM vals WHERE value = ?))",
-                SearchTermKind::MessageId.code()
+                SearchTermKind::MessageId.code(),
+                SearchTermKind::Reference.code()
             );
             clauses.push(if term.negate {
-                format!("(({col} IS NULL OR {col} != ?) AND NOT {by_message_id})")
+                format!("(({col} IS NULL OR {col} != ?) AND NOT {by_another_id})")
             } else {
-                format!("({col} = ? OR {by_message_id})")
+                format!("({col} = ? OR {by_another_id})")
             });
             params.extend([value.clone(), value]);
             continue;
@@ -343,21 +346,39 @@ fn documents_and_sources_only(q: &ParsedQuery<DatalibNodeColumn>) -> bool {
 /// `text` as an FTS5 phrase over the search index's titles and bodies: its
 /// words in order, each whole.
 pub fn fts5_phrase(text: &str) -> String {
-    phrase_in("title body", text)
+    format!("{{title body}} : ({})", quoted(text))
 }
 
-fn phrase_in(columns: &str, text: &str) -> String {
-    format!("{{{columns}}} : (\"{}\")", text.replace('"', "\"\""))
+/// One word as typed, as FTS5 finds it: itself, or any spelling of the
+/// pull request it names ([`forge_reference`]).
+pub fn fts5_word(word: &str) -> String {
+    let Some(named) = forge_reference::parse(word) else {
+        return quoted(word);
+    };
+    let spellings: Vec<String> = named.phrases().iter().map(|p| quoted(p)).collect();
+    match spellings.as_slice() {
+        [one] => one.clone(),
+        any => format!("({})", any.join(" OR ")),
+    }
 }
 
-/// The rows whose text holds `term`'s words in order, or with `-`, does
-/// not: a row a message is when its message holds them, a document's own
-/// row (whose uuid is its document's) when its title or any piece of it
-/// does. The index files the title with the first message's text, so a
-/// message is asked for its body alone. A row the search index does not
-/// hold holds no words.
+fn quoted(text: &str) -> String {
+    format!("\"{}\"", text.replace('"', "\"\""))
+}
+
+/// The rows whose text holds `term`'s words in order (a pull request
+/// unquoted, in any spelling), or with `-`, does not: a row a message is
+/// when its message holds them, a document's own row (whose uuid is its
+/// document's) when its title or any piece of it does. The index files the
+/// title with the first message's text, so a message is asked for its body
+/// alone. A row the search index does not hold holds no words.
 fn text_clause<C>(set: &str, pk: &str, term: &FilterTerm<C>) -> (String, Vec<String>) {
     let not = if term.negate { "NOT " } else { "" };
+    let words = if term.quoted {
+        quoted(&term.value)
+    } else {
+        fts5_word(&term.value)
+    };
     (
         format!(
             "{set}{pk} {not}IN (SELECT s.uuid FROM search_fts f \
@@ -368,7 +389,10 @@ fn text_clause<C>(set: &str, pk: &str, term: &FilterTerm<C>) -> (String, Vec<Str
              JOIN search_nodes n ON n.node_id = s.node_id \
              JOIN search_documents d ON d.doc_id = n.doc_id WHERE search_fts MATCH ?)"
         ),
-        vec![phrase_in("body", &term.value), fts5_phrase(&term.value)],
+        vec![
+            format!("{{body}} : ({words})"),
+            format!("{{title body}} : ({words})"),
+        ],
     )
 }
 
@@ -909,7 +933,7 @@ mod tests {
         assert_eq!(
             sql,
             " WHERE (upstream_id = ? OR rowid IN (SELECT t.row_id FROM terms t \
-             WHERE t.kind = 26 AND t.val_id IN (SELECT val_id FROM vals WHERE value = ?)))"
+             WHERE t.kind IN (26, 27) AND t.val_id IN (SELECT val_id FROM vals WHERE value = ?)))"
         );
         assert_eq!(params, ["M-ncc1701-0042"; 2]);
     }
@@ -920,7 +944,7 @@ mod tests {
     fn a_message_id_is_found_by_id_alone() {
         let id = "1701.0042@enterprise.example";
         let (sql, _) = build_where(&parse_query(&format!("id:{id}")));
-        assert!(sql.contains("t.kind = 26 "), "{sql}");
+        assert!(sql.contains("t.kind IN (26, 27) "), "{sql}");
         let (pasted, _) = build_where(&parse_query(id));
         assert!(pasted.contains("t.kind != 26 AND"), "{pasted}");
         let (sql, _) = build_where(&parse_query(&format!("-id:{id}")));
