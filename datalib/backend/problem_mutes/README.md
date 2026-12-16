@@ -30,8 +30,8 @@ right-click, and pick **Mute**; **Unmute** undoes it.
   problem that changes into another (a different reason, another field)
   is a new id, and comes back unmuted.
 - **It outlives the data.** A reset, "clear and redownload" or deleting
-  a source rebuilds the problems, not the mutes: the store is under
-  `datalib_curated/`, which nothing rebuilds (`docs/dev/app_stores.md`).
+  a source rebuilds the problems, not the mutes, which are a curated
+  store ([`app_stores.md`](../../../docs/dev/app_stores.md#the-curated-stores)).
   A problem found again after a redownload has the same id and is still
   muted.
 
@@ -65,66 +65,46 @@ and the server logs `could not count the problems in the index`.
 ## How a count is made, and why it is the list it opens
 
 A red or yellow number on a Manage row is **the rows the problems grid
-shows when it is double-clicked**, and nothing else. Both come from one
-place, `datalib_problem_mutes`:
+shows when it is double-clicked**, and nothing else. Both come from
+`datalib_problem_mutes`:
 
-1. `datalib-http` reads the ids the mutes store has published, read-only
-   at `main`'s head (`read_published`).
-2. It counts every step's error and warning rows where its step keeps
-   them, by whose each is and whether its id is muted: one
-   `COUNT … GROUP BY` over each store's `problems`, the muted ids bound
-   as one JSON array, so no row is read
+1. `datalib-http` reads the published mutes (`read_published`) and
+   counts each step's error and warning rows where the step keeps
+   them: one `COUNT … GROUP BY` over each store's `problems`, the muted
+   ids bound as one JSON array, so no row is read
    (`datalib_step_problems::counts_of_steps_but_writing`, summed by
-   `count_tallies` over `counts`). A store is counted again only once
-   its file has moved or the mutes have changed. Whose a row is, is `datalib_problems::CountedBy`: a
-   fetch-stage row is the source's `ingest` step's, a `time_series` row
-   its `render_time_series` step's, an `occurrences` row its
-   `render_occurrences` step's, the index's own row about a render
-   store it could not read is `unified_grid_and_search_index`'s, and every other row is
-   the source's `render_markdown` step's. An `info` row is in no count.
-   While a step is running, its `.doltlite_db` stores are not opened:
-   a store being written changes at every seal, so every refresh would
-   reopen it, and reopening a large store during a sync has taken
-   seconds (`docs/dev/plans/doltlite_unmeasured.md`). The open does not
-   hold up the writer's `COMMIT` (`docs/dev/doltlite.md` §"Locks and
-   writers"); what it costs is the refresh's time. Its count is then the
-   whole-store `problems{severity=…}` it last reported in this run (a
-   download sends it at each seal, a render at each checkpoint) less
-   the rows of it that the last count found muted; before its first
-   report this run, what that last count found. A plain `.sqlite`
-   file is counted as usual. Once the step has ended, its stores are
-   counted again (`count_steps`; the loop's `steps.state` says which
-   steps are running).
-3. The row's number is the unmuted rows; the muted ones are said on
-   hover. With the number the row carries `problems_query`, the grid's
-   query for exactly those rows (`query`, and `group_query` for a
-   group), which "Review" and a double-click open. The search bar has
-   no `OR`, so the render's query is the source's rows less the other
-   steps' stages (`-stage:fetch -stage:time_series -stage:occurrences`),
-   and a source group's is the source's rows less the stages of the
-   steps it lacks.
+   `count_tallies`). A store is counted again only once its file or the
+   mutes have moved. Which step a row counts toward, by its stage, is
+   `datalib_problems::CountedBy`. An `info` row is in no count.
+2. The row's number is the unmuted rows; the muted ones are said on
+   hover. The row also carries `problems_query`, the grid's query for
+   exactly those rows (`query`, and `group_query` for a group), which
+   "Review" and a double-click open. The search bar has no `OR`, so a
+   query is the source's rows less the stages of the steps it is not
+   about (`-stage:fetch -stage:time_series -stage:occurrences` for the
+   render).
 
-The count reads the steps' stores, and the list reads the grid index's
-copy of them, which the `unified_grid_and_search_index` step makes at the
-end of each run (`etl/README.md` §"Problems stay in the step that found
-them"). Once the index has run since a step last sealed, the two hold the
-same rows; until then a step's number can count rows the list does not
-show yet, and the other way round. `//datalib/backend/applets` checks
-that for every counter, over rows of every stage and severity, the number
-is the rows its query lists.
+**A running step's `.doltlite_db` stores are not opened** (a plain
+`.sqlite` is): reopening a large store at every seal has taken seconds
+(`docs/dev/plans/doltlite_unmeasured.md`). Its count is the
+`problems{severity=…}` it last reported this run less the rows the last
+count found muted (before its first report, the last count). Its stores
+are counted again once it ends (`count_steps`, by the loop's
+`steps.state`), so a mute made meanwhile comes off the number only then.
 
-What is not a row is not in those numbers. A step's process that
-failed and was started again in the same run, and the count of a step
-that writes no problem rows (a package's own program), are a grey
-number beside them.
+The list reads the grid index's copy of the rows, made at the end of
+each run (`etl/README.md` §"Problems stay in the step that found
+them"), so it can differ from the count until the index has run since a
+step last sealed. `//datalib/backend/applets` checks, for every counter
+over rows of every stage and severity, that the number is the rows its
+query lists.
 
-The Manage rows and every chip (`POST /api/entities`) ask for these counts
-on each refresh, often at the same moment; a caller that asks while a read
-is being made waits for it and takes it, so one refresh is one read.
+A process that failed and was started again in the same run, and the
+count of a step that writes no problem rows (a package's own program),
+are not rows: they are a grey number beside the others.
 
-A mute made while its step runs is taken off the number only once the
-step ends, since its stores are not counted again until then.
-
-A mute is a commit to a store under `datalib_curated/`, which the app's
-watch reports as `curated`; that, and the index moving, make the Manage
-rows and an open problems grid read again.
+The Manage rows and every chip (`POST /api/entities`) ask for the
+counts on each refresh; one that asks while a read is under way takes
+that read. A mute is a commit, which the app's watch reports as
+`curated`; that, and the index moving, make the Manage rows and an open
+problems grid read again.
