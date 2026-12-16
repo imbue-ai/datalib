@@ -349,7 +349,10 @@ fn launcher_open_new(app: AppHandle, path: String) -> Result<(), String> {
         && encrypted::is_attached(&server_root)
         && !launcher::is_data_root(&server_root);
     if !just_made {
-        return Err(format!("{} is not a new encrypted library.", root.display()));
+        return Err(format!(
+            "{} is not a new encrypted library.",
+            root.display()
+        ));
     }
     tauri::async_runtime::spawn(boot(app, root, true, None));
     Ok(())
@@ -463,7 +466,8 @@ async fn launcher_delete(app: AppHandle, path: String) -> Result<bool, String> {
         .map_or_else(|| name.clone(), |n| n.to_string_lossy().into_owned());
     let in_use = || {
         let server_root = launcher::server_root(&root);
-        let unlocked = launcher::is_encrypted_library(&root) && encrypted::is_attached(&server_root);
+        let unlocked =
+            launcher::is_encrypted_library(&root) && encrypted::is_attached(&server_root);
         (launcher::in_use(&server_root) || unlocked).then(|| {
             format!("{name} is open in another Datalib window or a sync is running on it. Close it first.")
         })
@@ -769,7 +773,12 @@ fn lock_encrypted(app: &AppHandle, library: &Path) -> Result<(), String> {
     const GIVE_UP_AFTER: std::time::Duration = std::time::Duration::from_secs(60);
     let ops = app.state::<VolumeOps>();
     let _held = ops.0.lock().expect("volume ops lock");
-    let open = app.state::<DataRoot>().0.lock().expect("data root lock").clone();
+    let open = app
+        .state::<DataRoot>()
+        .0
+        .lock()
+        .expect("data root lock")
+        .clone();
     let data = launcher::server_root(library);
     if open.as_deref() == Some(library) || !encrypted::is_attached(&data) {
         return Ok(());
@@ -799,10 +808,7 @@ fn lock_encrypted(app: &AppHandle, library: &Path) -> Result<(), String> {
 }
 
 /// `hdiutil` with `stdin` as its standard input, which is closed after.
-fn run_hdiutil(
-    args: &[std::ffi::OsString],
-    stdin: &[u8],
-) -> Result<std::process::Output, String> {
+fn run_hdiutil(args: &[std::ffi::OsString], stdin: &[u8]) -> Result<std::process::Output, String> {
     use std::io::Write;
     let mut child = Command::new(encrypted::HDIUTIL)
         .args(args)

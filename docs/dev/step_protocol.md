@@ -753,6 +753,9 @@ read:
   store only whose indexes differ (`index_hash`), which the step makes
   by opening the store as its owner, and a render store at a lower rung
   of its ladder (`indexed_markdown::shape_at`), which climbs the rest.
+  A render store in this build's shape reports `needs_rerun` when another
+  `RENDER_VERSION`, or other shared rules, made its documents
+  (`render::another_version_rendered`).
   A render store that climbs past a rung only a run can fill
   (`indexed_markdown::RERUN_BELOW`) reports `needs_rerun` too: the run
   renders nothing again.

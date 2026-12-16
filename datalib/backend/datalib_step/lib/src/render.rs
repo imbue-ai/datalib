@@ -1290,6 +1290,9 @@ const HANDLE_RULES_PARAM: &str = "_handle_rules";
 /// the shared writers put on every source's pages changed.
 const SHARED_RULES_PARAM: &str = "_shared_render_rules";
 
+/// The params a new build changes, rather than a person.
+const OF_THE_BUILD: &[&str] = &[STORE_SCHEMA_PARAM, HANDLE_RULES_PARAM, SHARED_RULES_PARAM];
+
 /// Every processor's params under its id, plus the render store's DDL
 /// hash, the handle rules and the shared render rules, so one source's
 /// cursor carries all of them and a change to any one — a processor's
@@ -1335,6 +1338,33 @@ fn one_consumed_commit(source: &str, consumed: &[Option<String>]) -> Option<Stri
         }
     }
     Some(first)
+}
+
+/// Whether another version of this source's renderer, or of the rules every
+/// renderer shares, made what is under `rendered_root`: the next run renders
+/// all of it, and nothing else would say one is owed. A param a person
+/// changed is the runner's to notice.
+pub fn another_version_rendered(
+    rendered_root: &Path,
+    processors: &[Box<dyn RenderProcessor>],
+) -> Result<bool> {
+    let Some(store) = IndexedMarkdownStore::open_for_reading(rendered_root, None)? else {
+        return Ok(false);
+    };
+    let read = (|| {
+        let versions = store.render_versions()?;
+        let rules = store.cursor()?.map(|c| c.params);
+        anyhow::Ok((versions, rules))
+    })();
+    store.close();
+    let (versions, rules) = read?;
+    let declared = declared_render_versions(processors);
+    Ok(tree_is_from_an_older_renderer(&versions, declared.as_ref())
+        || rules.is_some_and(|stored| {
+            changed_params(&stored, &declared_render_params(processors))
+                .iter()
+                .any(|key| OF_THE_BUILD.contains(&key.as_str()))
+        }))
 }
 
 pub(crate) fn tree_is_from_an_older_renderer(

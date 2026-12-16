@@ -24,10 +24,7 @@ pub(crate) fn front(profile: &ForgeProfile, cr: &ChangeRequest) -> Front {
         .plain(profile.number_key, cr.number)
         .name("name", &cr.title)
         // What search indexes it under: its name, and what people call it.
-        .name(
-            "title",
-            format!("{} ({})", cr.title, cr.reference(profile)),
-        )
+        .name("title", format!("{} ({})", cr.title, cr.reference(profile)))
         .text_or_null("state", cr.state.as_deref())
         .text_or_null("author", cr.author.as_deref())
         .text_or_null("created_at", cr.created_at.as_deref())
