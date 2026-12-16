@@ -1846,6 +1846,22 @@ class IngestedTngPipelineTest(unittest.TestCase):
             ["whatsapp:100000000000108|WhatsApp user …0108"],
             "a linked id with no number or name",
         )
+        # A face tag is a handle too: who Photos says is in a photo, by the
+        # uuid it has for them, beside the name a person gave them there.
+        self.assertEqual(
+            self._query(
+                self._index_db,
+                "SELECT DISTINCT p.handle || '|' || p.name FROM row_people p "
+                "JOIN datalib_nodes g ON g.rowid = p.row_id "
+                "WHERE g.provider = 'apple_photos' AND p.role = 'pictured' "
+                "ORDER BY 1;",
+            ),
+            [
+                "apple_photos:c1d2e3f4-0081-4000-8000-000000000081|Jean-Luc Picard",
+                "apple_photos:c1d2e3f4-0082-4000-8000-000000000082|Data",
+            ],
+            "who is in a photo, less the person nobody named",
+        )
         # A 1:1 chat leaves an incoming reaction's sender empty, as it does
         # a message's: the chat's person reacted. The account's own
         # reaction is the account's one chip, `me:self`. A chat draws each

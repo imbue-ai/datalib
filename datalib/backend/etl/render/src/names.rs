@@ -434,6 +434,7 @@ mod tests {
         p.keywords = vec![vec![format!("Ship{RLO}"), format!("Bar{RLO}")]];
         p.people = vec![Person {
             name: format!("Gui{RLO}nan"),
+            handle: None,
             face: None,
         }];
         p.albums = vec![format!("Enter{RLO}prise")];

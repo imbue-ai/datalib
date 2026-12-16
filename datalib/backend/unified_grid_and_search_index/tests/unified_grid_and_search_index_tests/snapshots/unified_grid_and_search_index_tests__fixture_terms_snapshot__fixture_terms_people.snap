@@ -11,6 +11,8 @@ ai_model:gpt-5	gpt-5
 ai_model:gpt-5.2-codex	gpt-5.2-codex
 ai_model:gpt-5.3-codex	gpt-5.3-codex
 ai_model:gpt-5.6-terra	gpt-5.6-terra
+apple_photos:c1d2e3f4-0081-4000-8000-000000000081	Jean-Luc Picard
+apple_photos:c1d2e3f4-0082-4000-8000-000000000082	Data
 discord:170100000000000001	Jean-Luc Picard
 discord:170100000000000001	jlpicard
 discord:170100000000000002	William T. Riker
@@ -46,14 +48,17 @@ email:barclay@enterprise.starfleet	Reginald Barclay
 email:beverly.crusher@enterprise.starfleet.invalid	Beverly Crusher
 email:brand@starfleet.test	Admiral Brand
 email:command@starfleet.gov	Starfleet Command
+email:crusher.w@enterprise.test	Wesley Crusher
 email:crusher@enterprise.starfleet	Beverly Crusher
 email:data@enterprise.starfleet	Data
 email:data@enterprise.starfleet.invalid	Data
 email:data@enterprise.starfleet.test	Me
+email:data@enterprise.test	Data
 email:drone.4.of.12@unimatrix01.borg	drone.4.of.12@unimatrix01.borg
 email:geordi.laforge@enterprise.starfleet.invalid	Geordi La Forge
 email:glaforge@enterprise.starfleet	Geordi La Forge
 email:guinan@enterprise.starfleet	Guinan
+email:guinan@enterprise.test	Guinan
 email:guinan@tenforward.example	Guinan
 email:hello@risa.tourism	Risa Tourism Board
 email:jean-luc.picard@enterprise.starfleet.invalid	Jean-Luc Picard
@@ -84,6 +89,7 @@ email:vineyard@labarre.earth	Marie Picard
 email:vineyard@labarre.earth	Robert Picard
 email:will.riker@alaska.earth	William T. Riker
 email:worf@enterprise.starfleet	Worf
+email:worf@enterprise.test	Worf
 email:wriker@enterprise.starfleet	William T. Riker
 facebook:deleted/1000000002	Facebook user
 facebook:deleted/1000000003	Facebook user

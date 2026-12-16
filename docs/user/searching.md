@@ -324,8 +324,8 @@ A person is found by the part they played:
 | `to:`, `cc:`, `bcc:` | was in that header |
 | `recipient:` | was in any of them |
 | `mention:` | was mentioned, where the source marks mentions up |
-| `with:` (also `involves:`) | played any of those parts, or took part in the conversation the row is or is named after (a direct message's other party, even where only you wrote), or is who an address-book card is about, or is tagged in a photo |
-| `pictured:` | is tagged in a photo, on a face or by a person keyword. A tag is a name and no address, so the value matches the name |
+| `with:` (also `involves:`) | played any of those parts, or took part in the conversation the row is or is named after (a direct message's other party, even where only you wrote), or was invited to the event, or is who an address-book card is about, or is tagged in a photo |
+| `pictured:` | is tagged in a photo, on a face or by a person keyword. Photos and Lightroom each have an id of their own for whoever they tag, so `pictured:contact:<id>` finds a contact's photos once their tag is on the contact: right-click their chip on a photo and choose *Add to contacts…*, as you would an address |
 
 The value can be:
 

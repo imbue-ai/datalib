@@ -72,7 +72,7 @@ expression: source.render()
   label: Crew portraits
   label: Worf
   upstream_id: IMAGE-0104-WORF
-  pictured: Worf
+  pictured: lightroom:d1e2f3a4-0210-4000-8000-000000000210
   collection: Crew portraits
 00000000-0000-8459-895b-795f4dcdd90e  Photo
   title: picard_ready_room.dng
@@ -88,7 +88,7 @@ expression: source.render()
   keyword: Bridge
   keyword: Crew
   keyword: Places
-  pictured: Jean-Luc Picard
+  pictured: lightroom:d1e2f3a4-0207-4000-8000-000000000207
   rating: 5
   collection: Crew portraits
   collection: Hard Drive
@@ -108,8 +108,8 @@ expression: source.render()
   place: Suraya Bay
   place: Temtibi Lagoon
   keyword: Crew
-  pictured: Deanna Troi
-  pictured: Guinan
+  pictured: lightroom:d1e2f3a4-0209-4000-8000-000000000209
+  pictured: lightroom:d1e2f3a4-0211-4000-8000-000000000211
   rating: 3
   collection: Away missions
   collection: Away missions › Risa
@@ -127,7 +127,7 @@ expression: source.render()
   keyword: Android
   keyword: Crew
   keyword: Species
-  pictured: Data
+  pictured: lightroom:d1e2f3a4-0208-4000-8000-000000000208
   rating: 4
   collection: Crew portraits
   camera: Starfleet Holoimager Mk IV

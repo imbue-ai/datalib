@@ -18,6 +18,7 @@ use datalib_etl::doltlite_raw::{changed_column, key_text_sql, keys_by, quote_ide
 use datalib_etl_photo_common::pass::changed_owners;
 use datalib_etl_render::inputs::Input;
 use datalib_etl_render::pages::KeyColumn;
+use datalib_photo_schema::Rect;
 use datalib_sql::{sql, sql_id, Sql};
 
 /// The tables the containers are read from, whole: a change to any one
@@ -100,8 +101,11 @@ pub struct AssetRow {
     pub original_file_name: Option<String>,
     pub title: Option<String>,
     pub caption: Option<String>,
+    /// The original file's size.
     pub width: Option<u32>,
     pub height: Option<u32>,
+    /// The size of the picture Photos shows, which its faces are placed on.
+    pub shown_size: Option<(f64, f64)>,
     pub camera_make: Option<String>,
     pub camera_model: Option<String>,
     pub lens: Option<String>,
@@ -113,8 +117,8 @@ pub struct AssetRow {
     pub keywords: Vec<i64>,
     /// Album `Z_PK`s of the albums Photos lists, sorted.
     pub albums: Vec<i64>,
-    /// Named person `Z_PK`s whose face is in it, sorted, each once.
-    pub people: Vec<i64>,
+    /// The named people in it, by `Z_PK`, each once.
+    pub people: BTreeMap<i64, InPhoto>,
     /// The rows it was built from that it declares: its own `ZASSET` row
     /// and each keyword, album and person row it names, shown or not. Its
     /// other rows are found through the column naming it
@@ -141,6 +145,13 @@ pub struct Keyword {
 pub struct Person {
     pub uuid: String,
     pub name: String,
+}
+
+/// Where one person is in one photo.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct InPhoto {
+    /// `None` where Photos found the person by their body alone.
+    pub face: Option<Rect>,
 }
 
 /// The join tables, found by shape: `Z_<n>KEYWORDS` pairs an asset's
@@ -338,18 +349,20 @@ pub async fn load_page(pool: &SqlitePool, lib: &mut Library, uuids: &[String]) -
         }
     }
     if lib.has("ZPERSON") && lib.has("ZDETECTEDFACE") {
-        for (asset, person) in load_faces(pool, &assets).await? {
-            let Some(asset) = assets.get_mut(&asset) else {
+        for found in load_faces(pool, &assets).await? {
+            let Some(asset) = assets.get_mut(&found.asset) else {
                 continue;
             };
-            declare(asset, "ZPERSON", lib.person_keys.get(&person));
-            if lib.people.contains_key(&person) {
-                asset.people.push(person);
+            declare(asset, "ZPERSON", lib.person_keys.get(&found.person));
+            if lib.people.contains_key(&found.person) {
+                let face = asset.shown_size.and_then(|shown| face_rect(&found, shown));
+                let person = asset.people.entry(found.person).or_default();
+                person.face = larger(person.face, face);
             }
         }
     }
     for asset in assets.values_mut() {
-        for ids in [&mut asset.keywords, &mut asset.albums, &mut asset.people] {
+        for ids in [&mut asset.keywords, &mut asset.albums] {
             ids.sort();
             ids.dedup();
         }
@@ -495,6 +508,8 @@ async fn load_assets(
                     CAST(ZMODIFICATIONDATE AS REAL) AS modified, \
                     CAST(ZDURATION AS REAL) AS duration, \
                     CAST(ZLATITUDE AS REAL) AS lat, CAST(ZLONGITUDE AS REAL) AS lng, \
+                    CAST(ZWIDTH AS REAL) AS shown_width, \
+                    CAST(ZHEIGHT AS REAL) AS shown_height, \
                     CAST(ZDIRECTORY AS TEXT) AS directory, CAST(ZFILENAME AS TEXT) AS file_name \
                FROM ZASSET t INDEXED BY zasset_by_uuid \
               WHERE ZUUID IN (SELECT value FROM json_each(?1))"
@@ -537,6 +552,8 @@ async fn load_assets(
                     .filter(|d| video && *d > 0.0),
                 latitude: r.get("lat"),
                 longitude: r.get("lng"),
+                shown_size: Option::zip(r.get("shown_width"), r.get("shown_height"))
+                    .filter(|(w, h): &(f64, f64)| *w > 0.0 && *h > 0.0),
                 directory: r.get::<Option<String>, _>("directory").unwrap_or_default(),
                 file_name,
                 inputs: vec![Input::new("ZASSET", r.get::<String, _>("input_id"))],
@@ -780,17 +797,29 @@ async fn load_people(pool: &SqlitePool) -> Result<BTreeMap<i64, Person>> {
         .collect())
 }
 
-/// Each face in `assets` that is someone's, as (asset, person) `Z_PK`s.
+/// A row of `ZDETECTEDFACE` that is someone's.
+struct DetectedFace {
+    asset: i64,
+    person: i64,
+    center_x: Option<f64>,
+    center_y: Option<f64>,
+    size: Option<f64>,
+}
+
+/// Each face in `assets` that is someone's, in the order Photos found them.
 async fn load_faces(
     pool: &SqlitePool,
     assets: &BTreeMap<i64, AssetRow>,
-) -> Result<Vec<(i64, i64)>> {
+) -> Result<Vec<DetectedFace>> {
     let rows = sql!(
         "apple_photos_render.list_faces",
         "SELECT CAST(ZASSETFORFACE AS INTEGER) AS asset, \
-                CAST(ZPERSONFORFACE AS INTEGER) AS person \
+                CAST(ZPERSONFORFACE AS INTEGER) AS person, \
+                CAST(ZCENTERX AS REAL) AS center_x, CAST(ZCENTERY AS REAL) AS center_y, \
+                CAST(ZSIZE AS REAL) AS size \
            FROM ZDETECTEDFACE INDEXED BY zdetectedface_by_asset \
-          WHERE ZASSETFORFACE IN (SELECT value FROM json_each(?1))"
+          WHERE ZASSETFORFACE IN (SELECT value FROM json_each(?1)) \
+          ORDER BY Z_PK"
     )
     .query()
     .bind(asset_pks(assets)?)
@@ -800,12 +829,41 @@ async fn load_faces(
     Ok(rows
         .into_iter()
         .filter_map(|r| {
-            Some((
-                r.get::<Option<i64>, _>("asset")?,
-                r.get::<Option<i64>, _>("person")?,
-            ))
+            Some(DetectedFace {
+                asset: r.get::<Option<i64>, _>("asset")?,
+                person: r.get::<Option<i64>, _>("person")?,
+                center_x: r.get("center_x"),
+                center_y: r.get("center_y"),
+                size: r.get("size"),
+            })
         })
         .collect())
+}
+
+/// The box round a face. Photos keeps its centre as shares of the picture
+/// it shows, measured from the bottom left, and one size: the side of a
+/// square, as a share of the picture's longer side. A person found by
+/// their body alone has size 0.
+fn face_rect(face: &DetectedFace, (width, height): (f64, f64)) -> Option<Rect> {
+    let (x, y) = (face.center_x?, 1.0 - face.center_y?);
+    let half = face.size.filter(|s| *s > 0.0)? * width.max(height) / 2.0;
+    let share = |v: f64| v.clamp(0.0, 1.0);
+    Some(Rect {
+        left: share(x - half / width),
+        top: share(y - half / height),
+        right: share(x + half / width),
+        bottom: share(y + half / height),
+    })
+}
+
+/// The larger of two faces Photos gave one person in one photo: a second
+/// is a reflection, or a picture of them on the wall.
+fn larger(a: Option<Rect>, b: Option<Rect>) -> Option<Rect> {
+    let area = |r: &Rect| (r.right - r.left) * (r.bottom - r.top);
+    match (a, b) {
+        (Some(a), Some(b)) => Some(if area(&b) > area(&a) { b } else { a }),
+        (a, b) => a.or(b),
+    }
 }
 
 fn non_empty(s: Option<String>) -> Option<String> {
@@ -821,6 +879,38 @@ mod tests {
             .iter()
             .map(|(n, cols)| (n.to_string(), cols.iter().map(|c| c.to_string()).collect()))
             .collect()
+    }
+
+    /// Photos measures from the bottom, and by the longer side, so a
+    /// face's box is as many pixels wide as tall in either shape of
+    /// picture; one at the edge stops there, and a body has none.
+    #[test]
+    fn a_face_is_a_square_placed_from_the_bottom_left() {
+        let at = |x, y, size| DetectedFace {
+            asset: 1,
+            person: 1,
+            center_x: Some(x),
+            center_y: Some(y),
+            size: Some(size),
+        };
+        let pixels = |face: &DetectedFace, (w, h): (f64, f64)| {
+            let r = face_rect(face, (w, h)).unwrap();
+            [r.left * w, r.top * h, r.right * w, r.bottom * h].map(f64::round)
+        };
+        let high_on_the_left = at(0.25, 0.75, 0.1);
+        assert_eq!(
+            pixels(&high_on_the_left, (6000.0, 4000.0)),
+            [1200.0, 700.0, 1800.0, 1300.0]
+        );
+        assert_eq!(
+            pixels(&high_on_the_left, (4000.0, 6000.0)),
+            [700.0, 1200.0, 1300.0, 1800.0]
+        );
+        assert_eq!(
+            pixels(&at(0.0, 1.0, 0.1), (1000.0, 1000.0)),
+            [0.0, 0.0, 50.0, 50.0]
+        );
+        assert_eq!(face_rect(&at(0.5, 0.5, 0.0), (1000.0, 1000.0)), None);
     }
 
     /// The join tables are found by their columns, whatever entity numbers

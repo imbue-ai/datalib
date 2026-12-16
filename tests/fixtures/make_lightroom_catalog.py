@@ -393,7 +393,8 @@ DEVELOP_SETTINGS = [
 ]
 
 # (id_local, id_global, keywordType, lc_name, name, parent). Lightroom roots
-# every keyword tree at one keyword with no name.
+# every keyword tree at one keyword with no name. A person's `id_global` is
+# a uuid, as Lightroom mints them: it is the handle of whoever it names.
 KEYWORDS = [
     (200, "KW-0200-ROOT", None, None, None, None),
     (201, "KW-0201-CREW", None, "crew", "Crew", 200),
@@ -403,11 +404,25 @@ KEYWORDS = [
     (206, "KW-0206-SPECIES", None, "species", "Species", 200),
     # Applied to no photo.
     (212, "KW-0212-STARBASE", None, "starbase", "Starbase", 204),
-    (207, "KW-0207-PICARD", "person", "jean-luc picard", "Jean-Luc Picard", 200),
-    (208, "KW-0208-DATA", "person", "data", "Data", 200),
-    (209, "KW-0209-TROI", "person", "deanna troi", "Deanna Troi", 200),
-    (210, "KW-0210-WORF", "person", "worf", "Worf", 200),
-    (211, "KW-0211-GUINAN", "person", "guinan", "Guinan", 200),
+    (
+        207,
+        "D1E2F3A4-0207-4000-8000-000000000207",
+        "person",
+        "jean-luc picard",
+        "Jean-Luc Picard",
+        200,
+    ),
+    (208, "D1E2F3A4-0208-4000-8000-000000000208", "person", "data", "Data", 200),
+    (
+        209,
+        "D1E2F3A4-0209-4000-8000-000000000209",
+        "person",
+        "deanna troi",
+        "Deanna Troi",
+        200,
+    ),
+    (210, "D1E2F3A4-0210-4000-8000-000000000210", "person", "worf", "Worf", 200),
+    (211, "D1E2F3A4-0211-4000-8000-000000000211", "person", "guinan", "Guinan", 200),
 ]
 
 # (id_local, image, tag). A confirmed face's person keyword is applied to

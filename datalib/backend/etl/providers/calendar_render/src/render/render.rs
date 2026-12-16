@@ -22,7 +22,7 @@ use super::{calendly, google, ics, ids};
 
 /// Bump when what this crate writes for a document changes, so that the
 /// documents already stored are rendered again.
-pub const RENDER_VERSION: u32 = 19;
+pub const RENDER_VERSION: u32 = 20;
 
 /// A calendar as its events need it.
 #[derive(Debug, Clone)]

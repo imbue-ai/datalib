@@ -3,16 +3,17 @@
 //! render store keeps it in. Pure; a source's render crate builds the
 //! [`PhotoDoc`] and emits what this returns.
 
-use datalib_etl_render::blocks::{self, name, text, Block};
+use datalib_etl_render::blocks::{self, name, text, Block, Inline};
 use datalib_etl_render::front_matter::Front;
 use datalib_etl_render::grid_index::RenderedDocument;
 use datalib_etl_render::section::Section;
-use datalib_photo_schema::{MediaKind, NormalizedPhoto, OffsetFrom};
+use datalib_photo_schema::{MediaKind, NormalizedPhoto, OffsetFrom, Person};
 use datalib_schema::data_nodes::DataNodeRow;
 use datalib_schema::datalib_nodes::DatalibNode;
 use datalib_schema::node_filings::FilingRow;
 use datalib_schema::problems::ProblemRow;
 use datalib_schema::providers::Provider;
+use datalib_schema::row_people::{PersonRole, RowPerson};
 use datalib_schema::search_terms::{SearchTerm, SearchTermKind};
 
 use crate::problems::UNKNOWN_TIME_ZONE;
@@ -169,11 +170,22 @@ fn datalib_node(
             problems,
         )?;
     row.set_supplied_terms(terms(doc));
+    row.set_people(photo.people.iter().filter_map(pictured));
     Some(row)
 }
 
-/// What a photo answers to in search: its keywords and every keyword
-/// above them; the people in it; its rating and its pick flag; its albums,
+/// Someone in a photo as its row names them, who `pictured:` and `with:`
+/// find it by.
+fn pictured(person: &Person) -> Option<RowPerson> {
+    RowPerson::new(
+        PersonRole::Pictured,
+        person.handle.as_ref().map(|h| h.as_str().to_string()),
+        Some(&person.name),
+    )
+}
+
+/// What a photo answers to in search, beside the people its row names:
+/// its keywords and every keyword above them; its rating and its pick flag; its albums,
 /// each by its name, the folders or sets above it and its whole path; its
 /// place names; its title and its source's own id; its camera and lens,
 /// which `source_photos` keeps typed too; `time_zone:unknown` when its
@@ -192,7 +204,6 @@ pub fn terms(doc: &PhotoDoc) -> Vec<SearchTerm> {
     }
     for person in &photo.people {
         out.push(label(&person.name));
-        out.push(term(SearchTermKind::Pictured, &person.name));
     }
     for path in &doc.albums {
         out.push(label(&path.join(PATH_SEPARATOR)));
@@ -244,23 +255,23 @@ fn pick_word(pick: i8) -> Option<&'static str> {
 /// The photo's page as text: what a diff of two renders compares and
 /// free-text search reads.
 fn summary(photo: &NormalizedPhoto) -> Vec<Block> {
-    let listed = |names: Vec<&str>| names.join(", ");
+    let said = |s: String| if s.is_empty() { vec![] } else { vec![name(s)] };
     let keywords: Vec<String> = photo.keywords.iter().map(|k| k.join(" > ")).collect();
     let rating = photo.rating.map(|r| "★".repeat(r as usize));
     let lines = [
-        ("File", photo.file_name.clone()),
-        ("Taken", photo.captured_at.clone().unwrap_or_default()),
-        ("Keywords", keywords.join(", ")),
+        ("File", said(photo.file_name.clone())),
+        ("Taken", said(photo.captured_at.clone().unwrap_or_default())),
+        ("Keywords", said(keywords.join(", "))),
+        ("People", people(&photo.people)),
+        ("Albums", said(photo.albums.join(", "))),
         (
-            "People",
-            listed(photo.people.iter().map(|p| p.name.as_str()).collect()),
+            "Place",
+            said(photo.place.names().collect::<Vec<_>>().join(", ")),
         ),
-        ("Albums", photo.albums.join(", ")),
-        ("Place", listed(photo.place.names().collect())),
-        ("Rating", rating.unwrap_or_default()),
+        ("Rating", said(rating.unwrap_or_default())),
         (
             "Favorite",
-            if photo.favorite { "♥" } else { "" }.to_string(),
+            said(if photo.favorite { "♥" } else { "" }.to_string()),
         ),
     ];
     let lines = lines.into_iter().filter(|(_, value)| !value.is_empty());
@@ -268,16 +279,34 @@ fn summary(photo: &NormalizedPhoto) -> Vec<Block> {
     says.extend(blocks::typed(photo.caption.as_deref().unwrap_or("")));
     says.push(blocks::bullets(
         lines
-            .map(|(label, value)| vec![text(format!("{label}: ")), name(value)])
+            .map(|(label, value)| [vec![text(format!("{label}: "))], value].concat())
             .collect(),
     ));
     says
 }
 
+/// Each person in the photo, as a chip where their source has a handle.
+fn people(people: &[Person]) -> Vec<Inline> {
+    let mut out = Vec::new();
+    for person in people {
+        if !out.is_empty() {
+            out.push(text(", "));
+        }
+        out.push(match &person.handle {
+            Some(handle) => blocks::chip(&person.name, handle),
+            None => name(person.name.clone()),
+        });
+    }
+    out
+}
+
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
-    use datalib_photo_schema::{Exposure, Original, Person, Pictures, Place};
+    use datalib_handle::Handle;
+    use datalib_photo_schema::{Exposure, Original, Pictures, Place};
+
+    const TROI: &str = "C1D2E3F4-0209-4000-8000-000000000209";
 
     const SOURCE: PhotoSource = PhotoSource {
         provider: Provider::Test,
@@ -370,6 +399,7 @@ pub(crate) mod tests {
                 keywords: vec![vec!["Places".into(), "Risa".into()]],
                 people: vec![Person {
                     name: "Deanna Troi".into(),
+                    handle: Handle::apple_photos_person(TROI),
                     face: None,
                 }],
                 camera: Some("Tricorder TR-590".into()),
@@ -398,7 +428,6 @@ pub(crate) mod tests {
             v
         };
         assert_eq!(of(SearchTermKind::Keyword), ["Places", "Risa"]);
-        assert_eq!(of(SearchTermKind::Pictured), ["Deanna Troi"]);
         assert_eq!(of(SearchTermKind::Rating), ["4"]);
         assert_eq!(of(SearchTermKind::Camera), ["Tricorder TR-590"]);
         assert_eq!(of(SearchTermKind::Lens), ["50.0 mm f/1.8"]);
@@ -422,6 +451,48 @@ pub(crate) mod tests {
                 "Shore leave › Risa"
             ]
         );
+    }
+
+    /// A person with a handle is found by it, shown as a chip and named by
+    /// what their source calls them; one with none is found by name.
+    #[test]
+    fn a_person_in_a_photo_is_their_handle_and_their_name() {
+        let troi = Handle::apple_photos_person(TROI);
+        let person = |name: &str, handle| Person {
+            name: name.into(),
+            handle,
+            face: None,
+        };
+        let built = build(
+            &SOURCE,
+            doc(
+                NormalizedPhoto {
+                    people: vec![person("Deanna Troi", troi.clone()), person("Guinan", None)],
+                    ..photo("away-team.jpg")
+                },
+                Vec::new(),
+            ),
+        );
+        let handle = troi.unwrap();
+        assert!(
+            built.section.md().contains(&format!(
+                "People: [Deanna Troi]({} \"Deanna Troi ({})\"), Guinan",
+                handle.to_uri(),
+                handle.as_str()
+            )),
+            "{}",
+            built.section.md()
+        );
+        let people = built.row.unwrap().people().unwrap();
+        let terms: Vec<_> = people.iter().filter_map(RowPerson::term).collect();
+        assert_eq!(
+            terms,
+            [
+                SearchTerm::new(SearchTermKind::Pictured, "Guinan"),
+                SearchTerm::new(SearchTermKind::Pictured, handle.as_str()),
+            ]
+        );
+        assert_eq!(people[1].name.as_deref(), Some("Deanna Troi"));
     }
 
     /// A photo read as UTC answers to `time_zone:unknown`, and one whose

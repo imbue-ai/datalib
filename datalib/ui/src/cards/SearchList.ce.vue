@@ -17,6 +17,7 @@ import { datesInText, listDateText } from "./dates";
 import { contactPageCell, contactPages } from "./contactPages";
 import { people, peopleTitle } from "./contacts";
 import { contactPageFromUri, handleFromUri } from "./chipLinks";
+import { nodes } from "./nodeChip";
 import { endWait, startWait, type Wait } from "@/telemetry";
 import { formatBytes } from "@/config/bytes";
 import {
@@ -28,6 +29,7 @@ import {
   type Page,
   type PagedWindow,
 } from "@/grid/pagedWindow";
+import { writeNode } from "@/uri";
 import { sortsBySize } from "@/grid/searchSort";
 import { stepThroughList, tabLeavesRows } from "@/grid/rowIdioms";
 
@@ -315,18 +317,30 @@ function titled(row: SearchRow) {
 const peopleAnswered = ref(0);
 const stopPeople = people.subscribe(() => peopleAnswered.value++);
 const stopPages = contactPages.subscribe(() => peopleAnswered.value++);
+const stopNodes = nodes.subscribe(() => peopleAnswered.value++);
 
 /// Who a row is titled by: a contact's own row by the contact, a
-/// conversation named after its people by them; empty for a row titled
-/// by its name.
+/// conversation named after its people by them, and so is a message in
+/// one; empty for a row titled by its name.
 function titlePeople(row: SearchRow): { handle: string; shownAs: string }[] {
   if (titled(row).repeats) return [];
   const contact = row.contact_ref ? handleFromUri(row.contact_ref.id) : null;
   if (contact) return [{ handle: contact, shownAs: row.contact_ref!.label }];
+  if (!row.name) return conversationPeople(row);
   return (row.name_ref ?? []).flatMap((p) => {
     const handle = handleFromUri(p.id);
     return handle ? [{ handle, shownAs: p.label }] : [];
   });
+}
+
+/// Who the conversation a message is in is named after, once `nodes` has
+/// answered; empty where one of them has no handle to draw a chip by.
+function conversationPeople(row: SearchRow): { handle: string; shownAs: string }[] {
+  const conversation = row.above.at(-1);
+  if (!conversation) return [];
+  const named = nodes.lookup(writeNode(conversation.uuid))?.people ?? [];
+  const chips = named.flatMap((p) => (p.handle ? [{ handle: p.handle, shownAs: p.shown }] : []));
+  return chips.length === named.length ? chips : [];
 }
 
 /// The page a contact's own row is titled by, where its card has no handle.
@@ -334,7 +348,10 @@ function titlePage(row: SearchRow): string | null {
   return row.contact_ref && !titled(row).repeats ? contactPageFromUri(row.contact_ref.id) : null;
 }
 
-const titledByChip = (row: SearchRow) => titlePeople(row).length > 0 || titlePage(row) !== null;
+function titledByChip(row: SearchRow): boolean {
+  void peopleAnswered.value;
+  return titlePeople(row).length > 0 || titlePage(row) !== null;
+}
 
 function drawTitle(el: unknown, row: SearchRow) {
   if (!(el instanceof HTMLElement)) return;
@@ -406,6 +423,7 @@ onBeforeUnmount(() => {
   stop?.();
   stopPeople();
   stopPages();
+  stopNodes();
   inflight?.abort();
   clearTimeout(opening);
 });

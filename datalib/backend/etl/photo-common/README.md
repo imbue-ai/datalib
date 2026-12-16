@@ -84,7 +84,8 @@ read walks a whole table to find one photo's rows.
 [`searching.md`](../../../../docs/user/searching.md). What is not plain from
 the names: a keyword brings every keyword above it in a keyword tree; an
 album or collection, each folder or set above it and the whole path;
-`label:` finds each keyword, person and album path; and the place is its
+`label:` finds each keyword, person and album path; the people in it are
+the row's `people`, by the handle their source has for them; and the place is its
 place names, beside the row's own `h3` column.
 
 Its caption is no term: it is in the photo's one section. A favourite in

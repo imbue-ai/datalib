@@ -53,6 +53,10 @@ under it. Every calendar the account lists is emitted once
 (`calendar_node`), empty or not. A changed occurrence sits in the calendar
 beside its series: the links between the two are `Link` edges, not parents.
 
+**Who is invited** is on the event's row, by address, or by name where
+the invite gives no address, whatever they answered. So `with:` finds a
+meeting by its guests, not only by its organizer. A room is no guest.
+
 ## An event's dates
 
 `created_at` is **when the event happens**: the start's instant, for a
