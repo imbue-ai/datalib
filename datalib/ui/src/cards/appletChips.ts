@@ -91,6 +91,8 @@ export function withChips(render: CardRender): CardRender {
         const chip = chipOf(el);
         if (!chip) return;
         ev.preventDefault();
+        // A document that draws this card has a menu of its own.
+        ev.stopPropagation();
         menu.open(chipMenuOf(chip), ev.clientX, ev.clientY, (id) => runChipAction(id, chip, host));
       }),
     ];

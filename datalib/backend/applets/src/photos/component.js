@@ -36,6 +36,8 @@ export default function photos(appletId, uuid) {
       .ph-frame img { max-width: 100%; display: block; }
       .ph-face { position: absolute; border: 2px solid #ffd54a; border-radius: 3px; box-sizing: border-box; }
       .ph-face-name { position: absolute; top: 100%; left: 0; width: max-content; font-size: 11px; background: #000a; color: #fff; padding: 0 4px; white-space: nowrap; }
+      .ph-face-name:has(.ph-person) { background: none; padding: 1px 0; }
+      .ph-row .ph-person { margin-right: 6px; }
       .ph-body { padding: 10px 12px; }
       .ph-caption { white-space: pre-wrap; margin-bottom: 8px; }
       .ph-row { display: flex; gap: 8px; padding: 2px 0; }
@@ -118,7 +120,7 @@ export default function photos(appletId, uuid) {
       // A link to a handle, which the app draws as that person's chip.
       const who = (person) => {
         if (!person.handle) return document.createTextNode(person.name);
-        const a = el("a", "", person.name);
+        const a = el("a", "ph-person", person.name);
         a.href = `datalib:handle/${person.handle.replace(":", "/")}`;
         return a;
       };

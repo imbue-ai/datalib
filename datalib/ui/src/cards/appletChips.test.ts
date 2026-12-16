@@ -60,6 +60,12 @@ describe("withChips", () => {
     const click = new MouseEvent("click", { bubbles: true, composed: true, cancelable: true });
     face.dispatchEvent(click);
     expect(click.defaultPrevented).toBe(true);
+    const around = vi.fn();
+    document.body.addEventListener("contextmenu", around);
+    face.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, composed: true }));
+    await vi.waitFor(() => expect(root.textContent).toContain("Everything with Captain Picard"));
+    expect(around, "only the chip's own menu opens").not.toHaveBeenCalled();
+    document.body.removeEventListener("contextmenu", around);
     face.dispatchEvent(new MouseEvent("dblclick", { bubbles: true, composed: true }));
     expect(String((open.mock.calls[0] as unknown[])[0])).toContain(handle);
     teardown();
