@@ -453,7 +453,7 @@ mod tests {
             sql: &BTreeMap::from([(
                 "applet:search".to_string(),
                 BTreeMap::from([(
-                    "search_index.read.rank_documents_by_words".to_string(),
+                    "search_index.read.list_pieces_holding_words".to_string(),
                     datalib_sql_work::TagWork {
                         runs: 3,
                         rows: 30,
@@ -476,7 +476,7 @@ mod tests {
     #[test]
     fn a_statements_work_is_served_by_its_process_and_name() {
         let text = scrape(&[]);
-        let of = r#"process="applet:search",sql="search_index.read.rank_documents_by_words""#;
+        let of = r#"process="applet:search",sql="search_index.read.list_pieces_holding_words""#;
         assert!(
             text.contains("# TYPE datalib_sql_runs_total counter\n"),
             "{text}"

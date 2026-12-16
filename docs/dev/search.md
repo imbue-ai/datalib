@@ -225,7 +225,10 @@ Two things statistics cannot say:
 Where no key narrows a search it walks `nodes_by_touched`, and what that
 costs turns on whether the walk leaves the index. Testing 1.4M rows by
 row id takes a second or three; fetching a column the index lacks from the
-table, for each of them, took most of a minute. So beside no such key,
+table, for each of them, took most of a minute. The index ends in the
+source and the kind for that reason: a year's rows without one source, or
+grouped by source, are read from it alone (17 s down to 0.6 s for 1.2M
+rows). So beside no such key,
 what `-under:` and its like leave out is a set of row ids too
 (`under_node::left_out_of_a_walk`). Beside one, building the set is the
 slower way, and the columns are tested.

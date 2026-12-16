@@ -3,18 +3,18 @@
 //! terms and fusion to work on. A hit names its document; its path is
 //! left for the page that shows it to look up.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 use std::path::Path;
 use std::sync::Arc;
 
 use anyhow::{bail, Context, Result};
 use datalib_runtime::layout;
-use datalib_search_index::{Held, HeldDoc, KeptRows, MessageHit, Reader};
+use datalib_search_index::{Held, HeldDoc, Kept, KeptDocuments, MessageHit, Reader};
 
 use crate::hits::index_state::IndexStamp;
 use crate::hits::lex;
 use crate::hits::mapping::Place;
-use crate::hits::vectors::{dot_and_norm, Kept};
+use crate::hits::vectors::dot_and_norm;
 use crate::hits::{SearchHit, WordsTier};
 
 /// A ranked document and its hit.
@@ -43,7 +43,7 @@ pub async fn word_hits(
     root: &Path,
     words: &str,
     sources: Option<&[String]>,
-    kept: Option<&KeptRows<'_>>,
+    kept: Option<&KeptDocuments>,
     limit: usize,
 ) -> Result<Option<Vec<DocumentHit>>> {
     let Some(all) = lex::fts5_query(words) else {
@@ -228,7 +228,7 @@ impl HeldVectors {
         root: &Path,
         query: &[f32],
         sources: Option<&[String]>,
-        among: Option<&HashMap<String, Kept>>,
+        among: Option<&KeptDocuments>,
         limit: usize,
     ) -> Result<Option<Vec<DocumentHit>>> {
         let Some(held) = self.current(root).await? else {
@@ -244,7 +244,7 @@ impl HeldVectors {
         root: &Path,
         query: &[f32],
         sources: Option<&[String]>,
-        among: Option<&HashMap<String, Kept>>,
+        among: Option<&KeptDocuments>,
         limit: usize,
     ) -> Result<Option<Vec<DocumentHit>>> {
         let Some(held) = self.current_images(root).await? else {
@@ -284,7 +284,7 @@ fn nearest_in(
     held: &Held,
     query: &[f32],
     sources: Option<&[String]>,
-    among: Option<&HashMap<String, Kept>>,
+    among: Option<&KeptDocuments>,
     limit: usize,
 ) -> Result<Vec<DocumentHit>> {
     if held.chunks() == 0 {

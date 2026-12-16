@@ -120,28 +120,7 @@ impl ResultCache {
 /// one search asked four or five times.
 pub struct Keyed {
     pub rows: HashSet<String>,
-    pub documents: HashSet<String>,
-    pub kept: HashMap<String, datalib_unified_grid_and_search_index::hits::vectors::Kept>,
-}
-
-impl Keyed {
-    /// What it keeps, as the search index's words read it.
-    pub fn kept_rows(&self) -> datalib_search_index::KeptRows<'_> {
-        use datalib_unified_grid_and_search_index::hits::vectors::Kept;
-        let mut out = datalib_search_index::KeptRows {
-            whole: Vec::new(),
-            messages: Vec::new(),
-        };
-        for (document, kept) in &self.kept {
-            match kept {
-                Kept::Whole => out.whole.push(document),
-                Kept::Sections(messages) => {
-                    out.messages.extend(messages.iter().map(String::as_str))
-                }
-            }
-        }
-        out
-    }
+    pub kept: datalib_search_index::KeptDocuments,
 }
 
 /// A search's terms, written out, and the commit they were read at.

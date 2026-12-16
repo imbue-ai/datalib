@@ -1303,13 +1303,12 @@ async fn word_hits(s: &Index, parsed: &ParsedQuery) -> Result<Vec<DocumentHit>, 
     // Narrowed before the cut, as Meaning is: a common word's best
     // thousand documents rarely include the one the other terms ask for.
     let keyed = keyed(s, parsed).await?;
-    let kept = keyed.as_deref().map(results::Keyed::kept_rows);
     let scope = search_scope(s).await?;
     datalib_unified_grid_and_search_index::search_index::word_hits(
         &s.root,
         &parsed.free_text,
         Some(scope.as_slice()),
-        kept.as_ref(),
+        keyed.as_deref().map(|k| &k.kept),
         RANK_DEPTH,
     )
     .await
@@ -1419,10 +1418,8 @@ async fn search_index_nearest(
 /// long chat whose last message falls in a date window keeps its row too,
 /// and that must not bring back its other days; the row itself stays
 /// kept, since a page's own text is named by it, or by no row at all.
-fn kept_of(
-    rows: Vec<(String, String, bool)>,
-) -> std::collections::HashMap<String, datalib_unified_grid_and_search_index::hits::vectors::Kept> {
-    use datalib_unified_grid_and_search_index::hits::vectors::Kept;
+fn kept_of(rows: Vec<(String, String, bool)>) -> datalib_search_index::KeptDocuments {
+    use datalib_search_index::Kept;
     let mut sections: std::collections::HashMap<String, std::collections::HashSet<String>> =
         std::collections::HashMap::new();
     let mut with_messages: std::collections::HashSet<String> = std::collections::HashSet::new();
@@ -1466,10 +1463,6 @@ async fn keyed(
     let rows = s.repo.matching_rows(parsed).await.map_err(index)?;
     let keyed = Arc::new(results::Keyed {
         rows: rows.iter().map(|(uuid, _, _)| uuid.clone()).collect(),
-        documents: rows
-            .iter()
-            .map(|(_, document, _)| document.clone())
-            .collect(),
         kept: kept_of(rows),
     });
     cache.put(key, keyed.clone());
@@ -1492,7 +1485,7 @@ async fn documents_of_hits(
     let present = match keyed(s, parsed).await? {
         Some(keyed) => documents
             .into_iter()
-            .filter(|d| keyed.documents.contains(d))
+            .filter(|d| keyed.kept.contains_key(d))
             .collect(),
         None => s
             .repo
@@ -2284,7 +2277,7 @@ mod tests {
     /// with a filter that also kept one of the page's comments.
     #[test]
     fn a_kept_document_row_counts_whole_only_without_kept_messages() {
-        use datalib_unified_grid_and_search_index::hits::vectors::Kept;
+        use datalib_search_index::Kept;
         let row = |uuid: &str, document: &str, is_document| {
             (uuid.to_string(), document.to_string(), is_document)
         };

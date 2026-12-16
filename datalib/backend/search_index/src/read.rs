@@ -4,6 +4,7 @@
 //! count only when they were cut from the rendering the keyword index
 //! holds: a chunk names its node, and the node's sections are in it.
 
+use std::collections::hash_map::Entry;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -11,7 +12,8 @@ use std::sync::Arc;
 use crate::vector_file::{self, GenerationGone, Mapped};
 use crate::IndexKey;
 use anyhow::{bail, Context, Result};
-use datalib_sql::{sql, sql_id, Sql};
+use datalib_sql::{sql, Sql};
+use futures::TryStreamExt;
 use sqlx::sqlite::{SqliteConnectOptions, SqliteConnection, SqlitePool, SqlitePoolOptions};
 
 /// How many hashes go into one statement's bound JSON array.
@@ -1011,13 +1013,18 @@ pub struct MessageHit {
     pub uuid: Option<String>,
 }
 
-/// What a search's filters keep: the documents they keep whole, and the
-/// rows they keep of the rest, by uuid. A piece that is no message's (a
-/// page's body) is its document's own row.
-pub struct KeptRows<'a> {
-    pub whole: Vec<&'a str>,
-    pub messages: Vec<&'a str>,
+/// What a search's filters keep of one document.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Kept {
+    /// The document's own row and no other: all of it.
+    Whole,
+    /// Only these rows, by uuid. A piece that is no message's (a page's
+    /// body) is the document's own row.
+    Sections(HashSet<String>),
 }
+
+/// What a search's filters keep, by document: one not here is left out.
+pub type KeptDocuments = HashMap<String, Kept>;
 
 /// Words as the two FTS5 queries each statement asks: in a piece's title or
 /// text, and in the title alone.
@@ -1027,92 +1034,79 @@ pub struct WordsQuery {
     pub title: String,
 }
 
-/// [`KeptRows`] as each words statement binds it, `?1` to `?3`: whether there
-/// is a filter, then the messages and the documents it keeps, each a JSON
-/// array.
-type Bound = (bool, String, String);
-
-fn bound(kept: Option<&KeptRows<'_>>) -> Result<Bound> {
-    Ok(match kept {
-        Some(k) => (
-            true,
-            serde_json::to_string(&k.messages)?,
-            serde_json::to_string(&k.whole)?,
-        ),
-        None => (false, "[]".to_string(), "[]".to_string()),
-    })
+/// A piece holding a [`WordsQuery`], of those a search keeps.
+struct Piece {
+    doc_id: i64,
+    document_uuid: String,
+    section_id: i64,
+    /// The row it is found on: its message, or `None` for the document's own.
+    uuid: Option<String>,
+    score: f64,
 }
 
-/// The pieces holding a [`WordsQuery`], `?4` and `?5`, and whether by the
-/// title alone.
-const MATCHED: &str = "m AS MATERIALIZED ( \
-     SELECT rowid AS section_id, 0 AS titled, -bm25(search_fts, 2.0, 1.0) AS score \
-       FROM search_fts WHERE search_fts MATCH ?4 \
-     UNION ALL \
-     SELECT rowid, 1, -bm25(search_fts, 2.0, 1.0) FROM search_fts WHERE search_fts MATCH ?5)";
+/// The row a match is kept on, `None` when the filters drop it. The index
+/// files a title with its document's first message, so a match by the title
+/// alone (`titled`) is the document's own row's where that message is
+/// dropped.
+fn kept_on(
+    kept: Option<&KeptDocuments>,
+    document: &str,
+    uuid: Option<String>,
+    titled: bool,
+) -> Option<Option<String>> {
+    let rows = match kept.map(|k| k.get(document)) {
+        Some(None) => return None,
+        None | Some(Some(Kept::Whole)) => return (!titled).then_some(uuid),
+        Some(Some(Kept::Sections(rows))) => rows,
+    };
+    let here = rows.contains(uuid.as_deref().unwrap_or(document));
+    match titled {
+        false => here.then_some(uuid),
+        true => (!here && rows.contains(document)).then_some(None),
+    }
+}
 
-/// The condition on a `hit` row that keeps it, taking a [`Bound`]: no
-/// filter, its row kept, or its document kept whole. The index files a
-/// title with its document's first message, so a title whose message the
-/// filter drops is kept where the document's own row is.
-const KEEPS: &str = "(CASE hit.titled \
-     WHEN 0 THEN NOT ?1 \
-       OR COALESCE(hit.uuid, hit.document_uuid) IN (SELECT value FROM json_each(?2)) \
-       OR hit.document_uuid IN (SELECT value FROM json_each(?3)) \
-     ELSE hit.uuid NOT IN (SELECT value FROM json_each(?2)) \
-       AND hit.document_uuid IN (SELECT value FROM json_each(?2)) END)";
+/// Which documents a statement looks for words in.
+#[derive(Clone, Copy)]
+enum Among<'a> {
+    Every,
+    /// The pages: documents that are no conversation.
+    Pages,
+    /// These pages, by `doc_id`.
+    ThesePages(&'a [i64]),
+}
 
 impl Reader {
     /// The documents whose best message `kept` keeps holds `query`,
     /// of `sources` (all when `None`), best first by that message's
     /// BM25, at most `limit`, each with that message. Each document's best
-    /// is taken before the cut (SQLite gives a bare column of the row
-    /// `MAX` chose), so one long chat cannot fill it.
+    /// is taken before the cut, so one long chat cannot fill it.
     pub async fn words(
         &self,
         query: &WordsQuery,
         sources: Option<&[String]>,
-        kept: Option<&KeptRows<'_>>,
+        kept: Option<&KeptDocuments>,
         limit: usize,
     ) -> Result<Vec<MessageHit>> {
-        let (filtered, messages, whole) = bound(kept)?;
-        // Audited: `MATCHED` and `KEEPS` are literals.
-        let sql = Sql::dynamic(
-            sql_id!("search_index.read.rank_documents_by_words"),
-            format!(
-                "WITH {MATCHED}, \
-             hit AS MATERIALIZED ( \
-                 SELECT d.document_uuid, s.uuid, m.titled, m.score \
-                   FROM m JOIN search_sections s ON s.section_id = m.section_id \
-                   JOIN search_nodes n ON n.node_id = s.node_id \
-                   JOIN search_documents d ON d.doc_id = n.doc_id \
-                  WHERE NOT ?6 OR d.source_id IN (SELECT value FROM json_each(?7))) \
-             SELECT document_uuid, iif(titled, NULL, uuid), MAX(score) AS score \
-               FROM hit WHERE {KEEPS} \
-              GROUP BY document_uuid ORDER BY score DESC, document_uuid LIMIT ?8"
-            ),
-        );
-        let rows: Vec<(String, Option<String>, f64)> = sql
-            .query_as()
-            .bind(filtered)
-            .bind(messages)
-            .bind(whole)
-            .bind(&query.anywhere)
-            .bind(&query.title)
-            .bind(sources.is_some())
-            .bind(serde_json::to_string(&sources.unwrap_or_default())?)
-            .bind(i64::try_from(limit)?)
-            .fetch_all(&self.index)
-            .await
-            .with_context(|| format!("match {query:?} in the search index"))?;
-        Ok(rows
-            .into_iter()
-            .map(|(document_uuid, uuid, score)| MessageHit {
-                document_uuid,
-                score,
-                uuid,
-            })
-            .collect())
+        let mut best: HashMap<i64, MessageHit> = HashMap::new();
+        self.each_piece(query, sources, kept, Among::Every, |piece| {
+            match best.entry(piece.doc_id) {
+                Entry::Occupied(held) if held.get().score >= piece.score => {}
+                Entry::Occupied(mut held) => {
+                    held.get_mut().score = piece.score;
+                    held.get_mut().uuid = piece.uuid;
+                }
+                Entry::Vacant(free) => {
+                    free.insert(MessageHit {
+                        document_uuid: piece.document_uuid,
+                        score: piece.score,
+                        uuid: piece.uuid,
+                    });
+                }
+            }
+        })
+        .await?;
+        Ok(best_first(best.into_values().collect(), limit))
     }
 
     /// Pages (documents that are no conversation) holding every one of
@@ -1126,45 +1120,44 @@ impl Reader {
         &self,
         terms: &[WordsQuery],
         sources: Option<&[String]>,
-        kept: Option<&KeptRows<'_>>,
+        kept: Option<&KeptDocuments>,
         limit: usize,
     ) -> Result<Vec<MessageHit>> {
-        let kept = bound(kept)?;
         let mut pages: HashMap<i64, Page> = HashMap::new();
         for (i, term) in terms.iter().enumerate() {
             let candidates: Vec<i64> = pages.keys().copied().collect();
-            let rows = self
-                .term_pieces(
-                    term,
-                    sources,
-                    &kept,
-                    (i > 0).then_some(candidates.as_slice()),
-                )
-                .await?;
+            let among = match i {
+                0 => Among::Pages,
+                _ => Among::ThesePages(&candidates),
+            };
             let mut next: HashMap<i64, Page> = HashMap::new();
-            for (doc_id, document_uuid, section, uuid, score) in rows {
-                let page = match pages.get(&doc_id) {
-                    Some(held) if i > 0 => next.entry(doc_id).or_insert_with(|| held.clone()),
-                    None if i == 0 => next.entry(doc_id).or_insert_with(|| Page {
-                        document_uuid,
+            self.each_piece(term, sources, kept, among, |piece| {
+                let page = match pages.get(&piece.doc_id) {
+                    Some(held) if i > 0 => next.entry(piece.doc_id).or_insert_with(|| held.clone()),
+                    None if i == 0 => next.entry(piece.doc_id).or_insert_with(|| Page {
+                        document_uuid: piece.document_uuid,
                         best: Vec::new(),
                         holds: HashMap::new(),
                     }),
-                    _ => continue,
+                    _ => return,
                 };
                 if page.best.len() == i {
-                    page.best.push(score);
+                    page.best.push(piece.score);
                 } else if let Some(b) = page.best.get_mut(i) {
-                    *b = b.max(score);
+                    *b = b.max(piece.score);
                 }
-                page.holds.entry(section).or_insert((uuid, 0)).1 |= 1u64 << i.min(63);
-            }
+                page.holds
+                    .entry(piece.section_id)
+                    .or_insert((piece.uuid, 0))
+                    .1 |= 1u64 << i.min(63);
+            })
+            .await?;
             pages = next;
             if pages.is_empty() {
                 return Ok(Vec::new());
             }
         }
-        let mut hits: Vec<MessageHit> = pages
+        let hits = pages
             .into_values()
             .map(|p| {
                 let landing = p
@@ -1185,55 +1178,77 @@ impl Reader {
                 }
             })
             .collect();
-        hits.sort_by(|a, b| {
-            b.score
-                .total_cmp(&a.score)
-                .then_with(|| a.document_uuid.cmp(&b.document_uuid))
-        });
-        hits.truncate(limit);
-        Ok(hits)
+        Ok(best_first(hits, limit))
     }
 
-    /// The pieces of pages holding `term` that `kept` keeps: `(doc_id,
-    /// document_uuid, section_id, uuid, score)`, of `within` documents when given.
-    async fn term_pieces(
+    /// Hands `each` every piece holding `query` that `kept` keeps. What is
+    /// kept is looked up here, not bound: a wide date range keeps a million
+    /// rows, and SQLite took twenty seconds to read their ids as JSON.
+    async fn each_piece(
         &self,
-        term: &WordsQuery,
+        query: &WordsQuery,
         sources: Option<&[String]>,
-        (filtered, messages, whole): &Bound,
-        within: Option<&[i64]>,
-    ) -> Result<Vec<(i64, String, i64, Option<String>, f64)>> {
-        // Audited: `MATCHED` and `KEEPS` are literals.
-        let sql = Sql::dynamic(
-            sql_id!("search_index.read.rank_pieces_holding_term"),
-            format!(
-                "WITH {MATCHED}, \
-             hit AS MATERIALIZED ( \
-                 SELECT d.doc_id, d.document_uuid, s.section_id, s.uuid, m.titled, m.score \
-                   FROM m JOIN search_sections s ON s.section_id = m.section_id \
-                   JOIN search_nodes n ON n.node_id = s.node_id \
-                   JOIN search_documents d ON d.doc_id = n.doc_id \
-                  WHERE d.conversation = 0 \
-                    AND (NOT ?6 OR d.source_id IN (SELECT value FROM json_each(?7))) \
-                    AND (NOT ?8 OR d.doc_id IN (SELECT value FROM json_each(?9)))) \
-             SELECT doc_id, document_uuid, section_id, iif(titled, NULL, uuid), score \
-               FROM hit WHERE {KEEPS}"
-            ),
-        );
-        sql.query_as()
-            .bind(filtered)
-            .bind(messages)
-            .bind(whole)
-            .bind(&term.anywhere)
-            .bind(&term.title)
-            .bind(sources.is_some())
-            .bind(serde_json::to_string(&sources.unwrap_or_default())?)
-            .bind(within.is_some())
-            .bind(serde_json::to_string(&within.unwrap_or_default())?)
-            .fetch_all(&self.index)
+        kept: Option<&KeptDocuments>,
+        among: Among<'_>,
+        mut each: impl FnMut(Piece),
+    ) -> Result<()> {
+        let these = match among {
+            Among::ThesePages(ids) => Some(ids),
+            Among::Every | Among::Pages => None,
+        };
+        let mut rows = sql!(
+            "search_index.read.list_pieces_holding_words",
+            "WITH m AS MATERIALIZED ( \
+                 SELECT rowid AS section_id, 0 AS titled, -bm25(search_fts, 2.0, 1.0) AS score \
+                   FROM search_fts WHERE search_fts MATCH ?1 \
+                 UNION ALL \
+                 SELECT rowid, 1, -bm25(search_fts, 2.0, 1.0) \
+                   FROM search_fts WHERE ?3 AND search_fts MATCH ?2) \
+             SELECT d.doc_id, d.document_uuid, s.section_id, s.uuid, m.titled, m.score \
+               FROM m JOIN search_sections s ON s.section_id = m.section_id \
+               JOIN search_nodes n ON n.node_id = s.node_id \
+               JOIN search_documents d ON d.doc_id = n.doc_id \
+              WHERE (NOT ?4 OR d.source_id IN (SELECT value FROM json_each(?5))) \
+                AND (NOT ?6 OR d.conversation = 0) \
+                AND (NOT ?7 OR d.doc_id IN (SELECT value FROM json_each(?8)))"
+        )
+        .query_as::<(i64, String, i64, Option<String>, bool, f64)>()
+        .bind(&query.anywhere)
+        .bind(&query.title)
+        .bind(kept.is_some())
+        .bind(sources.is_some())
+        .bind(serde_json::to_string(&sources.unwrap_or_default())?)
+        .bind(!matches!(among, Among::Every))
+        .bind(these.is_some())
+        .bind(serde_json::to_string(&these.unwrap_or_default())?)
+        .fetch(&self.index);
+        while let Some((doc_id, document_uuid, section_id, uuid, titled, score)) = rows
+            .try_next()
             .await
-            .with_context(|| format!("match {term:?} in the search index's pages"))
+            .with_context(|| format!("match {query:?} in the search index"))?
+        {
+            if let Some(uuid) = kept_on(kept, &document_uuid, uuid, titled) {
+                each(Piece {
+                    doc_id,
+                    document_uuid,
+                    section_id,
+                    uuid,
+                    score,
+                });
+            }
+        }
+        Ok(())
     }
+}
+
+fn best_first(mut hits: Vec<MessageHit>, limit: usize) -> Vec<MessageHit> {
+    hits.sort_by(|a, b| {
+        b.score
+            .total_cmp(&a.score)
+            .then_with(|| a.document_uuid.cmp(&b.document_uuid))
+    });
+    hits.truncate(limit);
+    hits
 }
 
 pub(crate) async fn connect(path: &Path) -> Result<SqlitePool> {
