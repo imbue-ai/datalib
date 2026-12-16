@@ -49,8 +49,7 @@ use serde::{Deserialize, Serialize};
     // The search bar's keys are on the columns they filter.
     search(
         order = "touched_at_utc desc, is_document desc, uuid desc",
-        range = "touched_at_utc",
-        ranked
+        range = "touched_at_utc"
     )
 )]
 pub struct DatalibNode {

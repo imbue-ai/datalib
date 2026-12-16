@@ -16,7 +16,7 @@ use datalib_schema::datalib_nodes::DatalibNode;
 use datalib_schema::edges::EdgeRow;
 use datalib_schema::kinds::Kind;
 use datalib_schema::node_filings::FilingRow;
-use datalib_schema::problems::{Outcome, Problem, ProblemRow, Reason, Scope, Stage};
+use datalib_schema::problems::{Outcome, Problem, ProblemRow, Reason, Scope, Severity, Stage};
 use datalib_schema::providers::Provider;
 use datalib_schema::row_people::{PersonRole, RowPerson};
 
@@ -158,7 +158,8 @@ fn resolve_start(
                         "floating_time_read_as_utc",
                         Some("start".into()),
                         &start.display(),
-                    ),
+                    )
+                    .severity(Severity::Warning),
                 ));
             }
             Some(i.at.to_rfc3339())
@@ -388,6 +389,12 @@ fn facts(event: &NormalizedEvent) -> Block {
     }
     facts.extend(event.location.as_ref().map(|l| ("Where", vec![name(l)])));
     facts.push(("Calendar", vec![name(&event.calendar_label)]));
+    facts.extend(
+        event
+            .differs_on
+            .iter()
+            .map(|c| ("Also on", vec![name(c), text(", whose copy differs")])),
+    );
     if let Some(s) = event.status.as_deref().filter(|s| *s != "confirmed") {
         facts.push(("Status", vec![text(capitalize(s))]));
     }
@@ -676,6 +683,7 @@ mod tests {
             calendar_upstream_id: "bridge".into(),
             calendar_time_zone: Some("America/Los_Angeles".into()),
             also_on: Vec::new(),
+            differs_on: Vec::new(),
             upstream_id: "bridge#staff".into(),
             upstream_entity_kind: "event",
             title: Some("Senior staff briefing".into()),

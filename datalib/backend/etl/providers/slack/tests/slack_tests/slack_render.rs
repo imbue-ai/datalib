@@ -31,16 +31,16 @@ async fn renders_tng_fixture() {
     // Every forward, preview, card and block the fixture holds is drawn
     // (in the snapshot above) but three: the away team's call, Worf's
     // attachment of buttons alone, and the roster's input box. Each
-    // document holding one says so, naming it.
-    let mut not_shown: Vec<(&str, &str)> = docs
+    // message holding one says so.
+    let mut not_shown: Vec<(&str, String)> = docs
         .iter()
         .flat_map(|d| {
-            d.problems
-                .iter()
-                .map(move |p| (d.document_uuid.as_str(), p))
+            let says = d.markdown();
+            says.lines()
+                .filter_map(|l| l.strip_prefix("*Not shown here: ")?.strip_suffix(".*"))
+                .map(|part| (d.document_uuid.as_str(), part.to_string()))
+                .collect::<Vec<_>>()
         })
-        .filter(|(_, p)| matches!(p.field.as_deref(), Some("blocks" | "attachments")))
-        .map(|(doc, p)| (doc, p.sample.as_str()))
         .collect();
     not_shown.sort();
     let thread = |channel, ts| ids::thread("slack_api", "T_NCC1701D", channel, ts).uuid;
@@ -48,18 +48,12 @@ async fn renders_tng_fixture() {
     let buttons = thread("G_AWAYTEAM", "12604000903.000903");
     let roster = thread("D_RIKER", "12604000901.000901");
     let mut expected = vec![
-        (
-            call.as_str(),
-            "1 message here holds what is not shown: call block",
-        ),
+        (call.as_str(), "call block".to_string()),
         (
             buttons.as_str(),
-            "1 message here holds what is not shown: attachment with nothing to show",
+            "attachment with nothing to show".to_string(),
         ),
-        (
-            roster.as_str(),
-            "1 message here holds what is not shown: input block",
-        ),
+        (roster.as_str(), "input block".to_string()),
     ];
     expected.sort();
     assert_eq!(not_shown, expected);

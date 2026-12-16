@@ -264,9 +264,9 @@ async fn render_shows_only_the_networks_it_names() -> Result<()> {
 }
 
 /// A chat on an account no bridge here reads renders no document, and a
-/// `problems` row says so: at `info` for Beeper's own `hungryserv`, a
-/// warning for a bridge this render does not know. The row names the
-/// bridge, never the login in the account id.
+/// warning says so, for Beeper's own `hungryserv` as for a bridge this
+/// render does not know. It names the bridge, never the login in the
+/// account id.
 #[tokio::test(flavor = "multi_thread")]
 async fn chats_on_an_unlisted_account_are_on_record() -> Result<()> {
     use datalib_etl_beeper_render::render::parse::unlisted_chat_rows;
@@ -295,7 +295,7 @@ async fn chats_on_an_unlisted_account_are_on_record() -> Result<()> {
     assert_eq!(
         got,
         [
-            ("unlisted_bridges:hungryserv", "info"),
+            ("unlisted_bridges:hungryserv", "warning"),
             ("unlisted_bridges:matrix", "warning"),
         ]
     );

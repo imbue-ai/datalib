@@ -14,7 +14,6 @@ use datalib_etl_render::grid_index::RenderedDocument;
 use datalib_etl_render::inputs::{keys_reading, Input, RawRange, RenderUnit, RenderUnits};
 use datalib_handle::Handle;
 use datalib_schema::data_nodes::DataNodeRow;
-use datalib_schema::problems::{Problem, Severity};
 use datalib_schema::providers::Provider;
 
 use super::parse::Parsed;
@@ -189,18 +188,7 @@ fn one_per_event(events: Vec<NormalizedEvent>) -> Vec<NormalizedEvent> {
             )
         };
         if says(&copy) != says(event) {
-            event.problems.push(
-                Problem::lossy_explained(
-                    "one event per id",
-                    None,
-                    &format!(
-                        "{} holds this event too, and its copy says something else; that copy is not shown",
-                        copy.calendar_label
-                    ),
-                )
-                .about(copy.calendar_uuid.clone())
-                .severity(Severity::Info),
-            );
+            event.differs_on.push(copy.calendar_label.clone());
         }
     }
     out
@@ -433,15 +421,8 @@ mod tests {
         let uuids: HashSet<&str> = events.iter().map(|e| e.event_uuid.as_str()).collect();
         assert_eq!(uuids.len(), events.len(), "every document has its own id");
 
-        // The reception is on three calendars, and each later copy that
-        // differs is a problem of its own.
-        let calendar = |name| ids::calendar("tng_calendar", name).uuid;
-        let about: Vec<Option<String>> =
-            events[2].problems.iter().map(|p| p.thing.clone()).collect();
-        assert_eq!(
-            about,
-            [Some(calendar("Engineering")), Some(calendar("TenForward"))]
-        );
+        // The reception is on three calendars, and each later copy differs.
+        assert_eq!(events[2].differs_on, ["Engineering", "Ten Forward"]);
     }
 
     /// A key asked for that no event mints is gone, unless a row would
@@ -516,17 +497,13 @@ mod tests {
             read.contains(&shared.id.as_str()) && read.contains(&copy.id.as_str()),
             "{read:?}"
         );
-        assert!(event.problems.is_empty(), "{:?}", event.problems);
+        assert!(event.differs_on.is_empty(), "{:?}", event.differs_on);
 
         copy.ics = copy.ics.replacen("SUMMARY:", "SUMMARY:Rescheduled ", 1);
         *parsed.ics.last_mut().unwrap() = copy;
         let events = one_per_event(normalize_all(&parsed, "tng_calendar"));
         let event = events.iter().find(|e| e.event_uuid == id).unwrap();
-        let notes: Vec<&str> = event.problems.iter().map(|p| p.sample.as_str()).collect();
-        assert_eq!(notes.len(), 1, "{notes:?}");
-        assert!(notes[0].ends_with(
-            "holds this event too, and its copy says something else; that copy is not shown"
-        ));
+        assert_eq!(event.differs_on, ["Engineering"]);
     }
 }
 

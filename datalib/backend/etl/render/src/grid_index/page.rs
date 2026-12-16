@@ -208,12 +208,15 @@ fn rows_written(md: &RenderedDocument, store: Store) -> Vec<DatalibNode> {
         .collect()
 }
 
+/// A render store's documents keep the problems filed in them: those are
+/// replaced after the rows, against what was held.
 const DELETE_DROPPED_ROWS: Sql = sql!(
-    "etl.render.grid.delete_rows_documents_dropped",
+    "etl.render.store.delete_rows_documents_dropped",
     "DELETE FROM datalib_nodes INDEXED BY nodes_by_document \
       WHERE document_uuid IN (SELECT DISTINCT value ->> 0 FROM json_each(?1)) \
         AND (document_uuid, uuid) NOT IN \
             (SELECT value ->> 0, value ->> 1 FROM json_each(?1)) \
+        AND uuid NOT IN (SELECT uuid FROM problem_nodes) \
      RETURNING uuid"
 );
 

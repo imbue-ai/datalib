@@ -20,8 +20,8 @@ own nodes, and the grid index,
 `unified_grid_and_search_index/unified_grid_and_search_index/db.sqlite`,
 holds all of them. So adding a provider adds rows and no query.
 
-Beside the nodes, the grid index keeps a copy of every step's problems,
-and files the nodes of those no render store does:
+The grid index also files the nodes of the problems no render store
+does:
 `etl/README.md` §"Problems stay in the step that found them".
 
 ## Source of truth

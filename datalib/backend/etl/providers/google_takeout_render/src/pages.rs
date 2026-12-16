@@ -4,12 +4,12 @@
 //! of a row this render does not read is a warning on its entry, by shape.
 
 use datalib_etl::bulk::BulkUpsertable;
-use datalib_etl_chat_common::findings::{noted, shape_of, unread_keys};
+use datalib_etl_chat_common::findings::{shape_of, unread_keys};
 use datalib_etl_chat_common::types::{NormalizedChat, NormalizedChatItem, SharedPlace};
 use datalib_etl_google_takeout::ingest::schema_raw::{MyMapsPlacemarkRow, PlayBooksAnnotationRow};
 use datalib_etl_render::blocks::{em, strong, text, typed, Block};
 use datalib_etl_render::inputs::Inputs;
-use datalib_schema::problems::{Problem, Reason};
+use datalib_schema::problems::{Problem, Reason, Severity};
 use serde_json::Value;
 
 use crate::feeds::{self, by_file, FileRow, Row};
@@ -100,12 +100,6 @@ fn placemark_item(source_id: &str, row: &Row) -> NormalizedChatItem {
     };
     for url in media_links(pm, &mut problems) {
         parts.push(feeds::marked_link("🖼", &url, &url));
-    }
-    if parts.is_empty() && place.is_none() {
-        problems.push(noted(
-            "placemark",
-            &format!("a placemark with nothing to show: {}", shape_of(pm)),
-        ));
     }
     let mut item = feeds::own_item(
         ids::feed_item(source_id, ids::KIND_MY_MAPS_PLACEMARK, &row.id, None),
@@ -253,16 +247,20 @@ fn entry_item(source_id: &str, row: &Row) -> NormalizedChatItem {
         (Some("My bookmarks"), _) => crate::kinds::PLAY_BOOKS_BOOKMARK,
         (Some("Listening History"), _) => crate::kinds::PLAY_BOOKS_LISTENING_POSITION,
         (section, _) => {
-            problems.push(noted(
-                "section",
-                &format!(
-                    "a section this render does not know: {}",
-                    section.map_or("none".to_string(), |s| format!(
-                        "string({} chars)",
-                        s.chars().count()
-                    ))
-                ),
-            ));
+            problems.push(
+                Problem::explained(
+                    Reason::UncoveredType,
+                    Some("section".to_string()),
+                    &format!(
+                        "a section this render does not know: {}",
+                        section.map_or("none".to_string(), |s| format!(
+                            "string({} chars)",
+                            s.chars().count()
+                        ))
+                    ),
+                )
+                .severity(Severity::Warning),
+            );
             crate::kinds::PLAY_BOOKS_ENTRY
         }
     };

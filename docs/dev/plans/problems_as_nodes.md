@@ -1,7 +1,7 @@
 # A problem is a node
 
-*Proposal (2026-12-10); steps 1 to 8 of §"Order of work" built, step 9
-not. Decided 2026-12-14: everything is a `datalib_node`, the
+*Proposal (2026-12-10); steps 1 to 8 of §"Order of work" and the
+first half of step 9 built. Decided 2026-12-14: everything is a `datalib_node`, the
 config's groups and steps included, indexed and kept current in the
 grid index (§"The config's entries are rows"); Manage keeps reading the
 config itself for now. Decided 2026-12-14: what only a problem has
@@ -276,6 +276,8 @@ route and its crate go. Existing mutes are dropped, not carried over.
 
 ## What goes
 
+(As first written; §"Order of work" 9 says what stays.)
+
 - `datalib/backend/problems/` (`ProblemRow`, the stamps) and
   `datalib/backend/step_problems/`.
 - The `problems` table in every raw store, render store, time-series
@@ -360,13 +362,28 @@ route and its crate go. Existing mutes are dropped, not carried over.
       (`annotations/README.md` §"Muting a problem"). An agent's mute is
       now a suggestion that waits for a person. A library's old mutes
       file is left where it is, unread.
-9. **Delete** what §"What goes" lists, with the rung that takes
-   `problems` out of each raw store (§"Forward path for existing data"),
-   and rewrite
-   `etl/README.md` §"Problems stay in the step that found them" and
-   `docs/dev/step_protocol.md` §"Problems: what you could not do" to
-   match. With the index's `problems` and `step_problems` tables go the search keys they declare and
-   `FreeText::Like`, which no table searched by a person uses any more.
+9. **Delete** what §"What goes" lists, in two changes:
+   1. **A problem is kept once outside the raw stores.** Built. The
+      render store's `problems` and `entity_items`, the index's own
+      `problems`, `link`, and the search keys of the problems grid with
+      `FreeText` are gone. No renderer writes `info`: each such finding is
+      a warning, a line on the page it is about, or nothing.
+      `step_problems` stays as what the index's filing reads, since the
+      steps that write no nodes keep their rows where they were.
+   2. **The raw stores.** Not built, and it departs from what this plan
+      said. The plan moved a record's problem into `last_error` on its
+      sidecar and the rest into a new table. But `last_error` is one text:
+      a problem kept there loses its code, its field, its severity,
+      upstream's ids and when it was first seen, a record could have only
+      one, and a record with no sidecar (§"Bookkeeping lives in a sidecar table" of
+      `etl/README.md`) none. So the `problems` table stays, as the one
+      place a step that writes no nodes keeps its problems, and a rung
+      on the shared ladder drops the columns nothing reads (`stage`,
+      `outcome`, `render_version`) and the `info` rows, once each
+      download that writes one has decided as the renderers did. With
+      them go `Stage`, `Outcome`, `Severity::Info` and `Reason::Noted`
+      from `step_protocol`. `stage` is part of `datalib_id::problem_id`,
+      which must keep giving the ids it gives today: a mute names one.
 
 ## Open questions
 

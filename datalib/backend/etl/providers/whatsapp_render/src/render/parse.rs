@@ -52,8 +52,8 @@ impl Dropped {
     }
 
     /// A system notice whose chat the backup no longer has, as a deleted
-    /// chat leaves behind: there is nowhere to show it, and nothing in it
-    /// to lose.
+    /// chat leaves behind: there is nowhere to show it, and nothing anyone
+    /// wrote is lost.
     fn notice_without_chat(rowid: i64, chat_row_id: i64) -> Self {
         Dropped {
             table: "message",
@@ -65,7 +65,7 @@ impl Dropped {
                     "a system notice in chat_row_id {chat_row_id}, which the backup no longer has"
                 ),
             )
-            .severity(Severity::Info),
+            .severity(Severity::Warning),
         }
     }
 

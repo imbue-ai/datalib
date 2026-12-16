@@ -438,6 +438,11 @@ fn render_markdown(doc: &ContactDoc, photo: Option<&str>) -> Vec<Section> {
     let mut says = vec![head(doc, photo)];
     says.extend(fields(&doc.contact));
     says.extend(members(doc));
+    says.extend(doc.differs_in.iter().map(|book| {
+        blocks::note(format!(
+            "{book} holds this card too, and its copy differs; that copy is not shown."
+        ))
+    }));
     vec![Section::says(Some(&doc.doc_uuid), says)]
 }
 
@@ -625,6 +630,7 @@ mod tests {
         contact.org = Some("Starfleet".to_string());
         contact.title = Some("Captain | USS Enterprise".to_string());
         ContactDoc {
+            differs_in: Vec::new(),
             contact,
             doc_uuid: "11111111-1111-1111-1111-111111111111".to_string(),
             group_label: "LinkedIn Connections".to_string(),
@@ -1020,6 +1026,17 @@ mod tests {
 
     /// A problem the provider found with the card, such as a photo its
     /// blob store lacks, reaches the index on the card's document.
+    #[test]
+    fn a_page_names_the_book_whose_copy_it_does_not_show() {
+        let mut doc = mk_contact();
+        let says = |doc: &ContactDoc| blocks::draw(&render_markdown(doc, None)[0].says);
+        assert!(!says(&doc).contains("not shown"));
+        doc.differs_in = vec!["Ready room".to_string()];
+        assert!(says(&doc).contains(
+            "*Ready room holds this card too, and its copy differs; that copy is not shown.*"
+        ));
+    }
+
     #[test]
     fn the_cards_own_problems_are_on_its_document() {
         let mut doc = mk_contact();

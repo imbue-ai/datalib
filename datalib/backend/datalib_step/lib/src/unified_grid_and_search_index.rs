@@ -217,7 +217,8 @@ pub(crate) async fn run_with_config(
     // After the config's rows, which a problem about a run is under.
     if !stop.requested() {
         let started = Instant::now();
-        let filed = datalib_etl_render::grid_index::problem_filing::file(&pool, entries)
+        let own = datalib_etl_render::grid_index::unread_stores(&summary);
+        let filed = datalib_etl_render::grid_index::problem_filing::file(&pool, entries, own, now)
             .await
             .context("file the steps' problems under what they are about")?;
         tracing::info!(

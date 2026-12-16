@@ -13,7 +13,7 @@ use datalib_columns::{
     ValueSuggestion,
 };
 use datalib_handle::{Handle, HandleKind};
-use datalib_query::table::{Column, FreeText, SearchTable};
+use datalib_query::table::{Column, SearchTable};
 use datalib_schema::datalib_nodes::DatalibNode;
 use datalib_unified_grid_and_search_index::grid_columns::GridColumn;
 use datalib_unified_grid_and_search_index::kind_columns::KIND_COLUMNS;
@@ -186,14 +186,12 @@ pub fn keys_of<T: SearchTable>() -> Vec<SearchKeySpec> {
         let words = T::FLAGS.iter().map(|(word, _)| *word).collect();
         keys.push(key("is", KeyValues::Words { words }));
     }
-    if matches!(T::FREE_TEXT, FreeText::Ranked) {
-        keys.push(key(
-            "semantic",
-            KeyValues::Words {
-                words: vec!["off", "on"],
-            },
-        ));
-    }
+    keys.push(key(
+        "semantic",
+        KeyValues::Words {
+            words: vec!["off", "on"],
+        },
+    ));
     keys
 }
 

@@ -37,7 +37,7 @@ use crate::{doc, sheet, slide};
 
 /// Bump when what this crate writes for a document changes, so that the
 /// documents already stored are rendered again.
-pub const RENDER_VERSION: u32 = 21;
+pub const RENDER_VERSION: u32 = 22;
 
 pub const SOURCE_LABEL: &str = "Google Drive";
 

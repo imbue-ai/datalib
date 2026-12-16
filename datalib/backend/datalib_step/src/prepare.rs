@@ -840,12 +840,11 @@ fn standing(
 ) -> Standing {
     match have {
         Some(have) if have == want => Standing::Current,
-        Some(have) if have.tables == want.tables && have.versions == want.versions => {
-            Standing::IndexesOnly
-        }
+        Some(have) if have.differs_only_in_indexes(want) => Standing::IndexesOnly,
         Some(have)
             if have.versions.schema < want.versions.schema
-                && at_rung.is_some_and(|at| at(have.versions.schema) == *have) =>
+                && at_rung
+                    .is_some_and(|at| have.differs_only_in_indexes(&at(have.versions.schema))) =>
         {
             Standing::Climbs
         }
@@ -2015,6 +2014,31 @@ mod tests {
         };
         assert_eq!(standing(Some(&other), &want, Some(at)), Standing::Other);
         assert_eq!(standing(Some(&at(1)), &want, None), Standing::Other);
+    }
+
+    /// What 0.62.0 and 0.63.0 recorded, copied from a library each wrote:
+    /// a build that changes only what a rung brings over must not have
+    /// every source of those libraries rendered again.
+    #[test]
+    fn a_render_store_of_the_last_releases_climbs() {
+        let released = datalib_store_meta::Shape {
+            tables: "f1324eab59272557d3f768592379becb1e56b2f1fa8be398c54308914ac8a816".into(),
+            indexes: Some(
+                "315496f88a4ca6f37e85d79404ddcf95c7975553b4394730c1d2210d8cfaadcb".into(),
+            ),
+            versions: Versions {
+                schema: 3,
+                shared: 6,
+            },
+        };
+        assert_eq!(
+            standing(
+                Some(&released),
+                &datalib_etl_render::indexed_markdown::shape(),
+                Some(datalib_etl_render::indexed_markdown::shape_at)
+            ),
+            Standing::Climbs
+        );
     }
 
     /// The same for the grid index, whose store sits at its own fixed path.

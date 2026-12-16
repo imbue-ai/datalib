@@ -6,7 +6,7 @@ use crate::forge_reference;
 use crate::group::like_pattern;
 use crate::query::{Field, FilterTerm, ParsedQuery, SaidRows};
 use crate::terms_keys::{self, Cells, TermsKey, TermsValue};
-use datalib_query::table::{Column, FreeText, SearchTable};
+use datalib_query::table::{Column, SearchTable};
 use datalib_schema::datalib_nodes::{DatalibNodeColumn, INDEXES as DATALIB_NODES_INDEXES};
 use datalib_schema::search_terms::{SearchTermKind, FROM_THE_DOCUMENT};
 
@@ -208,18 +208,6 @@ pub fn build_where<C: Column>(q: &ParsedQuery<C>) -> (String, Vec<String>) {
                 params.push(at);
             }
         }
-    }
-
-    if let (FreeText::Like(columns), false) =
-        (<C::Table as SearchTable>::FREE_TEXT, q.free_text.is_empty())
-    {
-        let needle = format!("%{}%", q.free_text.to_lowercase());
-        let any: Vec<String> = columns
-            .iter()
-            .map(|c| format!("LOWER(COALESCE({}, '')) LIKE ?", c.as_str()))
-            .collect();
-        clauses.push(format!("({})", any.join(" OR ")));
-        params.extend(columns.iter().map(|_| needle.clone()));
     }
 
     let where_sql = if clauses.is_empty() {
@@ -702,9 +690,7 @@ mod tests {
     use super::*;
     use crate::query::parse_query;
 
-    /// A table the tests declare, shaped like the problems table: free
-    /// text is a substring of its columns, and it has no range and no
-    /// flags.
+    /// A table the tests declare, with no range and no flags.
     mod log {
         #[allow(dead_code)]
         #[derive(datalib_etl_macros::PortableTable)]
@@ -712,38 +698,29 @@ mod tests {
         pub struct Entry {
             #[col(sql = "INTEGER")]
             pub seq: i64,
-            #[col(sql = "TEXT", search = "who", alias = "officer", like)]
+            #[col(sql = "TEXT", search = "who", alias = "officer")]
             pub author: Option<String>,
-            #[col(sql = "TEXT", like)]
+            #[col(sql = "TEXT")]
             pub body: String,
         }
     }
     use log::EntryColumn;
 
     #[test]
-    fn a_like_table_matches_free_text_in_its_columns() {
-        let q = ParsedQuery::<EntryColumn>::parse("officer:worf Klingon");
+    fn a_key_is_read_under_its_other_name_too() {
+        let q = ParsedQuery::<EntryColumn>::parse("officer:worf");
         assert_eq!(q.refusal(), None);
         let (sql, params) = build_where(&q);
-        assert_eq!(
-            sql,
-            " WHERE author = ? AND \
-             (LOWER(COALESCE(author, '')) LIKE ? OR LOWER(COALESCE(body, '')) LIKE ?)"
-        );
-        assert_eq!(params, ["worf", "%klingon%", "%klingon%"]);
+        assert_eq!(sql, " WHERE author = ?");
+        assert_eq!(params, ["worf"]);
         assert_eq!(crate::sort::default_order::<log::Entry>(), "seq DESC");
     }
 
-    /// What a table does not have is refused by name: a range, a flag,
-    /// and the ranked search's predicates on a table that is not ranked.
+    /// What a table does not have is refused by name: a range, a flag, a
+    /// column it gives another key.
     #[test]
     fn a_table_refuses_the_keys_it_lacks() {
-        for q in [
-            "before:2025-01-01",
-            "is:document",
-            "semantic:dense",
-            "author:worf",
-        ] {
+        for q in ["before:2025-01-01", "is:document", "author:worf"] {
             let why = ParsedQuery::<EntryColumn>::parse(q).refusal();
             let key = q.split(':').next().unwrap();
             assert!(

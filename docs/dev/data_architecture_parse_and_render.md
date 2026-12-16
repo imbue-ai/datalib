@@ -57,8 +57,7 @@ what each column holds:
 | `document_sizes` | the bytes of text each document's sections hold |
 | `contact_records` | the person or group a card is, as its source describes them ([`contacts.md`](contacts.md)) |
 | `source_photos`, `row_images` | a photo as its source describes it; the images a node carries |
-| `problems`, `problem_nodes` | what render could not do getting there (§4); each of those, and of what the download could not do, as a node |
-| `entity_items` | which node a raw record a download's problem names belongs to |
+| `problem_nodes` | what render could not do getting there (§4) and what the download could not do: beside each one's node, its severity, its code and the step that found it |
 | `render_inputs`, `render_cursor`, `kept_documents` | how the next run decides what to do (§5) |
 
 What the store promises whoever reads it:
@@ -78,7 +77,7 @@ What the store promises whoever reads it:
   for structure: a structured fact is a column
   ([AGENTS.md](/AGENTS.md) §"Rendered markdown is never parsed back").
 - **A document whose every row was dropped is not stored**: its
-  `problems` rows are the whole record of it.
+  problems are the whole record of it.
 
 **Front matter says what the document is, never where it sits.** It is
 handed over as facts in order (`front_matter::Front`): its `name`, its
@@ -272,9 +271,9 @@ The rules for a new provider:
 
 ## 4. Data-quality rules
 
-What render could not do to a record is a row of the store's `problems`
-table (`datalib_problems`), one per problem per record. How each stage
-files one, and what clears it:
+What render could not do to a record is a node under it, one per problem
+per record, with a row of `problem_nodes`. How each stage files one, and
+what clears it:
 
 | stage | how a problem gets in | swept by |
 | --- | --- | --- |
@@ -285,7 +284,7 @@ files one, and what clears it:
 
 The download's are in its raw store, by its own rules
 ([ingestion § "Error handling"](data_architecture_ingestion.md#error-handling)),
-and who reads them all is
+and where each is filed is
 [`etl/README.md` §"Problems stay in the step that found them"](/datalib/backend/etl/README.md#problems-stay-in-the-step-that-found-them).
 
 ### R1 — Drop, count, log; never abort, never hide
@@ -298,8 +297,7 @@ and who reads them all is
 | a value whose type the contract does not cover | null that field; never pass it through untyped |
 
 Each is a problem that names the record, the field, the reason and a
-sample of the value (the row's columns:
-[`step_protocol.md`](step_protocol.md#problems-what-you-could-not-do)).
+sample of the value, which are the node's name and its code.
 The test of one: reading it tells you what to change in the projection.
 
 ### R2 — Three failure categories, not two

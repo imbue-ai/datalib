@@ -18,9 +18,7 @@ use serde_json::Value;
 
 use datalib_schema::problems::{Problem, Reason, Severity};
 
-use crate::common::{
-    chat_item, media_attachment, noted, profile, shape_of, str_field, unread_keys,
-};
+use crate::common::{chat_item, media_attachment, profile, shape_of, str_field, unread_keys};
 use crate::ids;
 use crate::processor::Owner;
 
@@ -175,11 +173,8 @@ fn conversation(
         })
         .collect();
     if let Some(first) = items.first_mut() {
-        first
-            .problems
-            .extend(conversation_findings(thread, &participants, &people));
+        first.problems.extend(conversation_findings(thread));
     }
-    note_senders_not_listed(&mut items, &participants);
 
     let chat = ids::conversation(&owner.source_id, row_id);
     let folder = str_field(t, "folder").unwrap_or("inbox");
@@ -208,24 +203,10 @@ fn conversation(
 }
 
 /// What is true of a whole conversation, filed on its first message: a
-/// key of the file this render does not read, deleted accounts that
-/// cannot be told apart, a `magic_words` list with something in it.
-fn conversation_findings(
-    thread: &Value,
-    participants: &[&str],
-    people: &People<'_>,
-) -> Vec<Problem> {
+/// key of the file this render does not read, a `magic_words` list with
+/// something in it.
+fn conversation_findings(thread: &Value) -> Vec<Problem> {
     let mut out = unread_keys(thread, THREAD_KEYS, "/thread");
-    if people.deleted > 1 {
-        out.push(noted(
-            "participants",
-            &format!(
-                "{} deleted accounts among {} participants; their messages cannot be told apart",
-                people.deleted,
-                participants.len()
-            ),
-        ));
-    }
     if let Some(words) = thread
         .get("magic_words")
         .filter(|w| w.as_array().is_some_and(|a| !a.is_empty()))
@@ -237,27 +218,6 @@ fn conversation_findings(
         );
     }
     out
-}
-
-/// A sender the participants do not list — someone who left — noted once
-/// per sender, on their first message.
-fn note_senders_not_listed(items: &mut [NormalizedChatItem], participants: &[&str]) {
-    let listed: Vec<&str> = participants.iter().map(|p| p.trim()).collect();
-    let mut seen: Vec<String> = Vec::new();
-    for item in items {
-        let name = item.author_display.clone();
-        if item.author_handle.is_none() || listed.contains(&name.as_str()) || seen.contains(&name) {
-            continue;
-        }
-        if is_deleted_account(&name) {
-            continue;
-        }
-        item.problems.push(noted(
-            "sender_name",
-            "a sender the conversation's participants do not list (left the conversation?)",
-        ));
-        seen.push(name);
-    }
 }
 
 /// `<thread>:<timestamp_ms>:<n>` in time order, then `n`.
@@ -379,8 +339,12 @@ fn message(
     ] {
         if m.get(flag).and_then(Value::as_bool) == Some(true) {
             problems.push(
-                noted(flag, "the export withholds this message's content")
-                    .severity(Severity::Warning),
+                Problem::explained(
+                    Reason::NotFound,
+                    Some("content".to_string()),
+                    &format!("the export withholds it (`{flag}`)"),
+                )
+                .severity(Severity::Warning),
             );
         }
     }
@@ -427,12 +391,6 @@ fn message(
         body.push(Block::Para(vec![blocks::em("Unsent")]));
     }
     let empty = body.is_empty() && attachments.is_empty();
-    if empty && !unsent {
-        problems.push(noted(
-            "message",
-            &format!("a message with nothing to show: {}", shape_of(m)),
-        ));
-    }
     let id = ids::message(&owner.source_id, row_id, date_ms);
     let mut item = chat_item(id, author, date_ms, body, attachments);
     // A message the export carries nothing of still happened: say so
