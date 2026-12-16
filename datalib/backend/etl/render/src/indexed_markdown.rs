@@ -913,28 +913,70 @@ impl IndexedMarkdownStore {
             pin: None,
             finder: Some(Finder { step_id, provider }),
         };
-        store.carry_the_documents_tables()?;
-        store.retire_the_storage_report()?;
-        store.retire_the_data_nodes_table()?;
-        store.retire_the_grid_rows_tables()?;
-        store.retire_the_drawings_table()?;
+        store.drop_tables_of_earlier_builds()?;
         store.file_problems_of_an_earlier_build()?;
         Ok(store)
     }
 
-    /// A store an earlier build wrote keeps its documents in a table of
-    /// their own: `markdowns`, later `documents`. This build keeps what the
-    /// render knows of a document in `node_renders`, as of every node. The
-    /// first open copies each document's id into `node_renders` and drops
-    /// the old table, in one commit. The new shape re-renders the whole
-    /// source, which writes the rest of each row again, and the sweep
-    /// after it finds the documents the walk no longer produces, which it
-    /// could not if their ids had gone with the old table.
-    fn carry_the_documents_tables(&self) -> Result<()> {
-        let carried = blocking(async {
+    /// Drops every table [`store_tables`] does not name, in one commit, so
+    /// a build that retires a table writes no code to remove it. What a
+    /// re-render could not work out again is taken from them first.
+    fn drop_tables_of_earlier_builds(&self) -> Result<()> {
+        let held: Vec<String> = blocking(
+            sql!(
+                "etl.render.store.list_tables",
+                "SELECT name FROM sqlite_master WHERE type = 'table' \
+                   AND name NOT LIKE 'sqlite_%' AND name <> '_datalib_meta' ORDER BY name"
+            )
+            .query_scalar()
+            .fetch_all(&self.pool),
+        )
+        .context("list the render store's tables")?;
+        let ours: HashSet<&str> = store_tables().map(|(table, _)| table).collect();
+        let old: Vec<String> = held
+            .into_iter()
+            .filter(|table| !ours.contains(table.as_str()))
+            .collect();
+        if old.is_empty() {
+            return Ok(());
+        }
+        self.carry_the_documents(&old)?;
+        if old.iter().any(|table| table == "source_measurements") {
+            self.remove_the_storage_reports()?;
+        }
+        blocking(async {
             let mut guard = self.write_lock.acquire().await?;
-            let mut carried = false;
-            for (table, carry, drop) in [
+            for table in &old {
+                // Audited: the name is quoted.
+                Sql::dynamic(
+                    sql_id!("etl.render.store.drop_table_of_earlier_build"),
+                    format!(
+                        "DROP TABLE {}",
+                        datalib_etl::doltlite_raw::quote_ident(table)
+                    ),
+                )
+                .query()
+                .execute(&mut **guard.conn())
+                .await
+                .with_context(|| format!("drop an earlier build's {table}"))?;
+            }
+            anyhow::Ok(())
+        })?;
+        self.commit(&format!(
+            "drop the tables of earlier builds: {}",
+            old.join(", ")
+        ))?;
+        Ok(())
+    }
+
+    /// An earlier build kept its documents in a table of their own:
+    /// `markdowns`, later `documents`. Their ids go into `node_renders`,
+    /// where the sweep after the re-render finds the documents the walk no
+    /// longer produces.
+    fn carry_the_documents(&self, old: &[String]) -> Result<()> {
+        blocking(async {
+            let mut guard = self.write_lock.acquire().await?;
+            for (table, carry) in [
                 (
                     "markdowns",
                     sql!(
@@ -942,7 +984,6 @@ impl IndexedMarkdownStore {
                         "INSERT OR IGNORE INTO node_renders (uuid) \
                          SELECT markdown_uuid FROM markdowns"
                     ),
-                    sql!("etl.render.store.drop_markdowns", "DROP TABLE markdowns"),
                 ),
                 (
                     "documents",
@@ -951,23 +992,10 @@ impl IndexedMarkdownStore {
                         "INSERT OR IGNORE INTO node_renders (uuid) \
                          SELECT document_uuid FROM documents"
                     ),
-                    sql!("etl.render.store.drop_documents", "DROP TABLE documents"),
                 ),
             ] {
-                let held: bool = sql!(
-                    "etl.render.store.has_table",
-                    "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?)"
-                )
-                .query_scalar()
-                .bind(table)
-                .fetch_one(&mut **guard.conn())
-                .await
-                .with_context(|| format!("look for an earlier build's {table} table"))?;
-                if !held {
-                    continue;
-                }
-                for statement in [carry, drop] {
-                    statement
+                if old.iter().any(|t| t == table) {
+                    carry
                         .query()
                         .execute(&mut **guard.conn())
                         .await
@@ -975,173 +1003,26 @@ impl IndexedMarkdownStore {
                             format!("carry an earlier build's {table} into node_renders")
                         })?;
                 }
-                carried = true;
             }
-            anyhow::Ok(carried)
-        })?;
-        if carried {
-            self.commit("carry documents into node_renders")?;
-        }
-        Ok(())
+            anyhow::Ok(())
+        })
     }
 
-    /// A store an earlier build wrote holds a storage report: its
-    /// `source_measurements` table, and the "Source Size" document that
-    /// showed it. This build writes neither, so the first open removes
-    /// both, in one commit; the index drops the report's rows as it
-    /// reads that commit. A source that renders nothing walks no
+    /// An earlier build showed what it kept in `source_measurements` as a
+    /// "Source Size" document. A source that renders nothing walks no
     /// documents, so no sweep would ever reach its report.
-    fn retire_the_storage_report(&self) -> Result<()> {
-        let reports: Option<Vec<String>> = blocking(async {
-            let mut guard = self.write_lock.acquire().await?;
-            let held: bool = sql!(
-                "etl.render.store.has_source_measurements",
-                "SELECT EXISTS(SELECT 1 FROM sqlite_master \
-                 WHERE type = 'table' AND name = 'source_measurements')"
-            )
-            .query_scalar()
-            .fetch_one(&mut **guard.conn())
-            .await
-            .context("look for an earlier build's storage report")?;
-            if !held {
-                return anyhow::Ok(None);
-            }
-            let reports: Vec<String> = sql!(
+    fn remove_the_storage_reports(&self) -> Result<()> {
+        let reports: Vec<String> = blocking(
+            sql!(
                 "etl.render.store.list_storage_reports",
                 "SELECT document_uuid FROM grid_rows \
                  WHERE is_document = 1 AND kind = 'Source Size'"
             )
             .query_scalar()
-            .fetch_all(&mut **guard.conn())
-            .await
-            .context("list an earlier build's storage reports")?;
-            anyhow::Ok(Some(reports))
-        })?;
-        let Some(reports) = reports else {
-            return Ok(());
-        };
+            .fetch_all(&self.pool),
+        )
+        .context("list an earlier build's storage reports")?;
         self.remove_documents(&reports)?;
-        blocking(async {
-            let mut guard = self.write_lock.acquire().await?;
-            sql!(
-                "etl.render.store.drop_source_measurements",
-                "DROP TABLE source_measurements"
-            )
-            .query()
-            .execute(&mut **guard.conn())
-            .await
-            .context("drop an earlier build's source_measurements")?;
-            anyhow::Ok(())
-        })?;
-        self.commit("retire the storage report")?;
-        Ok(())
-    }
-
-    /// A store an earlier build wrote keeps each node in `data_nodes`
-    /// beside its row; this build keeps a node as its row alone. The
-    /// store's new shape re-renders the source, which writes every node's
-    /// row again, so the first open drops the table, in one commit.
-    fn retire_the_data_nodes_table(&self) -> Result<()> {
-        let held = blocking(async {
-            let mut guard = self.write_lock.acquire().await?;
-            let held: bool = sql!(
-                "etl.render.store.has_data_nodes",
-                "SELECT EXISTS(SELECT 1 FROM sqlite_master \
-                 WHERE type = 'table' AND name = 'data_nodes')"
-            )
-            .query_scalar()
-            .fetch_one(&mut **guard.conn())
-            .await
-            .context("look for an earlier build's data_nodes")?;
-            if held {
-                sql!("etl.render.store.drop_data_nodes", "DROP TABLE data_nodes")
-                    .query()
-                    .execute(&mut **guard.conn())
-                    .await
-                    .context("drop an earlier build's data_nodes")?;
-            }
-            anyhow::Ok(held)
-        })?;
-        if held {
-            self.commit("retire data_nodes: a node is its row")?;
-        }
-        Ok(())
-    }
-
-    /// A store an earlier build wrote keeps its nodes in `grid_rows`, what
-    /// renders them in `rendered_nodes` and their filings in `filings`,
-    /// which this build calls `datalib_nodes`, `node_renders` and
-    /// `node_filings`. The store's new shape re-renders the source into
-    /// the new tables, so the first open drops the old ones, in one commit.
-    /// It runs after [`Self::retire_the_storage_report`], which reads the
-    /// old `grid_rows`.
-    fn retire_the_grid_rows_tables(&self) -> Result<()> {
-        let held = blocking(async {
-            let mut guard = self.write_lock.acquire().await?;
-            let held: bool = sql!(
-                "etl.render.store.has_grid_rows",
-                "SELECT EXISTS(SELECT 1 FROM sqlite_master \
-                 WHERE type = 'table' AND name = 'grid_rows')"
-            )
-            .query_scalar()
-            .fetch_one(&mut **guard.conn())
-            .await
-            .context("look for an earlier build's grid_rows")?;
-            if held {
-                for statement in [
-                    sql!("etl.render.store.drop_grid_rows", "DROP TABLE grid_rows"),
-                    sql!(
-                        "etl.render.store.drop_rendered_nodes",
-                        "DROP TABLE IF EXISTS rendered_nodes"
-                    ),
-                    sql!(
-                        "etl.render.store.drop_filings",
-                        "DROP TABLE IF EXISTS filings"
-                    ),
-                ] {
-                    statement
-                        .query()
-                        .execute(&mut **guard.conn())
-                        .await
-                        .context("drop an earlier build's grid_rows, rendered_nodes and filings")?;
-                }
-            }
-            anyhow::Ok(held)
-        })?;
-        if held {
-            self.commit("retire grid_rows, rendered_nodes and filings: renamed")?;
-        }
-        Ok(())
-    }
-
-    /// A store an earlier build wrote keeps a chat's layout in
-    /// `drawings`, which this build works out when the chat is read
-    /// ([`crate::layout`]). The store's new shape re-renders the source,
-    /// so the first open drops the table.
-    fn retire_the_drawings_table(&self) -> Result<()> {
-        let held = blocking(async {
-            let mut guard = self.write_lock.acquire().await?;
-            let held: bool = sql!(
-                "etl.render.store.has_drawings",
-                "SELECT EXISTS(SELECT 1 FROM sqlite_master \
-                 WHERE type = 'table' AND name = 'drawings')"
-            )
-            .query_scalar()
-            .fetch_one(&mut **guard.conn())
-            .await
-            .context("look for an earlier build's drawings")?;
-            if held {
-                sql!("etl.render.store.drop_drawings", "DROP TABLE drawings")
-                    .query()
-                    .execute(&mut **guard.conn())
-                    .await
-                    .context("drop an earlier build's drawings")?;
-            }
-            anyhow::Ok(held)
-        })?;
-        if held {
-            self.commit("retire drawings: a chat is laid out when it is read")?;
-        }
         Ok(())
     }
 
@@ -3576,103 +3457,55 @@ mod tests {
         st.close();
     }
 
-    /// A store from a build that kept each node in `data_nodes` beside
-    /// its row opens without that table, and the nodes a re-render writes
-    /// are rows.
+    /// A table an earlier build wrote goes at the next open, whatever its
+    /// name, and the store holds what one made afresh does. Slack's store
+    /// kept 209,472 rows of the retired `source_contacts`, which no code
+    /// had been written to drop.
     #[test]
-    fn a_store_that_kept_data_nodes_opens_without_them() {
-        use datalib_schema::data_nodes::DataNodeRow;
+    fn a_table_this_build_does_not_have_goes_at_the_next_open() {
         let td = tempfile::tempdir().unwrap();
-        {
-            let st = store(td.path());
-            blocking(async {
-                test_sql!(
-                    "CREATE TABLE data_nodes (owner_uuid VARCHAR(96) NOT NULL, \
-                     uuid VARCHAR(96) NOT NULL, PRIMARY KEY (uuid))"
-                )
-                .query()
-                .execute(&st.pool)
-                .await?;
-                test_sql!("INSERT INTO data_nodes VALUES ('a', 'chan')")
-                    .query()
-                    .execute(&st.pool)
-                    .await
-            })
-            .unwrap();
-            st.commit("an earlier build").unwrap();
-            st.close();
-        }
-        let st = store(td.path());
-        let left: bool = blocking(
-            test_sql!("SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE name = 'data_nodes')")
-                .query_scalar()
-                .fetch_one(&st.pool),
-        )
-        .unwrap();
-        assert!(!left, "data_nodes is dropped");
-        let chan = crate::grid_index::RenderedNode::new(
-            DataNodeRow::new("chan", "src", datalib_schema::kinds::Kind::new("Channel")).place(),
-            Provider::Slack,
-            "Slack",
-            "channels",
-            1,
-        );
-        st.put_nodes(&[chan.into()]).unwrap();
-        let rows: i64 = blocking(
-            test_sql!(
-                "SELECT count(*) FROM datalib_nodes WHERE uuid = 'chan' AND document_uuid IS NULL"
+        let tables = |st: &IndexedMarkdownStore| -> Vec<String> {
+            blocking(
+                test_sql!("SELECT name FROM sqlite_master ORDER BY name")
+                    .query_scalar()
+                    .fetch_all(&st.pool),
             )
-            .query_scalar()
-            .fetch_one(&st.pool),
-        )
-        .unwrap();
-        assert_eq!(rows, 1);
-        st.close();
-    }
-
-    /// A store from a build that named its tables `grid_rows`,
-    /// `rendered_nodes` and `filings` opens without them, and a re-render
-    /// writes `datalib_nodes`.
-    #[test]
-    fn a_store_that_kept_grid_rows_opens_without_them() {
-        let td = tempfile::tempdir().unwrap();
-        {
-            let st = store(td.path());
-            blocking(async {
-                for statement in [
-                    test_sql!("CREATE TABLE grid_rows (uuid VARCHAR(96) PRIMARY KEY)"),
-                    test_sql!("CREATE TABLE rendered_nodes (uuid VARCHAR(96) PRIMARY KEY)"),
-                    test_sql!("CREATE TABLE filings (owner_uuid VARCHAR(96) PRIMARY KEY)"),
-                    test_sql!("INSERT INTO grid_rows VALUES ('old')"),
-                ] {
-                    statement.query().execute(&st.pool).await?;
-                }
-                anyhow::Ok(())
-            })
-            .unwrap();
-            st.commit("an earlier build").unwrap();
-            st.close();
-        }
+            .unwrap()
+        };
         let st = store(td.path());
-        let left: Vec<String> = blocking(
-            test_sql!(
-                "SELECT name FROM sqlite_master WHERE type = 'table' \
-                 AND name IN ('grid_rows', 'rendered_nodes', 'filings')"
-            )
-            .query_scalar()
-            .fetch_all(&st.pool),
-        )
-        .unwrap();
-        assert!(left.is_empty(), "{left:?}");
+        let fresh = tables(&st);
         st.put_document(&doc("a", "fp")).unwrap();
-        let rows: i64 = blocking(
-            test_sql!("SELECT count(*) FROM datalib_nodes")
-                .query_scalar()
-                .fetch_one(&st.pool),
-        )
+        blocking(async {
+            for statement in [
+                test_sql!("CREATE TABLE source_contacts (key TEXT PRIMARY KEY, name TEXT)"),
+                test_sql!("CREATE INDEX source_contacts_by_name ON source_contacts (name)"),
+                test_sql!("INSERT INTO source_contacts VALUES ('riker', 'Will Riker')"),
+                test_sql!("CREATE TABLE \"odd \"\"name\" (id TEXT PRIMARY KEY)"),
+            ] {
+                statement.query().execute(&st.pool).await?;
+            }
+            anyhow::Ok(())
+        })
         .unwrap();
-        assert!(rows > 0);
+        st.commit("an earlier build").unwrap();
         st.close();
+
+        store(td.path()).close();
+        let rd = IndexedMarkdownStore::open_for_reading(td.path(), None)
+            .unwrap()
+            .expect("a committed store is readable");
+        assert_eq!(tables(&rd), fresh);
+        let pin = rd.pin().unwrap().clone();
+        assert_eq!(rd.documents_matching(None, &pin).unwrap().len(), 1);
+        rd.close();
+
+        // The next open finds nothing to do, so it commits nothing.
+        store(td.path()).close();
+        let rd = IndexedMarkdownStore::open_for_reading(td.path(), None)
+            .unwrap()
+            .expect("a committed store is readable");
+        assert_eq!(rd.pin().unwrap(), &pin);
+        rd.close();
     }
 
     /// A node in no document is one of the store's owners as a document
@@ -4257,34 +4090,6 @@ mod tests {
         assert_eq!(rd.text_bytes(Some(&["a".to_string()])).unwrap(), 3 + 3);
         assert_eq!(rd.text_bytes(None).unwrap(), 3 + 3 + 2);
         rd.close();
-    }
-
-    /// A store from before a chat was laid out when read loses its
-    /// `drawings` at its owner's next open, as a store made afresh has
-    /// none.
-    #[test]
-    fn an_earlier_builds_drawings_go_at_the_next_open() {
-        let td = tempfile::tempdir().unwrap();
-        let st = store(td.path());
-        blocking(
-            test_sql!("CREATE TABLE drawings (document_uuid TEXT, seq INTEGER, text TEXT)")
-                .query()
-                .execute(&st.pool),
-        )
-        .unwrap();
-        st.commit("an earlier build's drawings").unwrap();
-        st.close();
-        let tables = |st: &IndexedMarkdownStore| -> Vec<String> {
-            blocking(
-                test_sql!("SELECT name FROM sqlite_master WHERE type = 'table'")
-                    .query_scalar()
-                    .fetch_all(&st.pool),
-            )
-            .unwrap()
-        };
-        let st = store(td.path());
-        assert!(!tables(&st).iter().any(|t| t == "drawings"));
-        st.close();
     }
 
     /// A rung reads the shape it was written for: a store from before
