@@ -308,14 +308,6 @@ impl<C: Column> ParsedQuery<C> {
         }
         self
     }
-
-    /// The first positive `before:` or `after:`, as typed.
-    pub fn bound(&self, field: Field<C>) -> Option<&str> {
-        self.terms
-            .iter()
-            .find(|t| t.field == field && !t.negate)
-            .map(|t| t.value.as_str())
-    }
 }
 
 impl ParsedQuery<DatalibNodeColumn> {
@@ -580,7 +572,7 @@ mod tests {
     #[test]
     fn structured_filters_collected() {
         let q = parse_query("before:2025-01-01 channel:bridge hello");
-        assert_eq!(q.bound(Field::Before), Some("2025-01-01"));
+        assert_eq!(kept(&q, Field::Before), ["2025-01-01"]);
         assert_eq!(
             kept(
                 &q,
@@ -610,7 +602,7 @@ mod tests {
             assert_eq!(q.free_text, "hello", "{typed}");
         }
         let q = parse_query(r#"since:"April 3, 2029""#);
-        assert_eq!(q.bound(Field::After), Some("April 3, 2029"));
+        assert_eq!(kept(&q, Field::After), ["April 3, 2029"]);
         assert!(
             parse_query(r#"before:"Monday, April 3, 2029""#)
                 .refusal()
@@ -623,7 +615,7 @@ mod tests {
     fn a_bound_is_a_gmail_day_or_refused() {
         let q = parse_query("after:2026/11/01 hello");
         assert_eq!(q.refusal(), None);
-        assert_eq!(q.bound(Field::After), Some("2026/11/01"));
+        assert_eq!(kept(&q, Field::After), ["2026/11/01"]);
         let why = parse_query("before:yesterday")
             .refusal()
             .expect("an unreadable bound is refused, not dropped");

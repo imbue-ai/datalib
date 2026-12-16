@@ -209,7 +209,7 @@ mod tests {
     #[test]
     fn a_range_is_the_changed_stamp() {
         let (sql, _) = build_where(&parse("after:2025-01-01T00:00:00Z"));
-        assert_eq!(sql, " WHERE changed_at_utc > ?");
+        assert_eq!(sql, " WHERE changed_at_utc >= ?");
         assert!(parse("is:document").refusal().is_some());
         assert!(parse("semantic:dense").refusal().is_some());
     }

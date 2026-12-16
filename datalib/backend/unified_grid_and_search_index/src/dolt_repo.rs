@@ -3,6 +3,7 @@
 //! reads inside one read transaction, so it sees one state of the index
 //! (`docs/dev/datalib_nodes.md` § "Consumer side").
 
+use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -119,7 +120,7 @@ async fn rows_in(at: &mut At, uuids: &[String]) -> Result<Vec<SearchRow>, RepoEr
     add_what_problems_have(at, &mut by_uuid).await?;
     let docs: Vec<String> = by_uuid.values().filter_map(document_above).collect();
     let documents = at.documents_as_nodes(&docs).await?;
-    let starts: Vec<String> = by_uuid.values().map(above_start).collect();
+    let starts: HashSet<String> = by_uuid.values().map(above_start).collect();
     let above = at.nodes_above(&starts).await?;
     for row in by_uuid.values_mut() {
         row.above = above.get(&above_start(row)).cloned().unwrap_or_default();
@@ -1034,10 +1035,11 @@ impl At {
             .collect())
     }
 
-    /// The nodes above each of `starts` that has any, top first.
+    /// The nodes above each of `starts` that has any, top first. A set,
+    /// since a start given twice has every node above it twice.
     async fn nodes_above(
         &mut self,
-        starts: &[String],
+        starts: &HashSet<String>,
     ) -> Result<std::collections::HashMap<String, Vec<AboveNode>>, RepoError> {
         let mut above: std::collections::HashMap<String, Vec<AboveNode>> =
             std::collections::HashMap::new();
@@ -1657,7 +1659,7 @@ impl IndexRepo for DoltRepo {
         // header would show an empty project rather than none (#13).
         let text = |col: &str| r.try_get::<Option<String>, _>(col);
         let above = at
-            .nodes_above(&[document_uuid.to_string()])
+            .nodes_above(&HashSet::from([document_uuid.to_string()]))
             .await?
             .remove(document_uuid)
             .unwrap_or_default();
