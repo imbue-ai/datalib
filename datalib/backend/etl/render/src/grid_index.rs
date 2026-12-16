@@ -59,7 +59,7 @@ mod nodes;
 mod page;
 #[cfg(test)]
 pub(crate) use page::DELETE_PROBLEM_NODES;
-pub(crate) use page::{replace_problem_nodes, PROBLEM_NODES_OF_SCOPES};
+pub(crate) use page::{replace_problem_nodes, upsert_where_differs, PROBLEM_NODES_OF_SCOPES};
 mod planner_ranks;
 pub mod problem_filing;
 pub mod step_problems;
