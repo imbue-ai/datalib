@@ -92,7 +92,7 @@ impl SourceRender for ClaudeRender {
         // problem says why.
         for (id, why) in &parsed.failed {
             let uuid = datalib_etl_claude::ids::conversation(ctx.name, id).uuid;
-            ctx.report_document_failed(&uuid, why, Some(self.render_version()))?;
+            ctx.report_document_failed(&uuid, why)?;
             ctx.fail_render_unit(id, why)?;
         }
         // Each render unit this run looked at is declared with nothing, so

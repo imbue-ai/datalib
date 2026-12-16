@@ -2,7 +2,7 @@ import { mount } from "@vue/test-utils";
 import { describe, expect, it, vi } from "vitest";
 
 import ChipMenu from "./ChipMenu.ce.vue";
-import { menuPlacement } from "./chipActions";
+import { menuPlacement } from "@/grid/menu";
 
 describe("ChipMenu", () => {
   /** A second right-click closed the menu and went on to the document

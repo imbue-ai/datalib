@@ -282,8 +282,8 @@ SELECT severity, scope_key, sample, first_seen_at_utc
   which the phase runs.
 - `skipped:…`: an entry Garmin listed with no id, so it was not stored.
 
-A FIT file that is held but cannot be decoded is a warning row with
-stage `time_series` in the `problems` table of
+A FIT file that is held but cannot be decoded is a warning row
+in the `problems` table of
 `<group>/render_time_series/time_series.doltlite_db`, not here.
 
 **2. What is still owed.** The download keeps what each record is held

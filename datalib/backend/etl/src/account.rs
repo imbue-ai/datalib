@@ -14,8 +14,6 @@ use sqlx::{Sqlite, SqliteConnection, SqlitePool, Transaction};
 use crate::bulk::bulk_upsert_first_seen_in_tx;
 use crate::doltlite_raw::{self as dr, quote_ident, WirePayload, WirePayloadRow as _};
 use crate::download_problems::ProblemKey;
-use crate::key_range::prefix_end;
-use datalib_problems::ProblemRow;
 
 pub const TABLE: &str = "account";
 
@@ -111,7 +109,7 @@ pub async fn carry_into_account(conn: &mut SqliteConnection, from: &str) -> Resu
             .await
             .with_context(|| format!("carry the account: {statement}"))?;
     }
-    rekey_problems(conn, from, None).await
+    dr::rekey_problems_of(conn, from, |id| Some(ProblemKey::record(TABLE, id))).await
 }
 
 /// For a rung: the row a source keyed by the literal `me` takes the
@@ -144,47 +142,10 @@ pub async fn rekey_me(conn: &mut SqliteConnection, field: &str) -> Result<()> {
     ] {
         sql.query().bind(id).execute(&mut *conn).await?;
     }
-    rekey_problems(conn, TABLE, Some(id)).await
-}
-
-/// Each problem keyed `<from>:<id>` is keyed `account:<id>`; given `me`,
-/// only the one keyed `<from>:me`, which is keyed `account:<me>`.
-async fn rekey_problems(conn: &mut SqliteConnection, from: &str, me: Option<&str>) -> Result<()> {
-    if !dr::table_exists(&mut *conn, "problems").await? {
-        return Ok(());
-    }
-    let prefix = ProblemKey::records_of(from);
-    let end = prefix_end(&prefix).context("a prefix with an end")?;
-    let rows = sql!(
-        "etl.account.list_problems_of_table",
-        "SELECT * FROM problems WHERE scope_key >= ? AND scope_key < ?"
-    )
-    .query()
-    .bind(&prefix)
-    .bind(&end)
-    .fetch_all(&mut *conn)
-    .await?;
-    for r in &rows {
-        let row = ProblemRow::from_row(r)?;
-        let id = match (&row.scope_key[prefix.len()..], me) {
-            (id, None) => id,
-            ("me", Some(me)) => me,
-            _ => continue,
-        };
-        let new = row.clone().rekeyed(ProblemKey::record(TABLE, id).as_str());
-        sql!(
-            "etl.account.rekey_problem",
-            "UPDATE OR REPLACE problems SET problem_uuid = ?, scope_key = ? WHERE problem_uuid = ?"
-        )
-        .query()
-        .bind(&new.problem_uuid)
-        .bind(&new.scope_key)
-        .bind(&row.problem_uuid)
-        .execute(&mut *conn)
-        .await
-        .with_context(|| format!("rekey the problem of {}", row.scope_key))?;
-    }
-    Ok(())
+    dr::rekey_problems_of(conn, TABLE, |held| {
+        (held == "me").then(|| ProblemKey::record(TABLE, id))
+    })
+    .await
 }
 
 #[cfg(test)]
@@ -259,9 +220,9 @@ mod tests {
             let pool = open(&p, &ddl).await.unwrap();
             let problem = |uuid: &str, key: &str| {
                 format!(
-                    "INSERT INTO problems (problem_uuid, source_id, stage, severity, outcome, \
+                    "INSERT INTO problems (problem_uuid, source_id, severity, \
                      reason, scope_kind, scope_key, sample, first_seen_at_utc, changed_at_utc) \
-                     VALUES ('{uuid}', '', 'fetch', 'warning', 'ok', 'not_found', 'entity', \
+                     VALUES ('{uuid}', '', 'warning', 'not_found', 'entity', \
                      '{key}', 'gone', '2364-04-01', '2364-04-01')"
                 )
             };

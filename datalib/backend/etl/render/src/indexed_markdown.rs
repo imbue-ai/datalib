@@ -26,7 +26,7 @@ use datalib_schema::contact_records::DDL as CONTACT_RECORDS_DDL;
 use datalib_schema::datalib_nodes::{DatalibNode, DDL as DATALIB_NODES_DDL};
 use datalib_schema::edges::DDL as EDGES_DDL;
 use datalib_schema::problem_nodes::ProblemNodeRow;
-use datalib_schema::problems::{ProblemRow, Stage};
+use datalib_schema::problems::ProblemRow;
 use datalib_schema::providers::Provider;
 use datalib_schema::render_cursor::{RenderCursorRow, DDL as RENDER_CURSOR_DDL};
 use datalib_schema::render_inputs::{DDL as RENDER_INPUTS_DDL, INDEX_DDL as RENDER_INPUTS_INDEX};
@@ -2621,9 +2621,7 @@ impl IndexedMarkdownStore {
         let mut wanted = Vec::with_capacity(found.len());
         let mut news = Vec::new();
         for row in &found {
-            let Some(node) = problem::node_found_now(row, &finder.step_id, &nodes, &now) else {
-                continue;
-            };
+            let node = problem::node_found_now(row, &finder.step_id, &nodes, &now);
             let held = earlier.get(&node.uuid);
             let rows = node
                 .rows(finder.provider, finder.provider.label())?
@@ -3116,9 +3114,8 @@ impl IndexedMarkdownStore {
                 let nodes: Vec<&problem::HeldNode> =
                     uuids.iter().filter_map(|uuid| held.get(*uuid)).collect();
                 let filing = problem::filing_of_download(row, step_id, &nodes);
-                if let Some(node) = problem::node_of(row, step_id, filing) {
-                    wanted.push(node.rows(provider, provider.label())?);
-                }
+                let node = problem::node_of(row, step_id, filing);
+                wanted.push(node.rows(provider, provider.label())?);
             }
             let before: Vec<ProblemNodeRow> = PROBLEM_NODES_OF_STEP
                 .query_as()
@@ -3133,8 +3130,8 @@ impl IndexedMarkdownStore {
     }
 
     /// A store from below [`LADDER`]'s second rung has its problems in
-    /// `problems` and no node for any: file them, those of the download
-    /// aside, which the next render files.
+    /// `problems` and no node for any: file them, but for the download's,
+    /// which the next render files, and a finding that nothing was lost.
     fn file_the_problems(&self) -> Result<()> {
         self.transaction(|| {
             blocking(async {
@@ -3153,10 +3150,11 @@ impl IndexedMarkdownStore {
                 }
                 let found: Vec<ProblemRow> = sql!(
                     "etl.render.store.list_problems_of_an_earlier_build",
-                    "SELECT * FROM problems WHERE stage <> ? ORDER BY problem_uuid"
+                    "SELECT * FROM problems \
+                      WHERE stage <> 'fetch' AND severity <> 'info' AND reason <> 'noted' \
+                      ORDER BY problem_uuid"
                 )
                 .query()
-                .bind(Stage::Fetch.as_str())
                 .fetch_all(&mut **conn)
                 .await
                 .context("read an earlier build's problems")?
@@ -3210,7 +3208,7 @@ mod cost_tests;
 mod tests {
     use super::*;
     use datalib_schema::datalib_nodes::DatalibNode;
-    use datalib_schema::problems::{Outcome, Problem, Reason, Scope, Stage};
+    use datalib_schema::problems::{Problem, Reason, Scope, Severity, Stage};
     use datalib_schema::providers::Provider;
 
     use datalib_sql::{test_sql, test_sql_id, Sql};
@@ -4583,9 +4581,8 @@ mod tests {
             Stage::DatalibNode,
             Scope::Markdown(scope),
             Some(uuid),
-            Outcome::Nulled,
+            Severity::Warning,
             Problem::field("created_at", Reason::CoercionFailed, "not-a-date"),
-            Some(7),
         )
     }
 
@@ -5025,9 +5022,8 @@ mod tests {
             Stage::Render,
             Scope::Markdown("md-1"),
             Some("md-1"),
-            Outcome::Dropped,
+            Severity::Error,
             Problem::record(Reason::RenderFailed, "pdftotext: exit 1"),
-            Some(7),
         );
         s.put_document_problems("md-1", std::slice::from_ref(&failed))
             .unwrap();
@@ -5069,9 +5065,8 @@ mod tests {
             Stage::Render,
             Scope::Markdown(document),
             Some(document),
-            Outcome::Dropped,
+            Severity::Error,
             Problem::record(Reason::RenderFailed, "pdftotext: exit 1"),
-            Some(7),
         )
     }
 
@@ -5156,9 +5151,8 @@ mod tests {
             Stage::Fetch,
             Scope::Entity(key),
             field,
-            Outcome::Dropped,
+            Severity::Error,
             Problem::record(Reason::FetchFailed, "HTTP 503"),
-            None,
         )
         .stamped(None, "2026-12-15T00:00:00Z", None)
     }
@@ -5266,9 +5260,9 @@ mod tests {
     }
 
     /// What the builds up to rung 3 also kept: each problem in a table of
-    /// its own, and the download's records by node.
-    fn keep_them_in_a_table(s: &IndexedMarkdownStore, rows: &[ProblemRow]) {
-        use datalib_etl::bulk::BulkUpsertable as _;
+    /// its own, under the stage that found it, and the download's records
+    /// by node. Such a build also kept findings that were no problem.
+    fn keep_them_in_a_table(s: &IndexedMarkdownStore, rows: &[(&str, ProblemRow)]) {
         blocking(async {
             for (_, ddl) in [
                 PROBLEMS_OF_AN_EARLIER_BUILD,
@@ -5280,17 +5274,33 @@ mod tests {
                     .await
                     .unwrap();
             }
-            for row in rows {
-                let insert = Sql::dynamic(
-                    test_sql_id!(),
-                    datalib_etl::bulk::insert_sql::<ProblemRow>(),
-                );
-                row.clone()
-                    .stamped(None, "2025-05-05T00:00:00.000000+00:00", None)
-                    .bind_into(insert.query())
-                    .execute(&s.pool)
-                    .await
-                    .unwrap();
+            let insert = test_sql!(
+                "INSERT INTO problems (problem_uuid, source_id, stage, severity, outcome, \
+                 reason, scope_kind, scope_key, item_uuid, field, sample, first_seen_at_utc, \
+                 changed_at_utc) VALUES (?, ?, ?, ?, 'ok', ?, ?, ?, ?, ?, ?, \
+                 '2025-05-05T00:00:00.000000+00:00', '2025-05-05T00:00:00.000000+00:00')"
+            );
+            for (stage, row) in rows {
+                for (uuid, severity) in [
+                    (row.problem_uuid.clone(), row.severity.as_str()),
+                    (format!("{}-finding", row.problem_uuid), "info"),
+                ] {
+                    insert
+                        .query()
+                        .bind(uuid)
+                        .bind(&row.source_id)
+                        .bind(*stage)
+                        .bind(severity)
+                        .bind(row.reason.as_str())
+                        .bind(row.scope_kind.as_str())
+                        .bind(&row.scope_key)
+                        .bind(&row.item_uuid)
+                        .bind(&row.field)
+                        .bind(&row.sample)
+                        .execute(&s.pool)
+                        .await
+                        .unwrap();
+                }
             }
         });
     }
@@ -5359,7 +5369,7 @@ mod tests {
             .unwrap();
         s.file_download_problems("src/ingest", &[missed("things:1")], |_, _| Vec::new())
             .unwrap();
-        keep_them_in_a_table(&s, &[problem("p", "md-1")]);
+        keep_them_in_a_table(&s, &[("render", problem("p", "md-1"))]);
         as_below_rung_5(&s.pool);
         blocking(async {
             datalib_store_meta::write(
@@ -5407,7 +5417,11 @@ mod tests {
         assert_eq!(wanted.len(), 2);
         keep_them_in_a_table(
             &s,
-            &[problem("p", "md-2"), failed("md-1"), missed("things:1")],
+            &[
+                ("datalib_node", problem("p", "md-2")),
+                ("render", failed("md-1")),
+                ("fetch", missed("things:1")),
+            ],
         );
         as_below_rung_5(&s.pool);
         blocking(async {
@@ -5474,9 +5488,8 @@ mod tests {
             Stage::Parse,
             Scope::Entity("users:u1"),
             None,
-            Outcome::Dropped,
+            Severity::Error,
             Problem::record(Reason::Undeserializable, "{"),
-            Some(7),
         );
         s.put_entity_problems(&["users"], &[unreadable]).unwrap();
         assert_eq!(
@@ -5532,9 +5545,8 @@ mod tests {
                 Stage::Parse,
                 Scope::Entity(entity),
                 None,
-                Outcome::Dropped,
+                Severity::Error,
                 Problem::record(Reason::Undeserializable, "{"),
-                Some(7),
             )
         };
         s.put_entity_problems(

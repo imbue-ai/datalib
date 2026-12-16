@@ -14,7 +14,7 @@ use datalib_etl_render::title::Title;
 use datalib_id::{IdNamespace, Identity};
 use datalib_schema::data_nodes::{DataNodeRow, Lineage};
 use datalib_schema::datalib_nodes::DatalibNode;
-use datalib_schema::problems::{Outcome, Problem, ProblemRow, Reason, Scope, Stage};
+use datalib_schema::problems::{Problem, ProblemRow, Reason, Scope, Severity, Stage};
 use datalib_schema::providers::Provider;
 use datalib_schema::row_images::RowImage;
 use datalib_uri::file_link;
@@ -102,9 +102,8 @@ fn place_of(
                 Stage::Render,
                 Scope::Markdown(&note.id),
                 Some(uuid),
-                Outcome::Nulled,
+                Severity::Warning,
                 Problem::field("location", Reason::CoercionFailed, &written),
-                Some(RENDER_VERSION),
             ));
             None
         }
@@ -215,7 +214,7 @@ fn cut_body(
                         .geo(place)
                         .words(words(&says).text)
                         .document_uuid(in_note.parent_uuid.clone())
-                        .build_or_record(source_id, &note.id, RENDER_VERSION, problems),
+                        .build_or_record(source_id, &note.id, problems),
                 );
                 Section::in_box(&node.uuid, msg_class(PROVIDER, &[PAGE_PART]), says)
             }
@@ -270,9 +269,8 @@ fn repeated_id(source_id: &str, note: &MarkdownFileRow, uuid: &str, why: &str) -
         Stage::Render,
         Scope::Markdown(&note.id),
         Some(uuid),
-        Outcome::Nulled,
+        Severity::Warning,
         Problem::explained(Reason::Ignored, Some("id".to_string()), why),
-        Some(RENDER_VERSION),
     )
 }
 
@@ -358,7 +356,7 @@ pub fn render_note(
         .words(words(&said).text)
         .source_url(url)
         .document_uuid(Some(id.uuid.clone()))
-        .build_or_record(source_id, &note.id, RENDER_VERSION, &mut problems);
+        .build_or_record(source_id, &note.id, &mut problems);
 
     RenderedDocument {
         heading: None,

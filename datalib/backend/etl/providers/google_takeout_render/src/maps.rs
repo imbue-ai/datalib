@@ -21,7 +21,7 @@ use datalib_id::Identity;
 use datalib_schema::data_nodes::{DataNodeRow, Lineage};
 use datalib_schema::datalib_nodes::DatalibNode;
 use datalib_schema::kinds::Kind;
-use datalib_schema::problems::{Outcome, Problem, ProblemRow, Reason, Scope, Stage};
+use datalib_schema::problems::{Problem, ProblemRow, Reason, Scope, Severity, Stage};
 use datalib_schema::providers::Provider;
 use datalib_time::record_stamp_from_unix_millis_at;
 use serde_json::Value;
@@ -537,7 +537,7 @@ fn rendered(source_id: &str, key: &str, document: Document) -> RenderedDocument 
         )
         .is_document(true)
         .item_count(Some(places.len().max(1) as i64))
-        .build_or_record(source_id, &uuid, RENDER_VERSION, &mut problems),
+        .build_or_record(source_id, &uuid, &mut problems),
     );
     for place in places.iter() {
         let says = place.drawn_in_list();
@@ -548,7 +548,7 @@ fn rendered(source_id: &str, key: &str, document: Document) -> RenderedDocument 
                 blocks::row_words(&says),
             )
             .item_count(Some(1))
-            .build_or_record(source_id, &uuid, RENDER_VERSION, &mut problems),
+            .build_or_record(source_id, &uuid, &mut problems),
         );
         sections.push(Section::in_box(
             &place.id.uuid,
@@ -563,9 +563,8 @@ fn rendered(source_id: &str, key: &str, document: Document) -> RenderedDocument 
                 Stage::Parse,
                 Scope::Markdown(&uuid),
                 Some(&n.id.uuid),
-                Outcome::Nulled,
+                Severity::Warning,
                 p.clone(),
-                Some(RENDER_VERSION),
             )
         }));
     }

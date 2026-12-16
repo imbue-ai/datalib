@@ -219,7 +219,7 @@ Markdown keeps no record of what is owed. Every sync compares the folder with wh
 sync with no problems the store matches the folder. Read `problems`:
 
 ```sql
-SELECT scope_key, severity, outcome, sample
+SELECT scope_key, severity, sample
   FROM problems
  WHERE scope_key = 'listing:files'
     OR scope_key LIKE 'files:%'
@@ -233,7 +233,7 @@ SELECT scope_key, severity, outcome, sample
   a file over `max_bytes` (severity `warning`, reason
   `over_size_limit`; it keeps whatever text an earlier sync stored).
 - `ingested_files:markdown/files:<path>`: a file that is not UTF-8, stored with
-  replaced bytes (outcome `nulled`). It stays until the file changes.
+  replaced bytes (reason `coercion_failed`). It stays until the file changes.
 
 Every stored note and image has a stamp in `ingested_files`. A note
 with no stamp would mean a write that did not finish:

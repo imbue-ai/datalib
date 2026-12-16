@@ -374,7 +374,7 @@ pub fn build(
         .words(body)
         .source_url(Some(facts.url.clone()))
         .document_uuid(Some(facts.id.uuid.clone()))
-        .build_or_record(source_id, project_id, RENDER_VERSION, &mut problems);
+        .build_or_record(source_id, project_id, &mut problems);
     let named = section_nodes.into_iter().map(|node| {
         let words = node.name.clone().unwrap_or_default();
         (node, words)
@@ -389,7 +389,7 @@ pub fn build(
                 .source_label(SOURCE_LABEL)
                 .words(words)
                 .document_uuid(Some(facts.id.uuid.clone()))
-                .build_or_record(source_id, project_id, RENDER_VERSION, &mut problems)
+                .build_or_record(source_id, project_id, &mut problems)
         })
         .collect();
     rows.splice(0..0, doc_row.into_iter().chain(section_rows));
@@ -669,12 +669,7 @@ impl Out<'_, '_, '_> {
             .document_uuid(Some(self.facts.id.uuid.clone()))
             .lineage(&self.task_at(t))
             .sort_key((t.order() != i64::MAX).then(|| order_key(t.order())))
-            .build_or_record(
-                &self.facts.source_id,
-                t.id,
-                RENDER_VERSION,
-                &mut self.problems,
-            );
+            .build_or_record(&self.facts.source_id, t.id, &mut self.problems);
         self.rows.extend(built);
         self.items += 1;
 
@@ -823,12 +818,7 @@ impl Out<'_, '_, '_> {
             .upstream_entity_kind(Some(id.entity_kind.to_string()))
             .document_uuid(Some(self.facts.id.uuid.clone()))
             .lineage(&at)
-            .build_or_record(
-                &self.facts.source_id,
-                note_id,
-                RENDER_VERSION,
-                &mut self.problems,
-            );
+            .build_or_record(&self.facts.source_id, note_id, &mut self.problems);
         self.rows.extend(built);
         self.items += 1;
     }

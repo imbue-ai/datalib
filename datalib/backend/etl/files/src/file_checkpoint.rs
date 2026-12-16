@@ -84,7 +84,7 @@ pub async fn record_file_with_problem(
     tx: &mut Transaction<'_, Sqlite>,
     scope: &str,
     file: &ScannedFile,
-    problem: Option<(datalib_problems::Outcome, datalib_problems::Problem)>,
+    problem: Option<(datalib_problems::Severity, datalib_problems::Problem)>,
     now: &IsoOffsetTimestamp,
 ) -> Result<()> {
     replace_file_problem(tx, scope, &file.rel, problem, now).await?;
@@ -146,15 +146,15 @@ async fn replace_file_problem(
     tx: &mut Transaction<'_, Sqlite>,
     scope: &str,
     rel: &str,
-    problem: Option<(datalib_problems::Outcome, datalib_problems::Problem)>,
+    problem: Option<(datalib_problems::Severity, datalib_problems::Problem)>,
     now: &IsoOffsetTimestamp,
 ) -> Result<()> {
     use datalib_etl::download_problems::{take_fetch_problems, write_fetch_problems};
     let key = file_problem_key(scope, rel);
     let earlier = take_fetch_problems(tx, &key).await?;
     match problem {
-        Some((outcome, problem)) => {
-            write_fetch_problems(tx, &key, outcome, [problem], &earlier, now).await
+        Some((severity, problem)) => {
+            write_fetch_problems(tx, &key, severity, [problem], &earlier, now).await
         }
         None => Ok(()),
     }
@@ -439,10 +439,10 @@ mod tests {
     }
 
     async fn stamp(e: &Env, scope: &str, f: &ScannedFile, unusable: Option<&str>) {
-        use datalib_problems::{Outcome, Problem, Reason};
+        use datalib_problems::{Problem, Reason, Severity};
         let problem = unusable.map(|d| {
             (
-                Outcome::Dropped,
+                Severity::Error,
                 Problem::record(Reason::Undeserializable, d),
             )
         });

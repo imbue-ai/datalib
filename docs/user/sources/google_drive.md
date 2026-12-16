@@ -189,7 +189,7 @@ stored copy is of.
    - `files:<file id>`: a file whose fetch failed (an error when no
      version of it is held; a warning when an older version is), or
      whose version was kept with an export or an image missing. That
-     last is a warning with outcome `nulled`, one row for each cause:
+     last is a warning, one row for each cause:
      - `over_size_limit` for exports Google declined past its 10 MB
        limit, and again for images too large to download;
      - `forbidden` for exports the owner turned off;
@@ -201,7 +201,7 @@ stored copy is of.
      that cause.
    - `revision_exports:<id>`: an old revision's export that failed, or
      that Drive no longer has or will not give past the size cap (a
-     warning, outcome `dropped`);
+     warning);
    - `listing:files`, `listing:folders`, `listing:drives`: a listing
      that stopped part-way, or that Drive itself called incomplete;
    - `listing:shortcuts`: the shortcut listing stopped part-way, so

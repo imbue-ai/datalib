@@ -390,7 +390,7 @@ describe("runChipAction", () => {
     expect(h.openCard.mock.calls).toEqual([
       [personSource("email:riker@enterprise.org", { seenIn: null })],
     ]);
-    expect(justOpened.value).toEqual({ subject: "email:riker@enterprise.org" });
+    expect(justOpened.value).toEqual({ subject: "email:riker@enterprise.org", adding: true });
     await runChipAction("open", SLACK, host());
     expect(justOpened.value).toBeNull();
   });

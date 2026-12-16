@@ -398,6 +398,21 @@ suggestion finds nothing until you say Yes to it. The app draws what you
 said with ✊, so it is told from a source's own
 ([the Annotations app](annotations_app.md)).
 
+**To say something about many results at once**, select them, in List or
+in Table:
+
+- ⌘-click (Ctrl-click) adds or takes one away, Shift-click extends the
+  selection, and ⌘A takes every result loaded. Both views show the same
+  selection.
+- Right-click any of them, or press *Annotate*, for stars, thumbs and
+  labels, *New label…* included. A tick is for what all of them have, and
+  "mixed" for what only some do.
+- Or press 1 to 5 for stars, and 0 to clear them.
+- Or drag them onto a label under Annotations in the sidebar. Dragged
+  onto a folder of Home, they are kept there as links.
+- ⌘Z (Ctrl+Z), or *Undo* on the message at the bottom, takes back the
+  last of these.
+
 ## `me`
 
 `from:me`, `to:me`, `with:me` and the rest find you, in every source
@@ -407,10 +422,10 @@ that can say which person is you. `me` matches:
   phone's message backup, an AI chat), and, in a phone's backup, the
   recipient of every message someone else sent you;
 - every handle a source says belongs to the account it mirrors;
-- every handle linked to a contact you marked as you: tick *This is
-  me* under *Your contact* on its person card. Link an old address, a
-  second number or your Notion user to that contact and `me` finds
-  them too, from the next search on.
+- every handle on a contact you marked as you: choose *This is me* from
+  the ⋯ menu on its page. Add an old address, a second number or your
+  Notion user to that contact and `me` finds them too, from the next
+  search on.
 
 A handle counts in every source once one source has said it is yours.
 If your mailbox is `picard@enterprise.org`, a calendar event organized
@@ -463,7 +478,13 @@ you marked as you.
 
 ## Sorting and grouping
 
-A search with words comes best match first, and one without newest first.
+A search with words comes best match first, and one without newest first,
+with the newest at the top in the List and the Table alike. Where some of it
+is still to come, a calendar's meetings ahead, the Table opens at now: scroll
+up for those, and **Now** brings you back. What arrives while a sync runs
+shows at the top if you are there, until it would push the row you picked out
+of sight; if you have scrolled on, the Table stays where you are reading.
+
 The app's **Sort** control and the table's column headers ask for another
 order; so do `--sort` and `sort=`:
 

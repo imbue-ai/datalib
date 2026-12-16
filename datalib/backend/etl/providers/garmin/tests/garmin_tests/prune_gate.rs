@@ -149,18 +149,17 @@ impl Account {
         n
     }
 
-    /// Every fetch-stage `problems` row, `scope_key → sample`.
+    /// Every `problems` row, `scope_key → sample`.
     pub(crate) async fn problems(&self) -> BTreeMap<String, String> {
         let pool = datalib_pin::open_reader(&db_path_for(&self.raw))
             .await
             .unwrap();
-        let rows: Vec<(String, String)> = test_sql!(
-            "SELECT scope_key, sample FROM problems WHERE stage = 'fetch' ORDER BY scope_key"
-        )
-        .query_as()
-        .fetch_all(&pool)
-        .await
-        .unwrap();
+        let rows: Vec<(String, String)> =
+            test_sql!("SELECT scope_key, sample FROM problems ORDER BY scope_key")
+                .query_as()
+                .fetch_all(&pool)
+                .await
+                .unwrap();
         pool.close().await;
         rows.into_iter().collect()
     }

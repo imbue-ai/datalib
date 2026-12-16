@@ -522,7 +522,7 @@ and no resolver.
 |---|---|---|---|
 | **click** | nothing (in a grid, it selects the row); with a modifier, a web, mail or phone link opens outside the app, as any link does | nothing (in a grid, it selects the row) | the same |
 | **double-click** | the person card (`personView`): your contact and each source's record of them, the source the chip was seen in first | the source's card (`sourceView`), how it syncs | its group's card, scrolled to the step's section |
-| **right-click** | `chipMenu`: open the person card; compose mail to an email address; copy the identifier, the name or both; everything with them (`with:`); add them to your contacts, which opens their card | `entityChipMenu`: open its card; then its Sources row's entries — Browse, Sync now or Stop, Turn off or on, Edit settings, Rename, history, Compare, step log, sync dashboard, reveal, copy path, Reset, Remove; then copy the id, the name or both | the same, for the step's row, which has no Rename |
+| **right-click** | `chipMenu`: open the person card; compose mail to an email address; copy the identifier, the name or both; everything with them (`with:`); *Add to a contact…*, which opens their page with the search box | `entityChipMenu`: open its card; then its Sources row's entries — Browse, Sync now or Stop, Turn off or on, Edit settings, Rename, history, Compare, step log, sync dashboard, reveal, copy path, Reset, Remove; then copy the id, the name or both | the same, for the step's row, which has no Rename |
 | **hover** | the tooltip: who, the identifier, what each source calls them, their other handles | the tooltip: name and id, its type, its status | the same |
 | **copy** | `Will Riker <riker@enterprise.org>` as text, a working `mailto:` link as HTML | `Work Slack (datalib:node/slack-<uuid>)`, and the link | the same |
 
@@ -545,8 +545,8 @@ decided**: which chip a press landed on (`chipElAt`, `chipOf`), what its
 double-click opens (`chipCardSource`), its menu (`chipMenuOf`, every
 kind's entries in the one order `CHIP_ACTIONS` gives), and what each
 entry does (`runChipAction`). A surface only draws the menu — the
-floating `ChipMenu.ce.vue` over a document or a card, a grid's context
-menu, the search field's tooltip — and hands it a `ChipHost` saying
+floating `ChipMenu.ce.vue` over a document, a card or a grid's row, the
+search field's tooltip — and hands it a `ChipHost` saying
 what it can do there: open a card, search in place. The
 search grid narrows its own query for "Everything with" and replaces it
 for a group chip's own Browse; everywhere else both open a search

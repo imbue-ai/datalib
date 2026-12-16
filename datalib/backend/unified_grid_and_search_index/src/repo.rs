@@ -260,6 +260,10 @@ pub trait IndexRepo: Send + Sync {
     /// wrote and the name it wrote the most under.
     async fn authors(&self) -> Result<Vec<crate::authors::Author>, RepoError>;
 
+    /// Every handle a source gave a name, whether it wrote anything or
+    /// not, with one of its names.
+    async fn named(&self) -> Result<Vec<(String, String)>, RepoError>;
+
     /// List rendered documents (their document rows), newest first,
     /// for the document-picker card. Returns an empty Vec for an empty
     /// or missing store — like [`datalib_node_refs_for_documents`](Self::datalib_node_refs_for_documents),

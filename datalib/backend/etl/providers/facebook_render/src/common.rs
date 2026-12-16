@@ -14,7 +14,7 @@ use datalib_etl_render::blocks::Block;
 use datalib_etl_render::inputs::Inputs;
 use datalib_handle::Handle;
 use datalib_id::Identity;
-use datalib_schema::problems::{Problem, Reason, Severity};
+use datalib_schema::problems::{Problem, Reason};
 use datalib_schema::providers::Provider;
 use serde_json::Value;
 
@@ -284,7 +284,6 @@ pub fn unread_labels(record: &Value, read: &[&str]) -> Vec<Problem> {
                     &shape_of(lv),
                 )
                 .at(format!("/label_values/{i}"))
-                .severity(Severity::Warning)
             })
         })
         .collect()

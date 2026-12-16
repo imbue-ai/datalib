@@ -91,7 +91,7 @@ test("a photo has the document card's title bar and scrolls, from search and fro
   await page.goto(cardAt(`searchView(${JSON.stringify({ q })})`));
   await view("List").click();
   await shownCards(page)
-    .getByRole("list", { name: "Results" })
+    .getByRole("listbox", { name: "Results" })
     .locator(".sc-result", { hasText: photo.title })
     .click({ timeout: DRAWN });
   await expectDrawnAsADocument(page, viewPane(page).locator(".chat-preview"), photo);

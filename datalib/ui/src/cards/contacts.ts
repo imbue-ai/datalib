@@ -17,7 +17,6 @@ import { throttled } from "./throttled";
 import { pushToast } from "@/toasts";
 import { UNIFIED_GRID_AND_SEARCH_INDEX, appletAbsent, type ColumnSpec } from "@/api";
 import { changed, subscribeLive, type RootEvent } from "@/live";
-import type { ContactEdit, DraftView, Saved } from "./contactEdit";
 import type { UnfiledRow, Wrote } from "./contactsTable";
 
 export const CONTACTS_APPLET = "/applet/datalib_contacts";
@@ -55,6 +54,24 @@ export type NormalizedContact = {
 };
 
 export type ContactSummary = { contact_id: string; name: string };
+
+/** `datalib_contacts::FieldKind`, hand-kept. */
+export type FieldKind =
+  "email" | "phone" | "organization" | "title" | "birthday" | "address" | "url" | "other";
+
+/** What a contact holds beside its handles (`datalib_contacts::drafts`,
+ *  hand-kept). */
+export type ContactEdit = {
+  name: string;
+  note: string | null;
+  fields: {
+    kind: FieldKind;
+    label: string | null;
+    value: string;
+    /** The value as a handle, where it is one. */
+    handle?: string | null;
+  }[];
+};
 
 /** Each number written with no country code, as its record writes it, with
  *  the full numbers a source knows that it may be. */
@@ -357,7 +374,7 @@ export function chipMenu(
   if (named) out.push({ id: "copy-both", label: `Copy “${copyText(handle, name)}”` });
   out.push({ id: "search", label: `Everything with ${name}`, separator: true });
   if (canAdd && who.mine.length === 0) {
-    out.push({ id: "add", label: "Add to contacts…", separator: true });
+    out.push({ id: "add", label: "Add to a contact…", separator: true });
   }
   return out;
 }
@@ -546,7 +563,7 @@ export async function contactCounts(): Promise<Record<string, Wrote>> {
   return ((await r.json()) as { counts: Record<string, Wrote> }).counts;
 }
 
-/** Everyone who wrote and is on no contact, most first, as a typed table;
+/** Everyone on no contact, who wrote the most first, as a typed table;
  *  with `notReal`, the senders marked not real too. */
 export async function unfiledPeople(
   notReal: boolean,
@@ -609,17 +626,6 @@ export async function linkHandle(
   contactsById.revalidate();
 }
 
-/** Your contact's label for one of its handles ("work"); null clears it. */
-export async function setHandleLabel(
-  handle: string,
-  contactId: string,
-  label: string | null,
-): Promise<void> {
-  await post("/handle_label", { handle, contact_id: contactId, label: label?.trim() || null });
-  people.dropAnswers(withItsContacts(handle, holderIds(handle)));
-  contactsById.revalidate();
-}
-
 export type NewPerson = {
   name: string;
   handles: string[];
@@ -674,7 +680,8 @@ export async function unlinkHandle(handle: string, contactId: string): Promise<v
   contactsById.revalidate();
 }
 
-/** When `handle` stopped working for `contactId`, or `null` for working. */
+/** Record that `handle` had stopped working for `contactId` by `by`, a
+ *  partial date, or, with `null`, that it works again. */
 export async function setStoppedWorking(
   handle: string,
   contactId: string,
@@ -682,6 +689,13 @@ export async function setStoppedWorking(
 ): Promise<void> {
   await post("/stopped_working", { handle, contact_id: contactId, by });
   people.dropAnswers(withItsContacts(handle, holderIds(handle)));
+  contactsById.revalidate();
+}
+
+/** Give your contact another name, at once. */
+export async function renameContact(contactId: string, name: string): Promise<void> {
+  await post("/rename", { contact_id: contactId, name });
+  people.revalidate();
   contactsById.revalidate();
 }
 
@@ -730,82 +744,9 @@ export async function rejectReview(subjects: string[]): Promise<number> {
   return r.turned_down;
 }
 
-// ── Editing a contact on its card ─────────────────────────────────────
-// The name, note and fields go through the contact's draft, which no
-// reader sees until a save publishes it; a photo changes at once.
-
-const contactPath = (id: string) => `/contact/${encodeURIComponent(id)}`;
-
-/** The contact as published: what every reader sees. */
+/** The contact's name, note and fields, as published. */
 export function publishedEdit(contactId: string): Promise<ContactEdit> {
-  return call<ContactEdit>(`${contactPath(contactId)}/edit`);
-}
-
-/** The contact's draft, or null when it has none. */
-export async function draftOf(contactId: string): Promise<DraftView | null> {
-  const r = await fetch(`${CONTACTS_APPLET}${contactPath(contactId)}/draft`);
-  if (r.status === 404) return null;
-  if (!r.ok) throw new Error(`draft → ${r.status}: ${await r.text()}`);
-  return (await r.json()) as DraftView;
-}
-
-/** The contact's draft, cut now if it has none. */
-export function openDraft(contactId: string): Promise<DraftView> {
-  return call<DraftView>(`${contactPath(contactId)}/draft`, { method: "POST" });
-}
-
-/** Answers each field's value as a handle, by field id, where it is one. */
-export async function autosaveDraft(
-  contactId: string,
-  edit: ContactEdit,
-): Promise<Record<string, string>> {
-  const r = await call<{ handles: Record<string, string> }>(`${contactPath(contactId)}/draft`, {
-    method: "PUT",
-    body: JSON.stringify(edit),
-  });
-  return r.handles;
-}
-
-/** Publish the draft, each address and number in it becoming the
- *  contact's, unless the contact moved since `seen`, the published commit
- *  the card last showed (the answer is then the new view), or one of
- *  those is another contact's and `held` does not say whose (the answer
- *  names them). A save renames every chip of the contact. */
-export async function saveDraft(
-  contactId: string,
-  seen: string,
-  held: Record<string, WhenHeld> = {},
-): Promise<Saved> {
-  const saved = await post<Saved>(`${contactPath(contactId)}/draft/save`, { seen, held });
-  if (saved.outcome === "saved") {
-    people.revalidate();
-    contactsById.revalidate();
-  }
-  return saved;
-}
-
-export async function discardDraft(contactId: string): Promise<void> {
-  await call(`${contactPath(contactId)}/draft`, { method: "DELETE" });
-}
-
-/** The image types the contacts app takes for a photo
- *  (`contact_schema::DRAWABLE_PHOTO_TYPES`, hand-kept). */
-export const PHOTO_TYPES = ["image/png", "image/jpeg", "image/gif", "image/webp"];
-
-export async function setContactPhoto(contactId: string, photo: Blob): Promise<void> {
-  await call(`/photo/${encodeURIComponent(contactId)}`, {
-    method: "PUT",
-    headers: { "content-type": photo.type },
-    body: photo,
-  });
-  people.revalidate();
-  contactsById.revalidate();
-}
-
-export async function dropContactPhoto(contactId: string): Promise<void> {
-  await call(`/photo/${encodeURIComponent(contactId)}`, { method: "DELETE" });
-  people.revalidate();
-  contactsById.revalidate();
+  return call<ContactEdit>(`/contact/${encodeURIComponent(contactId)}/edit`);
 }
 
 // ── Who a handle is, for the whole app ────────────────────────────────
@@ -1257,6 +1198,12 @@ const SERVICE: Partial<Record<HandleKind, string>> = {
   facebook: "Facebook",
   google: "Google",
 };
+
+/** The service that minted `handle`, by name; null for one a person reads. */
+export function mintedBy(handle: string): string | null {
+  const kind = handleKind(handle);
+  return (kind && SERVICE[kind]) ?? null;
+}
 
 /** `name`, unless it is nothing but the id a service minted (the id, or
  *  its last part: `U_TROI` of `slack:T1/U_TROI`), as when a source knows

@@ -133,7 +133,7 @@ fn change(held: Vec<Found>, now: Vec<Found>) -> Change {
 }
 
 /// One row per id, the first in step order: two steps of one group are
-/// not meant to mint one id, since the stage is part of it, and the
+/// not meant to mint one id, since what each does is part of it, and the
 /// table keys on it.
 fn first_per_id(group: &str, rows: Vec<Found>) -> Vec<Found> {
     let mut seen = HashSet::new();
@@ -390,17 +390,16 @@ async fn set_read(conn: &mut Conn, group: &str, print: Option<&str>) -> Result<(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use datalib_schema::problems::{Outcome, Problem, Reason, Scope, Stage};
+    use datalib_schema::problems::{Problem, Reason, Scope, Severity, Stage};
 
     fn row(key: &str, sample: &str) -> Found {
         let row = ProblemRow::new(
             "enterprise",
-            Stage::Embed,
+            Stage::Run,
             Scope::Markdown(key),
             None,
-            Outcome::Dropped,
+            Severity::Error,
             Problem::record(Reason::RenderFailed, sample),
-            None,
         );
         Found {
             step_id: "enterprise/embed".to_string(),

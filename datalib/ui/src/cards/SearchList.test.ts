@@ -62,7 +62,14 @@ describe("SearchList", () => {
       sourceContacts: [],
     } as unknown as ReturnType<typeof people.lookup>);
     const list = mount(SearchList, {
-      props: { ctx, query: "carriage", active: true, sort: null },
+      props: {
+        ctx,
+        query: "carriage",
+        active: true,
+        sort: null,
+        selected: new Set<string>(),
+        current: null,
+      },
     });
     await vi.waitFor(async () => {
       await flushPromises();

@@ -316,12 +316,12 @@ fn cloud_placeholders(dataless: &[String]) -> Option<SkippedRecord> {
     };
     Some(SkippedRecord {
         entry: "cloud_placeholders".to_string(),
+        severity: Severity::Warning,
         problem: Problem::explained(
             Reason::DeliberateLoss,
             None,
             &format!("{count} in the cloud and not on this computer, so not read. One is {first}"),
-        )
-        .severity(Severity::Warning),
+        ),
     })
 }
 

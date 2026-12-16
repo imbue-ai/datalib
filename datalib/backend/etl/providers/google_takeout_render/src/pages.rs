@@ -9,7 +9,7 @@ use datalib_etl_chat_common::types::{NormalizedChat, NormalizedChatItem, SharedP
 use datalib_etl_google_takeout::ingest::schema_raw::{MyMapsPlacemarkRow, PlayBooksAnnotationRow};
 use datalib_etl_render::blocks::{em, strong, text, typed, Block};
 use datalib_etl_render::inputs::Inputs;
-use datalib_schema::problems::{Problem, Reason, Severity};
+use datalib_schema::problems::{Problem, Reason};
 use serde_json::Value;
 
 use crate::feeds::{self, by_file, FileRow, Row};
@@ -247,20 +247,17 @@ fn entry_item(source_id: &str, row: &Row) -> NormalizedChatItem {
         (Some("My bookmarks"), _) => crate::kinds::PLAY_BOOKS_BOOKMARK,
         (Some("Listening History"), _) => crate::kinds::PLAY_BOOKS_LISTENING_POSITION,
         (section, _) => {
-            problems.push(
-                Problem::explained(
-                    Reason::UncoveredType,
-                    Some("section".to_string()),
-                    &format!(
-                        "a section this render does not know: {}",
-                        section.map_or("none".to_string(), |s| format!(
-                            "string({} chars)",
-                            s.chars().count()
-                        ))
-                    ),
-                )
-                .severity(Severity::Warning),
-            );
+            problems.push(Problem::explained(
+                Reason::UncoveredType,
+                Some("section".to_string()),
+                &format!(
+                    "a section this render does not know: {}",
+                    section.map_or("none".to_string(), |s| format!(
+                        "string({} chars)",
+                        s.chars().count()
+                    ))
+                ),
+            ));
             crate::kinds::PLAY_BOOKS_ENTRY
         }
     };

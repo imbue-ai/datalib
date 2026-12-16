@@ -139,10 +139,7 @@ test("a step naming a group the config lacks says so on its Edit button", async 
     "Edit settings…",
   ).open();
   await expect(edit).toHaveClass(MENU_DISABLED);
-  await expect(edit.locator(".slick-menu-content")).toHaveAttribute(
-    "title",
-    /names a group the config doesn't declare/,
-  );
+  await expect(edit).toHaveAttribute("title", /names a group the config doesn't declare/);
 });
 
 test("a file that is not a config blocks the app, and unblocks it live", async ({

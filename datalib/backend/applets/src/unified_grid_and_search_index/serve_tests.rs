@@ -315,10 +315,11 @@ fn people_by_handle_gives_each_sources_account() {
     child.kill().ok();
 }
 
-/// The contacts list's counts and its Unfiled tab, from the grid's rows: a
-/// contact's count is what `from:contact:` finds, and Unfiled is everyone
-/// who wrote and is on no contact, not the library's owner or `me`, most
-/// first, with a sender marked not real only when asked for, and marked.
+/// The contacts list's counts and its *Not in contacts* tab: a contact's
+/// count is what `from:contact:` finds, and the tab is everyone on no
+/// contact, not the library's owner or `me`, whoever wrote the most first
+/// and who wrote nothing last, with a sender marked not real only when
+/// asked for, and marked.
 #[test]
 fn contacts_are_counted_as_from_finds_and_unfiled_is_everyone_else() {
     let root = tempfile::tempdir().unwrap();
@@ -399,6 +400,11 @@ fn contacts_are_counted_as_from_finds_and_unfiled_is_everyone_else() {
         .map(|r| r["items"].as_u64().unwrap())
         .collect();
     assert!(counts.windows(2).all(|w| w[0] >= w[1]), "{counts:?}");
+    assert_eq!(
+        counts.last(),
+        Some(&0),
+        "who a source only names is listed too: {counts:?}"
+    );
 
     let (_, body) = get(&socket, "/people/unfiled?not_real=true", Some(SECRET));
     let quarks = body["rows"]
@@ -1933,12 +1939,12 @@ fn a_search_finds_what_a_person_said_beside_the_sources() {
             .unwrap()
             .unwrap();
         store
-            .rate(&[format!("datalib:node/{other}")], Some(5), None)
+            .rate(&[format!("datalib:node/{other}")], Some(5), &[])
             .await
             .unwrap()
             .unwrap();
         store
-            .pick(std::slice::from_ref(&doc), Some(1), None)
+            .pick(std::slice::from_ref(&doc), Some(1), &[])
             .await
             .unwrap()
             .unwrap();

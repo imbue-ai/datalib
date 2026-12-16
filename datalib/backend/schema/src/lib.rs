@@ -126,13 +126,7 @@ mod tests {
         assert_eq!(super::problems::TABLES.len(), 1);
         assert_eq!(super::problems::DDL.len(), 1);
         let (_, cols) = super::problems::COLUMNS[0];
-        for want in [
-            "problem_uuid",
-            "scope_key",
-            "scope_kind",
-            "severity",
-            "outcome",
-        ] {
+        for want in ["problem_uuid", "scope_key", "scope_kind", "severity"] {
             assert!(cols.contains(&want), "missing {want}: {cols:?}");
         }
     }

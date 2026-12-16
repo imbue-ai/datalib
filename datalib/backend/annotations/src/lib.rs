@@ -682,7 +682,7 @@ impl Store {
         &self,
         targets: &[String],
         stars: Option<i64>,
-        shown_as: Option<&str>,
+        shown_as: &[Option<&str>],
     ) -> Result<Result<usize, Refused>> {
         self.set_one(targets, AnnotationKind::Rating, stars, shown_as)
             .await
@@ -693,7 +693,7 @@ impl Store {
         &self,
         targets: &[String],
         pick: Option<i64>,
-        shown_as: Option<&str>,
+        shown_as: &[Option<&str>],
     ) -> Result<Result<usize, Refused>> {
         self.set_one(targets, AnnotationKind::Pick, pick, shown_as)
             .await
@@ -704,7 +704,7 @@ impl Store {
         targets: &[String],
         kind: AnnotationKind,
         value: Option<i64>,
-        shown_as: Option<&str>,
+        shown_as: &[Option<&str>],
     ) -> Result<Result<usize, Refused>> {
         if let Some(v) = value {
             if let Err(why) = rules::check_value(kind, v) {
@@ -716,11 +716,9 @@ impl Store {
             Err(why) => return Ok(Err(why)),
         };
         let mut changed = 0;
-        for t in &targets {
-            if self
-                .person_sets(&Slot::one(t, kind).shown(shown_as), value)
-                .await?
-            {
+        for (i, t) in targets.iter().enumerate() {
+            let slot = Slot::one(t, kind).shown(shown_as.get(i).copied().flatten());
+            if self.person_sets(&slot, value).await? {
                 changed += 1;
             }
         }

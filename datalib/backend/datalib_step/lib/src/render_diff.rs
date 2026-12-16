@@ -410,7 +410,6 @@ pub fn render_diff_source(
             let ending = Ending {
                 fate: Fate::Swept,
                 inputs_unwritten: false,
-                render_version: None,
             };
             (render_unit.clone(), ending)
         })

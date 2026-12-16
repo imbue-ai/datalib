@@ -57,7 +57,7 @@ fn folded(mut rows: Vec<ProblemRow>) -> ProblemRow {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Outcome, Problem, Reason, Scope, Severity, Stage};
+    use crate::{Problem, Reason, Scope, Severity, Stage};
 
     fn missing(deck: &str, image: usize) -> ProblemRow {
         let path = format!("/slides/{image}/image");
@@ -66,9 +66,8 @@ mod tests {
             Stage::Render,
             Scope::Markdown(deck),
             None,
-            Outcome::Nulled,
+            Severity::Warning,
             Problem::field("image", Reason::BlobMissing, &path).at(path.clone()),
-            None,
         )
     }
 
@@ -100,14 +99,14 @@ mod tests {
 
     #[test]
     fn the_loudest_severity_is_kept() {
-        let info = ProblemRow {
-            severity: Severity::Info,
+        let warning = ProblemRow {
+            severity: Severity::Warning,
             ..missing("away-team", 0)
         };
         let error = ProblemRow {
             severity: Severity::Error,
             ..missing("away-team", 1)
         };
-        assert_eq!(one_per_id([info, error])[0].severity, Severity::Error);
+        assert_eq!(one_per_id([warning, error])[0].severity, Severity::Error);
     }
 }
