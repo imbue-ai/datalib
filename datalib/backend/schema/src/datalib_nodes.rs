@@ -27,22 +27,22 @@ use serde::{Deserialize, Serialize};
     // (docs/dev/datalib_nodes.md). A key added to the search bar
     // wants an index here, and an index no key uses costs every write
     // for nothing: `every_filter_key_is_served_by_an_index` names both.
-    // A key whose value many rows share ends in `source_id`, so the same
-    // key in one source reads no row of any other.
-    // Its last two are what a search of a date range is grouped by and
-    // leaves out (`-source:`, `-kind:`): read from the table, in date order,
-    // they took 17 s for 1.2M rows.
+    // Where many rows share the value, the index ends in the source and the
+    // kind, which are what a search is grouped by and leaves out
+    // (`-source:`, `-kind:`): a test of either then reads no row. Read from
+    // the table, the documents of one library without one kind took 27 to
+    // 52 s; off the index, under half a second.
     index = "nodes_by_touched:touched_at_utc,is_document,uuid,source_id,kind",
-    index = "nodes_by_source_id:source_id,touched_at_utc,is_document,uuid",
+    index = "nodes_by_source_id:source_id,touched_at_utc,is_document,uuid,kind",
     index = "nodes_by_kind:kind,touched_at_utc,is_document,uuid,source_id",
     // Only a diff group's rows fill `diff_status`, so its index covers
     // only those rows; `change:` still reads it, since SQLite takes an
     // equality on the column as saying it is filled.
-    filled_index = "nodes_by_diff_status:diff_status,touched_at_utc,is_document,uuid,source_id",
+    filled_index = "nodes_by_diff_status:diff_status,touched_at_utc,is_document,uuid,source_id,kind",
     index = "nodes_by_upstream_id:upstream_id,touched_at_utc,is_document,uuid",
-    // Its last two columns are what a search narrowed to documents reads,
+    // Its source and document are what a search narrowed to documents reads,
     // so it reads no row (`DOCUMENTS_INDEX` in unified_grid_and_search_index).
-    index = "nodes_by_is_document:is_document,touched_at_utc,uuid,source_id,document_uuid",
+    index = "nodes_by_is_document:is_document,touched_at_utc,uuid,source_id,document_uuid,kind",
     // `place:<cell>` and `near:<cell>` are ranges of this column
     // (datalib/backend/h3/README.md).
     index = "nodes_by_h3:h3",
