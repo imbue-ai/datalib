@@ -214,3 +214,72 @@ test("results dragged onto a label are filed under it, from either view", async 
   await page.keyboard.press("Escape");
   await removeLabel(request, label);
 });
+
+test("contacts are labelled together, and a label's own row takes a drop and a new name", async ({
+  page,
+  request,
+}) => {
+  const stamp = Date.now();
+  const label = `Bajoran militia ${stamp}`;
+  const made: string[] = [];
+  for (const name of [`Kira Nerys ${stamp}`, `Li Nalas ${stamp}`]) {
+    const r = await request.post("/applet/datalib_contacts/contacts", { data: { name } });
+    expect(r.ok(), await r.text()).toBe(true);
+    made.push(((await r.json()) as { contact_id: string }).contact_id);
+  }
+  const contacts = made.map((id) => `datalib:contact/${id}`).sort();
+  const filedOf = async (name: string) => {
+    const all = (await (await request.get(LABELS)).json()) as {
+      labels: { name: string; filed: number }[];
+    };
+    return all.labels.find((l) => l.name === name)?.filed ?? null;
+  };
+
+  await page.goto("/" + encodeURIComponent("contactsView()"));
+  const card = shownCards(page);
+  await card.getByLabel("Filter contacts").fill(`${stamp}`);
+  const rows = card.locator(".slick-row");
+  await expect(rows).toHaveCount(2);
+  const cell = (i: number) => rows.nth(i).locator(".slick-cell").nth(1);
+  await cell(0).click();
+  await cell(1).click({ modifiers: ["Shift"] });
+  await cell(1).click({ button: "right" });
+  await searchMenuItem(page, /^Label/).click();
+  await searchMenuItem(page, "New label…").click();
+  await page.locator("#name-ask-input").fill(label);
+  await page.locator("#name-ask-input").press("Enter");
+  await expect(toast(page, label)).toContainText("Filed 2 things under");
+  const said = (await (
+    await request.post("/applet/datalib_annotations/about", { data: { targets: contacts } })
+  ).json()) as { about: Record<string, { shown_as: string }[]> };
+  expect(contacts.map((c) => said.about[c]![0]!.shown_as).sort()).toEqual([
+    `Kira Nerys ${stamp}`,
+    `Li Nalas ${stamp}`,
+  ]);
+
+  await page.goto("/" + encodeURIComponent("annotationsView()"));
+  const row = card.locator(".annotations-card li", { hasText: label }).first();
+  await expect(row).toBeVisible();
+  // A drag from outside the app: links, as another app puts them.
+  const links = await page.evaluateHandle(() => {
+    const data = new DataTransfer();
+    data.setData("text/uri-list", "mailto:shakaar@bajor.test\r\nmailto:odo@ds9.test");
+    return data;
+  });
+  await row.dispatchEvent("dragover", { dataTransfer: links });
+  await row.dispatchEvent("drop", { dataTransfer: links });
+  await expect.poll(() => filedOf(label)).toBe(4);
+
+  await row.getByText(label).click();
+  await card.getByRole("button", { name: "Rename" }).click();
+  const box = page.locator("#name-ask-input");
+  await expect(box).toHaveValue(label);
+  await box.fill(`${label} reserves`);
+  await box.press("Enter");
+  await expect.poll(() => filedOf(`${label} reserves`)).toBe(4);
+
+  await removeLabel(request, `${label} reserves`);
+  for (const id of made) {
+    await request.delete(`/applet/datalib_contacts/contact/${id}`);
+  }
+});

@@ -452,7 +452,12 @@ onBeforeUnmount(() => stop?.());
 
     <template v-else-if="mode === 'label'">
       <div class="annotations-bar">
-        <button type="button" class="annotations-button" :disabled="busy" @click="rename">
+        <button
+          type="button"
+          class="annotations-button"
+          :disabled="busy || !theLabel"
+          @click="rename"
+        >
           Rename
         </button>
         <button

@@ -2732,10 +2732,6 @@ onBeforeUnmount(() => {
   background: var(--datalib-border);
 }
 .go-now,
-/* Hidden, not removed: it showing never moves the rows under it. */
-.annotate-picked--off {
-  visibility: hidden;
-}
 .annotate-picked {
   margin-left: 0.4rem;
   padding: 0 0.5rem;
@@ -2751,6 +2747,8 @@ onBeforeUnmount(() => {
 .annotate-picked:hover {
   background: var(--datalib-border);
 }
+/* Hidden, not removed: showing never moves the rows under it. */
+.annotate-picked--off,
 .go-now--off {
   visibility: hidden;
 }
