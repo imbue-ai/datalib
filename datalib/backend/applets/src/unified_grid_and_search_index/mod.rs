@@ -44,13 +44,14 @@ use datalib_columns::Identity;
 use datalib_etl_render::indexed_markdown::{DocumentPage, PageAsk};
 use datalib_etl_render::layout::Node;
 use datalib_schema::datalib_nodes::{DatalibNode, DatalibNodeColumn};
+use datalib_search_index::{Kept, KeptDocuments};
 use datalib_unified_grid_and_search_index::grid_columns::GridColumn;
 use datalib_unified_grid_and_search_index::group::Within;
 use datalib_unified_grid_and_search_index::hits::index_state::{DocReport, IndexStamp};
 use datalib_unified_grid_and_search_index::hits::{GridIndex, IndexSummary};
 use datalib_unified_grid_and_search_index::kind_columns::{self, RowValue};
 use datalib_unified_grid_and_search_index::query::{parse_query, ParsedQuery, Semantic};
-use datalib_unified_grid_and_search_index::repo::{DocRow, DynIndexRepo, EdgeRowOut};
+use datalib_unified_grid_and_search_index::repo::{DocRow, DynIndexRepo, EdgeRowOut, MatchingRows};
 use datalib_unified_grid_and_search_index::search::SearchRow;
 use datalib_unified_grid_and_search_index::sort::{newest_first_by_date, Sort};
 use datalib_unified_grid_and_search_index::view;
@@ -955,7 +956,11 @@ async fn land(
     let fetched = started.elapsed();
     let kept: Option<std::collections::HashSet<String>> = keyed(s, parsed).await?.map(|keyed| {
         refs.iter()
-            .filter(|r| keyed.rows.contains(&r.uuid))
+            .filter(|r| match keyed.get(&r.document_uuid) {
+                None => false,
+                Some(Kept::Whole) => r.is_document,
+                Some(Kept::Sections(rows)) => rows.contains(&r.uuid),
+            })
             .map(|r| r.uuid.clone())
             .collect()
     });
@@ -1308,7 +1313,7 @@ async fn word_hits(s: &Index, parsed: &ParsedQuery) -> Result<Vec<DocumentHit>, 
         &s.root,
         &parsed.free_text,
         Some(scope.as_slice()),
-        keyed.as_deref().map(|k| &k.kept),
+        keyed.as_deref(),
         RANK_DEPTH,
     )
     .await
@@ -1384,7 +1389,7 @@ async fn search_index_nearest(
         .map_err(embedding_failed)?;
     let embedded = started.elapsed();
     let keyed = keyed(s, parsed).await?;
-    let among = keyed.as_deref().map(|k| &k.kept);
+    let among = keyed.as_deref();
     let narrowed = started.elapsed();
     let scope = search_scope(s).await?;
     let held = &s.held_vectors;
@@ -1418,26 +1423,14 @@ async fn search_index_nearest(
 /// long chat whose last message falls in a date window keeps its row too,
 /// and that must not bring back its other days; the row itself stays
 /// kept, since a page's own text is named by it, or by no row at all.
-fn kept_of(rows: Vec<(String, String, bool)>) -> datalib_search_index::KeptDocuments {
-    use datalib_search_index::Kept;
-    let mut sections: std::collections::HashMap<String, std::collections::HashSet<String>> =
-        std::collections::HashMap::new();
-    let mut with_messages: std::collections::HashSet<String> = std::collections::HashSet::new();
-    for (uuid, document, is_document) in rows {
-        if !is_document {
-            with_messages.insert(document.clone());
-        }
-        sections.entry(document).or_default().insert(uuid);
-    }
-    sections
-        .into_iter()
-        .map(|(document, kept)| {
-            let kept = if with_messages.contains(&document) {
-                Kept::Sections(kept)
-            } else {
-                Kept::Whole
+fn kept_of(rows: Vec<MatchingRows>) -> KeptDocuments {
+    rows.into_iter()
+        .map(|m| {
+            let kept = match (m.own_row, m.uuids.len()) {
+                (true, 1) => Kept::Whole,
+                _ => Kept::Sections(m.uuids.into_iter().collect()),
             };
-            (document, kept)
+            (m.document_uuid, kept)
         })
         .collect()
 }
@@ -1461,10 +1454,7 @@ async fn keyed(
         return Ok(Some(keyed));
     }
     let rows = s.repo.matching_rows(parsed).await.map_err(index)?;
-    let keyed = Arc::new(results::Keyed {
-        rows: rows.iter().map(|(uuid, _, _)| uuid.clone()).collect(),
-        kept: kept_of(rows),
-    });
+    let keyed = Arc::new(kept_of(rows));
     cache.put(key, keyed.clone());
     Ok(Some(keyed))
 }
@@ -1485,7 +1475,7 @@ async fn documents_of_hits(
     let present = match keyed(s, parsed).await? {
         Some(keyed) => documents
             .into_iter()
-            .filter(|d| keyed.kept.contains_key(d))
+            .filter(|d| keyed.contains_key(d))
             .collect(),
         None => s
             .repo
@@ -2277,15 +2267,15 @@ mod tests {
     /// with a filter that also kept one of the page's comments.
     #[test]
     fn a_kept_document_row_counts_whole_only_without_kept_messages() {
-        use datalib_search_index::Kept;
-        let row = |uuid: &str, document: &str, is_document| {
-            (uuid.to_string(), document.to_string(), is_document)
+        let matching = |document: &str, uuids: &[&str]| MatchingRows {
+            document_uuid: document.to_string(),
+            uuids: uuids.iter().map(|u| u.to_string()).collect(),
+            own_row: uuids.contains(&document),
         };
         let kept = kept_of(vec![
-            row("bridge-log", "bridge-log", true),
-            row("stardate-2", "bridge-log", false),
-            row("stardate-3", "away-team", false),
-            row("ten-forward", "ten-forward", true),
+            matching("bridge-log", &["bridge-log", "stardate-2"]),
+            matching("away-team", &["stardate-3"]),
+            matching("ten-forward", &["ten-forward"]),
         ]);
         assert_eq!(
             kept["bridge-log"],

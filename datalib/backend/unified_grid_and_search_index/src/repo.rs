@@ -49,6 +49,15 @@ pub struct DocumentProblem {
 }
 
 /// Reads of the grid index: `datalib_nodes`, `documents`, `edges`.
+/// The rows of one document that a search's structured terms match.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MatchingRows {
+    pub document_uuid: String,
+    pub uuids: Vec<String>,
+    /// Whether the document's own row is one of them.
+    pub own_row: bool,
+}
+
 #[async_trait]
 pub trait IndexRepo: Send + Sync {
     /// The commit the index is at now, or `None` when it has none yet.
@@ -221,12 +230,9 @@ pub trait IndexRepo: Send + Sync {
         q: &ParsedQuery,
     ) -> Result<std::collections::HashSet<String>, RepoError>;
 
-    /// Each row in a document that a query's structured terms match, as
-    /// `(uuid, document_uuid, is_document)`. Free text is left out.
-    async fn matching_rows(
-        &self,
-        q: &ParsedQuery,
-    ) -> Result<Vec<(String, String, bool)>, RepoError>;
+    /// The rows a query's structured terms match, by document. Free text is
+    /// left out.
+    async fn matching_rows(&self, q: &ParsedQuery) -> Result<Vec<MatchingRows>, RepoError>;
 
     /// Which of `document_uuids` hold a row `q`'s structured terms match.
     async fn documents_kept(

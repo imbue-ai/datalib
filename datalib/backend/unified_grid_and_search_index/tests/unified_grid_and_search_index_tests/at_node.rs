@@ -10,7 +10,7 @@ use datalib_schema::node_filings::FilingRow;
 use datalib_unified_grid_and_search_index::at_node::{Arms, FACTS_SQL};
 use datalib_unified_grid_and_search_index::dolt_repo::{listing_sql, DoltRepo};
 use datalib_unified_grid_and_search_index::query::parse_query;
-use datalib_unified_grid_and_search_index::repo::IndexRepo;
+use datalib_unified_grid_and_search_index::repo::{IndexRepo, MatchingRows};
 
 use crate::dolt_backend_integration::{unique_db_path, writer};
 use crate::places::{
@@ -168,8 +168,12 @@ async fn a_ranked_search_is_held_to_what_is_at_the_node() {
     documents.sort();
     assert_eq!(documents, [T2, T3]);
     let mut rows = repo.matching_rows(&q).await.expect("read the rows");
-    rows.sort();
-    let own = |t: &str| (t.to_string(), t.to_string(), true);
+    rows.sort_by(|a, b| a.document_uuid.cmp(&b.document_uuid));
+    let own = |t: &str| MatchingRows {
+        document_uuid: t.to_string(),
+        uuids: vec![t.to_string()],
+        own_row: true,
+    };
     assert_eq!(rows, [own(T2), own(T3)]);
 }
 

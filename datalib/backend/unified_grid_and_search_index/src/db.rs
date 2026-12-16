@@ -233,12 +233,15 @@ pub fn build_where<C: Column>(q: &ParsedQuery<C>) -> (String, Vec<String>) {
 /// for each of a library's documents.
 pub const DOCUMENTS_INDEX: &str = "nodes_by_is_document";
 
-/// What [`matching_sql`] reads of each row kept: the row, its document and
-/// whether it is the document's own; or each document once.
-pub const KEPT_ROWS: &str = "r.uuid AS uuid, d.uuid AS document_uuid, r.is_document AS is_document";
-pub const KEPT_DOCUMENTS: &str = "DISTINCT d.uuid AS document_uuid";
+/// What [`matching_sql`] reads of each document: with the rows kept of it
+/// and whether its own row is one, or by itself. A document's rows come as
+/// one, since a date range keeps a million of them and the driver hands
+/// rows over one at a time.
+pub const KEPT_ROWS: &str = "d.uuid AS document_uuid, json_group_array(r.uuid) AS uuids, \
+     max(r.is_document) AS own_row";
+pub const KEPT_DOCUMENTS: &str = "d.uuid AS document_uuid";
 
-/// The `columns` of every row of a document that `q`'s terms keep, and
+/// The `columns` of every document `q`'s terms keep a row of, and
 /// the values to bind: what a search narrows by before it ranks. The
 /// filter comes out of `datalib_nodes`' indexes as row ids, which every one
 /// of them ends in, and the row and its document are read from `rows`
@@ -262,7 +265,10 @@ pub fn matching_sql(
         format!(" WHERE r.row_id IN (SELECT rowid FROM {datalib_nodes}{indexed}{where_sql})")
     };
     (
-        format!("SELECT {columns} FROM rows r JOIN rows d ON d.row_id = r.doc_row_id{kept}"),
+        format!(
+            "SELECT {columns} FROM rows r JOIN rows d ON d.row_id = r.doc_row_id{kept} \
+             GROUP BY r.doc_row_id"
+        ),
         params,
     )
 }
