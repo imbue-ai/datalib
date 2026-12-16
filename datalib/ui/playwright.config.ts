@@ -197,10 +197,10 @@ network = "any"
   return root;
 }
 // The fixture root with the contacts and Annotations apps beside the
-// search applet, for the spec that links handles to contacts and labels
-// them. Its own root, because a link is a write: on the shared root every
-// other spec's chips would resolve.
-function contactsRoot(prefix: string): string {
+// search applet, for the specs that link handles to contacts, label them
+// and mute problems. Roots of their own, because each is a write: on the
+// shared root every other spec's chips would resolve.
+function peopleAppsRoot(prefix: string): string {
   const root = materializeRoot(prefix);
   appendFileSync(
     path.join(root, "config.toml"),
@@ -221,7 +221,8 @@ network = "none"
 const ROOT_OF: Record<string, (prefix: string) => string> = {
   "data-sources-streaming": bareRoot,
   "data-sources-control": bareRoot,
-  contacts: contactsRoot,
+  contacts: peopleAppsRoot,
+  "problem-mutes": peopleAppsRoot,
 };
 
 // What a sandbox's backend gets in its environment beyond the common

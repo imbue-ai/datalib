@@ -27,7 +27,7 @@ pub struct Place {
     pub name: Option<String>,
     /// The start of its own text: a Notion page has some, a channel none.
     pub preview: Option<String>,
-    /// The document it is; `None` for a place that is none.
+    /// The document it is, or is in; `None` for a place in none.
     pub document_uuid: Option<String>,
     /// Whether places lie below it.
     pub places_below: bool,
@@ -89,7 +89,7 @@ pub struct Node {
     pub name: Option<String>,
     /// The start of its own text, as on [`Place`].
     pub preview: Option<String>,
-    /// The document it is; `None` for a node that is none.
+    /// The document it is, or is in; `None` for a node in none.
     pub document_uuid: Option<String>,
     /// Who wrote it, by handle: a message's sender.
     pub author_handle: Option<String>,

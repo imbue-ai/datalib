@@ -45,14 +45,14 @@
 <data_root>/datalib_curated/datalib_annotations/annotations.doltlite_db
                                                   the labels a person made and what a
                                                   person or an agent said about things:
-                                                  filings, stars, picks, comments; written
-                                                  only by the `datalib_annotations`
-                                                  applet, read by the contacts applet
-                                                  and the grid applet
-<data_root>/datalib_curated/datalib_problem_mutes/mutes.doltlite_db
-                                                  the problems a person muted, by node;
-                                                  written and read only by the
-                                                  `unified_grid_and_search_index` applet
+                                                  filings (a muted problem is one), stars,
+                                                  picks, comments; written only by the
+                                                  `datalib_annotations` applet, read by
+                                                  the contacts applet and the grid applet
+<data_root>/datalib_curated/datalib_problem_mutes/
+                                                  only in a library release 0.63 or before
+                                                  opened: the problems muted there, which
+                                                  nothing reads any more; safe to delete
 <data_root>/datalib_curated/datalib_home/home.doltlite_db
                                                   the folders a person made under Home in
                                                   the Library tree and the links in them;

@@ -18,7 +18,7 @@ import {
   typeInto,
 } from "./grid-helpers";
 
-// The contacts app end to end, on a root that has it (`contactsRoot` in
+// The contacts app end to end, on a root that has it (`peopleAppsRoot` in
 // playwright.config.ts). Riker appears under two handles from two
 // sources in the TNG fixture: a Slack user in the Slack source, an email
 // address in the Google Takeout chats. A person makes a contact from one

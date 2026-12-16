@@ -84,9 +84,9 @@ pub fn kept_models() -> Vec<String> {
 /// document under one, and draw it again when either part moves.
 #[derive(Debug, Clone, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct IndexKey {
-    /// What it was drawn from: its rendering's `node_renders.text_hash_blake3`,
-    /// and where it sits, since a page's text names its places
-    /// ([`IndexKey::drawn_now_at`]).
+    /// What it was drawn from: its rendering's `node_renders.text_hash_blake3`
+    /// and front matter, and where it sits, since a page's text names its
+    /// places ([`IndexKey::drawn_now_of`]).
     pub text_hash_blake3: String,
     /// The drawing: the [`text::INDEX_TEXT_VERSION`] it was drawn with.
     pub text_version: u32,
@@ -101,17 +101,21 @@ impl IndexKey {
         }
     }
 
-    /// The rendering `text_hash_blake3` sitting at `places`, drawn by this
-    /// build. A page's text opens with where it sits (`In: Bridge
-    /// (Folder)`), which its rendering does not hold: a document moved, or
-    /// whose place was renamed, is drawn again with the same rendering. One
-    /// that sits nowhere is filed under its rendering's hash alone.
-    pub fn drawn_now_at(text_hash_blake3: &str, places: &[text::Place]) -> Self {
-        if places.is_empty() {
-            return Self::drawn_now(text_hash_blake3);
-        }
+    /// The rendering `text_hash_blake3` with `front`, its front matter as
+    /// stored, sitting at `places`, drawn by this build. The hash covers
+    /// neither: a document's title and facts (`State: open`) come from its
+    /// front matter, and a page's text opens with where it sits (`In:
+    /// Bridge (Folder)`), so a pull request closed, or a document moved, is
+    /// drawn again though its pieces did not change.
+    pub fn drawn_now_of(
+        text_hash_blake3: &str,
+        front: Option<&str>,
+        places: &[text::Place],
+    ) -> Self {
         let mut hash = blake3::Hasher::new();
         hash.update(text_hash_blake3.as_bytes());
+        hash.update(b"\x1d");
+        hash.update(front.unwrap_or_default().as_bytes());
         for place in places {
             hash.update(b"\x1e");
             for name in &place.path {

@@ -10,9 +10,10 @@ crate reads the raw tables into it (`src/render/parse.rs`), mints the ids
 
 ## Markdown layout
 
-1. **Front matter** — `provider`, `repo`, `pr_number`, `name`, `state`,
-   `author`, `created_at`, `modified_at`, `merged_at`, `head_sha`,
-   `base_sha`, `head_ref`, `base_ref`.
+1. **Front matter** — `provider`, `repo`, `pr_number`, `name`, `title`
+   (the name and `owner/repo#number`, which search indexes it under),
+   `state`, `author`, `created_at`, `modified_at`, `merged_at`,
+   `head_sha`, `base_sha`, `head_ref`, `base_ref`.
 2. **Title** — `{title} (#{num})` as the page title, with a ↗ link to
    the PR, then a one-line
    `*{state}* — @{author} — \`{head_ref}\` → \`{base_ref}\``.
@@ -48,15 +49,17 @@ upload, `…/ref/github_remote_media/<url>` for any other host
   (render unit `repositories`).
 - **The PR** (`GitHub PR`) is the document, in its repository. Its text
   is the description, which has no node of its own. Its uuid is minted
-  by `datalib_id` from (repo, PR number) under the source and stamped
-  with the PR's `created_at`.
+  by `datalib_id` from GitHub's own `id` for it under the source and
+  stamped with the PR's `created_at`. What people call it, with the
+  owner and without (`owner/repo#12`, `repo#12`), are `Reference` search
+  terms, which `id:` finds it by.
 - **Each review and comment** sits in the PR, in the document's order,
   with `message_index` counting from 0. A review comment's
   `in_reply_to_id` is a `ReplyTo` edge to the comment it answers, not a
   parent.
 
-`upstream_id` is (repo, PR number) for the PR and (repo, comment or
-review id) for the rest. A node that will not validate is dropped and
+`upstream_id` is GitHub's numeric `id`, of the PR, the review or the
+comment. A node that will not validate is dropped and
 recorded as a problem rather than failing the render.
 
 ## Run it

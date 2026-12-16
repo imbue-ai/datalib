@@ -142,10 +142,11 @@ words, which decides whether a chunk that is only the head is dropped
 it on purpose.** Each has one row per document, with its source, text
 hash and text version, and while every source's `embed` is current the
 two agree row for row. The text hash is the rendering's
-`node_renders.text_hash_blake3` hashed with the names of the places the
-document sits in (`IndexKey::drawn_now_at`), since its text's `In:` line
-names them: a document moved or whose folder is renamed is drawn again
-though its rendering did not change. They record different things: `search_documents`
+`node_renders.text_hash_blake3` hashed with its front matter and the
+names of the places the document sits in (`IndexKey::drawn_now_of`),
+since its title and facts come from the first and its text's `In:` line
+from the second: a pull request closed, or a document whose folder is
+renamed, is drawn again though its pieces did not change. They record different things: `search_documents`
 is the rendering the keyword index holds, and `search_chunked` is the
 rendering an `embed` cut the chunks beside it from. The cache cannot
 read the second from the first:

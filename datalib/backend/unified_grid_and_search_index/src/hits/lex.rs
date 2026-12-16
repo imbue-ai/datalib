@@ -5,11 +5,11 @@
 use datalib_query::tokenize;
 use datalib_search_index::WordsQuery;
 
-use crate::db::phrase;
+use crate::db::{fts5_word, phrase};
 
 /// Every word required. `None` with no word.
 pub fn fts5_query(s: &str) -> Option<WordsQuery> {
-    let words: Vec<String> = tokenize(s).iter().map(|w| phrase(w)).collect();
+    let words: Vec<String> = tokenize(s).iter().map(|w| fts5_word(w)).collect();
     (!words.is_empty()).then(|| asked(&words.join(" AND ")))
 }
 
@@ -25,7 +25,7 @@ pub fn fts5_phrase_query(s: &str) -> Option<WordsQuery> {
 /// pieces where a message holds them all at once. `None` for fewer than
 /// two, which [`fts5_query`] already asks of each piece.
 pub fn fts5_page_terms(s: &str) -> Option<Vec<WordsQuery>> {
-    let words: Vec<WordsQuery> = tokenize(s).iter().map(|w| asked(&phrase(w))).collect();
+    let words: Vec<WordsQuery> = tokenize(s).iter().map(|w| asked(&fts5_word(w))).collect();
     (words.len() >= 2).then_some(words)
 }
 
@@ -62,6 +62,20 @@ mod fts5_tests {
             })
         );
         assert_eq!(fts5_query(""), None);
+    }
+
+    /// A pull request is found in each way a text writes it.
+    #[test]
+    fn a_reference_is_any_of_its_spellings() {
+        assert_eq!(
+            fts5_query("warp-core#1701 breach").map(|q| q.anywhere),
+            Some(
+                "{title body} : ((\"warp-core 1701\" OR \"warp-core pull 1701\" \
+                 OR \"warp-core issues 1701\" OR \"warp-core merge_requests 1701\") \
+                 AND \"breach\")"
+                    .into()
+            )
+        );
     }
 
     /// A quote typed inside a word cannot end the phrase it is put in.

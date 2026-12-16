@@ -233,17 +233,17 @@ struct DocumentToIndex {
     provider: String,
 }
 
-/// What the search index files a document under: its render's hash, where
-/// it sits and the drawing's version, so a change to any draws it again.
+/// What the search index files a document under: its render's hash, its
+/// front matter, where it sits and the drawing's version, so a change to any draws it again.
 /// `None` for a document its renderer handed without sections, which has no
 /// text kept.
 fn index_key(
     row: &StoredDocument,
     places: &[datalib_search_index::text::Place],
 ) -> Option<datalib_search_index::IndexKey> {
-    row.text_hash_blake3
-        .as_deref()
-        .map(|hash| datalib_search_index::IndexKey::drawn_now_at(hash, places))
+    row.text_hash_blake3.as_deref().map(|hash| {
+        datalib_search_index::IndexKey::drawn_now_of(hash, row.front.as_deref(), places)
+    })
 }
 
 /// What a keyword pass reads of a render store ([`IndexedMarkdownStore::index_keys_since`]).

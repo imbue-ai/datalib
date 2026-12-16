@@ -4,6 +4,10 @@ expression: named.apply(&overlay)
 ---
 {
   "annotations": {
+    "Muted problems": {
+      "in": 0,
+      "out": 0
+    },
     "Real": {
       "in": 0,
       "out": 0
@@ -398,9 +402,6 @@ expression: named.apply(&overlay)
       "sms-backup-restore"
     ]
   },
-  "mutes": {
-    "00000000-0000-8ca5-8d66-23a72e8fac26": "claude-api warning coercion_failed: created_at was not in the form expected and was left empty: stardate 47988.1",
-    "00000000-0000-8e48-a139-88f6c66d8395": "whatsapp warning fetch_failed: attachment could not be fetched from the source: Media/WhatsApp Images/holodeck-poker-night.jpg is not among the media files the backup holds"
-  },
+  "mutes": {},
   "said": {}
 }

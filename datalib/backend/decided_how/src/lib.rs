@@ -1,7 +1,7 @@
 //! Who decided something a person's store keeps: the person, or an agent
 //! on their behalf, whose word waits for the person where the store says
-//! so. The contacts app's links, the Annotations app's annotations and
-//! the problem mutes all store it, spelled the same.
+//! so. The contacts app's links and the Annotations app's annotations
+//! both store it, spelled the same.
 
 use serde::{Deserialize, Serialize};
 use strum::{EnumString, IntoStaticStr, VariantArray};

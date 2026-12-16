@@ -67,6 +67,17 @@ pub async fn run(env: &StepEnv, data_root: &Path, emitter: &Emitter) -> Result<V
         standing,
         Standing::Current | Standing::IndexesOnly | Standing::Climbs
     );
+    if env.function == Function::RenderMarkdown
+        && readable
+        && !emitter.reported_needs_rerun()
+        && another_version_rendered(env, &tree, crate::source::params_from_env()?).await?
+    {
+        tracing::info!(
+            step = %env.step,
+            "prepare: another version of the renderer made these documents; it needs a rerun"
+        );
+        emitter.needs_rerun();
+    }
     if env.function == Function::UnifiedGridAndSearchIndex
         && readable
         && drawn_by_another_version(env, data_root).await?
@@ -459,6 +470,36 @@ async fn reopen(env: &StepEnv, tree: &Path, store: &Path) -> Result<()> {
             Ok(())
         }
     }
+}
+
+/// Whether another version of this render made what the store holds
+/// ([`crate::render::another_version_rendered`]).
+async fn another_version_rendered(
+    env: &StepEnv,
+    tree: &Path,
+    params: serde_json::Value,
+) -> Result<bool> {
+    let (source_type, params) = if env.is_diff_group() {
+        let (_, params) = crate::render_diff::split_params(params)?;
+        (env.diff_source_type()?, params)
+    } else {
+        (env.source_type()?, params)
+    };
+    let tree = tree.to_path_buf();
+    // Only what the processors declare is read, never the raw store.
+    let planned = crate::dispatch::plan(
+        source_type,
+        crate::planned_source::Phase::Render,
+        &env.group,
+        tree.clone(),
+        params,
+    )?;
+    let crate::planned_source::Processors::Render(processors) = planned.processors else {
+        return Ok(false);
+    };
+    tokio::task::spawn_blocking(move || crate::render::another_version_rendered(&tree, &processors))
+        .await
+        .context("reading the render store's versions panicked")?
 }
 
 /// Whether a source the step reads was drawn into the search index by
@@ -1646,6 +1687,64 @@ mod tests {
         let db = datalib_etl_render::indexed_markdown::path_for(&tree);
         written_by_an_older_build(&db).await;
         assert!(run_prepare().await, "an older build's shape");
+    }
+
+    /// A `RENDER_VERSION` raised with no table changed is a rerun too, or
+    /// what the new render says would wait for the source's next record.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn documents_another_render_version_made_report_needs_rerun() {
+        use datalib_etl_render::grid_index::RenderedDocument;
+        let root = tempfile::tempdir().unwrap();
+        let env = env_of("mail/render_markdown", Function::RenderMarkdown);
+        let tree = root.path().join(&env.step);
+        let this_build = datalib_etl_email_render::render::RENDER_VERSION;
+        for (version, owed) in [(this_build, false), (this_build - 1, true)] {
+            let tree = tree.clone();
+            tokio::task::spawn_blocking(move || {
+                let store = datalib_etl_render::indexed_markdown::IndexedMarkdownStore::open(
+                    &tree,
+                    datalib_schema::providers::Provider::Test,
+                )
+                .unwrap();
+                let row = datalib_schema::datalib_nodes::DatalibNode::builder()
+                    .uuid("d1")
+                    .provider(datalib_schema::providers::Provider::Test)
+                    .kind(datalib_schema::kinds::Kind::new("Test"))
+                    .source_label("Test")
+                    .words("Engage.")
+                    .document_uuid(Some("d1".to_string()))
+                    .is_document(true)
+                    .item_count(Some(1))
+                    .build()
+                    .unwrap();
+                store
+                    .put_document(&RenderedDocument {
+                        heading: None,
+                        text_hash_blake3: None,
+                        document_uuid: "d1".into(),
+                        source_id: "mail".into(),
+                        render_unit_key: None,
+                        render_version: version,
+                        rows: vec![row],
+                        sections: Vec::new(),
+                        front: Default::default(),
+                        edges: Vec::new(),
+                        contact: None,
+                        filings: Vec::new(),
+                        photos: Vec::new(),
+                        images: Vec::new(),
+                        problems: Vec::new(),
+                    })
+                    .unwrap();
+                store.commit("test").unwrap();
+                store.close();
+            })
+            .await
+            .unwrap();
+            let emitter = Emitter::new(env.step.clone());
+            run(&env, root.path(), &emitter).await.unwrap();
+            assert_eq!(emitter.reported_needs_rerun(), owed, "version {version}");
+        }
     }
 
     /// A render store whose tables are this build's and whose indexes are

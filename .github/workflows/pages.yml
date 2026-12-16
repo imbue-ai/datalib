@@ -1,0 +1,58 @@
+# The landing page in `site/`: built on a PR that could break it, and
+# published to GitHub Pages from `main`. The repo's Pages source must be
+# "GitHub Actions" (Settings > Pages) for `deploy` to work.
+name: pages
+
+on:
+  pull_request:
+    paths:
+      - .github/workflows/pages.yml
+      - site/**
+      - docs/**  # what the page links to, and the mission picture
+      - datalib/ui/src/assets/**  # its source icons
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/pages.yml
+      - site/**
+      - docs/**
+      - datalib/ui/src/assets/**
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pages-${{ github.ref }}
+  # Never a deploy that has started.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  build:
+    name: build the landing page
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: site/build.sh "$RUNNER_TEMP/site"
+      - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
+        with:
+          path: ${{ runner.temp }}/site
+
+  deploy:
+    name: publish to GitHub Pages
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      pages: write  # to publish the artifact `build` uploaded
+      id-token: write  # how deploy-pages proves which workflow is publishing
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1

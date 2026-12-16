@@ -44,12 +44,50 @@ for the outer one finds what is filed under the inner one
 remove those first.
 
 A **role** names a label the app makes and finds by what it is for, never
-by its name, as JMAP marks its special mailboxes (`Role`). The one role
-is `real`: a person or a sender filed in is not spam, filed out is; the
-contacts card's *Unfiled* hides the senders filed out. The first open
-also makes the label *Bookmarks*, an ordinary label a person may rename
+by its name, as JMAP marks its special mailboxes (`Role`). An open makes
+the label of each role that has none, under its first free name. There
+are two:
+
+- `real`: a person or a sender filed in is not spam, filed out is; the
+  contacts card's *Unfiled* hides the senders filed out.
+- `muted`: a problem filed in counts toward nothing (§"Muting a
+  problem"). It is first called *Muted problems*.
+
+The first open also makes the label *Bookmarks*, an ordinary label a person may rename
 or remove; the `once` table records that it was made, so it is never
 made again.
+
+## Muting a problem
+
+A **problem** is a node saying what a step could not fully do to one
+record, filed under what it is about (`etl/README.md` §"Problems stay in
+the step that found them"). Many are true and cannot be fixed: a
+corrupt PDF, a date written in a form nobody can parse, a file no source
+reads. Counted for as long as they hold, they would keep the Dashboard's
+"Needs you" from ever emptying, and hide among them a problem that does
+need someone, such as an expired sign-in.
+
+So a person can **mute** a problem they have seen: in a search's table
+they select problems, right-click, and pick **Mute**. That files each in
+the label with the role `muted`; **Unmute** takes the filing away.
+
+- **The problem stays.** A search still finds it and the document's
+  banner still lists it, both faded. `muted:no` leaves the muted ones
+  out and `muted:yes` finds only them, whatever the label is called.
+- **It counts toward nothing**: not its source, not the step that found
+  it ([how a count is made](../etl/README.md#how-problems-are-counted)).
+- **It lasts until the problem changes.** A filing names the problem's
+  node, minted (`datalib_id::problem_node_id`) from what names the
+  problem (the source, the record, the field, the reason) and never from
+  its message or its stamps. A sync or a reset that finds the same
+  problem again finds it muted; a problem that became another comes back
+  unmuted.
+- **An agent's waits for a person**, as anything an agent says does.
+- **Only what is filed directly in the label is muted**, not what is in a
+  label a person made inside it, so Unmute always undoes it.
+
+Muting a whole kind (every "file no feed reads" from one source) and a
+mute that expires are not built.
 
 ## Who said so
 

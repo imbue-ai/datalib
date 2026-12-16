@@ -120,9 +120,8 @@ commit has it, which is what the step last sealed
 (`datalib_step_problems::of_step`); a step with no store of its own
 keeps a `problems.sqlite` there instead (`docs/dev/step_protocol.md`
 §"Problems: what you could not do"). Nothing the app shows reads them
-there: it shows the nodes filed from them, below
-([`problem_mutes/README.md`](../problem_mutes/README.md) says how they are
-counted).
+there: it shows and [counts](#how-problems-are-counted) the nodes filed
+from them.
 
 A download mints its rows under its source's id, which `datalib-step`
 names once from its group (`datalib_problems::step_source`); a run first
@@ -184,6 +183,35 @@ A test of any read of problems seeds problems the request has no
 business with and checks the request's statements against a
 `datalib_sql_work::Budget`: the rows they walked and how often each ran
 (`unified_grid_and_search_index_tests/problems_work.rs`).
+
+### How problems are counted
+
+A red or yellow number is **how many problems a search finds**, and
+double-clicking it opens that search (`ui/src/cards/problems.ts`):
+
+- on a source, `kind:Problem source:<its id> muted:no`: the problems in
+  its data, whichever step found them;
+- on a step, `kind:Problem step:<its id> muted:no`: the problems it found.
+
+The UI asks `GET /search/groups` once for how many problems each source,
+step and severity has, and adds them up for every row and chip; a second
+ask, for the muted ones, is what the hover says. The applet turns a
+`muted:` term into the nodes filed in the Annotations app's label for
+them ([muting](../annotations/README.md#muting-a-problem),
+`applets/src/unified_grid_and_search_index/mutes.rs`), so every search
+takes it. `every_count_is_the_problems_its_search_lists` there checks
+that each number is the rows its search lists.
+
+The nodes are the index's, so both the number and the list are as of the
+last time the index ran: a problem a download finds is counted once its
+render, and then the index, have read it. A mute is a commit to a store
+under `datalib_curated/`, which the app's watch reports as `curated`;
+that, and the index moving, make the counts and every open search read
+again.
+
+What is no problem is in neither. A step's process that failed and was
+started again in the same run is a grey number beside them, counted from
+the run's metrics (`http/src/manage/problems.rs`).
 
 ## Volatile fields: split them out, don't diff them
 

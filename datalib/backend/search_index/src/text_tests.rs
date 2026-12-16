@@ -349,6 +349,12 @@ const DRAWN: &[(u32, &str)] = &[
         11,
         "24cac9bbd66ea2018cdbbeaf63f10344faf751a1cfbddcb83beff0f8f9c45593",
     ),
+    // The same drawing, filed under a key that moves with the front
+    // matter: what was filed before may hold facts that have since changed.
+    (
+        12,
+        "24cac9bbd66ea2018cdbbeaf63f10344faf751a1cfbddcb83beff0f8f9c45593",
+    ),
 ];
 
 /// The guard on [`INDEX_TEXT_VERSION`]: a drawing that changes while the
