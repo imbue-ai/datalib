@@ -339,7 +339,7 @@ with `strum`'s `EnumString`, `IntoStaticStr` and `VariantArray`, an
 build can name a value this one lacks. Copy `RunState`
 (`supervisor_store/src/run_state.rs`), and test that strum and serde
 agree. **Bind** the value in SQL, or splice in the predicate the enum's
-crate writes and tests (`datalib_decided_how::settled_sql!`). There may
+crate writes and tests (`datalib_decision::settled_sql!`). There may
 already be one:
 
 ```sh

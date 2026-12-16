@@ -923,9 +923,43 @@ fn is_option_string(ty: &Type) -> bool {
 #[proc_macro_derive(PortableTable, attributes(portable_table, col, derived))]
 pub fn derive_portable_table(input: TokenStream) -> TokenStream {
     let input = parse_macro_input!(input as DeriveInput);
-    match expand_portable_table(input) {
+    match expand_portable_table(input, None) {
         Ok(tokens) => tokens.into(),
         Err(err) => err.to_compile_error().into(),
+    }
+}
+
+/// The second half of a `PortableTable` with a `#[col(embed = m)]` field.
+/// A derive sees only its own struct, so it hands the struct to `m!`, the
+/// embedded struct's crate's list of its columns, which calls this back
+/// with the struct and that list: `{ struct } { columns }`.
+#[doc(hidden)]
+#[proc_macro]
+pub fn __portable_table_embedded(input: TokenStream) -> TokenStream {
+    let EmbeddedCall { input, columns } = parse_macro_input!(input as EmbeddedCall);
+    match expand_portable_table(input, Some(columns)) {
+        Ok(tokens) => tokens.into(),
+        Err(err) => err.to_compile_error().into(),
+    }
+}
+
+struct EmbeddedCall {
+    input: DeriveInput,
+    columns: Vec<Field>,
+}
+
+impl syn::parse::Parse for EmbeddedCall {
+    fn parse(stream: syn::parse::ParseStream) -> syn::Result<Self> {
+        let item;
+        syn::braced!(item in stream);
+        let input: DeriveInput = item.parse()?;
+        let list;
+        syn::braced!(list in stream);
+        let columns = list
+            .parse_terminated(Field::parse_named, syn::Token![,])?
+            .into_iter()
+            .collect();
+        Ok(EmbeddedCall { input, columns })
     }
 }
 
@@ -942,7 +976,12 @@ struct PortableColumn {
     variants: Option<TokenStream2>,
 }
 
-fn expand_portable_table(input: DeriveInput) -> syn::Result<TokenStream2> {
+/// `embedded` is `None` from the derive, and the embedded struct's
+/// columns once its crate's macro has called back.
+fn expand_portable_table(
+    input: DeriveInput,
+    embedded: Option<Vec<Field>>,
+) -> syn::Result<TokenStream2> {
     let struct_name = input.ident.clone();
     let PortableTableAttr {
         table,
@@ -952,9 +991,50 @@ fn expand_portable_table(input: DeriveInput) -> syn::Result<TokenStream2> {
     } = parse_portable_table_attr(&input.attrs, &struct_name)?;
     let fields = collect_named_fields(&input)?;
 
+    // A field `#[col(embed = m)]` stands for the columns `m!` lists. Each
+    // is a column with a field path of `self.<field>.<column>`.
+    let mut flat: Vec<(&Field, TokenStream2)> = Vec::new();
+    let mut embeds = 0;
+    for f in &fields {
+        let ident = f.ident.as_ref().expect("named field");
+        let Some(list) = parse_embed_attr(f)? else {
+            flat.push((f, quote! { self.#ident }));
+            continue;
+        };
+        embeds += 1;
+        if embeds > 1 {
+            return Err(syn::Error::new_spanned(
+                f,
+                "a PortableTable embeds one struct; add support for more rather than \
+                 declaring a second one's columns by hand",
+            ));
+        }
+        let Some(columns) = &embedded else {
+            return Ok(quote! {
+                #list! { (::datalib_etl_macros::__portable_table_embedded) { #input } }
+            });
+        };
+        for c in columns {
+            if parse_embed_attr(c)?.is_some() {
+                return Err(syn::Error::new_spanned(
+                    c,
+                    "an embedded struct embeds nothing",
+                ));
+            }
+            let inner = c.ident.as_ref().expect("named field");
+            if *inner == primary_key.trim() {
+                return Err(syn::Error::new_spanned(
+                    f,
+                    format!("{inner} is the primary key of {table}, so it is a field of its own"),
+                ));
+            }
+            flat.push((c, quote! { self.#ident.#inner }));
+        }
+    }
+
     let mut columns: Vec<PortableColumn> = Vec::new();
     let mut pk_is_text = false;
-    for f in &fields {
+    for (f, access) in &flat {
         let ident = f.ident.as_ref().expect("named field");
         let name = ident.to_string();
         let ColAttr {
@@ -980,13 +1060,14 @@ fn expand_portable_table(input: DeriveInput) -> syn::Result<TokenStream2> {
             // A closed vocabulary: the field is a `Copy` enum with
             // `as_str(self) -> &'static str` (strum's `IntoStaticStr`),
             // stored as the text `as_str` spells. Readers parse it back
-            // with the enum's `parse`, never compare the column to a
-            // literal.
-            (true, _) if is_option(&f.ty) => quote! { self.#ident.map(|v| v.as_str()) },
-            (true, _) => quote! { self.#ident.as_str() },
-            (false, Some(PromotedKind::TextNotNull)) => quote! { &self.#ident },
-            (false, Some(PromotedKind::TextNullable)) => quote! { self.#ident.as_deref() },
-            (false, None) if is_byte_vec(&f.ty) => quote! { &self.#ident },
+            // with the enum's `parse`, and compare the column to a
+            // literal only through a predicate the enum's crate writes
+            // and tests (`datalib_decision::settled_sql!`).
+            (true, _) if is_option(&f.ty) => quote! { #access.map(|v| v.as_str()) },
+            (true, _) => quote! { #access.as_str() },
+            (false, Some(PromotedKind::TextNotNull)) => quote! { &#access },
+            (false, Some(PromotedKind::TextNullable)) => quote! { #access.as_deref() },
+            (false, None) if is_byte_vec(&f.ty) => quote! { &#access },
             (
                 false,
                 Some(
@@ -996,7 +1077,7 @@ fn expand_portable_table(input: DeriveInput) -> syn::Result<TokenStream2> {
                     | PromotedKind::RealNullable
                     | PromotedKind::BoolNotNull,
                 ),
-            ) => quote! { self.#ident },
+            ) => quote! { #access },
             (false, None) => return Err(syn::Error::new_spanned(
                 &f.ty,
                 "PortableTable can only bind String, i64, f64, bool, Vec<u8> or Option of the first \
@@ -1250,6 +1331,30 @@ fn parse_portable_table_attr(
         struct_name,
         "#[derive(PortableTable)] requires #[portable_table(table = \"…\", primary_key = \"…\")]",
     ))
+}
+
+/// `m` of `#[col(embed = m)]`: the macro that lists the field's
+/// columns, which the field's own crate exports.
+fn parse_embed_attr(field: &Field) -> syn::Result<Option<syn::Path>> {
+    let mut list = None;
+    for attr in &field.attrs {
+        if !attr.path().is_ident("col") {
+            continue;
+        }
+        attr.parse_nested_meta(|meta| {
+            if meta.path.is_ident("embed") {
+                list = Some(meta.value()?.parse::<syn::Path>()?);
+            } else if meta.input.peek(syn::Token![=]) {
+                meta.value()?.parse::<syn::Expr>()?;
+            } else if meta.input.peek(syn::token::Paren) {
+                let inside;
+                syn::parenthesized!(inside in meta.input);
+                inside.parse::<TokenStream2>()?;
+            }
+            Ok(())
+        })?;
+    }
+    Ok(list)
 }
 
 struct ColAttr {

@@ -29,7 +29,7 @@ pub fn store_path(data_root: &Path) -> PathBuf {
         .join(STORE_FILE)
 }
 
-use datalib_decided_how::DecidedHow;
+use datalib_decision::DecidedHow;
 
 pub mod schema {
     use super::*;

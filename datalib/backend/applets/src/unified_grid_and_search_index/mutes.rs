@@ -11,7 +11,7 @@ use axum::extract::State;
 use axum::http::StatusCode;
 use axum::Json;
 use datalib_columns::{Chip, ChipKind};
-use datalib_decided_how::DecidedHow;
+use datalib_decision::DecidedHow;
 use datalib_problem_mutes::MuteRow;
 use datalib_unified_grid_and_search_index::problems::Ids;
 use serde::Deserialize;

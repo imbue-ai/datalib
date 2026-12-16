@@ -152,8 +152,16 @@ as the single source of truth the same way `schema_raw.rs` is.
 - `#[col(sql = "VARCHAR(16)", enum)]` — the field is a `Copy` enum (or
   `Option` of one) with `as_str(self) -> &'static str`, the strum shape
   AGENTS.md prescribes for a closed set of strings. It is bound as that
-  text; a reader parses it back with the enum's `parse` and never
-  compares the column to a literal.
+  text; a reader parses it back with the enum's `parse`, and compares
+  the column to a literal only through a predicate the enum's crate
+  writes and tests (`datalib_decision::settled_sql!`).
+- `#[col(embed = some_crate::its_columns)]` — the field is a struct whose
+  columns another crate declares, such as a row's
+  `datalib_decision::Decision`. Its columns go in this table where the
+  field is, as if written out, and bind as `self.<field>.<column>`. A
+  derive sees only its own struct, so it calls `its_columns!`, which that
+  crate exports, and that macro calls the derive's second half back with
+  the column list. One such field per struct, and not the primary key.
 - `#[derived(name = "created_at_utc", sql = "VARCHAR(40)")]` — repeatable, on
   the column it follows. Declares a column that lives in the DB but is
   computed at load time and so is absent from the struct.

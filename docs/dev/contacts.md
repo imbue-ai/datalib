@@ -331,7 +331,7 @@ source, the index and search keep working; chips offer nothing to link
 | table | key | holds |
 |---|---|---|
 | `contacts` | `contact_id`, a random v4 (the one id here that is a person's act, not a function of a record) | `name`, `note`, `merged_into`, `agent` (the agent that made it, if one did), stamps |
-| `handles` | `(handle, contact_id)`, the handle as `datalib_handle` spells it | `decided_how` (`manual` or `agent`), `linked_at_utc`, `stopped_working_by`, `agent`, `reason`, `confidence`, `run`, `reviewed_at_utc`; `label` ("work") and `copied_from_source` and `_key`, the card it was added from |
+| `handles` | `(handle, contact_id)`, the handle as `datalib_handle` spells it | `stopped_working_by`; `label` ("work") and `copied_from_source` and `_key`, the card it was added from; then the link's decision (below) |
 | `not_linked` | `(handle, contact_id)` | a handle a person took off a contact: `contact_name`, the `agent` and `reason` that proposed it where an agent did, `decided_at_utc`, `contact_rejected` (the agent's whole contact was rejected) |
 | `photos` | `contact_id` | `content_type`, `bytes`, `set_at_utc` |
 | `fields` | `field_id`, minted by the card | `contact_id`, `kind` (`FieldKind`), `label`, `value`, `handle`, `position`, `copied_from_source` and `_key`: everything a contact says that is not a handle |
@@ -439,8 +439,17 @@ In the card (`ContactEditor.ce.vue`, its rules in `contactEdit.ts` and
 
 The contacts app and the Annotations app take an agent's word the same
 way, each in its own code (`contacts/src/review.rs`,
-`annotations/src/rules.rs`). Whether a row counts is one rule both
-call, `datalib_decided_how::settled` (`settled_sql!` in a statement):
+`annotations/src/rules.rs`). What they share is in `datalib_decision`:
+
+1. **The columns.** A link and an annotation each embed a `Decision`:
+   `decided_how`, `agent`, `reason`, `confidence`, `run`,
+   `decided_at_utc` and `reviewed_at_utc`, named, typed and ordered
+   the same in both stores (`decision_columns!`).
+2. **Whether a row counts**: `Decision::settled`, and `settled_sql!` in
+   a statement.
+3. **Reading the columns back**: `Decision::read`.
+
+The rules they keep:
 
 - **A person's word is final** (`decided_how` `manual`). An agent's
   waits for a person (no `reviewed_at_utc`) and counts for nothing until

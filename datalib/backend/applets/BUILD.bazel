@@ -18,7 +18,7 @@ rust_binary(
     edition = "2021",
     visibility = ["//visibility:public"],
     deps = [
-        "//datalib/backend/decided_how:datalib_decided_how",
+        "//datalib/backend/decision:datalib_decision",
         "//datalib/backend/annotations:datalib_annotations",
         "//datalib/backend/columns:datalib_columns",
         "//datalib/backend/contact_schema:datalib_contact_schema",

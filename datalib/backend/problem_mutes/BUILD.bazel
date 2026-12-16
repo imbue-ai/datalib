@@ -13,7 +13,7 @@ rust_library(
     proc_macro_deps = ["//datalib/backend/etl/macros:datalib_etl_macros"],
     visibility = ["//datalib:__subpackages__"],
     deps = [
-        "//datalib/backend/decided_how:datalib_decided_how",
+        "//datalib/backend/decision:datalib_decision",
         "//datalib/backend/pin:datalib_pin",
         "//datalib/backend/problems:datalib_problems",
         "//datalib/backend/runtime:datalib_runtime",

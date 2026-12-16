@@ -10,7 +10,7 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::path::Path;
 
 use anyhow::{Context, Result};
-use datalib_decided_how::settled_sql;
+use datalib_decision::settled_sql;
 use datalib_etl::doltlite_raw;
 
 use crate::{search_in, store_path, ContactSummary};
