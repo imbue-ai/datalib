@@ -103,6 +103,7 @@ Discord Server "USS Enterprise"  00000000-0000-8f36-b9e1-cbb51e2df421 [place]
         Discord Reaction  018f38d6-0060-8383-aad8-44ec952984b7
         Discord Reaction  018f38d6-0060-88b4-9239-02ea7374944c
       Discord Message  018f38d6-eac0-8bbe-8261-cb05b68e8f33
+        Problem "type has a type Datalib does not read and was left empty: a message of type 99, shown as its text alone"  00000000-0000-80da-9cd0-3f250e756582
     Discord Chat "The temporal rift"  00000000-0000-819f-bfc9-e60c29ea0b58 [document]
       Discord Message  018f336f-8e20-889b-8f6b-4d02b0694980
       Discord Message  018f3370-7880-8c69-acd0-643b1ea98129

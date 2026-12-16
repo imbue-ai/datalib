@@ -167,16 +167,13 @@ column names it by that enum rather than by a string.
 
 `search(...)` inside `#[portable_table(...)]` says the search bar reads
 the table, and the derive then writes a `datalib_query::table::SearchTable`
-for it: the keys, the default order and what free text matches, all from
-the table's own columns. Every column named must exist, or it is a
+for it: the keys and the default order, from the table's own columns. Every column named must exist, or it is a
 compile error.
 
 - `search(order = "touched_at_utc desc, uuid desc", ...)` — required: the
   rows' order when nobody asks for one. Its first column is also a
   group's newest row.
 - `range = "created_at_utc"` — the stamp `before:` and `after:` compare.
-- `ranked` — free text goes to the search index, which ranks the rows.
-  Without it, at least one column must say `like`.
 
 On a `#[col(...)]` or a `#[derived(...)]`:
 
@@ -188,7 +185,6 @@ On a `#[col(...)]` or a `#[derived(...)]`:
   `strum::VariantArray`.
 - `sort_by = "created_at_utc"` — sorts and groups by this twin instead.
 - `is = "document"` — `is:document` keeps the rows where it is true.
-- `like` — free text is a case-insensitive substring of this column.
 
 The `BulkUpsertable` impl is **skipped for a composite primary key, and
 for an integer one**: `BulkUpsertable` keys on one column by contract

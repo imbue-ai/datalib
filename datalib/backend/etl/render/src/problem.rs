@@ -14,6 +14,33 @@ use datalib_schema::providers::Provider;
 
 use crate::kinds::PROBLEM;
 
+/// The `problems` table a render store and the grid index each had before
+/// they kept a problem only as its node: part of the shape such a file
+/// records, which an upgrade compares.
+pub(crate) const TABLE_OF_EARLIER_BUILDS: &str = "CREATE TABLE IF NOT EXISTS problems (
+    problem_uuid TEXT NOT NULL,
+    source_id TEXT NOT NULL,
+    stage TEXT NOT NULL,
+    severity TEXT NOT NULL,
+    outcome TEXT NOT NULL,
+    reason TEXT NOT NULL,
+    scope_kind TEXT NOT NULL,
+    scope_key TEXT NOT NULL,
+    item_uuid TEXT,
+    field TEXT,
+    path TEXT,
+    rule TEXT,
+    sample TEXT NOT NULL,
+    first_seen_at_utc TEXT NOT NULL,
+    changed_at_utc TEXT NOT NULL,
+    tz_offset TEXT,
+    render_version INTEGER,
+    upstream_entity_kind TEXT,
+    upstream_id TEXT,
+    upstream_account TEXT,
+    PRIMARY KEY (problem_uuid)
+)";
+
 /// Whether something was lost.
 #[derive(
     Debug,
@@ -94,6 +121,41 @@ pub struct ProblemNode {
 pub struct ProblemRows {
     pub node: DatalibNode,
     pub own: ProblemNodeRow,
+}
+
+impl ProblemRows {
+    /// Whether the two say the same of the same problem, wherever each is
+    /// filed and whenever it was written.
+    pub fn says_what(&self, other: &Self) -> bool {
+        let said = |p: &Self| {
+            (
+                p.node.name.clone(),
+                p.own.severity.clone(),
+                p.own.code.clone(),
+                p.node.upstream_entity_kind.clone(),
+                p.node.upstream_id.clone(),
+                p.node.upstream_account.clone(),
+            )
+        };
+        said(self) == said(other)
+    }
+
+    /// These rows, written now, as the store keeps them given the ones it
+    /// holds for the same problem: a problem found again keeps when it was
+    /// first seen, and one that says the same keeps every stamp, so a
+    /// standing problem changes nothing in the store.
+    pub fn stamped(mut self, held: Option<&Self>) -> Self {
+        let Some(held) = held else {
+            return self;
+        };
+        self.node.created_at = held.node.created_at.clone();
+        self.node.sort_key = held.node.sort_key.clone();
+        if self.says_what(held) {
+            self.node.modified_at = held.node.modified_at.clone();
+            self.node.touched_at = held.node.touched_at.clone();
+        }
+        self
+    }
 }
 
 impl ProblemNode {
@@ -280,7 +342,7 @@ pub fn node_of(row: &ProblemRow, step_id: &str, filing: Filing) -> Option<Proble
     let severity = Severity::of(row.severity)?;
     let stamp = |utc: &str| datalib_time::join_stamp(utc, row.tz_offset.as_deref());
     Some(ProblemNode {
-        uuid: datalib_id::problem_node_id(&row.problem_uuid),
+        uuid: uuid_of(row),
         source_id: row.source_id.clone(),
         scope_key: row.scope_key.clone(),
         parent_uuid: filing.parent_uuid,
@@ -299,7 +361,29 @@ pub fn node_of(row: &ProblemRow, step_id: &str, filing: Filing) -> Option<Proble
     })
 }
 
-/// The rows of every problem the render found, of `found`.
+/// The uuid of `row`'s node.
+pub fn uuid_of(row: &ProblemRow) -> String {
+    datalib_id::problem_node_id(&row.problem_uuid)
+}
+
+/// `row`, which the render `step_id` found `now`, as a node filed by what
+/// `held` has. `None` for a finding that says nothing was lost.
+pub fn node_found_now(
+    row: &ProblemRow,
+    step_id: &str,
+    held: &HashMap<String, HeldNode>,
+    now: &str,
+) -> Option<ProblemNode> {
+    let node = node_of(row, step_id, filing_of_render(row, held))?;
+    Some(ProblemNode {
+        first_seen: now.to_string(),
+        changed: now.to_string(),
+        ..node
+    })
+}
+
+/// The rows of every problem the render found, of `found`, with the stamps
+/// they carry.
 pub fn file(
     found: &[ProblemRow],
     step_id: &str,

@@ -19,6 +19,10 @@ import {
   type Problem,
 } from "./grid-helpers";
 
+// Every source in view: the Manage grid redraws as it scrolls to a row low
+// in it, and the second click of a double-click lands on what it redrew.
+test.use({ viewport: { width: 1280, height: 1300 } });
+
 const uuids = (rows: Problem[]) => rows.map((p) => p.uuid).sort();
 
 /// The red and yellow numbers a set of problems makes.
@@ -126,9 +130,6 @@ test("a count in the Library tree opens the same table, and it stays", async ({
 test("a problem's right-click keeps only its code", async ({ page, request }) => {
   const source = await busiest(request);
   await page.goto("/data_sources");
-  // Opened at full height: in the short window the Manage grid scrolls
-  // to reach a row low in it, and a double-click lands on whichever row
-  // it redrew there.
   await counts(page, `group:${source}`).first().dblclick();
   const [target] = (await heldProblems(page)) as (Problem & { code: string })[];
   await page.setViewportSize({ width: 1280, height: 480 });

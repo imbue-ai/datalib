@@ -2,7 +2,7 @@
 //! one feed in one document.
 
 use datalib_etl::bulk::BulkUpsertable;
-use datalib_etl_chat_common::findings::{noted, shape_of, unread_keys};
+use datalib_etl_chat_common::findings::{shape_of, unread_keys};
 use datalib_etl_chat_common::types::{FileKey, NormalizedChat, NormalizedChatItem};
 use datalib_etl_google_takeout::ingest::schema_raw::{
     MapsPhotoFileRow, MapsPhotoRow, MapsReviewRow, MapsSavedPlaceRow,
@@ -39,7 +39,7 @@ pub fn build(
             heading.push(text(format!("{gap}{stars}")));
         }
         let mut problems = feature_findings(&row.payload, REVIEW_KEYS);
-        let comment = comment(props, &mut problems);
+        let comment = comment(props);
         let mut said: Vec<Block> = match heading.is_empty() {
             true => Vec::new(),
             false => vec![Block::Para(heading)],
@@ -62,8 +62,8 @@ pub fn build(
     for row in saved {
         inputs.read(MapsSavedPlaceRow::TABLE, &row.id);
         let props = &row.payload["properties"];
-        let mut problems = feature_findings(&row.payload, SAVED_KEYS);
-        let comment = comment(props, &mut problems);
+        let problems = feature_findings(&row.payload, SAVED_KEYS);
+        let comment = comment(props);
         let place = place(props).map(|p| Block::Para(vec![p]));
         let said = place.into_iter().chain(address(props)).chain(comment);
         let mut item = place_item(
@@ -172,19 +172,11 @@ fn feature_findings(feature: &Value, read: &[&str]) -> Vec<Problem> {
 /// `Comment` is the sentence Google writes where it has no location for
 /// the place: a note on the record, not text. Anything else there would
 /// be something written about the place, and is drawn.
-fn comment(props: &Value, problems: &mut Vec<Problem>) -> Vec<Block> {
-    let Some(c) = feeds::str_at(props, "/Comment") else {
-        return Vec::new();
-    };
-    if NO_LOCATION.contains(&c) {
-        problems.push(noted("Comment", "Google has no location for this place"));
-        return Vec::new();
-    }
-    problems.push(noted(
-        "Comment",
-        "a Comment that is not Google's no-location sentence",
-    ));
-    typed(c)
+fn comment(props: &Value) -> Vec<Block> {
+    feeds::str_at(props, "/Comment")
+        .filter(|c| !NO_LOCATION.contains(c))
+        .map(typed)
+        .unwrap_or_default()
 }
 
 /// The questions Maps asked after the review, each with what was
@@ -335,9 +327,9 @@ mod tests {
         );
         assert!(
             !datalib_etl_render::blocks::draw(&pin.text).contains("No location"),
-            "Google's sentence is a note, not text: {pin:?}"
+            "Google's sentence is not something a person wrote: {pin:?}"
         );
-        assert_eq!(pin.problems.len(), 1, "{:?}", pin.problems);
+        assert!(pin.problems.is_empty(), "{:?}", pin.problems);
         assert_eq!(
             datalib_etl_render::blocks::draw(&photo.text).trim_end(),
             "View from the bar"

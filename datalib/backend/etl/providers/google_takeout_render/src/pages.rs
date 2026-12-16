@@ -7,14 +7,14 @@
 use std::collections::BTreeMap;
 
 use datalib_etl::bulk::BulkUpsertable;
-use datalib_etl_chat_common::findings::{noted, shape_of, unread_keys};
+use datalib_etl_chat_common::findings::{shape_of, unread_keys};
 use datalib_etl_chat_common::types::{NormalizedChat, NormalizedChatItem};
 use datalib_etl_google_takeout::ingest::schema_raw::{
     MapsSavedListRow, MyMapsPlacemarkRow, PlayBooksAnnotationRow,
 };
 use datalib_etl_render::blocks::{self, em, strong, text, typed, Block, Inline};
 use datalib_etl_render::inputs::Inputs;
-use datalib_schema::problems::{Problem, Reason};
+use datalib_schema::problems::{Problem, Reason, Severity};
 use serde_json::Value;
 
 use crate::feeds::{self, Row};
@@ -93,12 +93,6 @@ fn saved_list_item(source_id: &str, row: &Row) -> NormalizedChatItem {
     if let Some(tags) = str_of(&cells, "Tags") {
         parts.push(Block::Para(vec![text(format!("Tags: {tags}"))]));
     }
-    if parts.is_empty() {
-        problems.push(noted(
-            "row",
-            &format!("a list entry with nothing to show: {}", shape_of(&cells)),
-        ));
-    }
     let mut item = feeds::own_item(
         ids::feed_item(source_id, ids::KIND_SAVED_LIST_ITEM, &row.id, None),
         None,
@@ -175,12 +169,6 @@ fn placemark_item(source_id: &str, row: &Row) -> NormalizedChatItem {
     parts.extend(place);
     for url in media_links(pm, &mut problems) {
         parts.push(feeds::marked_link("🖼", &url, &url));
-    }
-    if parts.is_empty() {
-        problems.push(noted(
-            "placemark",
-            &format!("a placemark with nothing to show: {}", shape_of(pm)),
-        ));
     }
     let mut item = feeds::own_item(
         ids::feed_item(source_id, ids::KIND_MY_MAPS_PLACEMARK, &row.id, None),
@@ -324,16 +312,20 @@ fn entry_item(source_id: &str, row: &Row) -> NormalizedChatItem {
         (Some("My bookmarks"), _) => crate::kinds::PLAY_BOOKS_BOOKMARK,
         (Some("Listening History"), _) => crate::kinds::PLAY_BOOKS_LISTENING_POSITION,
         (section, _) => {
-            problems.push(noted(
-                "section",
-                &format!(
-                    "a section this render does not know: {}",
-                    section.map_or("none".to_string(), |s| format!(
-                        "string({} chars)",
-                        s.chars().count()
-                    ))
-                ),
-            ));
+            problems.push(
+                Problem::explained(
+                    Reason::UncoveredType,
+                    Some("section".to_string()),
+                    &format!(
+                        "a section this render does not know: {}",
+                        section.map_or("none".to_string(), |s| format!(
+                            "string({} chars)",
+                            s.chars().count()
+                        ))
+                    ),
+                )
+                .severity(Severity::Warning),
+            );
             crate::kinds::PLAY_BOOKS_ENTRY
         }
     };

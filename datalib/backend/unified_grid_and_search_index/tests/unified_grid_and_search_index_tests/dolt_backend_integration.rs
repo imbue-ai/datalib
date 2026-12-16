@@ -49,7 +49,7 @@ pub(crate) async fn file_problems(writer: &sqlx::SqlitePool, root: &Path) -> usi
     datalib_etl_render::grid_index::step_problems::copy(&lock, root)
         .await
         .expect("copy the steps' problems into the index");
-    datalib_etl_render::grid_index::problem_filing::file(writer, None)
+    datalib_etl_render::grid_index::problem_filing::file(writer, None, Vec::new(), None)
         .await
         .expect("file the steps' problems")
         .written

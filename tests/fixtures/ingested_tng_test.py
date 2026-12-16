@@ -107,36 +107,24 @@ DATALIB_ID_NS = uuidlib.UUID(bytes=b"datalib-id-ns-v1")
 ID_SEP = "\x1f"
 MAX_STAMP_MS = (1 << 48) - 1
 
-# Every `problems` row the fixture produces, per source. The ids are
-# `datalib_id::problem_id` over (source, stage, scope, item, field,
-# reason, rule) and nothing else, which is why they can be written down.
-# The columns are `_problems()`'s, `|`-joined by the doltlite shell.
+# Every problem the fixture produces, per source: the `problems` rows of
+# the steps that keep them (`EXPECTED_PROBLEMS`, `_problems()`'s columns),
+# and what each render filed as a node (`EXPECTED_RENDER_PROBLEMS`,
+# `_render_problems()`'s). The ids are `datalib_id::problem_id` over
+# (source, stage, scope, item, field, reason, rule) and nothing else, and
+# a node's is minted from that, which is why they can be written down.
 #
 # Most are what the fixture's own gaps look like once a download records
 # what it could not fetch instead of only logging it: an attachment
 # whose bytes the claude fixture never had, the facebook video that is
 # deliberately absent from the export, the PDF built to be corrupt.
-# One is the record built to fail: conversation `c0000006`'s reply
-# carries `created_at = "stardate 47988.1"`, which the claude renderer
-# records as a nulled `created_at` on that message. Google Takeout's are
-# entries shaped like a real export's: an attachment its message names
-# and the export lacks, a watch-history entry that is not a video, a
-# saved place with no date; the files no feed reads; and what the
-# account's Chat membership says of a space.
+# Google Takeout's are entries shaped like a real export's: an attachment
+# its message names and the export lacks, a watch-history entry that is
+# not a video, a saved place with no date; and the files no feed reads.
 #
 # A fetch row names only the raw record its download held, in the
-# download's own store; render says which node that record belongs
-# to (`entity_items`), and the reader links the two when it reads them.
-POISONED_PROBLEM = (
-    "6df47df9-b6ad-5372-942e-5db5e4d068bb"  # problem_uuid
-    "|warning|parse|markdown"
-    "|00000000-0000-8fda-8a1d-506771450366"  # the conversation's document_uuid
-    # The reply's item uuid. Its `created_at` would not parse, so the
-    # item inherited the previous message's stamp — which is what the
-    # id's leading bits carry.
-    "|0b75c4b3-d900-82bf-a477-9591b8f289e5"
-    "|created_at|coercion_failed|stardate 47988.1"
-)
+# download's own store; render says which node that record belongs to
+# (`EXPECTED_DOWNLOAD_FILINGS`).
 CLAUDE_ATTACHMENT_WITHOUT_BYTES = (
     "7e0bd203-7160-5b88-9b5a-40f601984129"
     "|error|fetch|entity"
@@ -151,63 +139,6 @@ FACEBOOK_VIDEO_NOT_IN_EXPORT = (
     "|media_blobs:459de207-00ca-5ade-a05e-095a6835da4d"
     "#your_facebook_activity/posts/media/videos/600000000000001.mp4"
     "|||not_found|media file not in the export"
-)
-# Facebook's render reports every field it leaves unread, by its shape
-# alone, on the document and at the item's section, so a run over a real
-# export says what it left out (facebook_render/TRANSLATE.md §"Problems").
-FACEBOOK_CALL_DURATION_UNREAD = (
-    "7bda7474-935d-53d5-8ee0-9202b4093c5c"
-    "|warning|parse|markdown"
-    "|00000000-0000-8c82-8a32-5b80abc87553"  # Riker's conversation
-    "|0b75aa8d-8300-8a42-b652-9507008d5441"  # the video-chat message
-    "|call_duration|uncovered_type|int"
-)
-# Both photos of one of his messages carry a key the render does not read:
-# one problem, found twice.
-FACEBOOK_PHOTOS_BACKUP_UNREAD = (
-    "fe43f467-e8ec-5d00-960a-e8f681ab7e97"
-    "|warning|parse|markdown"
-    "|00000000-0000-8c82-8a32-5b80abc87553"  # Riker's conversation
-    "|0b75aa88-04c0-89b5-a659-bd6a070a5dd7"  # the message with two photos
-    "|backup_uri|uncovered_type|2 times: string(44 chars)"
-)
-FACEBOOK_TEN_FORWARD = "00000000-0000-8ef0-a5ad-33a9d1bb3c0b"  # its document
-FACEBOOK_SENDER_WHO_LEFT = (
-    "4351998a-60ae-52f5-a8d4-3721f9bb495c"
-    f"|info|parse|markdown|{FACEBOOK_TEN_FORWARD}"
-    "|0b75aab9-7500-8649-a7c9-bcf2a91acd15"  # Wesley's message
-    "|sender_name|noted|a sender the conversation's participants do not list "
-    "(left the conversation?)"
-)
-FACEBOOK_DELETED_ACCOUNTS_TOGETHER = (
-    "0cee67d6-5f70-5431-b534-070a8a93ecec"
-    f"|info|parse|markdown|{FACEBOOK_TEN_FORWARD}"
-    "|0b75aab3-f6c0-82ed-9976-ca875cebaeb6"  # the conversation's first message
-    "|participants|noted|3 deleted accounts among 7 participants; "
-    "their messages cannot be told apart"
-)
-FACEBOOK_EDIT_OF_A_DELETED_POST = (
-    "290e595a-6488-5991-a8fc-8039410b070e"
-    "|info|parse|markdown"
-    "|00000000-0000-8709-9b9f-6daf23a20dfe"  # the post of its own it renders as
-    "|0b758cb8-cb00-8cdb-9093-e1e57b64491b"  # its one item, the last version
-    "|Text|noted|an edit of a post the export no longer has; rendered as a post "
-    "of its own"
-)
-FACEBOOK_GROUP_LEFT_SINCE = (
-    "1c2b2222-725a-568a-9107-f24220ba8f4e"
-    "|info|parse|markdown"
-    "|00000000-0000-8f4d-b0a7-cfeb302ede83"  # the post in Away Team Photographers
-    "|0b754b28-2000-83b2-9916-69a95bb3c612"
-    "|title|noted|a group post whose group the membership file does not name"
-)
-# Tables each export holds that no feed reads, one row a source.
-FACEBOOK_TABLES_NOT_READ = (
-    "0062f189-273d-5e65-99f6-8209086dad23|info|render|entity|unrendered_tables:all|||"
-    "deliberate_loss|Stored and not searchable, 3 rows in table(s): "
-    "ads_information_story_views_in_past_7_days, "
-    "logged_information_search_your_search_history, "
-    "your_facebook_activity_posts_your_videos"
 )
 # The TNG ride's activity file is not a FIT file, so `render_time_series`
 # leaves its time series out and keeps a warning in its own store, which
@@ -227,58 +158,6 @@ PDF_THAT_WILL_NOT_IDENTIFY = (
     "|error|fetch|entity"
     "|pdf_paths:holodeck/corrupt.pdf"
     "|||fetch_failed|classify: Invalid PDF structure"
-)
-# The TNG backup keeps the message row of a photo deleted off the phone;
-# the other attachments resolve and say nothing.
-WHATSAPP_PHOTO_NOT_IN_BACKUP = (
-    "4a7fcf9d-734b-5848-8e07-f0cd6bcd7491"
-    "|warning|parse|markdown"
-    "|00000000-0000-8d08-85b0-d2533cc3a460"
-    "|0b50e817-2480-8dbf-8855-78fecef33dc9"  # message TNG0013
-    "|attachment|fetch_failed|Media/WhatsApp Images/holodeck-poker-night.jpg"
-    " is not among the media files the backup holds"
-)
-# Worf's message of a type the render does not know, with no text: a
-# system line in the chat, and this row.
-WHATSAPP_TYPE_NOT_DRAWN = (
-    "ae76f3d0-fc3d-5122-8a45-66261f6f58a6"
-    "|warning|parse|markdown"
-    "|00000000-0000-8b1c-9241-3a10a9e8b6d0"
-    "|0b50e820-4c40-8003-9028-7c0d756b4da2"  # message TNG0024
-    "|message_type|uncovered_type"
-    "|message_type 87 with no text, which render does not know how to draw"
-)
-# A system notice in a chat the backup no longer has (TNG0027): nowhere
-# to show it, so it is dropped, and this info row says so.
-WHATSAPP_NOTICE_WITHOUT_CHAT = (
-    "789d712d-d134-586e-90dc-c64a7db41665"
-    "|info|parse|entity|message:27|||deliberate_loss"
-    "|a system notice in chat_row_id 999, which the backup no longer has"
-)
-# The parts of Slack messages the fixture holds that the render does not
-# draw: the away team's call, the roster's input box and Worf's
-# attachment of buttons alone. Each one's document says so.
-SLACK_CALL_NOT_SHOWN = (
-    "1860e56d-3cbf-504d-ab0b-df061b1bfe4a"
-    "|info|parse|markdown"
-    "|00000000-0000-80d6-b5a5-2617d0679dab"
-    "|0b7698ff-2340-8846-8c6a-4796fd32ae08"
-    "|blocks|uncovered_type|1 message here holds what is not shown: call block"
-)
-SLACK_INPUT_NOT_SHOWN = (
-    "422b80c3-339a-535d-9e2e-b6ec591efab5"
-    "|info|parse|markdown"
-    "|00000000-0000-8ac1-a181-7b8e737cbd85"
-    "|0b7698ff-1788-803e-99f1-66c2a1e051e2"
-    "|blocks|uncovered_type|1 message here holds what is not shown: input block"
-)
-SLACK_BUTTONS_NOT_SHOWN = (
-    "99912abf-ac81-583b-86fb-b024266b1050"
-    "|info|parse|markdown"
-    "|00000000-0000-8d9c-9316-43944fcd9e60"
-    "|0b7698ff-1f58-8154-ac8f-29f1f51d27f8"
-    "|attachments|uncovered_type"
-    "|1 message here holds what is not shown: attachment with nothing to show"
 )
 TAKEOUT_POST_NOT_A_VIDEO = (
     "50d82e65-dc5d-522f-afdd-0ded04b3d8f0"
@@ -343,48 +222,14 @@ TAKEOUT_UNREAD_FILES = [
         "|Gemini/gemini_gems_data.html: 1 file (14 bytes) that no feed reads"
     ),
 ]
-# Where Google has no location for a place it writes a sentence in its
-# `Comment`: a note on the review and on the saved place, not text.
-TAKEOUT_NO_LOCATION_NOTES = [
-    (
-        "42bdbe92-e618-52c7-b981-842c32d5c701|info|parse|markdown"
-        "|00000000-0000-84b4-80af-50ab120b27f4"
-        "|019d7bfb-e900-8689-b06f-03ee09f0819c"
-        "|Comment|noted|Google has no location for this place"
-    ),
-    (
-        "6c79e982-d90c-5ced-b21c-6f1af19ff4f6|info|parse|markdown"
-        "|00000000-0000-84b4-80af-50ab120b27f4"
-        "|019ca869-5000-8c1e-8c4a-e9f5104df6a9"
-        "|Comment|noted|Google has no location for this place"
-    ),
-]
-# What the account's `user_info.json` says of the Ten Forward space,
-# noted on its first message.
-TAKEOUT_CHAT_SPACE_NOTES = [
-    (
-        "51769ff0-5881-5d20-ab49-fc6aa76b8e52|info|parse|markdown"
-        "|00000000-0000-8e5f-8eb1-967f63ffb4eb"
-        "|019573e8-ee00-8ccc-bca0-7b369a4046d2"
-        "|membership_state|noted"
-        "|the account's membership of this conversation is MEMBER_NOT_A_MEMBER"
-    ),
-    (
-        "46197332-6763-5662-989b-93a88c804f68|info|parse|markdown"
-        "|00000000-0000-8e5f-8eb1-967f63ffb4eb"
-        "|019573e8-ee00-8ccc-bca0-7b369a4046d2"
-        "|starred_group_id|noted|the account starred this conversation"
-    ),
-]
 TAKEOUT_SAVED_PLACE_WITHOUT_KEY = (
     "5e4f794e-967e-5d6e-ac01-3e5031ebe907"
     "|error|fetch|entity"
     "|skipped:maps_saved_places:17f4280e0ea1d5c3"
     "||date|no_identity|"
 )
-# Discord's 404 for a file, a file over the fixture's 1 MB limit, a server
-# the config names and the account is not in, and Q's message of a type no
-# build knows.
+# Discord's 404 for a file, a file over the fixture's 1 MB limit, and a
+# server the config names and the account is not in.
 DISCORD_FILE_GONE = (
     "3ebf1167-47eb-5e00-a32a-0cbec4cd3e45"
     "|error|fetch|entity|discord_attachments"
@@ -403,13 +248,6 @@ DISCORD_NOT_IN_SERVER = (
     "||servers|not_found|the account is in no such server; it is in: "
     "USS Enterprise, Starfleet Academy, Ferengi Commerce Authority"
 )
-DISCORD_UNKNOWN_TYPE = (
-    "c729c0ca-afe2-5cbc-b707-8f13abf2c2fa"
-    "|info|parse|markdown"
-    "|00000000-0000-88dc-9673-98f058735e2a"  # the Enterprise's #bridge
-    "|018f38d6-eac0-8bbe-8261-cb05b68e8f33"
-    "|type|uncovered_type|a message of type 99, shown as its text alone"
-)
 NOTE_NOT_UTF8 = (
     "5f31f72e-81b3-586c-8d7c-83ba9aa903d9"
     "|warning|fetch|entity|ingested_files:markdown/files:Sickbay/Medical log.md"
@@ -419,38 +257,12 @@ NOTE_NOT_UTF8 = (
 # Riker's away-team deck shows two images linked from a host that is not
 # Google's: the download leaves them out by its `google_hosts_only` rule,
 # one row for the two, and the deck lacks both.
-DRIVE_DECK = "00000000-0000-82ba-9f1d-9e3d360751f4"
 DRIVE_IMAGES_LEFT_OUT = (
     "411dd45a-21a1-57c8-b325-e2cff6a35f85"
     "|warning|fetch|entity|files:1RikerAwayTeamBriefing"
     "|||deliberate_loss|2 times: "
     "https://holodeck.example/p2_bandi.png; https://holodeck.example/p2_tunnels.png"
 )
-# Each is a problem of its own, on the slide it is missing from.
-DRIVE_SECOND_SLIDE = "00000000-0000-88fd-b596-80c647a4bac4"
-DRIVE_IMAGES_MISSING = [
-    (
-        "97d0f089-3893-5acd-b984-7e9aea359c20"
-        f"|warning|render|markdown|{DRIVE_DECK}|{DRIVE_SECOND_SLIDE}"
-        "|image|blob_missing|The Bandi city, simulated"
-    ),
-    (
-        "341ff42a-457e-5b05-8a31-1afa4bd87fc0"
-        f"|warning|render|markdown|{DRIVE_DECK}|{DRIVE_SECOND_SLIDE}"
-        "|image|blob_missing|The tunnels below it, simulated"
-    ),
-]
-# The Klingon reception is on three calendars, and the second and third
-# copies each say something else: a problem for each.
-CALENDAR_COPIES_DIFFER = [
-    f"{problem}|info|parse|markdown|00000000-0000-8809-b2d8-95faeb21f0ec"
-    f"|||deliberate_loss|{calendar} holds this event too, and its copy says "
-    "something else; that copy is not shown"
-    for problem, calendar in [
-        ("9656b856-c7a3-5052-9b35-b2cd9b39b59c", "Engineering"),
-        ("4a80dff0-88a3-5fd7-9ee9-eeb36f3d7080", "Ten Forward"),
-    ]
-]
 # What each problem a download found is filed under
 # (`IngestedTngTest._problem_nodes`).
 EXPECTED_DOWNLOAD_FILINGS = {
@@ -483,40 +295,15 @@ EXPECTED_STEP_FILINGS = {
     },
 }
 EXPECTED_PROBLEMS = {
-    "claude-api": [POISONED_PROBLEM, CLAUDE_ATTACHMENT_WITHOUT_BYTES],
+    "claude-api": [CLAUDE_ATTACHMENT_WITHOUT_BYTES],
     "garmin": [GARMIN_RIDE_WITH_NO_FIT],
     "discord": sorted(
-        [
-            DISCORD_FILE_GONE,
-            DISCORD_FILE_TOO_LARGE,
-            DISCORD_NOT_IN_SERVER,
-            DISCORD_UNKNOWN_TYPE,
-        ]
+        [DISCORD_FILE_GONE, DISCORD_FILE_TOO_LARGE, DISCORD_NOT_IN_SERVER]
     ),
-    "facebook": sorted(
-        [
-            FACEBOOK_TABLES_NOT_READ,
-            FACEBOOK_VIDEO_NOT_IN_EXPORT,
-            FACEBOOK_CALL_DURATION_UNREAD,
-            FACEBOOK_PHOTOS_BACKUP_UNREAD,
-            FACEBOOK_SENDER_WHO_LEFT,
-            FACEBOOK_DELETED_ACCOUNTS_TOGETHER,
-            FACEBOOK_EDIT_OF_A_DELETED_POST,
-            FACEBOOK_GROUP_LEFT_SINCE,
-        ]
-    ),
-    "google-drive": sorted([DRIVE_IMAGES_LEFT_OUT, *DRIVE_IMAGES_MISSING]),
-    "tng_calendar": sorted(CALENDAR_COPIES_DIFFER),
+    "facebook": [FACEBOOK_VIDEO_NOT_IN_EXPORT],
+    "google-drive": [DRIVE_IMAGES_LEFT_OUT],
     "tng_notes": [NOTE_NOT_UTF8],
     "tng_pdfs": [PDFS_WITH_NO_TEXT, PDF_THAT_WILL_NOT_IDENTIFY],
-    "whatsapp": [
-        WHATSAPP_PHOTO_NOT_IN_BACKUP,
-        WHATSAPP_NOTICE_WITHOUT_CHAT,
-        WHATSAPP_TYPE_NOT_DRAWN,
-    ],
-    "slack": sorted(
-        [SLACK_CALL_NOT_SHOWN, SLACK_INPUT_NOT_SHOWN, SLACK_BUTTONS_NOT_SHOWN]
-    ),
     "google-takeout": sorted(
         [
             TAKEOUT_POST_NOT_A_VIDEO,
@@ -524,10 +311,120 @@ EXPECTED_PROBLEMS = {
             TAKEOUT_CHAT_ATTACHMENT_NOT_IN_EXPORT,
             TAKEOUT_CHAT_ATTACHMENT_AMBIGUOUS,
             *TAKEOUT_UNREAD_FILES,
-            *TAKEOUT_CHAT_SPACE_NOTES,
-            *TAKEOUT_NO_LOCATION_NOTES,
         ]
     ),
+}
+# What each render could not do, as the nodes it filed. Among them is the
+# record built to fail: conversation `c0000006`'s reply carries
+# `created_at = "stardate 47988.1"`. Facebook's render reports every field
+# it leaves unread, by its shape alone, so a run over a real export says
+# what it left out (facebook_render/TRANSLATE.md §"Problems").
+EXPECTED_RENDER_PROBLEMS: dict[str, list[str]] = {
+    # The poisoned reply.
+    "claude-api": [
+        (
+            "00000000-0000-8ca5-8d66-23a72e8fac26|warning|coercion_failed"
+            "|00000000-0000-8fda-8a1d-506771450366|0b75c4b3-d900-82bf-a477-9591b8f289e5"
+            "|created_at was not in the form expected and was left empty: stardate "
+            "47988.1"
+        ),
+    ],
+    # Q's message of a type no build knows, in the Enterprise's #bridge.
+    "discord": [
+        (
+            "00000000-0000-80da-9cd0-3f250e756582|warning|uncovered_type"
+            "|00000000-0000-88dc-9673-98f058735e2a|018f38d6-eac0-8bbe-8261-cb05b68e8f33"
+            "|type has a type Datalib does not read and was left empty: a message of "
+            "type 99, shown as its text alone"
+        ),
+    ],
+    # Riker's message whose two photos carry a key render does not read (one
+    # problem, found twice); the tables no feed reads; his video chat; and the
+    # post in a group the account has left.
+    "facebook": [
+        (
+            "00000000-0000-84fa-98a1-d2ea00248fb5|warning|uncovered_type"
+            "|00000000-0000-8c82-8a32-5b80abc87553|0b75aa88-04c0-89b5-a659-bd6a070a5dd7"
+            "|backup_uri has a type Datalib does not read and was left empty: 2 "
+            "times: string(44 chars)"
+        ),
+        (
+            "00000000-0000-85bc-89b7-94cd8230867f|warning|deliberate_loss"
+            "|unrendered_tables:all|00000000-0000-8995-aa3b-f611f03c5942"
+            "|A record of unrendered_tables was trimmed: Stored and not searchable, "
+            "3 rows in table(s): ads_information_story_views_in_past_7_days, "
+            "logged_information_search_your_search_history, "
+            "your_facebook_activity_posts_your_videos (all)"
+        ),
+        (
+            "00000000-0000-85cb-8186-ad3111e24690|warning|uncovered_type"
+            "|00000000-0000-8c82-8a32-5b80abc87553|0b75aa8d-8300-8a42-b652-9507008d5441"
+            "|call_duration has a type Datalib does not read and was left empty: int"
+        ),
+        (
+            "00000000-0000-87a6-94c2-08a825693c12|warning|not_found"
+            "|00000000-0000-8f4d-b0a7-cfeb302ede83|0b754b28-2000-83b2-9916-69a95bb3c612"
+            "|group is not there upstream: the post names a group the export's list "
+            "of groups lacks, so it is in no group here"
+        ),
+    ],
+    # Two images on the away-team deck's second slide, which the download
+    # left out (`DRIVE_IMAGES_LEFT_OUT`).
+    "google-drive": [
+        (
+            "00000000-0000-8ada-8fdf-996f56a41955|warning|blob_missing"
+            "|00000000-0000-82ba-9f1d-9e3d360751f4|00000000-0000-88fd-b596-80c647a4bac4"
+            "|image was fetched once, but its bytes are not in the blob store: The "
+            "Bandi city, simulated"
+        ),
+        (
+            "00000000-0000-8fb7-805a-dd6015698010|warning|blob_missing"
+            "|00000000-0000-82ba-9f1d-9e3d360751f4|00000000-0000-88fd-b596-80c647a4bac4"
+            "|image was fetched once, but its bytes are not in the blob store: The "
+            "tunnels below it, simulated"
+        ),
+    ],
+    # What `user_info.json` says of the Ten Forward space, on its first message.
+    "google-takeout": [
+        (
+            "00000000-0000-834e-9bf5-2eadd73182c9|warning|not_shown"
+            "|00000000-0000-8e5f-8eb1-967f63ffb4eb|019573e8-ee00-8ccc-bca0-7b369a4046d2"
+            "|starred_group_id was trimmed by the rule not_shown: 1 conversation(s) "
+            "the account starred, which no page says"
+        ),
+        (
+            "00000000-0000-8975-a3d0-ab81ff50c011|warning|not_shown"
+            "|00000000-0000-8e5f-8eb1-967f63ffb4eb|019573e8-ee00-8ccc-bca0-7b369a4046d2"
+            "|membership_state was trimmed by the rule not_shown: 1 conversation(s) "
+            "the account is not joined to, which no page says"
+        ),
+    ],
+    # A system notice in a chat the backup no longer has (TNG0027), with
+    # nowhere to show it; the photo deleted off the phone (TNG0013), whose
+    # message row the backup keeps; and Worf's message of a type render does
+    # not know, with no text (TNG0024).
+    "whatsapp": [
+        (
+            "00000000-0000-8df6-84b8-0a920186c705|warning|system_notice_without_chat"
+            "|message:27|00000000-0000-8c8d-a193-2f6a345269cd"
+            "|A record of message was trimmed by the rule "
+            "system_notice_without_chat: a system notice in chat_row_id 999, which "
+            "the backup no longer has (27)"
+        ),
+        (
+            "00000000-0000-8e48-a139-88f6c66d8395|warning|fetch_failed"
+            "|00000000-0000-8d08-85b0-d2533cc3a460|0b50e817-2480-8dbf-8855-78fecef33dc9"
+            "|attachment could not be fetched from the source: Media/WhatsApp "
+            "Images/holodeck-poker-night.jpg is not among the media files the backup "
+            "holds"
+        ),
+        (
+            "00000000-0000-8fbe-9af2-fc1e1e5d37c8|warning|uncovered_type"
+            "|00000000-0000-8b1c-9241-3a10a9e8b6d0|0b50e820-4c40-8003-9028-7c0d756b4da2"
+            "|message_type has a type Datalib does not read and was left empty: "
+            "message_type 87 with no text, which render does not know how to draw"
+        ),
+    ],
 }
 
 
@@ -1316,17 +1213,16 @@ class IngestedTngPipelineTest(unittest.TestCase):
     def _problems(self) -> dict[str, list[str]]:
         """Per-source `problems` rows, as `source -> [summary…]`.
 
-        Each entry names the id, the severity, the stage, the scope, the
+        A render's are nodes (`_render_problems`). Each entry names the id, the severity, the stage, the scope, the
         item, the field, the reason and the sample, so a failure message
         says what was dropped rather than only how many — and so the id
         can be pinned across runs.
         """
         out: dict[str, list[str]] = {}
-        # Every store a step keeps problems in: the download's, the
-        # render's, and the time-series and occurrences steps' own.
+        # Every store a step keeps problems in: the download's, and the
+        # time-series and occurrences steps' own.
         stores = [
             *self.workspace.glob("*/ingest/entities.doltlite_db"),
-            *self.workspace.glob("*/render_markdown/indexed_markdown.doltlite_db"),
             *self.workspace.glob("*/render_time_series/time_series.doltlite_db"),
             *self.workspace.glob("*/render_occurrences/occurrences.doltlite_db"),
         ]
@@ -1342,32 +1238,22 @@ class IngestedTngPipelineTest(unittest.TestCase):
                 out[source] = sorted(out.get(source, []) + rows)
         return out
 
-    def _linked_fetch_problems(self) -> dict[str, str]:
-        """`problem_uuid -> item_uuid` for each download problem its
-        source's render links to a node: the raw store's fetch rows
-        joined, by the record they name, to the render store's
-        `entity_items`, as the problems reader joins them."""
-        out: dict[str, str] = {}
-        for raw in sorted(self.workspace.glob("*/ingest/entities.doltlite_db")):
-            render = (
-                raw.parent.parent / "render_markdown" / "indexed_markdown.doltlite_db"
+    def _render_problems(self) -> dict[str, list[str]]:
+        """`group -> [problem]` for what each render found, in its own
+        store: the node's id, the severity, the code, the document or raw
+        entity it was found in, the node it is under, and what it says."""
+        out: dict[str, list[str]] = {}
+        for store in sorted(
+            self.workspace.glob("*/render_markdown/indexed_markdown.doltlite_db")
+        ):
+            rows = self._query(
+                store,
+                "SELECT p.uuid, p.severity, p.code, p.scope_key, n.parent_uuid, n.name "
+                "FROM problem_nodes p JOIN datalib_nodes n ON n.uuid = p.uuid "
+                "WHERE p.step_id LIKE '%/render_markdown' ORDER BY p.uuid;",
             )
-            if not render.exists():
-                continue
-            items = dict(
-                line.split("|", 1)
-                for line in self._query(
-                    render, "SELECT entity_key, item_uuid FROM entity_items;"
-                )
-            )
-            for line in self._query(
-                raw,
-                "SELECT problem_uuid, scope_key FROM problems "
-                "WHERE stage = 'fetch' AND scope_kind = 'entity';",
-            ):
-                problem, scope_key = line.split("|", 1)
-                if scope_key in items:
-                    out[problem] = items[scope_key]
+            if rows:
+                out[store.parent.parent.name] = rows
         return out
 
     def _problem_nodes(self, step: str) -> dict[str, list[str]]:
@@ -1389,7 +1275,8 @@ class IngestedTngPipelineTest(unittest.TestCase):
 
     def _problems_with_no_node(self) -> list[str]:
         """What a step's row says and no node of the tree does, and the
-        other way about."""
+        other way about. A render's problems have no row: they are read
+        from its store's nodes, which the index must hold each of."""
         rows = (
             "SELECT step_id, scope_key, severity, COALESCE(rule, reason) AS code, "
             "count(*) AS n FROM step_problems WHERE severity <> 'info' "
@@ -1398,22 +1285,26 @@ class IngestedTngPipelineTest(unittest.TestCase):
         nodes = (
             "SELECT p.step_id, p.scope_key, p.severity, p.code, count(*) AS n "
             "FROM problem_nodes p JOIN datalib_nodes n ON n.uuid = p.uuid "
+            "WHERE p.step_id NOT LIKE '%/render_markdown' "
             "GROUP BY 1, 2, 3, 4"
         )
-        return self._query(
+        differ = self._query(
             self._index_db,
             f"SELECT * FROM ({rows} EXCEPT {nodes}) "
             f"UNION ALL SELECT * FROM ({nodes} EXCEPT {rows});",
         )
-
-    def _index_problems(self) -> list[str]:
-        """The index's own problems, same columns: none of a source's."""
-        return self._query(
-            self._index_db,
-            "SELECT problem_uuid, severity, stage, scope_kind, scope_key, "
-            "item_uuid, field, reason, sample "
-            "FROM problems ORDER BY problem_uuid;",
+        held = set(
+            self._query(
+                self._index_db,
+                "SELECT uuid FROM problem_nodes WHERE step_id LIKE '%/render_markdown';",
+            )
         )
+        found = {
+            row.split("|", 1)[0]
+            for rows in self._render_problems().values()
+            for row in rows
+        }
+        return differ + sorted(held ^ found)
 
     def _source_cursors(self) -> dict[str, str]:
         """`source_id -> store_commit` from the index's cursor table."""
@@ -2479,51 +2370,14 @@ class IngestedTngPipelineTest(unittest.TestCase):
         # real render, into the source's store, where a reader finds it
         # — and every id is pinned so a later run mints the same one
         # (asserted after run 2 and run 4).
-        problems1 = self._problems()
+        problems1 = (self._problems(), self._render_problems())
+        self.maxDiff = None
         self.assertEqual(
             problems1,
-            EXPECTED_PROBLEMS,
+            (EXPECTED_PROBLEMS, EXPECTED_RENDER_PROBLEMS),
             "the TNG fixture renders clean apart from its poisoned reply "
             "and the entries its downloads cannot fetch or skip; any other row "
             "here means a projection started dropping or nulling data",
-        )
-        self.assertEqual(
-            self._index_problems(),
-            [],
-            "the index step copies no source's problems; each is read in its own store",
-        )
-        # A download names only its raw record; render says which node
-        # that record belongs to, and the reader links the two. These are
-        # the rows a person opens from the problem: the claude
-        # conversation (its uuid minted from the raw key), Riker's and
-        # Data's Takeout messages (found by their upstream ids), Riker's
-        # deck, the note not in UTF-8, the folder of the PDF nobody could
-        # read, and the Discord message each file is on.
-        self.assertEqual(
-            self._linked_fetch_problems(),
-            {
-                CLAUDE_ATTACHMENT_WITHOUT_BYTES.split("|")[0]: (
-                    "00000000-0000-89b3-8bed-0eecc97d45ce"
-                ),
-                TAKEOUT_CHAT_ATTACHMENT_NOT_IN_EXPORT.split("|")[0]: (
-                    "0195683a-d140-87f9-bdf6-234da6d6880c"
-                ),
-                TAKEOUT_CHAT_ATTACHMENT_AMBIGUOUS.split("|")[0]: (
-                    "01956840-4f80-8afb-8f82-3320564eac1a"
-                ),
-                DRIVE_IMAGES_LEFT_OUT.split("|")[0]: DRIVE_DECK,
-                NOTE_NOT_UTF8.split("|")[0]: "00000000-0000-8a8b-b97f-9bc9dc02c83c",
-                PDF_THAT_WILL_NOT_IDENTIFY.split("|")[0]: (
-                    "00000000-0000-81cd-9a3c-f96f5d70722f"
-                ),
-                DISCORD_FILE_GONE.split("|")[0]: (
-                    "018f33da-ac00-8cd8-95e0-e67cf1265158"
-                ),
-                DISCORD_FILE_TOO_LARGE.split("|")[0]: (
-                    "018f33d8-d740-8ed1-8e31-2f810f5c8a20"
-                ),
-            },
-            "each download problem whose record has a row links to it",
         )
         # Each of a download's problems is a node of the index: under the
         # record it names, else under what would hold it (a PDF nobody
@@ -2549,7 +2403,7 @@ class IngestedTngPipelineTest(unittest.TestCase):
         self.assertEqual(
             self._problems_with_no_node(), [], "each problem is one node of the tree"
         )
-        self._assert_problems_reach_the_log(EXPECTED_PROBLEMS)
+        self._assert_problems_reach_the_log()
 
         # ── id-space guardrails ─────────────────────────────────
         # Every row uuid is unique. The PK makes this true by
@@ -2731,7 +2585,7 @@ class IngestedTngPipelineTest(unittest.TestCase):
             self._index_shape(), shape1, "run 2 must leave the index unchanged"
         )
         self.assertEqual(
-            self._problems(),
+            (self._problems(), self._render_problems()),
             problems1,
             "run 2 re-rendered nothing, and the poisoned row — its id "
             "included — is exactly what run 1 left",
@@ -2870,7 +2724,7 @@ class IngestedTngPipelineTest(unittest.TestCase):
             self._index_shape(), shape1, "run 4 must rebuild the same index"
         )
         self.assertEqual(
-            self._problems(),
+            (self._problems(), self._render_problems()),
             problems1,
             "run 4 re-derived everything from scratch, and the poisoned "
             "row's id is a function of the record, so it is the same id",
@@ -3181,7 +3035,7 @@ class IngestedTngPipelineTest(unittest.TestCase):
             "Riker's and Q's bridged messages are the backup's, by ACI and sent time",
         )
 
-    def _assert_problems_reach_the_log(self, expected: dict[str, list[str]]) -> None:
+    def _assert_problems_reach_the_log(self) -> None:
         """Every problem a step stores reaches its log at the row's level
         (an `info` finding at debug).
 
@@ -3214,13 +3068,14 @@ class IngestedTngPipelineTest(unittest.TestCase):
                 "sample", json.loads(fields), "a log line carries a sample"
             )
         stored: dict[tuple[str, str], int] = {}
-        for source, rows in expected.items():
-            for row in rows:
-                # An `info` row is a finding, logged at debug.
-                level = {"error": "error", "warning": "warn", "info": "debug"}[
-                    row.split("|")[1]
-                ]
-                stored[(source, level)] = stored.get((source, level), 0) + 1
+        for expected in (EXPECTED_PROBLEMS, EXPECTED_RENDER_PROBLEMS):
+            for source, rows in expected.items():
+                for row in rows:
+                    # An `info` row is a finding, logged at debug.
+                    level = {"error": "error", "warning": "warn", "info": "debug"}[
+                        row.split("|")[1]
+                    ]
+                    stored[(source, level)] = stored.get((source, level), 0) + 1
         self.assertEqual(
             logged,
             stored,

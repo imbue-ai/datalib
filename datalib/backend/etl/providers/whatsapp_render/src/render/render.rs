@@ -26,7 +26,7 @@ use super::parse::{ChatRow, Dropped, Msgstore};
 
 /// Bump when what this crate writes for a document changes, so that the
 /// documents already stored are rendered again.
-pub const RENDER_VERSION: u32 = 23;
+pub const RENDER_VERSION: u32 = 24;
 
 pub(crate) const SOURCE_LABEL: &str = "WhatsApp";
 
@@ -816,11 +816,11 @@ mod tests {
                 (
                     "message:4".to_string(),
                     Reason::DeliberateLoss,
-                    Some(Severity::Info)
+                    Some(Severity::Warning)
                 ),
                 ("message:5".to_string(), Reason::NoIdentity, None),
             ],
-            "a notice without its chat is noted; a message without one is lost"
+            "a notice without its chat is a warning; a message without one is lost"
         );
     }
 

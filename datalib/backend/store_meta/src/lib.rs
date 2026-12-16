@@ -101,10 +101,8 @@ impl StoreKind {
         matches!(
             self,
             StoreKind::Raw
-                | StoreKind::Render
                 | StoreKind::TimeSeries
                 | StoreKind::Occurrences
-                | StoreKind::GridIndex
                 | StoreKind::StepProblems
         )
     }

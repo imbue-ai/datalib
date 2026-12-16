@@ -12,6 +12,8 @@ expression: source.render()
   title: Messenger
 00000000-0000-85a3-9915-c5e6beb8d809  Facebook Inbox
   title: Messenger · requests
+00000000-0000-85bc-89b7-94cd8230867f  Problem
+  title: A record of unrendered_tables was trimmed: Stored and not searchable, 3 rows in table(s): ads_information_story_views_in_past_7_days, logged_information_search_your_search_history, your_facebook_activity_posts_your_videos (all)
 00000000-0000-86b5-9d3e-56afa01077ec  Step
   title: facebook/ingest
 00000000-0000-8838-b699-727ad66cb76e  People
@@ -285,6 +287,7 @@ expression: source.render()
   author: Jean-Luc Picard
   participant: facebook:name/Jean-Luc Picard
   upstream_id: 6cc4d668-e9e0-5b20-a9f1-7185991ee598
+00000000-0000-87a6-94c2-08a825693c12  Problem
 0b754b28-2000-83b2-9916-69a95bb3c612  Facebook Post Message
   from: facebook:name/Jean-Luc Picard
   author: Jean-Luc Picard

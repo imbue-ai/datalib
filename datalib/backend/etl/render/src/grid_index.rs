@@ -38,7 +38,7 @@ use datalib_schema::diff_status::DiffStatus;
 use datalib_schema::edges::{EdgeKind, EdgeRow, DDL as EDGES_DDL, EDGE_KINDS_DDL};
 use datalib_schema::node_filings::{FilingRow, DDL as FILINGS_DDL};
 use datalib_schema::node_renders::RenderedNodeRow;
-use datalib_schema::problems::{ProblemRow, Severity, DDL as PROBLEMS_DDL};
+use datalib_schema::problems::{ProblemRow, Severity};
 use datalib_schema::providers::Provider;
 use datalib_schema::row_people::ROW_SOURCES_DDL;
 use datalib_schema::search_terms::{TERMS_DDL, TERMS_SHAPE};
@@ -375,106 +375,37 @@ pub struct GridIndexSummary {
     pub problems: step_problems::Copied,
 }
 
-pub use datalib_schema::problems::INDEX_OWN_SCOPE_KEY as UNREADABLE_STORE_KEY;
-
-/// What a row the index recorded itself is about, in words; `None` for
-/// any other key.
-pub fn about(scope_key: &str) -> Option<String> {
-    (scope_key == UNREADABLE_STORE_KEY).then(|| "this source's render store".to_string())
-}
-
-/// Drop every row the index holds for `source_id`: its own row about a
-/// render store it could not read, now read. Whether anything went.
-pub(crate) async fn clear_source_problems(
-    conn: &mut sqlx::pool::PoolConnection<sqlx::Sqlite>,
-    source_id: &str,
-) -> Result<bool> {
-    let gone = sql!(
-        "etl.render.grid.delete_problems_of_source",
-        "DELETE FROM problems WHERE source_id = ?"
-    )
-    .query()
-    .bind(source_id)
-    .execute(&mut **conn)
-    .await
-    .context("clear the source's problems")?
-    .rows_affected();
-    Ok(gone > 0)
-}
-
-/// What a source whose render store could not be read is filed under.
-/// The next pass that reads the store replaces the source's problems
-/// wholesale, which is what clears it.
-fn unreadable_store_problem(
-    source_id: &str,
-    why: &str,
-    severity: datalib_schema::problems::Severity,
-) -> ProblemRow {
-    use datalib_schema::problems::{Outcome, Problem, Reason, Scope, Stage};
-    ProblemRow::new(
-        source_id,
-        Stage::Render,
-        Scope::Entity(UNREADABLE_STORE_KEY),
-        None,
-        Outcome::Dropped,
-        Problem::record(Reason::RenderFailed, why).severity(severity),
-        None,
-    )
-}
-
 const OTHER_SHAPE: &str = "its render store is in another shape; sync this source to re-render it";
 
-async fn record_unreadable_store(
-    conn: &mut sqlx::pool::PoolConnection<sqlx::Sqlite>,
-    row: ProblemRow,
-    now: &datalib_time::StoredStamp,
-) -> Result<()> {
-    let earlier = sql!(
-        "etl.render.grid.find_unreadable_store_problem",
-        "SELECT * FROM problems WHERE problem_uuid = ?"
-    )
-    .query()
-    .bind(&row.problem_uuid)
-    .fetch_optional(&mut **conn)
-    .await
-    .context("read the unreadable-store warning")?
-    .map(|r| ProblemRow::from_row(&r))
-    .transpose()?;
-    let row = row.stamped(earlier.as_ref(), &now.utc, now.tz_offset.as_deref());
-    let row = &row;
-    sql!(
-        "etl.render.grid.delete_unreadable_store_problem",
-        "DELETE FROM problems WHERE problem_uuid = ?"
-    )
-    .query()
-    .bind(&row.problem_uuid)
-    .execute(&mut **conn)
-    .await
-    .context("clear the unreadable-store warning")?;
-    // Audited: `insert_sql` is built from `ProblemRow`'s associated
-    // consts, never from row data; all values bound.
-    row.bind_into(
-        Sql::dynamic(
-            sql_id!("etl.render.grid.insert_unreadable_store_problem"),
-            datalib_etl::bulk::insert_sql::<ProblemRow>(),
+/// The problems a pass found itself: each source whose render store it
+/// could not read. The next pass over the store says whether it still is.
+pub fn unread_stores(summary: &GridIndexSummary) -> Vec<ProblemRow> {
+    use datalib_schema::problems::{Outcome, Problem, Reason, Scope, Stage};
+    let row = |source_id: &str, why: &str, severity| {
+        ProblemRow::new(
+            source_id,
+            Stage::Render,
+            Scope::Entity("render_store"),
+            None,
+            Outcome::Dropped,
+            Problem::explained(
+                Reason::Undeserializable,
+                Some("This source's rendered documents".to_string()),
+                why,
+            )
+            .severity(severity),
+            None,
         )
-        .query(),
-    )
-    .execute(&mut **conn)
-    .await
-    .with_context(|| format!("record that {}'s render store is unreadable", row.source_id))?;
-    // A fan-in comes here once per producer checkpoint, for as long as the
-    // store stays this way; the row says so meanwhile.
-    if row.is_news(earlier.as_ref()) {
-        tracing::warn!(
-            source = %row.source_id,
-            why = %row.sample,
-            "this source's render store cannot be indexed; indexing the others \
-             and leaving it as it was until that changes"
-        );
-        datalib_schema::problems::note_recorded([row]);
-    }
-    Ok(())
+    };
+    let other_shape = summary
+        .sources_unreadable
+        .iter()
+        .map(|source| row(source, OTHER_SHAPE, Severity::Warning));
+    let failed = summary
+        .sources_failed
+        .iter()
+        .map(|(source, why)| row(source, why, Severity::Error));
+    other_shape.chain(failed).collect()
 }
 
 /// The parts of the grid index's file whose tables move alone. A build
@@ -485,8 +416,8 @@ async fn record_unreadable_store(
 #[derive(Debug, Clone, Copy, PartialEq, Eq, strum::IntoStaticStr, strum::VariantArray)]
 #[strum(serialize_all = "snake_case")]
 pub enum Part {
-    /// The rows, documents, edges, nodes, filings, photos, images, the index's
-    /// own problems, cursors and terms. Emptying it empties [`Part::Contacts`] too: a
+    /// The rows, documents, edges, nodes, filings, photos, images,
+    /// cursors and terms. Emptying it empties [`Part::Contacts`] too: a
     /// card is kept by its document, and a document the refill no longer
     /// finds would leave its card behind.
     Grid,
@@ -521,9 +452,7 @@ impl Part {
     /// The hash of this part's tables, as its writer records it.
     pub fn tables(self) -> String {
         match self {
-            Part::Grid => {
-                datalib_store_meta::schema_hash(grid_ddl().chain([TERMS_SHAPE, nodes::NODES_SHAPE]))
-            }
+            Part::Grid => grid_tables(grid_ddl()),
             Part::Contacts => datalib_store_meta::schema_hash(contact_records::DDL.iter().copied()),
             Part::Keywords => datalib_store_meta::schema_hash(datalib_search_index::KEYWORD_DDL),
             Part::Problems => datalib_store_meta::schema_hash(step_problems::ddl()),
@@ -558,6 +487,21 @@ impl Part {
     }
 }
 
+fn grid_tables<'a>(ddl: impl Iterator<Item = &'a str>) -> String {
+    datalib_store_meta::schema_hash(ddl.chain([TERMS_SHAPE, nodes::NODES_SHAPE]))
+}
+
+/// [`Part::Grid`] as an index records it that has `problems` too, where
+/// earlier builds kept what they found themselves. Its other tables are
+/// this build's, so it loses that one ([`init_schema`]) and keeps the rest.
+fn grid_tables_with_problems() -> String {
+    grid_tables(grid_ddl().flat_map(|ddl| {
+        let before =
+            (ddl == SOURCE_CURSORS_DDL[0].1).then_some(crate::problem::TABLE_OF_EARLIER_BUILDS);
+        before.into_iter().chain([ddl])
+    }))
+}
+
 fn parts() -> Vec<(&'static str, String)> {
     <Part as strum::VariantArray>::VARIANTS
         .iter()
@@ -570,7 +514,8 @@ fn parts() -> Vec<(&'static str, String)> {
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Refill {
     Nothing,
-    /// Empty these parts, which the step then fills again.
+    /// Empty these parts, which the step then fills again. None where only
+    /// a table no part has any more goes.
     Parts(Vec<Part>),
     /// Delete the file: every part moved, or it records no parts (written
     /// before they were recorded, or by no build at all).
@@ -585,10 +530,13 @@ fn refill(meta: Option<&datalib_store_meta::Meta>) -> Refill {
         return Refill::Nothing;
     }
     let all = <Part as strum::VariantArray>::VARIANTS;
+    let only_problems_go =
+        meta.parts.get(Part::Grid.as_str()) == Some(&grid_tables_with_problems());
     let mut moved: Vec<Part> = all
         .iter()
         .copied()
         .filter(|p| meta.parts.get(p.as_str()) != Some(&p.tables()))
+        .filter(|p| *p != Part::Grid || !only_problems_go)
         .collect();
     if moved.contains(&Part::Grid) {
         for follows in [Part::Contacts, Part::Descendants, Part::RowSources] {
@@ -600,7 +548,7 @@ fn refill(meta: Option<&datalib_store_meta::Meta>) -> Refill {
     }
     // No part moved and yet the whole did: the parts it records do not
     // explain it, so nothing in it is kept.
-    if moved.is_empty() || moved.len() == all.len() {
+    if moved.is_empty() && !only_problems_go || moved.len() == all.len() {
         return Refill::Whole;
     }
     Refill::Parts(moved)
@@ -631,8 +579,8 @@ fn shape_without_indexes() -> datalib_store_meta::Shape {
         indexes: None,
         versions: datalib_store_meta::Versions {
             schema: 0,
-            // Its `problems` is built in this shape, so it starts at the
-            // shared ladder's top.
+            // Its `step_problems` is built in this shape, so it starts at
+            // the shared ladder's top.
             shared: datalib_store_meta::ladder::top(datalib_etl::doltlite_raw::SHARED_LADDER),
         },
     }
@@ -742,7 +690,6 @@ fn grid_ddl() -> impl Iterator<Item = &'static str> {
                 .map(|(_table, ddl)| *ddl),
         )
         .chain(std::iter::once(problem_filing::DDL))
-        .chain(PROBLEMS_DDL.iter().map(|(_table, ddl)| *ddl))
         .chain(SOURCE_CURSORS_DDL.iter().map(|(_table, ddl)| *ddl))
         .chain(std::iter::once(datalib_etl::pin::GENERATION_DDL))
         .chain(TERMS_DDL.iter().copied())
@@ -757,6 +704,14 @@ fn grid_ddl() -> impl Iterator<Item = &'static str> {
 pub async fn init_schema(pool: &SqlitePool) -> Result<()> {
     drop_other_indexes(pool).await?;
     let conn = &mut *pool.acquire().await?;
+    sql!(
+        "etl.render.grid.drop_problems_of_an_earlier_build",
+        "DROP TABLE IF EXISTS problems"
+    )
+    .query()
+    .execute(&mut *conn)
+    .await
+    .context("drop an earlier build's problems")?;
     planner_ranks::write(conn).await?;
     for ddl in index_ddl().chain(indexes()) {
         Sql::dynamic(sql_id!("etl.render.grid.create_index_schema"), ddl)
@@ -2050,8 +2005,6 @@ pub async fn build_grid_index_for(
     if summary.seals > 0 {
         refresh_people(&write_lock).await?;
     }
-    // After the sources, so the index's own rows about a store it could
-    // not read this pass are among those copied.
     if !stop.requested() {
         summary.problems = step_problems::copy(&write_lock, out_dir).await?;
     }
@@ -2092,7 +2045,6 @@ async fn retire_source(
             create_search_indexes(conn, progress).await?;
         }
         follow_changes(conn, write_lock, |_, _| {}).await?;
-        clear_source_problems(conn, source).await?;
         page::copy_problem_nodes(conn, source, &page::ProblemsRead::Whole, &[]).await?;
         sql!(
             "etl.render.grid.delete_cursor_of_retired_source",
@@ -2427,6 +2379,24 @@ async fn apply_source(
     stop: &StopFlag,
     summary: &mut GridIndexSummary,
 ) -> Result<bool> {
+    let (store, to_read, removed, problems, head, whole) = match read {
+        SourceRead::Read {
+            store,
+            to_read,
+            removed,
+            problems,
+            head,
+            whole,
+        } => (store, to_read, removed, problems, head, whole),
+        SourceRead::Unreadable => {
+            summary.sources_unreadable.push(stanza.to_string());
+            return Ok(true);
+        }
+        SourceRead::Failed(why) => {
+            summary.sources_failed.push((stanza.to_string(), why));
+            return Ok(true);
+        }
+    };
     let before = SealCounts::of(summary);
     let mut laps = Laps::start();
     let mut took = SealTimes {
@@ -2438,31 +2408,6 @@ async fn apply_source(
         .await
         .with_context(|| format!("begin the index transaction for {stanza}"))?;
     let res = async {
-        let (docs, removed, problems, head) = match read {
-            SourceRead::Unreadable => {
-                let row = unreadable_store_problem(stanza, OTHER_SHAPE, Severity::Warning);
-                let mut guard = write_lock.acquire().await?;
-                record_unreadable_store(guard.conn(), row, now).await?;
-                summary.sources_unreadable.push(stanza.to_string());
-                return Ok(Some(true));
-            }
-            SourceRead::Failed(why) => {
-                let row = unreadable_store_problem(stanza, &why, Severity::Error);
-                let mut guard = write_lock.acquire().await?;
-                record_unreadable_store(guard.conn(), row, now).await?;
-                summary.sources_failed.push((stanza.to_string(), why));
-                return Ok(Some(true));
-            }
-            SourceRead::Read {
-                store,
-                to_read,
-                removed,
-                problems,
-                head,
-                whole,
-            } => (Some((store, to_read, whole)), removed, problems, head),
-        };
-        let (store, to_read, whole) = docs.expect("read above");
         summary.documents_read += to_read.len();
         let removed_remade = remove_documents(write_lock, stanza, &removed, held, progress)
             .await
@@ -2545,13 +2490,9 @@ async fn apply_source(
         };
         summary.terms_written += follow_changes(conn, write_lock, terms_written).await?;
         took.terms_ms = laps.lap();
-        let problems_moved = clear_source_problems(conn, stanza)
-            .await
-            .with_context(|| format!("clear {stanza}'s problems from the index"))?;
         let problems_moved = page::copy_problem_nodes(conn, stanza, &problems, &problem_rows)
             .await
-            .with_context(|| format!("copy {stanza}'s problems to the index"))?
-            || problems_moved;
+            .with_context(|| format!("copy {stanza}'s problems to the index"))?;
         // Last and in the same transaction: a failure above rolls back to
         // both the old rows and the old cursor.
         if let Some((store_commit, store_tree)) = head {
@@ -3118,9 +3059,8 @@ impl Removed {
 /// The rows the documents own: their nodes and their outgoing edges;
 /// and the nodes they hold: as `node_rows` says, the rows of those that are
 /// no row of a document; and in a render store each uuid's `node_renders`
-/// row, a document's or a node's. Not
-/// their `problems`, which say why a document is the way it is and outlive
-/// one that ends with nothing.
+/// row, a document's or a node's. A problem filed in one goes as its row
+/// does; whoever deletes the documents files the problems again.
 pub(crate) async fn delete_document_rows(
     conn: &mut sqlx::pool::PoolConnection<sqlx::Sqlite>,
     store: Store,
@@ -3303,25 +3243,6 @@ mod open_index_tests {
     use super::*;
 
     use datalib_sql::test_sql;
-    /// Guards the two warnings per pass, 88 in one sync, about a source
-    /// that was turned off and so could not change: one that stays
-    /// unreadable is said once.
-    #[test]
-    fn an_unreadable_store_is_news_once() {
-        use datalib_schema::problems::Severity;
-        let row = || unreadable_store_problem("s", OTHER_SHAPE, Severity::Warning);
-        let first = row().stamped(None, "2026-11-04T10:00:00Z", None);
-        assert!(first.is_news(None));
-        let again = row().stamped(Some(&first), "2026-11-04T10:05:00Z", None);
-        assert!(!again.is_news(Some(&first)), "nothing it says changed");
-        let other = unreadable_store_problem("s", "it will not open", Severity::Warning).stamped(
-            Some(&first),
-            "2026-11-04T10:10:00Z",
-            None,
-        );
-        assert!(other.is_news(Some(&first)), "it says something else now");
-    }
-
     /// Replacing a document looks its old rows up by index. Without one,
     /// each document's delete scanned the whole table, and a full render
     /// of a 20k-thread mailbox spent most of its time there.
@@ -3802,7 +3723,7 @@ mod shape_tests {
 
     use crate::grid_index::open_index;
 
-    use datalib_sql::test_sql;
+    use datalib_sql::{test_sql, test_sql_id, Sql};
     async fn holding_one_filing(db: &Path) -> SqlitePool {
         let pool = open_index(db).await.unwrap();
         test_sql!(
@@ -4301,6 +4222,54 @@ mod shape_tests {
             .unwrap();
         assert_eq!(held, 0);
         crate::grid_index::close_index(pool).await.unwrap();
+    }
+
+    /// An index of the last release, which kept the problems it found itself
+    /// in `problems`, loses that table and keeps the rest in place: its
+    /// other tables are this build's, and a whole index again is hours on a
+    /// large library. One whose other tables differ too is emptied as ever.
+    #[tokio::test]
+    async fn an_index_with_a_problems_table_loses_it_and_keeps_the_rest() {
+        let dir = tempdir().unwrap();
+        let db = dir.path().join("db.sqlite");
+        let pool = holding_one_filing(&db).await;
+        Sql::ddl(test_sql_id!(), crate::problem::TABLE_OF_EARLIER_BUILDS)
+            .query()
+            .execute(&pool)
+            .await
+            .unwrap();
+        for (key, value) in [
+            ("schema_hash", "older".to_string()),
+            (
+                "schema_hash.grid",
+                crate::grid_index::grid_tables_with_problems(),
+            ),
+        ] {
+            test_sql!("UPDATE _datalib_meta SET value = ? WHERE key = ?")
+                .query()
+                .bind(value)
+                .bind(key)
+                .execute(&pool)
+                .await
+                .unwrap();
+        }
+        crate::grid_index::close_index(pool).await.unwrap();
+        let kept = inode(&db);
+        assert!(crate::grid_index::empty_moved_parts(&db).await.unwrap());
+        assert_eq!(inode(&db), kept, "the file was rewritten");
+        let pool = open_index(&db).await.unwrap();
+        assert_eq!(filings(&pool).await, 1);
+        let left: i64 = test_sql!("SELECT count(*) FROM sqlite_master WHERE name = 'problems'")
+            .query_scalar()
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(left, 0);
+        crate::grid_index::close_index(pool).await.unwrap();
+        assert!(
+            !crate::grid_index::empty_moved_parts(&db).await.unwrap(),
+            "and records this build's shape"
+        );
     }
 
     /// An index from before `row_sources` gains it in place, filled from
@@ -4972,14 +4941,11 @@ mod source_cursor_tests {
             3,
             "fresh's new document lands and stale's stays"
         );
-        let (severity, sample): (String, String) =
-            test_sql!("SELECT severity, sample FROM problems WHERE source_id = 'stale'")
-                .query_as()
-                .fetch_one(&pool)
-                .await
-                .unwrap();
-        assert_eq!(severity, "warning");
-        assert!(sample.contains("sync"), "{sample}");
+        let found = crate::grid_index::unread_stores(&s);
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].source_id, "stale");
+        assert_eq!(found[0].severity.as_str(), "warning");
+        assert!(found[0].sample.contains("sync"), "{}", found[0].sample);
 
         // Its next render rebuilds the store in the current shape.
         render(root, "stale", &[doc("stale", "md-s", "stale body")]);
@@ -4987,12 +4953,6 @@ mod source_cursor_tests {
             .await
             .unwrap();
         assert!(s.sources_unreadable.is_empty());
-        let warnings: i64 = test_sql!("SELECT COUNT(*) FROM problems WHERE source_id = 'stale'")
-            .query_scalar()
-            .fetch_one(&pool)
-            .await
-            .unwrap();
-        assert_eq!(warnings, 0, "the warning goes once the store reads");
     }
 
     /// One source whose diff failed stopped the whole pass, so a source
@@ -5028,13 +4988,8 @@ mod source_cursor_tests {
             2,
             "fresh's document lands and broken's stays"
         );
-        let severity: String =
-            test_sql!("SELECT severity FROM problems WHERE source_id = 'broken'")
-                .query_scalar()
-                .fetch_one(&pool)
-                .await
-                .unwrap();
-        assert_eq!(severity, "error");
+        let found = crate::grid_index::unread_stores(&s);
+        assert_eq!(found[0].severity.as_str(), "error");
 
         std::fs::remove_file(&store).unwrap();
         render(root, "broken", &[doc("broken", "md-b", "broken body")]);
@@ -5042,12 +4997,6 @@ mod source_cursor_tests {
             .await
             .unwrap();
         assert!(s.sources_failed.is_empty());
-        let errors: i64 = test_sql!("SELECT COUNT(*) FROM problems WHERE source_id = 'broken'")
-            .query_scalar()
-            .fetch_one(&pool)
-            .await
-            .unwrap();
-        assert_eq!(errors, 0, "the error goes once the store reads");
     }
 
     /// A render step's store exists as an empty file from the moment its
@@ -6104,59 +6053,6 @@ mod source_cursor_tests {
             .await
             .unwrap();
         assert_eq!(left, "md-1");
-    }
-
-    /// The index keeps no copy of a source's problems: a reader finds
-    /// them in the render store itself. A copy an older build left goes
-    /// on the next pass that reads the source.
-    #[tokio::test(flavor = "multi_thread")]
-    async fn the_index_keeps_no_copy_of_a_sources_problems() {
-        use datalib_etl::bulk::BulkUpsertable as _;
-        use datalib_schema::problems::{Outcome, Problem, ProblemRow, Reason, Scope, Stage};
-        let td = tempdir().unwrap();
-        let root = td.path();
-        let pool = index_pool(root).await;
-        let problem = ProblemRow::new(
-            "src",
-            Stage::DatalibNode,
-            Scope::Markdown("md-1"),
-            Some("md-1"),
-            Outcome::Nulled,
-            Problem::field("created_at", Reason::CoercionFailed, "yesterday"),
-            Some(1),
-        );
-        let mut bad = doc("src", "md-1", "a");
-        bad.problems.push(problem.clone());
-        render(root, "src", &[bad, doc("src", "md-2", "b")]);
-        build_grid_index(&pool, root, |_: &str| {}, None)
-            .await
-            .unwrap();
-        let count = || async {
-            test_sql!("SELECT COUNT(*) FROM problems")
-                .query_scalar::<i64>()
-                .fetch_one(&pool)
-                .await
-                .unwrap()
-        };
-        assert_eq!(count().await, 0, "the render store's row was not copied");
-
-        problem
-            .stamped(None, "2370-01-01T00:00:00.000000+00:00", None)
-            .bind_into(
-                Sql::dynamic(
-                    test_sql_id!(),
-                    datalib_etl::bulk::insert_sql::<ProblemRow>(),
-                )
-                .query(),
-            )
-            .execute(&pool)
-            .await
-            .unwrap();
-        render(root, "src", &[doc("src", "md-2", "b again")]);
-        build_grid_index(&pool, root, |_: &str| {}, None)
-            .await
-            .unwrap();
-        assert_eq!(count().await, 0, "an older build's copy went");
     }
 
     /// An unusable cursor must fall back to reading the store whole, not to

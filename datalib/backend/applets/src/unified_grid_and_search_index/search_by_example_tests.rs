@@ -234,6 +234,7 @@ fn card(uuid: &str, kind: ContactKind, name: &str, addresses: &[&str]) -> Contac
         .map(|a| ContactHandle::email(None, *a))
         .collect();
     ContactDoc {
+        differs_in: Vec::new(),
         contact,
         doc_uuid: uuid.into(),
         group_label: "Address Book".into(),

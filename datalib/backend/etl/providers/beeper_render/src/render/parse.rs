@@ -750,9 +750,8 @@ fn bridge_of(account_id: &str) -> &str {
     account_id.split(['.', '_']).next().unwrap_or(account_id)
 }
 
-/// A `problems` row per kind of account whose chats no document shows. On
-/// Beeper's own `hungryserv` and in its `$space`s nothing is wrong, so that
-/// row is at `info`; a bridge this list does not know is a warning.
+/// A warning per kind of account whose chats no document shows: a bridge
+/// this list does not know, or Beeper's own `hungryserv` and `$space`s.
 pub fn unlisted_chat_rows(
     unlisted: &BTreeMap<String, usize>,
     source_id: &str,
@@ -761,11 +760,6 @@ pub fn unlisted_chat_rows(
     unlisted
         .iter()
         .map(|(bridge, chats)| {
-            let (severity, why) = if bridge == "hungryserv" || bridge.starts_with('$') {
-                (Severity::Info, "Beeper's own, not a bridge")
-            } else {
-                (Severity::Warning, "a bridge this render does not know")
-            };
             ProblemRow::new(
                 source_id,
                 Stage::Parse,
@@ -775,9 +769,11 @@ pub fn unlisted_chat_rows(
                 Problem::explained(
                     Reason::UncoveredType,
                     None,
-                    &format!("{chats} chat(s) on {bridge} ({why}) not shown"),
+                    &format!(
+                        "{chats} chat(s) on {bridge}, which this render does not know, not shown"
+                    ),
                 )
-                .severity(severity),
+                .severity(Severity::Warning),
                 Some(render_version),
             )
         })

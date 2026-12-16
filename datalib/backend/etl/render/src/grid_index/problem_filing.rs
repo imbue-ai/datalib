@@ -1,9 +1,9 @@
 //! The problems no render store files, as nodes of the index: what an
 //! `embed` step, a time-series step, the runner or a package's step found,
-//! and the download of a source the index has read no render of. The steps
-//! keep them as `problems` rows, which [`super::step_problems`] copies; this
-//! files a node for each, under what it is about, and writes only those
-//! that differ from what the index holds.
+//! the download of a source the index has read no render of, and the index
+//! step's own. The other steps keep them as `problems` rows, which
+//! [`super::step_problems`] copies; this files a node for each, under what
+//! it is about, and writes only those that differ from what the index holds.
 //!
 //! `problems_filed_here` names the ones filed here, so that reading a
 //! source's render store again leaves them alone, and one whose row went is
@@ -17,6 +17,7 @@ use datalib_schema::problem_nodes::ProblemNodeRow;
 use datalib_schema::problems::ProblemRow;
 use datalib_schema::providers::Provider;
 use datalib_sql::{sql, Sql};
+use datalib_step_problems::Kept;
 use datalib_step_protocol::ConfigEntries;
 use datalib_store_meta::StoreKind;
 use datalib_uri::library::source_data_uuid;
@@ -38,18 +39,14 @@ pub struct Filed {
     pub removed: usize,
 }
 
-/// The stores of a group whose problems the index files: every kind but a
-/// render's, which files its own, and a download's only until the index has
-/// read a render of the source, which files those too.
+/// The stores of a group whose problems the index files: every kind that
+/// holds any, and a download's only until the index has read a render of
+/// the source, which files those.
 fn stores_filed_here(render_read: bool) -> impl Iterator<Item = StoreKind> {
     StoreKind::VARIANTS
         .iter()
         .copied()
-        .filter(move |kind| match kind {
-            StoreKind::Render => false,
-            StoreKind::Raw => !render_read,
-            kind => kind.holds_problems(),
-        })
+        .filter(move |kind| kind.holds_problems() && (*kind != StoreKind::Raw || !render_read))
 }
 
 /// `(group, store kind)`, the keys of the rows to file.
@@ -295,8 +292,17 @@ async fn delete(
 /// Make the problems the index files be what the steps' rows say now, in
 /// one transaction that raises the generation when one changed. `entries`
 /// is the config, whose rows ([`super::config_nodes::write`]) are there
-/// already; without it every step's are filed.
-pub async fn file(pool: &SqlitePool, entries: Option<&ConfigEntries>) -> Result<Filed> {
+/// already; without it every step's are filed. `own` is what this pass of
+/// the index found itself ([`super::unread_stores`]), which nothing else
+/// keeps: one the next pass does not find goes.
+pub async fn file(
+    pool: &SqlitePool,
+    entries: Option<&ConfigEntries>,
+    own: Vec<ProblemRow>,
+    now: Option<&str>,
+) -> Result<Filed> {
+    let now = super::run_stamp(now);
+    let index = super::step();
     let write_lock = &WriteLock::for_index(pool.clone());
     write_lock
         .begin_transaction()
@@ -306,14 +312,21 @@ pub async fn file(pool: &SqlitePool, entries: Option<&ConfigEntries>) -> Result<
         let mut guard = write_lock.acquire().await?;
         let conn = guard.conn();
         let steps = entries.map(|e| e.steps.iter().map(String::as_str).collect());
-        let found = found(conn, steps.as_ref()).await?;
-        let wanted = wanted(conn, &found, entries).await?;
+        let mut found = found(conn, steps.as_ref()).await?;
+        found.extend(own.into_iter().map(|row| Found {
+            step_id: index.clone(),
+            kept: Kept {
+                store: StoreKind::GridIndex,
+                row: row.stamped(None, &now.utc, now.tz_offset.as_deref()),
+            },
+        }));
+        let mut wanted = wanted(conn, &found, entries).await?;
         let filed_before: Vec<String> = FILED_HERE
             .query_scalar()
             .fetch_all(&mut **conn)
             .await
             .context("list the problems the index filed")?;
-        let nodes: HashMap<String, DatalibNode> = NODES_FILED_HERE
+        let mut nodes: HashMap<String, DatalibNode> = NODES_FILED_HERE
             .query_as::<DatalibNode>()
             .fetch_all(&mut **conn)
             .await
@@ -321,14 +334,32 @@ pub async fn file(pool: &SqlitePool, entries: Option<&ConfigEntries>) -> Result<
             .into_iter()
             .map(|n| (n.uuid.clone(), n))
             .collect();
-        let own: HashMap<String, ProblemNodeRow> = OWN_FILED_HERE
+        let held: HashMap<String, ProblemRows> = OWN_FILED_HERE
             .query_as::<ProblemNodeRow>()
             .fetch_all(&mut **conn)
             .await
             .context("read what only the problems the index filed have")?
             .into_iter()
-            .map(|p| (p.uuid.clone(), p))
+            .filter_map(|own| {
+                let node = nodes.remove(&own.uuid)?;
+                Some((own.uuid.clone(), ProblemRows { node, own }))
+            })
             .collect();
+        for (uuid, rows) in wanted.iter_mut().filter(|(_, r)| r.own.step_id == index) {
+            let before = held.get(uuid);
+            if before.is_none_or(|b| !rows.says_what(b)) {
+                // A fan-in comes here once per producer checkpoint, for as
+                // long as the store stays this way; the problem says so
+                // meanwhile.
+                tracing::warn!(
+                    source = %rows.own.source_id,
+                    why = %rows.node.name.as_deref().unwrap_or_default(),
+                    "this source's render store cannot be indexed; indexing the others \
+                     and leaving it as it was until that changes"
+                );
+            }
+            *rows = rows.clone().stamped(before);
+        }
         let gone: Vec<&str> = filed_before
             .iter()
             .map(String::as_str)
@@ -336,9 +367,7 @@ pub async fn file(pool: &SqlitePool, entries: Option<&ConfigEntries>) -> Result<
             .collect();
         let mut differing: Vec<&ProblemRows> = wanted
             .values()
-            .filter(|p| {
-                own.get(&p.own.uuid) != Some(&p.own) || nodes.get(&p.own.uuid) != Some(&p.node)
-            })
+            .filter(|p| held.get(&p.own.uuid) != Some(p))
             .collect();
         differing.sort_by(|a, b| a.own.uuid.cmp(&b.own.uuid));
         let filed = Filed {
@@ -500,7 +529,7 @@ mod tests {
         super::super::config_nodes::drop_gone(pool, entries)
             .await
             .unwrap();
-        file(pool, Some(entries)).await.unwrap()
+        file(pool, Some(entries), Vec::new(), None).await.unwrap()
     }
 
     /// Each problem's `scope_key`, the node it is under and its document.
@@ -695,6 +724,67 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(ours, 0);
+        super::super::close_index(pool).await.unwrap();
+    }
+
+    /// What the index found itself is under the source's data, filed by the
+    /// index's own step: one node while it stays, with the stamps of the pass
+    /// that first found it, and gone on the pass that does not find it.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_store_the_index_cannot_read_is_a_problem_until_it_can() {
+        let td = tempfile::tempdir().unwrap();
+        let pool = index_pool(td.path()).await;
+        let entries = entries(&[
+            EMBED,
+            DOWNLOAD,
+            "unified_grid_and_search_index/unified_grid_and_search_index",
+        ]);
+        super::super::config_nodes::write(&pool, &entries, &|_: &str| {})
+            .await
+            .unwrap();
+        let unread = |failed: &[&str]| {
+            super::super::unread_stores(&super::super::GridIndexSummary {
+                sources_failed: failed
+                    .iter()
+                    .map(|why| ("riker".to_string(), why.to_string()))
+                    .collect(),
+                ..Default::default()
+            })
+        };
+        let at = |day: &str| format!("2364-02-{day}T09:00:00+00:00");
+        let stamps = || async {
+            test_sql!(
+                "SELECT n.parent_uuid, p.step_id, p.severity, substr(n.created_at, 9, 2), \
+                        substr(n.modified_at, 9, 2) \
+                   FROM problem_nodes p JOIN datalib_nodes n ON n.uuid = p.uuid"
+            )
+            .query_as::<(String, String, String, String, String)>()
+            .fetch_all(&pool)
+            .await
+            .unwrap()
+        };
+        let one = |first: &str, changed: &str| {
+            vec![(
+                source_data_uuid("riker"),
+                super::super::step(),
+                "error".to_string(),
+                first.to_string(),
+                changed.to_string(),
+            )]
+        };
+        for (day, failed, changed, wanted) in [
+            ("11", &["it will not open"][..], 1, one("11", "11")),
+            ("12", &["it will not open"], 0, one("11", "11")),
+            ("13", &["it is locked"], 1, one("11", "13")),
+            ("14", &[], 1, Vec::new()),
+        ] {
+            let now = at(day);
+            let filed = file(&pool, Some(&entries), unread(failed), Some(&now))
+                .await
+                .unwrap();
+            assert_eq!(filed.written + filed.removed, changed, "{day}: {filed:?}");
+            assert_eq!(stamps().await, wanted, "{day}");
+        }
         super::super::close_index(pool).await.unwrap();
     }
 
