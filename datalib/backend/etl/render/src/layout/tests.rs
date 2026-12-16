@@ -1,6 +1,7 @@
 use super::*;
 use crate::blocks::markdown;
 use crate::blocks::Block;
+use crate::order_key::OrderKey;
 use crate::section::Kept;
 
 /// A chat message by `author` at `minute` past ten, with `facts`.
@@ -70,17 +71,32 @@ fn said_by<'a>(nodes: &'a [Node], uuid: &str) -> Option<&'a str> {
 
 /// The outline `sections` are kept as.
 fn outline(chat: bool, sections: &[Section]) -> Outline {
-    let kept = crate::section::stored("doc", sections);
-    let folds = folds_at(&crate::section::folds("doc", sections));
+    let keys = crate::section::order_keys("doc", sections).unwrap();
+    let kept = crate::section::stored("doc", sections, &keys);
+    let folds = folds_at(&crate::section::folds("doc", sections, &keys));
     let pieces: Vec<Placed> = kept.iter().map(|row| Placed::of(row, &folds)).collect();
     Outline::new(chat, &pieces)
+}
+
+/// The key of the piece at position `i`.
+fn k(i: usize) -> String {
+    OrderKey::position(i).into_string()
+}
+
+/// The position a piece kept at its position is at.
+fn pos(key: &str) -> i64 {
+    (u64::from_str_radix(&key[1..17], 16).unwrap() ^ (1 << 63)) as i64
+}
+
+fn at(key: Option<impl AsRef<str>>) -> Option<i64> {
+    key.map(|k| pos(k.as_ref()))
 }
 
 /// A page's places, by the first and last place of each node on it.
 fn spans(page: &Page) -> Vec<(i64, i64)> {
     page.nodes
         .iter()
-        .map(|n| (n.first().unwrap(), n.last().unwrap()))
+        .map(|n| (pos(n.first().unwrap()), pos(n.last().unwrap())))
         .collect()
 }
 
@@ -213,13 +229,15 @@ fn a_fold_is_one_node_and_the_heading_starts_the_chat() {
             said("b", "Riker", 2, ChatFacts::default()),
         ],
     );
-    let first = outline.page(Ask::Start, 2).unwrap();
+    let first = outline.page(&Ask::Start, 2).unwrap();
     assert_eq!(spans(&first), [(0, 0), (1, 2)]);
     assert!(first.heading);
-    let rest = outline.page(Ask::After(first.after.unwrap()), 2).unwrap();
+    let rest = outline
+        .page(&Ask::After(first.after.clone().unwrap()), 2)
+        .unwrap();
     assert_eq!(spans(&rest), [(3, 3)]);
     assert!(!rest.heading);
-    assert_eq!(rest.reads(), Some((3, 3)));
+    assert_eq!(rest.reads().map(|(a, b)| (pos(a), pos(b))), Some((3, 3)));
 }
 
 /// A message drawn under its author's header reads the piece before it,
@@ -234,7 +252,11 @@ fn a_continued_message_reads_the_one_before() {
         ],
     );
     assert_eq!(
-        outline.page(Ask::After(1), 1).unwrap().reads(),
+        outline
+            .page(&Ask::After(k(1)), 1)
+            .unwrap()
+            .reads()
+            .map(|(a, b)| (pos(a), pos(b))),
         Some((0, 1))
     );
 }
@@ -329,8 +351,8 @@ fn a_dash_rule_opening_the_document_is_kept() {
 /// A page of ten pieces, one node each.
 fn ten() -> Outline {
     let pieces: Vec<Placed> = (0..10)
-        .map(|seq| Placed {
-            seq,
+        .map(|i| Placed {
+            order_key: k(i),
             chat: ChatFacts::default(),
             fold: None,
         })
@@ -344,20 +366,32 @@ fn ten() -> Outline {
 #[test]
 fn pages_walk_the_document_both_ways() {
     let ten = ten();
-    let first = ten.page(Ask::Start, 4).unwrap();
+    let first = ten.page(&Ask::Start, 4).unwrap();
     assert_eq!(
-        (spans(&first), first.before, first.after),
+        (
+            spans(&first),
+            at(first.before.as_ref()),
+            at(first.after.as_ref())
+        ),
         (vec![(0, 0), (1, 1), (2, 2), (3, 3)], None, Some(4))
     );
-    let second = ten.page(Ask::After(first.after.unwrap()), 4).unwrap();
+    let second = ten.page(&Ask::After(first.after.unwrap()), 4).unwrap();
     assert_eq!(spans(&second)[0], (4, 4));
-    let third = ten.page(Ask::After(second.after.unwrap()), 4).unwrap();
-    assert_eq!((spans(&third), third.after), (vec![(8, 8), (9, 9)], None));
-    let back = ten
-        .page(Ask::Before(third.nodes[0].first().unwrap()), 4)
+    let third = ten
+        .page(&Ask::After(second.after.clone().unwrap()), 4)
         .unwrap();
-    assert_eq!((spans(&back)[0], back.before), ((4, 4), Some(4)));
-    let whole = ten.page(Ask::Start, 10).unwrap();
+    assert_eq!(
+        (spans(&third), at(third.after.as_ref())),
+        (vec![(8, 8), (9, 9)], None)
+    );
+    let back = ten
+        .page(&Ask::Before(third.nodes[0].first().unwrap().to_string()), 4)
+        .unwrap();
+    assert_eq!(
+        (spans(&back)[0], at(back.before.as_ref())),
+        ((4, 4), Some(4))
+    );
+    let whole = ten.page(&Ask::Start, 10).unwrap();
     assert_eq!((whole.before, whole.after), (None, None));
 }
 
@@ -366,16 +400,16 @@ fn pages_walk_the_document_both_ways() {
 #[test]
 fn a_page_around_a_piece_holds_it() {
     let ten = ten();
-    let first_last = |p: Page| (p.nodes[0].first(), p.nodes.last().unwrap().last());
+    let first_last = |p: &Page| (at(p.nodes[0].first()), at(p.nodes.last().unwrap().last()));
     assert_eq!(
-        first_last(ten.page(Ask::Around(5), 4).unwrap()),
+        first_last(&ten.page(&Ask::Around(k(5)), 4).unwrap()),
         (Some(3), Some(6))
     );
-    let end = ten.page(Ask::Around(9), 4).unwrap();
-    assert_eq!((first_last(end), end.after), ((Some(6), Some(9)), None));
-    let start = ten.page(Ask::Around(0), 4).unwrap();
+    let end = ten.page(&Ask::Around(k(9)), 4).unwrap();
+    assert_eq!((first_last(&end), end.after), ((Some(6), Some(9)), None));
+    let start = ten.page(&Ask::Around(k(0)), 4).unwrap();
     assert_eq!(
-        (first_last(start), start.before),
+        (first_last(&start), start.before),
         ((Some(0), Some(3)), None)
     );
 }
@@ -395,10 +429,13 @@ fn a_page_never_ends_inside_a_fold() {
             Section::says(None, markdown("d\n")),
         ],
     );
-    assert_eq!(spans(&outline.page(Ask::Around(2), 1).unwrap()), [(1, 4)]);
-    let start = outline.page(Ask::Start, 2).unwrap();
     assert_eq!(
-        (spans(&start), start.after),
+        spans(&outline.page(&Ask::Around(k(2)), 1).unwrap()),
+        [(1, 4)]
+    );
+    let start = outline.page(&Ask::Start, 2).unwrap();
+    assert_eq!(
+        (spans(&start), at(start.after.as_ref())),
         (vec![(0, 0), (1, 4)], Some(5))
     );
 }
@@ -408,11 +445,11 @@ fn a_page_never_ends_inside_a_fold() {
 #[test]
 fn nothing_past_the_ends() {
     let ten = ten();
-    assert_eq!(ten.page(Ask::After(10), 4), None);
-    assert_eq!(ten.page(Ask::Before(0), 4), None);
-    assert_eq!(ten.page(Ask::Around(99), 4), None);
+    assert_eq!(ten.page(&Ask::After(k(10)), 4), None);
+    assert_eq!(ten.page(&Ask::Before(k(0)), 4), None);
+    assert_eq!(ten.page(&Ask::Around(k(99)), 4), None);
     assert!(Outline::new(false, &[])
-        .page(Ask::Start, 4)
+        .page(&Ask::Start, 4)
         .unwrap()
         .nodes
         .is_empty());

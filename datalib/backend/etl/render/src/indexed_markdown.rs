@@ -34,6 +34,7 @@ use datalib_schema::source_photos::DDL as SOURCE_PHOTOS_DDL;
 
 use crate::blocks;
 use crate::grid_index::{RenderedDocument, WriteLock};
+use crate::order_key::OrderKey;
 use crate::problem;
 use crate::processor::Emitted;
 use datalib_etl::bulk::BulkUpsertable;
@@ -97,7 +98,7 @@ const REMOVED_KEPT: Sql = sql!(
 /// Every column of `sections`, in the order a `SectionRow` is read.
 const SECTION_COLUMNS: [&str; 18] = [
     "document_uuid",
-    "seq",
+    "order_key",
     "uuid",
     "text",
     "text_form",
@@ -116,19 +117,19 @@ const SECTION_COLUMNS: [&str; 18] = [
     "author_named",
 ];
 
-/// The pieces of these documents (`?1`) whose `(document_uuid, seq)` is
-/// not one of those kept (`?2`).
+/// The pieces of these documents (`?1`) whose `(document_uuid, order_key)`
+/// is not one of those kept (`?2`).
 const GONE_SECTIONS: Sql = sql!(
     "etl.render.store.delete_sections_gone",
     "DELETE FROM sections \
      WHERE document_uuid IN (SELECT value FROM json_each(?1)) \
-       AND (document_uuid, seq) NOT IN (SELECT value ->> 0, value ->> 1 FROM json_each(?2))"
+       AND (document_uuid, order_key) NOT IN (SELECT value ->> 0, value ->> 1 FROM json_each(?2))"
 );
 const GONE_FOLDS: Sql = sql!(
     "etl.render.store.delete_folds_gone",
     "DELETE FROM folds \
      WHERE document_uuid IN (SELECT value FROM json_each(?1)) \
-       AND (document_uuid, seq) NOT IN (SELECT value ->> 0, value ->> 1 FROM json_each(?2))"
+       AND (document_uuid, order_key) NOT IN (SELECT value ->> 0, value ->> 1 FROM json_each(?2))"
 );
 const GONE_SIZES: Sql = sql!(
     "etl.render.store.delete_sizes_gone",
@@ -141,7 +142,7 @@ const GONE_SIZES: Sql = sql!(
 #[derive(Debug, Clone, PartialEq, sqlx::FromRow)]
 pub struct KeptSection {
     pub document_uuid: String,
-    pub seq: i64,
+    pub order_key: String,
     pub uuid: Option<String>,
     pub text: String,
     pub text_form: String,
@@ -169,8 +170,12 @@ impl KeptSection {
                 handle: a.handle,
             })
             .collect();
-        let mut says = blocks::read(&self.text_form, &self.text)
-            .with_context(|| format!("piece {} of document {}", self.seq, self.document_uuid))?;
+        let mut says = blocks::read(&self.text_form, &self.text).with_context(|| {
+            format!(
+                "piece {} of document {}",
+                self.order_key, self.document_uuid
+            )
+        })?;
         if let Some(summary) = self.summary {
             says.insert(0, blocks::Block::Plain(summary));
         }
@@ -367,27 +372,30 @@ async fn put_sections(write_lock: &WriteLock, page: &[&RenderedDocument]) -> Res
         .into_iter()
         .filter(|md| !md.rows.is_empty())
         .collect();
-    let folds: Vec<_> = kept
-        .iter()
-        .flat_map(|md| crate::section::folds(&md.document_uuid, &md.sections))
-        .collect();
+    let mut folds = Vec::new();
     let mut sizes: Vec<(&str, i64)> = Vec::new();
     let mut sections = Vec::new();
     for md in &kept {
-        let stored = crate::section::stored(&md.document_uuid, &md.sections);
+        let keys = crate::section::order_keys(&md.document_uuid, &md.sections)?;
+        folds.extend(crate::section::folds(
+            &md.document_uuid,
+            &md.sections,
+            &keys,
+        ));
+        let stored = crate::section::stored(&md.document_uuid, &md.sections, &keys);
         if !md.sections.is_empty() {
             let text_bytes = stored.iter().map(|row| row.text.len() as i64).sum();
             sizes.push((md.document_uuid.as_str(), text_bytes));
         }
         sections.extend(stored);
     }
-    let section_keys: Vec<(&str, i64)> = sections
+    let section_keys: Vec<(&str, &str)> = sections
         .iter()
-        .map(|r| (r.document_uuid.as_str(), r.seq))
+        .map(|r| (r.document_uuid.as_str(), r.order_key.as_str()))
         .collect();
-    let fold_keys: Vec<(&str, i64)> = folds
+    let fold_keys: Vec<(&str, &str)> = folds
         .iter()
-        .map(|r| (r.document_uuid.as_str(), r.seq))
+        .map(|r| (r.document_uuid.as_str(), r.order_key.as_str()))
         .collect();
     let sized: Vec<&str> = sizes.iter().map(|(md, _)| *md).collect();
     for (gone, keys) in [
@@ -404,8 +412,8 @@ async fn put_sections(write_lock: &WriteLock, page: &[&RenderedDocument]) -> Res
     }
     let (head, tail) = crate::grid_index::upsert_where_differs(
         "folds",
-        &["document_uuid", "seq"],
-        &["document_uuid", "seq", "class", "summary"],
+        &["document_uuid", "order_key"],
+        &["document_uuid", "order_key", "class", "summary"],
     );
     values(
         conn,
@@ -416,7 +424,7 @@ async fn put_sections(write_lock: &WriteLock, page: &[&RenderedDocument]) -> Res
         &folds,
         |q, r| {
             q.bind(&r.document_uuid)
-                .bind(r.seq)
+                .bind(&r.order_key)
                 .bind(&r.class)
                 .bind(&r.summary)
         },
@@ -425,7 +433,7 @@ async fn put_sections(write_lock: &WriteLock, page: &[&RenderedDocument]) -> Res
     .context("store folds")?;
     let (head, tail) = crate::grid_index::upsert_where_differs(
         "sections",
-        &["document_uuid", "seq"],
+        &["document_uuid", "order_key"],
         &SECTION_COLUMNS,
     );
     values(
@@ -437,7 +445,7 @@ async fn put_sections(write_lock: &WriteLock, page: &[&RenderedDocument]) -> Res
         &sections,
         |q, row| {
             q.bind(&row.document_uuid)
-                .bind(row.seq)
+                .bind(&row.order_key)
                 .bind(&row.uuid)
                 .bind(&row.text)
                 .bind(&row.text_form)
@@ -486,9 +494,9 @@ pub enum PageAsk {
     /// document has no piece of it.
     At(String),
     /// The page from this cursor on.
-    After(i64),
+    After(OrderKey),
     /// The page ending just before this cursor.
-    Before(i64),
+    Before(OrderKey),
 }
 
 /// A page of a document: its nodes, drawn, and the cursors either side
@@ -496,15 +504,15 @@ pub enum PageAsk {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct DocumentPage {
     pub nodes: Vec<crate::layout::Node>,
-    pub before: Option<i64>,
-    pub after: Option<i64>,
+    pub before: Option<String>,
+    pub after: Option<String>,
 }
 
 /// What a document's layout reads of each of its pieces
 /// ([`crate::layout::Placed`]).
 #[derive(sqlx::FromRow)]
 struct PlacedRow {
-    seq: i64,
+    order_key: String,
     aside: bool,
     branch: Option<String>,
     unread: bool,
@@ -539,8 +547,8 @@ async fn outline_of(
     });
     let placed: Vec<PlacedRow> = sql!(
         "etl.render.store.read_document_placement",
-        "SELECT seq, aside, branch, unread, author_named FROM sections \
-         WHERE document_uuid = ? ORDER BY seq"
+        "SELECT order_key, aside, branch, unread, author_named FROM sections \
+         WHERE document_uuid = ? ORDER BY order_key"
     )
     .query_as()
     .bind(document_uuid)
@@ -552,8 +560,8 @@ async fn outline_of(
     }
     let folds: Vec<datalib_schema::folds::FoldRow> = sql!(
         "etl.render.store.read_document_folds",
-        "SELECT document_uuid, seq, class, summary FROM folds \
-         WHERE document_uuid = ? ORDER BY seq"
+        "SELECT document_uuid, order_key, class, summary FROM folds \
+         WHERE document_uuid = ? ORDER BY order_key"
     )
     .query_as()
     .bind(document_uuid)
@@ -565,7 +573,7 @@ async fn outline_of(
         .into_iter()
         .map(|p| {
             let row = datalib_schema::sections::SectionRow {
-                seq: p.seq,
+                order_key: p.order_key,
                 aside: p.aside,
                 branch: p.branch,
                 unread: p.unread,
@@ -595,7 +603,8 @@ async fn draw_page(
     let sections: Vec<datalib_schema::sections::SectionRow> = Sql::dynamic(
         sql_id!("etl.render.store.read_sections_in_range"),
         format!(
-            "SELECT {} FROM sections WHERE document_uuid = ? AND seq BETWEEN ? AND ? ORDER BY seq",
+            "SELECT {} FROM sections \
+             WHERE document_uuid = ? AND order_key BETWEEN ? AND ? ORDER BY order_key",
             SECTION_COLUMNS.join(", ")
         ),
     )
@@ -632,7 +641,10 @@ async fn draw_page(
     .await
     .context("read the rows of a document's items")?;
     let rows = rows.into_iter().map(|r| (r.uuid.clone(), r)).collect();
-    let sections = sections.into_iter().map(|s| (s.seq, s)).collect();
+    let sections = sections
+        .into_iter()
+        .map(|s| (s.order_key.clone(), s))
+        .collect();
     crate::layout::draw(page, heading, &sections, &rows)
 }
 
@@ -1942,15 +1954,15 @@ impl IndexedMarkdownStore {
         blocking(async {
             sql!(
                 "etl.render.store.read_kept_sections",
-                "SELECT s.document_uuid, s.seq, s.uuid, s.text, s.text_form, s.form, f.summary, \
+                "SELECT s.document_uuid, s.order_key, s.uuid, s.text, s.text_form, s.form, f.summary, \
                         s.addressed, \
                         s.labels, COALESCE(g.author, s.heading) AS author, \
                         g.author_handle, g.created_at \
                  FROM sections s LEFT JOIN datalib_nodes g ON g.uuid = s.uuid \
                  LEFT JOIN folds f INDEXED BY sqlite_autoindex_folds_1 \
-                   ON f.document_uuid = s.document_uuid AND f.seq = s.seq \
+                   ON f.document_uuid = s.document_uuid AND f.order_key = s.order_key \
                  WHERE s.document_uuid IN (SELECT value FROM json_each(?)) \
-                 ORDER BY s.document_uuid, s.seq"
+                 ORDER BY s.document_uuid, s.order_key"
             )
             .query_as()
             .bind(serde_json::to_string(document_uuids)?)
@@ -1997,12 +2009,12 @@ impl IndexedMarkdownStore {
             };
             let ask = match ask {
                 PageAsk::Start => Ask::Start,
-                PageAsk::After(cursor) => Ask::After(cursor),
-                PageAsk::Before(cursor) => Ask::Before(cursor),
+                PageAsk::After(cursor) => Ask::After(cursor.into_string()),
+                PageAsk::Before(cursor) => Ask::Before(cursor.into_string()),
                 PageAsk::At(uuid) => {
-                    let seq: Option<i64> = sql!(
-                        "etl.render.store.find_piece_seq_by_uuid",
-                        "SELECT seq FROM sections WHERE document_uuid = ? AND uuid = ?"
+                    let key: Option<String> = sql!(
+                        "etl.render.store.find_piece_key_by_uuid",
+                        "SELECT order_key FROM sections WHERE document_uuid = ? AND uuid = ?"
                     )
                     .query_scalar()
                     .bind(document_uuid)
@@ -2010,10 +2022,10 @@ impl IndexedMarkdownStore {
                     .fetch_optional(&self.pool)
                     .await
                     .context("find a piece of a document")?;
-                    seq.map_or(Ask::Start, Ask::Around)
+                    key.map_or(Ask::Start, Ask::Around)
                 }
             };
-            let Some(page) = outline.page(ask, limit) else {
+            let Some(page) = outline.page(&ask, limit) else {
                 return Ok(Some(DocumentPage::default()));
             };
             let nodes = draw_page(&self.pool, document_uuid, heading.as_ref(), &page).await?;
@@ -3733,12 +3745,12 @@ mod tests {
         use crate::section::Section;
         let td = tempfile::tempdir().unwrap();
         let st = store(td.path());
-        type Kept = (String, i64, Option<String>, String, Option<String>);
+        type Kept = (String, String, Option<String>, String, Option<String>);
         let kept = |st: &IndexedMarkdownStore| -> Vec<Kept> {
             blocking(
                 test_sql!(
-                    "SELECT document_uuid, seq, uuid, text, form FROM sections \
-                     ORDER BY document_uuid, seq"
+                    "SELECT document_uuid, order_key, uuid, text, form FROM sections \
+                     ORDER BY document_uuid, order_key"
                 )
                 .query_as()
                 .fetch_all(&st.pool),
@@ -3769,14 +3781,15 @@ mod tests {
         .unwrap();
         st.put_document(&with("b", vec![item("b", "b")])).unwrap();
         let message = || Some("message".to_string());
-        let b = ("b".into(), 0, Some("b".into()), "b".into(), message());
+        let at = |i: usize| OrderKey::position(i).into_string();
+        let b = ("b".into(), at(0), Some("b".into()), "b".into(), message());
         assert_eq!(
             kept(&st),
             vec![
-                ("a".into(), 0, Some("a".into()), "hi".into(), message()),
+                ("a".into(), at(0), Some("a".into()), "hi".into(), message()),
                 (
                     "a".into(),
-                    1,
+                    at(1),
                     Some("m2".into()),
                     "<div>Data: yes</div>\n".into(),
                     None
@@ -3786,7 +3799,7 @@ mod tests {
         );
 
         st.put_document(&with("a", vec![item("a", "bye")])).unwrap();
-        let a_now = ("a".into(), 0, Some("a".into()), "bye".into(), message());
+        let a_now = ("a".into(), at(0), Some("a".into()), "bye".into(), message());
         assert_eq!(kept(&st), vec![a_now.clone(), b.clone()]);
 
         let read_back = RenderedDocument {
@@ -4154,15 +4167,15 @@ mod tests {
             )
             .await
             .unwrap();
-            for (id, seq, text) in [("a", 0, "abc"), ("a", 1, "dé"), ("b", 0, "xy")] {
+            for (id, at, text) in [("a", 0, "abc"), ("a", 1, "dé"), ("b", 0, "xy")] {
                 test_sql!(
                     "INSERT INTO sections \
-                     (document_uuid, seq, text, text_form, aside, unread, author_named) \
+                     (document_uuid, order_key, text, text_form, aside, unread, author_named) \
                      VALUES (?, ?, ?, 'plain', 0, 0, 0)"
                 )
                 .query()
                 .bind(id)
-                .bind(seq)
+                .bind(OrderKey::position(at).into_string())
                 .bind(text)
                 .execute(&pool)
                 .await
@@ -4205,8 +4218,8 @@ mod tests {
             .unwrap();
             test_sql!(
                 "INSERT INTO sections \
-                 (document_uuid, seq, text, text_form, aside, unread, author_named) \
-                 VALUES ('a', 0, 'abc', 'plain', 0, 0, 0)"
+                 (document_uuid, order_key, text, text_form, aside, unread, author_named) \
+                 VALUES ('a', 'i8000000000000000', 'abc', 'plain', 0, 0, 0)"
             )
             .query()
             .execute(&pool)
@@ -4321,7 +4334,7 @@ mod tests {
             .iter()
             .map(|k| {
                 (
-                    k.seq,
+                    k.order_key.clone(),
                     k.uuid.as_deref(),
                     k.form.is_none(),
                     k.author.as_deref(),
@@ -4332,9 +4345,9 @@ mod tests {
         assert_eq!(
             shape,
             vec![
-                (0, None, true, None, None),
+                (OrderKey::position(0).into_string(), None, true, None, None),
                 (
-                    1,
+                    OrderKey::position(1).into_string(),
                     Some("a"),
                     false,
                     Some("Description"),
@@ -5341,8 +5354,8 @@ mod tests {
         let page = |ask| st.document_page("d1", ask, 2).unwrap().unwrap();
         let text = |p: &DocumentPage| crate::layout::joined(&p.nodes);
         let mut pages = vec![page(PageAsk::Start)];
-        while let Some(after) = pages.last().unwrap().after {
-            pages.push(page(PageAsk::After(after)));
+        while let Some(after) = pages.last().unwrap().after.clone() {
+            pages.push(page(PageAsk::After(OrderKey::parse(&after).unwrap())));
         }
         assert_eq!(
             pages.iter().map(|p| p.nodes.len()).collect::<Vec<_>>(),
@@ -5359,7 +5372,9 @@ mod tests {
         }
         let around = page(PageAsk::At("c".into()));
         assert!(holds(&around.nodes, "c"));
-        let back = page(PageAsk::Before(pages[1].after.unwrap()));
+        let back = page(PageAsk::Before(
+            OrderKey::parse(pages[1].after.as_deref().unwrap()).unwrap(),
+        ));
         assert_eq!(text(&back), text(&pages[1]));
         assert_eq!(st.document_page("nope", PageAsk::Start, 2).unwrap(), None);
         st.close();

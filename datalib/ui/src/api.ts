@@ -267,10 +267,10 @@ export type DocumentResponse = {
   pieces: BodyNode[];
   /// Asked for a page: the cursor of the page above it, or null at the
   /// document's start.
-  before?: number | null;
+  before?: string | null;
   /// Asked for a page: the cursor of the page below it, or null at the
   /// document's end.
-  after?: number | null;
+  after?: string | null;
   /// The render store's commit the pieces were read at; a cursor is good
   /// for that version only.
   version?: string | null;
@@ -909,7 +909,7 @@ export async function fetchGroups(
 
 /// Where a page of a document starts: at an item's piece, or before or
 /// after a cursor a page gave; the first page with none.
-export type DocumentPage = { limit: number; at?: string; before?: number; after?: number };
+export type DocumentPage = { limit: number; at?: string; before?: string; after?: string };
 
 export function fetchDocument(
   documentUuid: string,
@@ -921,8 +921,8 @@ export function fetchDocument(
   if (page) {
     q.set("limit", String(page.limit));
     if (page.at !== undefined) q.set("at", page.at);
-    if (page.before !== undefined) q.set("before", String(page.before));
-    if (page.after !== undefined) q.set("after", String(page.after));
+    if (page.before !== undefined) q.set("before", page.before);
+    if (page.after !== undefined) q.set("after", page.after);
   }
   return getJson<DocumentResponse>(
     `${UNIFIED_GRID_AND_SEARCH_INDEX}/doc/${encodeURIComponent(documentUuid)}?${q}`,

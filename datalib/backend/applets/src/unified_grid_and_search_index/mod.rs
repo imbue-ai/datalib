@@ -43,6 +43,7 @@ pub(crate) mod warm;
 use datalib_columns::Identity;
 use datalib_etl_render::indexed_markdown::{DocumentPage, PageAsk};
 use datalib_etl_render::layout::Node;
+use datalib_etl_render::order_key::OrderKey;
 use datalib_schema::datalib_nodes::{DatalibNode, DatalibNodeColumn};
 use datalib_unified_grid_and_search_index::grid_columns::GridColumn;
 use datalib_unified_grid_and_search_index::group::Within;
@@ -472,11 +473,11 @@ pub struct DocumentResponse {
     /// Asked for a page: the cursor to ask `before=` for the page above
     /// it, or null when it starts the document.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub before: Option<i64>,
+    pub before: Option<String>,
     /// Asked for a page: the cursor to ask `after=` for the page below it,
     /// or null when it ends the document.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub after: Option<i64>,
+    pub after: Option<String>,
     /// The commit of the render store the document was read at. A cursor
     /// is good for this version; a page read at another may not line up.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -2115,10 +2116,10 @@ pub struct DocumentParams {
     limit: Option<usize>,
     /// The page around this item's piece.
     at: Option<String>,
-    /// The page ending just before this cursor.
-    before: Option<i64>,
-    /// The page from this cursor on.
-    after: Option<i64>,
+    /// The page ending just before this cursor, one a page gave.
+    before: Option<String>,
+    /// The page from this cursor on, one a page gave.
+    after: Option<String>,
 }
 
 const MAX_PAGE: usize = 1000;
@@ -2128,7 +2129,7 @@ impl DocumentParams {
     /// answered.
     fn page(&self) -> Result<Option<(PageAsk, usize)>, &'static str> {
         let Some(limit) = self.limit else {
-            return match (&self.at, self.before, self.after) {
+            return match (&self.at, &self.before, &self.after) {
                 (None, None, None) => Ok(None),
                 _ => Err("at, before and after page a document: give limit too"),
             };
@@ -2139,11 +2140,13 @@ impl DocumentParams {
         if !(1..=MAX_PAGE).contains(&limit) {
             return Err("limit takes 1 to 1000");
         }
-        let ask = match (&self.at, self.before, self.after) {
+        let cursor =
+            |c: &str| OrderKey::parse(c).ok_or("before and after take a cursor a page gave");
+        let ask = match (&self.at, &self.before, &self.after) {
             (None, None, None) => PageAsk::Start,
             (Some(uuid), None, None) => PageAsk::At(uuid.clone()),
-            (None, Some(cursor), None) => PageAsk::Before(cursor),
-            (None, None, Some(cursor)) => PageAsk::After(cursor),
+            (None, Some(c), None) => PageAsk::Before(cursor(c)?),
+            (None, None, Some(c)) => PageAsk::After(cursor(c)?),
             _ => return Err("give one of at, before and after"),
         };
         Ok(Some((ask, limit)))
@@ -2708,7 +2711,7 @@ mod tests {
             let s = s.clone();
             async move { document(State(s), Path(uuid.to_string()), Query(params)).await }
         };
-        let page = |at: Option<&str>, after: Option<i64>| DocumentParams {
+        let page = |at: Option<&str>, after: Option<String>| DocumentParams {
             pieces: true,
             limit: Some(1),
             at: at.map(str::to_string),
@@ -2718,7 +2721,7 @@ mod tests {
 
         let Json(whole) = ask(DocumentParams::default()).await.unwrap();
         let mut pages = vec![ask(page(None, None)).await.unwrap().0];
-        while let Some(after) = pages.last().unwrap().after {
+        while let Some(after) = pages.last().unwrap().after.clone() {
             pages.push(ask(page(None, Some(after))).await.unwrap().0);
         }
         assert_eq!(pages.len(), 4, "the title, m1, the fold whole, m4");
@@ -2738,10 +2741,15 @@ mod tests {
         assert!(matches!(&around.pieces.unwrap()[..], [Node::Fold { .. }]));
 
         let both = DocumentParams {
-            before: Some(1),
-            ..page(None, Some(2))
+            before: pages[2].before.clone(),
+            ..page(None, pages[1].after.clone())
         };
         assert_eq!(ask(both).await.unwrap_err(), StatusCode::BAD_REQUEST);
+        let not_a_cursor = page(None, Some("2".into()));
+        assert_eq!(
+            ask(not_a_cursor).await.unwrap_err(),
+            StatusCode::BAD_REQUEST
+        );
         let no_limit = DocumentParams {
             at: Some("m1".into()),
             pieces: true,

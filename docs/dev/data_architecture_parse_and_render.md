@@ -98,6 +98,14 @@ one before it) is worked out each time it is read
 (`etl/render/src/layout.rs`), so a new message changes no other
 message's piece. Any other piece is kept as its renderer wrote it.
 
+**A piece is kept at a key, not a number.** `sections` and `folds` are
+keyed by `(document_uuid, order_key)` and read in key order. A renderer
+that knows an order of its own names each piece's key (`Section::at`,
+`etl/render/src/order_key.rs`), so a piece put before others changes no
+other piece's row; one that names none is kept at each piece's
+position. A page of a document is asked for by a key a page gave
+(`before=`, `after=`).
+
 **A file is linked by its address, never copied beside the page**
 ([the addresses](../user/rendered_documents.md#attachments-and-images)).
 One with a key is linked by the key whether or not the source's blob

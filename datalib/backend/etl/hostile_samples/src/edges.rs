@@ -367,7 +367,8 @@ fn one_doc(docs: Vec<RenderedDocument>) -> Result<Read> {
         .map_err(|d| anyhow::anyhow!("expected one document, got {}", d.len()))?;
     let nodes = doc.drawn();
     let mut words = Vec::new();
-    for piece in section::stored(&doc.document_uuid, &doc.sections) {
+    let keys = section::order_keys(&doc.document_uuid, &doc.sections)?;
+    for piece in section::stored(&doc.document_uuid, &doc.sections, &keys) {
         let says = blocks::read(&piece.text_form, &piece.text)?;
         words.push(blocks::words(&says).text);
     }
