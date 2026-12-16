@@ -455,7 +455,6 @@ const SEARCH_ROW_COLUMNS: &[DatalibNodeColumn] = {
         G::Phone,
         G::Name,
         G::DocumentUuid,
-        G::MessageIndex,
         G::Preview,
         G::SourceUrl,
         G::UpstreamId,
@@ -532,9 +531,6 @@ fn search_row_from(r: &sqlx::sqlite::SqliteRow) -> Result<SearchRow, sqlx::Error
     Ok(SearchRow {
         uuid: r.try_get(G::Uuid.as_str())?,
         document_uuid: r.try_get::<Option<String>, _>("document_uuid")?,
-        message_index: r
-            .try_get::<Option<i64>, _>("message_index")?
-            .map(|n| n as usize),
         snippet: r.try_get(G::Preview.as_str())?,
         sender: author.clone(),
         created_at: r.try_get::<Option<String>, _>("created_at")?,

@@ -10,20 +10,20 @@ expression: source.render()
   title: tng_pdfs
 00000000-0000-8337-814f-b8e5afcc19f3  Step
   title: tng_pdfs/ingest
-00000000-0000-8446-8a34-3bd5ee6b868d  Problem
-  title: A record of pdf_paths could not be fetched from the source: classify: Invalid PDF structure (holodeck/corrupt.pdf)
 00000000-0000-84fc-b3dd-f6370166624a  Folder
   title: stardate_41153
 00000000-0000-88f8-b1ff-c893230dad95  Folder
   title: archive
-00000000-0000-8af7-a704-8e91368d73ee  Problem
-  title: An entry in documents_without_text was trimmed: 2 PDFs are not searchable, with no text we can read (no OCR yet, or fonts that do not decode). One is holodeck/scanned_blueprint.pdf
 00000000-0000-8df3-a741-486d52da5da5  Folder
   title: 2364
 00000000-0000-8e9f-b53f-b7c0670a6e0e  Source
   title: tng_pdfs
 00000000-0000-8f52-b89b-de803b47abaf  Folder
   title: engineering
+00000000-0000-8446-8a34-3bd5ee6b868d  Problem
+  title: A record of pdf_paths could not be fetched from the source: classify: Invalid PDF structure (holodeck/corrupt.pdf)
+00000000-0000-8af7-a704-8e91368d73ee  Problem
+  title: An entry in documents_without_text was trimmed: 2 PDFs are not searchable, with no text we can read (no OCR yet, or fonts that do not decode). One is holodeck/scanned_blueprint.pdf
 00000000-0000-8a13-8568-fa91d9598906  PDF Document
   title: Hull Integrity Survey
 00000000-0000-8304-97dd-79bdf3daf5a9  PDF Page

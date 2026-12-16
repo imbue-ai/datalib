@@ -22,7 +22,8 @@ type Row = {
   above: { name: string | null }[];
   source_id: string | null;
   kind: string;
-  message_index: number | null;
+  is_document: boolean;
+  above_uuid: string | null;
 };
 
 // A renderer numbers every conversation of its source the same way, so a
@@ -76,7 +77,7 @@ test("clicked grid row highlights the section with the matching uuid", async ({
   const rows = [...data.rows.filter(isRepro), ...data.rows.filter((r) => !isRepro(r))];
   for (const r of rows) {
     if (r.kind === "Chat") continue;
-    if (r.message_index == null) continue;
+    if (r.is_document || r.above_uuid !== r.document_uuid) continue;
     if (r.document_uuid == null) continue;
     if (seenConvs.has(r.document_uuid)) continue;
     const taken = perSource.get(r.source_id ?? "") ?? 0;
@@ -101,7 +102,6 @@ test("clicked grid row highlights the section with the matching uuid", async ({
   type Mismatch = {
     uuid: string;
     conv: string;
-    messageIndex: number;
     selectedId: string | null;
   };
   const mismatches: Mismatch[] = [];
@@ -155,7 +155,6 @@ test("clicked grid row highlights the section with the matching uuid", async ({
       mismatches.push({
         uuid: pick.uuid,
         conv: pick.document_uuid!,
-        messageIndex: pick.message_index!,
         selectedId: selectedSectionUuid,
       });
     }

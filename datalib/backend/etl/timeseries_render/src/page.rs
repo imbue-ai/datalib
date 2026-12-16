@@ -658,7 +658,7 @@ fn build_datalib_nodes(
         .into_iter()
         .collect();
 
-    for (idx, dev) in page.devices.iter().enumerate() {
+    for dev in page.devices.iter() {
         let series = by_device.get(dev.key.as_str());
         let mut text = dev.grid_text.clone();
         if let Some(list) = series {
@@ -680,7 +680,6 @@ fn build_datalib_nodes(
                 .kind(crate::kinds::SENSOR_DEVICE)
                 .source_label(profile.source_label)
                 .created_at(when)
-                .message_index(Some(idx as i64))
                 .words(text)
                 .upstream_id(Some(dev.key.clone()))
                 .upstream_entity_kind(Some(KIND_DEVICE.to_string()))

@@ -703,9 +703,12 @@ const RETIRED: &[(u32, &str)] = &[(4, "problems"), (4, "entity_items")];
 const RESHAPED: &[(u32, &str, &str)] = &[
     (5, "sections", SECTIONS_KEYED_BY_POSITION),
     (5, "folds", FOLDS_KEYED_BY_POSITION),
+    (6, "datalib_nodes", NODES_WITH_MESSAGE_INDEX),
 ];
 
 const SECTIONS_KEYED_BY_POSITION: &str = "CREATE TABLE IF NOT EXISTS sections (\n    document_uuid TEXT NOT NULL,\n    seq INTEGER NOT NULL,\n    uuid TEXT,\n    text TEXT NOT NULL,\n    text_form TEXT NOT NULL,\n    form TEXT,\n    heading TEXT,\n    link TEXT,\n    reactions TEXT,\n    replies INTEGER,\n    replies_held INTEGER,\n    aside INTEGER NOT NULL,\n    branch TEXT,\n    unread INTEGER NOT NULL,\n    author_named INTEGER NOT NULL,\n    addressed TEXT,\n    labels TEXT,\n    class TEXT,\n    PRIMARY KEY (document_uuid, seq)\n)";
+
+const NODES_WITH_MESSAGE_INDEX: &str = "CREATE TABLE IF NOT EXISTS datalib_nodes (\n    uuid TEXT NOT NULL,\n    provider TEXT NOT NULL,\n    kind TEXT NOT NULL,\n    source_label TEXT NOT NULL,\n    created_at TEXT,\n    created_at_utc TEXT,\n    modified_at TEXT,\n    modified_at_utc TEXT,\n    touched_at TEXT,\n    touched_at_utc TEXT,\n    is_document INTEGER NOT NULL,\n    author TEXT,\n    author_handle TEXT,\n    email TEXT,\n    phone TEXT,\n    name TEXT,\n    parent_uuid TEXT,\n    sort_key TEXT NOT NULL,\n    place_uuid TEXT,\n    message_index INTEGER,\n    preview TEXT NOT NULL,\n    body_hash_blake3 TEXT NOT NULL,\n    source_id TEXT,\n    source_url TEXT,\n    upstream_id TEXT,\n    upstream_entity_kind TEXT,\n    upstream_account TEXT,\n    document_uuid TEXT,\n    size_bytes INTEGER,\n    item_count INTEGER,\n    diff_status TEXT,\n    diff_changed_columns TEXT,\n    supplied_terms TEXT,\n    people TEXT,\n    image TEXT,\n    h3 INTEGER,\n    search_key TEXT,\n    is_place INTEGER DEFAULT 0 NOT NULL,\n    PRIMARY KEY (uuid)\n)";
 
 const FOLDS_KEYED_BY_POSITION: &str = "CREATE TABLE IF NOT EXISTS folds (\n    document_uuid TEXT NOT NULL,\n    seq INTEGER NOT NULL,\n    class TEXT,\n    summary TEXT,\n    PRIMARY KEY (document_uuid, seq)\n)";
 
@@ -838,6 +841,22 @@ pub const LADDER: &[datalib_store_meta::Migration] = &[
                 for step in steps {
                     step.query().execute(&mut *conn).await?;
                 }
+                Ok(())
+            })
+        },
+    },
+    datalib_store_meta::Migration {
+        version: 6,
+        name: "a node holds no position among its document's",
+        apply: |conn| {
+            Box::pin(async move {
+                sql!(
+                    "etl.render.store.drop_message_index",
+                    "ALTER TABLE datalib_nodes DROP COLUMN message_index"
+                )
+                .query()
+                .execute(&mut *conn)
+                .await?;
                 Ok(())
             })
         },
@@ -4210,6 +4229,60 @@ mod tests {
         rd.close();
     }
 
+    /// A store whose nodes hold their position climbs without it and
+    /// keeps every node, so its documents stay readable through the
+    /// upgrade.
+    #[test]
+    fn a_store_whose_nodes_hold_a_position_climbs_without_it() {
+        let td = tempfile::tempdir().unwrap();
+        let path = path_for(td.path());
+        let indexes: Vec<&str> = lookup_indexes().collect();
+        blocking(async {
+            let pool = datalib_etl::doltlite_raw::open_derived_indexed(
+                &path,
+                &store_ddl_at(5),
+                &indexes,
+                datalib_etl::doltlite_raw::StoreKind::Render,
+            )
+            .await
+            .unwrap();
+            test_sql!(
+                "INSERT INTO datalib_nodes \
+                 (uuid, provider, kind, source_label, is_document, sort_key, message_index, \
+                  preview, body_hash_blake3) \
+                 VALUES ('m1', 'test', 'Test Message', 'Test', 0, '', 3, 'Engage.', '')"
+            )
+            .query()
+            .execute(&pool)
+            .await
+            .unwrap();
+            datalib_store_meta::write(
+                &pool,
+                datalib_etl::doltlite_raw::StoreKind::Render,
+                &shape_at(5),
+            )
+            .await
+            .unwrap();
+            datalib_etl::doltlite_raw::commit_run(&pool, "as 0.64.0 wrote it")
+                .await
+                .unwrap();
+            pool.close().await;
+        });
+
+        store(td.path()).close();
+        let rd = IndexedMarkdownStore::open_for_reading(td.path(), None)
+            .unwrap()
+            .expect("the climbed store is in this build's shape");
+        let nodes: Vec<(String, String)> = blocking(
+            test_sql!("SELECT uuid, preview FROM datalib_nodes")
+                .query_as()
+                .fetch_all(&rd.pool),
+        )
+        .unwrap();
+        assert_eq!(nodes, [("m1".to_string(), "Engage.".to_string())]);
+        rd.close();
+    }
+
     /// A rung reads the shape it was written for: a store from before
     /// `sections` keyed its rows by `document_uuid` would fail it, and the
     /// render step with it. A store in any other shape skips the ladder and
@@ -4313,7 +4386,11 @@ mod tests {
                 .replace("seq INTEGER", "order_key TEXT")
                 .replace("(document_uuid, seq)", "(document_uuid, order_key)")
         );
-        assert_eq!(datalib_store_meta::ladder::top(LADDER), 5);
+        assert_eq!(
+            DATALIB_NODES_DDL[0].1,
+            NODES_WITH_MESSAGE_INDEX.replace("    message_index INTEGER,\n", "")
+        );
+        assert_eq!(datalib_store_meta::ladder::top(LADDER), 6);
         assert_ne!(schema_hash(), shape().tables);
     }
 
@@ -5219,9 +5296,15 @@ mod tests {
     }
 
     /// Puts `sections` and `folds` back in the shape the builds below
-    /// [`LADDER`]'s fifth rung wrote, each piece at its place in order.
-    fn key_by_position(pool: &sqlx::SqlitePool) {
+    /// [`LADDER`]'s fifth rung wrote, each piece at its place in order,
+    /// and gives each node the position those builds kept.
+    fn as_below_rung_5(pool: &sqlx::SqlitePool) {
         blocking(async {
+            test_sql!("ALTER TABLE datalib_nodes ADD COLUMN message_index INTEGER")
+                .query()
+                .execute(pool)
+                .await
+                .unwrap();
             for (table, before, columns) in [
                 (
                     "sections",
@@ -5277,7 +5360,7 @@ mod tests {
         s.file_download_problems("src/ingest", &[missed("things:1")], |_, _| Vec::new())
             .unwrap();
         keep_them_in_a_table(&s, &[problem("p", "md-1")]);
-        key_by_position(&s.pool);
+        as_below_rung_5(&s.pool);
         blocking(async {
             datalib_store_meta::write(
                 &s.pool,
@@ -5326,7 +5409,7 @@ mod tests {
             &s,
             &[problem("p", "md-2"), failed("md-1"), missed("things:1")],
         );
-        key_by_position(&s.pool);
+        as_below_rung_5(&s.pool);
         blocking(async {
             for undo in [
                 test_sql!(

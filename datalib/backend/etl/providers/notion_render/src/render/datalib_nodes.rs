@@ -284,7 +284,7 @@ fn thread_rows(
             .document_uuid(Some(thread.uuid.clone()))
             .build_or_record(stanza, disc_id, RENDER_VERSION, problems),
     );
-    for (idx, c) in members_sorted.iter().enumerate() {
+    for c in members_sorted.iter() {
         let created_time = c.get("created_time").and_then(|v| v.as_str());
         let id = ids::comment(
             stanza,
@@ -307,7 +307,6 @@ fn thread_rows(
                 )
                 .author(comment_author(c))
                 .author_handle(handle_str(comment_author_handle(c, emails)))
-                .message_index(Some(idx as i64))
                 .words(comment_text_plain(c))
                 .source_url(Some(thread_url.clone()))
                 .upstream_id(Some(id.natural_key))

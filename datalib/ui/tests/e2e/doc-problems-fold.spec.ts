@@ -24,9 +24,16 @@ test("a long problems list folds past its first lines", async ({ page }) => {
   const resp = await page.request.get("/applet/unified_grid_and_search_index/search?q=&limit=1000");
   expect(resp.ok()).toBeTruthy();
   const { rows } = (await resp.json()) as {
-    rows: { uuid: string; document_uuid: string | null; message_index: number | null }[];
+    rows: {
+      uuid: string;
+      document_uuid: string | null;
+      is_document: boolean;
+      above_uuid: string | null;
+    }[];
   };
-  const pick = rows.find((r) => r.message_index != null && r.document_uuid);
+  const pick = rows.find(
+    (r) => r.document_uuid && !r.is_document && r.above_uuid === r.document_uuid,
+  );
   expect(pick, "the fixture has a message row").toBeDefined();
 
   const chat = `/applet/unified_grid_and_search_index/doc/${pick!.document_uuid}`;

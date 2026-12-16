@@ -532,7 +532,7 @@ fn render_daily_log(out: &mut Out<'_>, parsed: &ParsedGarmin, who: &str) -> Resu
             .build_or_record(source_id, &m_uuid, RENDER_VERSION, problems)
             .into_iter()
             .collect();
-        for (idx, (date, by_family)) in lines.iter().enumerate() {
+        for (date, by_family) in lines.iter() {
             let mut text: Vec<&str> = Vec::new();
             let lead = daily::headline(&days[*date]);
             text.extend(lead.as_deref());
@@ -545,7 +545,6 @@ fn render_daily_log(out: &mut Out<'_>, parsed: &ParsedGarmin, who: &str) -> Resu
                     .source_label("Garmin")
                     .created_at(day_iso(days, date))
                     .author(parsed.full_name.clone())
-                    .message_index(Some(idx as i64))
                     .words(format!("{date}\n{}", text.join("\n")))
                     .upstream_id(Some((*date).clone()))
                     .upstream_entity_kind(Some(KIND_DAY.to_string()))
@@ -666,7 +665,7 @@ fn render_listings(out: &mut Out<'_>, parsed: &ParsedGarmin, who: &str) -> Resul
             .build_or_record(source_id, &m_uuid, RENDER_VERSION, problems)
             .into_iter()
             .collect();
-        for (idx, (item, row_kind, name, said)) in lines.iter().enumerate() {
+        for (item, row_kind, name, said) in lines.iter() {
             rows.extend(
                 DatalibNode::builder()
                     .uuid(item_uuid(source_id, &item.id))
@@ -675,7 +674,6 @@ fn render_listings(out: &mut Out<'_>, parsed: &ParsedGarmin, who: &str) -> Resul
                     .source_label("Garmin")
                     .created_at(item.created_at())
                     .author(parsed.full_name.clone())
-                    .message_index(Some(idx as i64))
                     .words(format!("{name}\n{said}"))
                     .upstream_id(Some(item.id.clone()))
                     .upstream_entity_kind(Some(KIND_ITEM.to_string()))
@@ -835,7 +833,7 @@ fn build_datalib_nodes(
         .build_or_record(source_id, m_uuid, RENDER_VERSION, problems)
         .into_iter()
         .collect();
-    for (idx, d) in parsed.devices.iter().enumerate() {
+    for d in parsed.devices.iter() {
         rows.extend(
             DatalibNode::builder()
                 .uuid(device_uuid(source_id, &d.id))
@@ -843,7 +841,6 @@ fn build_datalib_nodes(
                 .kind(crate::kinds::GARMIN_DEVICE)
                 .source_label("Garmin")
                 .created_at(d.last_sync.as_deref().and_then(garmin_stamp_to_iso))
-                .message_index(Some(idx as i64))
                 .words(format!("{} (device {})", d.name, d.id))
                 .upstream_id(Some(d.id.clone()))
                 .upstream_entity_kind(Some(KIND_DEVICE.to_string()))

@@ -10,7 +10,14 @@ import { EVERY_ROW, openRowByUuid, inDocFrame, stubClipboard } from "./grid-help
 // the chips are unresolved and the menu offers to add nobody — the copies,
 // the search and the card are what every root has.
 
-type Row = { uuid: string; kind: string; message_index: number | null; author: string };
+type Row = {
+  uuid: string;
+  kind: string;
+  document_uuid: string | null;
+  is_document: boolean;
+  above_uuid: string | null;
+  author: string;
+};
 
 // The search box of the Search card an "everything with" opens (its source
 // names a query), not that of the search the page opened on.
@@ -29,7 +36,11 @@ async function openADocumentWithAChip(
   expect(resp.ok()).toBeTruthy();
   const { rows } = (await resp.json()) as { rows: Row[] };
   const message = rows.find(
-    (r) => !/(Chat|Thread|Reaction)$/.test(r.kind) && r.message_index != null && r.author,
+    (r) =>
+      !/(Chat|Thread|Reaction)$/.test(r.kind) &&
+      !r.is_document &&
+      r.above_uuid === r.document_uuid &&
+      r.author,
   );
   expect(message, `the ${source} fixture must have a message row with an author`).toBeTruthy();
   await page.goto(EVERY_ROW);

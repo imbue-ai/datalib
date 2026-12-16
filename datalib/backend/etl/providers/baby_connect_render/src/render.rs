@@ -325,7 +325,6 @@ impl Out<'_> {
             .flatten()
             .collect::<Vec<_>>()
             .join("\n");
-        let index = self.rows.len() as i64;
         let built = DatalibNode::builder()
             .uuid(id.uuid.clone())
             .provider(Provider::BabyConnect)
@@ -335,7 +334,6 @@ impl Out<'_> {
             .created_at(at)
             .author(who.as_ref().map(|p| p.name.clone()))
             .author_handle(who.and_then(|p| p.handle).map(|h| h.as_str().to_string()))
-            .message_index(Some(index))
             .words(body)
             .upstream_id(Some(id.natural_key.clone()))
             .upstream_entity_kind(Some(id.entity_kind.to_string()))

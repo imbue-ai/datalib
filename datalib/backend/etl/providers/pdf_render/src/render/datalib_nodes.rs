@@ -216,7 +216,6 @@ pub fn rows_for_document(
             .and_then(datalib_time::record_stamp_utc)
             .unwrap_or_default(),
         place_uuid: at.place_uuid.clone(),
-        message_index: None,
         preview: preview(&doc_body),
         body_hash_blake3: body_hash_blake3(&doc_body),
         source_id: None,
@@ -264,7 +263,6 @@ pub fn rows_for_document(
             parent_uuid: Some(doc_uuid.clone()),
             sort_key: format!("{number:010}"),
             place_uuid: at.place_uuid.clone(),
-            message_index: Some(i64::from(*number)),
             preview: preview(text),
             body_hash_blake3: body_hash_blake3(text),
             source_id: None,
@@ -366,8 +364,8 @@ mod tests {
         assert_eq!(rows.len(), 3);
         assert_eq!(rows[0].kind, crate::kinds::PDF_DOCUMENT);
         assert_eq!(rows[1].kind, crate::kinds::PDF_PAGE);
-        assert_eq!(rows[1].message_index, Some(1));
-        assert_eq!(rows[2].message_index, Some(2));
+        assert_eq!(rows[1].sort_key, "0000000001");
+        assert_eq!(rows[2].sort_key, "0000000002");
     }
 
     #[test]

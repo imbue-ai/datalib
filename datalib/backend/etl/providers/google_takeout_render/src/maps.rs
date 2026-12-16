@@ -539,7 +539,7 @@ fn rendered(source_id: &str, key: &str, document: Document) -> RenderedDocument 
         .item_count(Some(places.len().max(1) as i64))
         .build_or_record(source_id, &uuid, RENDER_VERSION, &mut problems),
     );
-    for (nth, place) in places.iter().enumerate() {
+    for place in places.iter() {
         let says = place.drawn_in_list();
         rows.extend(
             row(
@@ -548,7 +548,6 @@ fn rendered(source_id: &str, key: &str, document: Document) -> RenderedDocument 
                 blocks::row_words(&says),
             )
             .item_count(Some(1))
-            .message_index(Some(nth as i64))
             .build_or_record(source_id, &uuid, RENDER_VERSION, &mut problems),
         );
         sections.push(Section::in_box(

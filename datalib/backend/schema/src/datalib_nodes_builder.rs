@@ -182,7 +182,6 @@ pub struct DatalibNodeBuilder {
     email: Option<String>,
     phone: Option<String>,
     name: Option<String>,
-    message_index: Option<i64>,
     words: String,
     source_url: Option<String>,
     upstream_id: Option<String>,
@@ -322,11 +321,6 @@ impl DatalibNodeBuilder {
         self
     }
 
-    pub fn message_index(mut self, v: impl Into<Option<i64>>) -> Self {
-        self.message_index = v.into();
-        self
-    }
-
     pub fn size_bytes(mut self, v: impl Into<Option<i64>>) -> Self {
         self.size_bytes = v.into();
         self
@@ -452,7 +446,6 @@ impl DatalibNodeBuilder {
             parent_uuid: self.parent_uuid,
             sort_key,
             place_uuid: self.place_uuid,
-            message_index: self.message_index,
             preview: preview(&self.words),
             body_hash_blake3: body_hash_blake3(&self.words),
             source_id: None,

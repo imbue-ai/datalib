@@ -167,12 +167,6 @@ pub struct DatalibNode {
     /// mailbox, a workspace): what a person browses or filters by.
     #[col(sql = "TEXT")]
     pub place_uuid: Option<String>,
-    /// Zero-based position among its document's items, in the order the
-    /// rendered page shows them; unique within a document. Null on the
-    /// document's own row and on an item the page shows inside another
-    /// (a reaction, under its message).
-    #[col(sql = "INTEGER")]
-    pub message_index: Option<i64>,
     /// The start of the row's body as plain text on one line: what the grid's
     /// Contents column shows when there is no search term. Cut from the
     /// body the producer hands the builder (`DatalibNodeBuilder::body`); the
@@ -367,7 +361,6 @@ pub const COLUMN_REASONS: &[(&str, ColumnReason)] = {
         ("parent_uuid", Tree),
         ("sort_key", Order),
         ("place_uuid", Tree),
-        ("message_index", Order),
         ("preview", Drawn),
         ("body_hash_blake3", Diff),
         ("source_id", Identity),

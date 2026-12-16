@@ -971,7 +971,6 @@ mod tests {
         let mut row = SearchRow {
             uuid: "u".into(),
             document_uuid: Some("m".into()),
-            message_index: Some(0),
             snippet: "s".into(),
             sender: "who".into(),
             created_at: Some("2026-06-02T13:00:00-07:00".into()),
@@ -1036,7 +1035,6 @@ mod tests {
             "name",
             "above",
             "above_uuid",
-            "message_index",
             "sender",
             "author",
             "author_handle",

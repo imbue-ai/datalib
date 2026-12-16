@@ -16,21 +16,20 @@ test("selected message has a visible accent-colored outline", async ({ page, req
       uuid: string;
       document_uuid: string | null;
       kind: string;
-      message_index: number | null;
+      is_document: boolean;
+      above_uuid: string | null;
     }[];
   };
-  const pick = data.rows.find((r) => r.kind !== "Chat" && r.message_index != null);
+  const pick = data.rows.find(
+    (r) => r.kind !== "Chat" && !r.is_document && r.above_uuid === r.document_uuid,
+  );
   expect(pick, "fixture must contain a message row").not.toBeUndefined();
 
   await page.goto(EVERY_ROW);
   await page.locator(".grid-box .slick-row").first().waitFor({ timeout: 10_000 });
 
-  // Match on row uuid, not (document_uuid, message_index). Some
-  // providers shard a conversation into multiple rendered files
-  // (beeper renders one per period), so several rows can share
-  // (document_uuid, message_index=0) — one per period. Matching
-  // by uuid guarantees we click exactly the row whose uuid we then
-  // assert against.
+  // Match on row uuid, which guarantees we click exactly the row whose
+  // uuid we then assert against.
   await openRowByUuid(page, pick!.uuid);
 
   const selected = await inDocFrame(page, `[data-section-uuid="${pick!.uuid}"].selected`);
