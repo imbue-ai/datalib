@@ -156,9 +156,7 @@ pub const TERMS_KEYS: &[TermsKey] = &[
         ..plain("bbox", &[], &[])
     },
     plain("keyword", &["tag"], &[Kind::Keyword]),
-    // A face is not a handle: `pictured:` matches it by name, and so does
-    // `with:`, which reads every person kind.
-    plain("pictured", &[], &[Kind::Pictured]),
+    person("pictured", &[], Kinds::These(&[Kind::Pictured])),
     TermsKey {
         counts: Some((1, 5)),
         said: Some(Said::Rating),

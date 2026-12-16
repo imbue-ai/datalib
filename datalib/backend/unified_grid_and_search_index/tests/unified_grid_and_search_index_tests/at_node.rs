@@ -213,7 +213,8 @@ async fn at_is_read_off_its_indexes() {
             "{arms:?}: {plan:?}"
         );
         assert!(
-            plan.iter().all(|d| !d.starts_with("SCAN")),
+            plan.iter()
+                .all(|d| !d.starts_with("SCAN") || d.starts_with("SCAN (subquery-")),
             "{arms:?}: {plan:?}"
         );
         assert!(

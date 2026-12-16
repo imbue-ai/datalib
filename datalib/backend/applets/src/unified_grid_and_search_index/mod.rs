@@ -582,11 +582,8 @@ async fn answer_search(s: &Index, p: SearchParams) -> SearchResponse {
     };
     let now_at = match newest_first_by_date(&sort) {
         Some(column) if read && offset == 0 && parsed.free_text.is_empty() => {
-            match s
-                .repo
-                .count_after(&parsed, &within, column, &now_utc())
-                .await
-            {
+            let listed: Vec<&str> = page.list.iter().map(results::Entry::row).collect();
+            match s.repo.count_after(&listed, column, &now_utc()).await {
                 Ok(n) => Some(n),
                 Err(e) => {
                     errors.push(format!("find where now falls: {e}"));
@@ -628,7 +625,7 @@ async fn answer_search(s: &Index, p: SearchParams) -> SearchResponse {
             "partial": page.partial,
         }),
         rows,
-        total: page.total as u64,
+        total: page.list.len() as u64,
         next_offset: page.next_offset,
         now_at,
         at: page.at,
@@ -844,7 +841,8 @@ fn index(e: datalib_core::repo::RepoError) -> SearchFailure {
 #[derive(Default)]
 struct Page {
     rows: Vec<SearchRow>,
-    total: usize,
+    /// Every row of the search in order, which the page is a slice of.
+    list: Arc<Vec<results::Entry>>,
     next_offset: Option<usize>,
     at: Option<String>,
     /// What part of the search could not answer, when the rest did.
@@ -866,7 +864,7 @@ async fn search_page(
     let among = (!spec.among.is_empty()).then(|| results::among(&list, spec.among));
     Ok(Page {
         rows,
-        total: list.len(),
+        list,
         next_offset,
         at,
         partial,

@@ -68,7 +68,9 @@ then turns `me` and `contact:` into handles.
 
 **With no words**, the terms become one SQL `WHERE`, and the listing is the
 uuids it keeps, newest first or in the sort asked for. A page is then read
-by uuid.
+by uuid. A grid sorted newest first opens at now: how many of its rows are
+still to come is a binary search of the listing, which reads the stamps of
+some twenty rows.
 
 **With words:**
 
@@ -136,7 +138,7 @@ Each takes its `WHERE` from `db::build_where`.
 
 | what it is for | built by | reads |
 |---|---|---|
-| the listing | `dolt_repo::listing_sql` | indexes alone, when each key has one |
+| the listing | `dolt_repo::listing_sql` | indexes alone, when each key has one and the index holds what it is sorted by; else the kept rows too, from the table |
 | the rows the terms keep, for ranking (step 1) | `db::matching_sql` | row ids from the indexes, then `rows` |
 | a grouped grid's groups | `group::group_sql` | the kept rows, from the table |
 | the values a key suggests | `group::values_sql` | the kept rows, from the table |
@@ -150,6 +152,17 @@ and on a big library most of it is not in memory: fetching a row an index
 named can be a read from disk, and a search that fetches a few hundred
 thousand takes half a minute. Nearly every slow search we have found read
 the table to test a second key.
+
+**Where the table has to be read, it is read in its own order.** A listing
+sorted by a column its index lacks (`created_at`, a name, a size, an author)
+finds its rows as a set of row ids first, and reads them by those. Read as
+the index named them instead, each row was a page from another part of the
+file: 1.4M rows sorted by name took 28 to 40 s from a cold disk, and by row
+id 8 to 15 s, the two timed in turn on a busy machine. An index on one such
+column would be 0.1 GB on that library and serve that one sort.
+
+**A listing comes back as one row**, its uuids in one JSON array: the driver
+hands rows over one at a time, a second or two for a million of them.
 
 ### The indexes
 

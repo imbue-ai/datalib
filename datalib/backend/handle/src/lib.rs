@@ -70,6 +70,12 @@ pub enum HandleKind {
     /// A WhatsApp account by its linked id (the digits of an `…@lid` JID),
     /// for one the backup maps to no phone number.
     Whatsapp,
+    /// A person tagged on faces in Apple Photos, by the uuid Photos mints
+    /// for them.
+    ApplePhotos,
+    /// A person tagged in a Lightroom catalog, by the uuid Lightroom mints
+    /// for the keyword that names them.
+    Lightroom,
     /// The person whose library this is, wherever a source shows their
     /// own messages under a stand-in ("Me", "User", "Human"): one handle,
     /// `me:self`, for every source.
@@ -264,6 +270,24 @@ impl Handle {
         ))
     }
 
+    /// A person in an Apple Photos library by their `ZPERSONUUID`, spelled
+    /// lowercase with dashes.
+    pub fn apple_photos_person(uuid: &str) -> Option<Self> {
+        Some(Self::of(
+            HandleKind::ApplePhotos,
+            &datalib_uuid_text::canonical(uuid.trim())?,
+        ))
+    }
+
+    /// A person in a Lightroom catalog by their keyword's `id_global`,
+    /// spelled lowercase with dashes.
+    pub fn lightroom_person(id_global: &str) -> Option<Self> {
+        Some(Self::of(
+            HandleKind::Lightroom,
+            &datalib_uuid_text::canonical(id_global.trim())?,
+        ))
+    }
+
     /// A person on Facebook by the name the export shows, its whitespace
     /// trimmed and collapsed. Two people of one name are one handle: the
     /// export has nothing else to tell them apart by. Whether a name is a
@@ -369,6 +393,8 @@ impl Handle {
             }
             HandleKind::Notion => Self::notion_user(value),
             HandleKind::Whatsapp => Self::whatsapp_lid(&format!("{value}@lid")),
+            HandleKind::ApplePhotos => Self::apple_photos_person(value),
+            HandleKind::Lightroom => Self::lightroom_person(value),
             HandleKind::Me => (value == "self").then(Self::me),
             HandleKind::AiModel => Self::ai_model(value),
         }
@@ -421,6 +447,8 @@ impl Handle {
             | HandleKind::Gitlab
             | HandleKind::Notion
             | HandleKind::Whatsapp
+            | HandleKind::ApplePhotos
+            | HandleKind::Lightroom
             | HandleKind::Me
             | HandleKind::AiModel => {
                 format!(
@@ -562,6 +590,8 @@ impl Handle {
             | HandleKind::Gitlab
             | HandleKind::Notion
             | HandleKind::Whatsapp
+            | HandleKind::ApplePhotos
+            | HandleKind::Lightroom
             | HandleKind::AiModel => {
                 format!("{shown} ({})", self.as_str())
             }
@@ -1182,6 +1212,14 @@ mod tests {
             (
                 Handle::whatsapp_lid("100000000000108@lid").unwrap(),
                 "datalib:handle/whatsapp/100000000000108",
+            ),
+            (
+                Handle::apple_photos_person("C1D2E3F4-0081-4000-8000-000000000081").unwrap(),
+                "datalib:handle/apple_photos/c1d2e3f4-0081-4000-8000-000000000081",
+            ),
+            (
+                Handle::lightroom_person("C1D2E3F4-0207-4000-8000-000000000207").unwrap(),
+                "datalib:handle/lightroom/c1d2e3f4-0207-4000-8000-000000000207",
             ),
             (Handle::me(), "datalib:handle/me/self"),
             (
