@@ -151,7 +151,10 @@ async fn read_export(opts: FetchOptions, found: RunProblems) -> Result<FetchSumm
     if parts.is_empty() {
         let (summary, scan) = read_tree(&opts, &opts.input_path, &found).await?;
         let files = scan.files.iter().map(|f| (f.rel.as_str(), f.size));
-        found.skipped(coverage::PART, coverage::report(files, &opts.sync));
+        found.skipped(
+            coverage::PART,
+            coverage::unread(files, &opts.sync).into_problems(),
+        );
         return Ok(summary);
     }
     read_archives(&opts, &parts, &found).await
@@ -219,7 +222,10 @@ async fn read_archives(
         .listed
         .iter()
         .map(|(rel, size)| (rel.as_str(), *size));
-    found.skipped(coverage::PART, coverage::report(listed, &opts.sync));
+    found.skipped(
+        coverage::PART,
+        coverage::unread(listed, &opts.sync).into_problems(),
+    );
     let read = read_tree(opts, &root, found).await;
     delete_fingerprints_under(&opts.cache, &root).await?;
     let (mut summary, scan) = read?;

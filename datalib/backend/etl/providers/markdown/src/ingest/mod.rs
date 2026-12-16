@@ -17,7 +17,7 @@ use datalib_etl::stop::StopFlag;
 use datalib_etl_files::file_changes_scan::{self, ReadFile};
 use datalib_etl_files::file_checkpoint;
 use datalib_etl_files::fingerprint_cache::FingerprintCache;
-use datalib_problems::{Outcome, Problem, Reason};
+use datalib_problems::{Problem, Reason, Severity};
 use datalib_time::RecordStampPrecision;
 
 pub use db::{db_path_for, RawDb};
@@ -195,7 +195,7 @@ fn image_type(p: &Path) -> Option<&'static str> {
 fn note_row(
     file: &ReadFile,
     modified_at: Option<String>,
-) -> (MarkdownFileRow, Option<(Outcome, Problem)>) {
+) -> (MarkdownFileRow, Option<(Severity, Problem)>) {
     let (text, problem) = match String::from_utf8(file.bytes.clone()) {
         Ok(text) => (text, None),
         Err(e) => {
@@ -208,7 +208,7 @@ fn note_row(
                     e.utf8_error().valid_up_to()
                 ),
             );
-            (text, Some((Outcome::Nulled, problem)))
+            (text, Some((Severity::Warning, problem)))
         }
     };
     let row = MarkdownFileRow {

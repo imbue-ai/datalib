@@ -18,6 +18,7 @@ rust_library(
         "//datalib/backend/flock:datalib_flock",
         "//datalib/backend/history:datalib_history",
         "//datalib/backend/html_entities:datalib_html_entities",
+        "//datalib/backend/id:datalib_id",
         "//datalib/backend/obs:datalib_obs",
         "//datalib/backend/pin:datalib_pin",
         "//datalib/backend/problems:datalib_problems",
@@ -29,7 +30,6 @@ rust_library(
         "//datalib/backend/store_meta:datalib_store_meta",
         "//datalib/backend/time:datalib_time",
         "//datalib/backend/table:datalib_table",
-
         "//datalib/backend/uuid_text:datalib_uuid_text",
         "@datalib_crates//:anyhow",
         "@datalib_crates//:libsqlite3-sys",
@@ -53,7 +53,6 @@ rust_test(
     crate = ":datalib_etl",
     edition = "2021",
     deps = [
-        "//datalib/backend/id:datalib_id",
         "@datalib_crates//:tempfile",
         "@datalib_crates//:tracing-subscriber",
     ],

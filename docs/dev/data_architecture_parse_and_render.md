@@ -289,10 +289,10 @@ The rules for a new provider:
 ## 4. Data-quality rules
 
 What render could not do to a record is a node under it, one per problem
-per record, with a row of `problem_nodes`. How each stage files one, and
+per record, with a row of `problem_nodes`. How each part of it files one, and
 what clears it:
 
-| stage | how a problem gets in | swept by |
+| part | how a problem gets in | swept by |
 | --- | --- | --- |
 | node | `DatalibNodeBuilder::build_or_record` | the document, when re-rendered |
 | parse, in a document | `NormalizedChatItem::problems` (`own_stamp_ms` for a stamp) | the document |

@@ -82,14 +82,14 @@ pub async fn ingest(
     let mut unread = |f: &file_changes_scan::ScannedFile, reason: Reason, detail: String| {
         skipped.push(SkippedRecord {
             entry: f.rel.clone(),
+            severity: match reason {
+                Reason::NotFound => Severity::Warning,
+                _ => Severity::Error,
+            },
             problem: Problem::record(
                 reason,
                 &format!("{}: {detail}", crate::ingest::shape::shape_rel(&f.rel)),
-            )
-            .severity(match reason {
-                Reason::NotFound => Severity::Warning,
-                _ => Severity::Error,
-            }),
+            ),
         });
     };
     // Files that would not read at all; their records are unknown.

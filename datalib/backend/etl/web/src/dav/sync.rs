@@ -320,7 +320,6 @@ async fn store_page<S: ObjectStore>(
 fn no_identity<T>(nothing: T, why: &str) -> Outcome<T> {
     Outcome::Unusable(
         nothing,
-        datalib_problems::Outcome::Dropped,
         vec![datalib_problems::Problem::explained(
             datalib_problems::Reason::NoIdentity,
             None,
@@ -339,9 +338,8 @@ async fn hold(
     now: &datalib_time::IsoOffsetTimestamp,
 ) -> Result<()> {
     owed::hold(tx, RESOURCES, id, etag, now).await?;
-    if let Outcome::Unusable(_, kept, lost) = outcome {
-        datalib_etl::doltlite_raw::record_object_unusable(tx, RESOURCES, id, *kept, lost, now)
-            .await?;
+    if let Outcome::Unusable(_, lost) = outcome {
+        datalib_etl::doltlite_raw::record_object_unusable(tx, RESOURCES, id, lost, now).await?;
     }
     Ok(())
 }

@@ -4,7 +4,7 @@
 
 use anyhow::{Context, Result};
 use datalib_etl::doltlite_raw::SHARED_TABLES;
-use datalib_schema::problems::{Outcome, Problem, ProblemRow, Reason, Scope, Severity, Stage};
+use datalib_schema::problems::{Problem, ProblemRow, Reason, Scope, Severity, Stage};
 use datalib_sql::{sql, sql_id, Sql};
 use sqlx::SqlitePool;
 
@@ -55,11 +55,7 @@ pub async fn tables_not_read(pool: &SqlitePool, read: &[&str]) -> Result<Vec<(St
 
 /// The row for what [`tables_not_read`] found, naming a few of them. `None` when
 /// a render reads everything.
-pub fn tables_not_read_row(
-    source_id: &str,
-    tables: &[(String, i64)],
-    render_version: u32,
-) -> Option<ProblemRow> {
+pub fn tables_not_read_row(source_id: &str, tables: &[(String, i64)]) -> Option<ProblemRow> {
     const NAMED: usize = 5;
     if tables.is_empty() {
         return None;
@@ -75,7 +71,7 @@ pub fn tables_not_read_row(
         Stage::Render,
         Scope::Entity(&format!("{SCOPE}:all")),
         None,
-        Outcome::Dropped,
+        Severity::Warning,
         Problem::explained(
             Reason::DeliberateLoss,
             None,
@@ -83,9 +79,7 @@ pub fn tables_not_read_row(
                 "Stored and not searchable, {rows} rows in table(s): {}{more}",
                 names.join(", "),
             ),
-        )
-        .severity(Severity::Warning),
-        Some(render_version),
+        ),
     ))
 }
 
@@ -115,14 +109,14 @@ mod tests {
         }
         let found = tables_not_read(&pool, &["shares"]).await.unwrap();
         assert_eq!(found, [("education".to_string(), 2)]);
-        let row = tables_not_read_row("li", &found, 1).unwrap();
+        let row = tables_not_read_row("li", &found).unwrap();
         assert_eq!(row.scope_key, "unrendered_tables:all");
         assert_eq!(row.severity, Severity::Warning);
         assert_eq!(
             row.sample,
             "Stored and not searchable, 2 rows in table(s): education"
         );
-        assert!(tables_not_read_row("li", &[], 1).is_none());
+        assert!(tables_not_read_row("li", &[]).is_none());
         pool.close().await;
     }
 }

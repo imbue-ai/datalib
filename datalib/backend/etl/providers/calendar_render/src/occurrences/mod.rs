@@ -86,9 +86,7 @@ impl Listed {
     /// rest are not. Two reasons for one event are one row
     /// (`datalib_step_problems::replace`).
     pub fn problems(&self, source_id: &str) -> Vec<datalib_schema::problems::ProblemRow> {
-        use datalib_schema::problems::{
-            Outcome, Problem, ProblemRow, Reason, Scope, Severity, Stage,
-        };
+        use datalib_schema::problems::{Problem, ProblemRow, Reason, Scope, Severity, Stage};
         self.unlisted
             .iter()
             .map(|u| ProblemRow {
@@ -99,10 +97,8 @@ impl Listed {
                     Stage::Occurrences,
                     Scope::Entity(&u.event_row),
                     None,
-                    Outcome::Dropped,
-                    Problem::explained(Reason::RenderFailed, None, &u.reason)
-                        .severity(Severity::Warning),
-                    None,
+                    Severity::Warning,
+                    Problem::explained(Reason::RenderFailed, None, &u.reason),
                 )
             })
             .collect()

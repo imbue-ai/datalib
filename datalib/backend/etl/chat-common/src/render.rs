@@ -60,7 +60,7 @@ use datalib_etl_render::item::{self, Item};
 use datalib_etl_render::section::{msg_class, ChatFacts, Section};
 use datalib_etl_render::title::{first_line, first_line_name};
 use datalib_schema::datalib_nodes::DatalibNode;
-use datalib_schema::problems::{Outcome, Problem, ProblemRow, Reason, Scope, Stage};
+use datalib_schema::problems::{Problem, ProblemRow, Reason, Scope, Severity, Stage};
 use datalib_schema::providers::Provider;
 use datalib_schema::row_images::{PartOf, RowImage};
 use datalib_schema::row_people::{PersonRole, RowPerson};
@@ -1083,12 +1083,7 @@ fn build_datalib_nodes(
             .upstream_entity_kind(Some(entity_kind))
             .upstream_account(chat.upstream_account.clone())
             .document_uuid(Some(doc.document_uuid.clone()))
-            .build_or_record(
-                source_id,
-                &doc.document_uuid,
-                profile.render_version,
-                problems,
-            ),
+            .build_or_record(source_id, &doc.document_uuid, problems),
     );
 
     let _ = chat_title; // reserved for future per-message title context
@@ -1103,9 +1098,8 @@ fn build_datalib_nodes(
                 Stage::Parse,
                 Scope::Markdown(&doc.document_uuid),
                 Some(&item.message_uuid),
-                Outcome::Nulled,
+                Severity::Warning,
                 p.clone(),
-                Some(profile.render_version),
             )
         }));
         rows.extend(
@@ -1140,12 +1134,7 @@ fn build_datalib_nodes(
                         .or_else(|| item.attachments.iter().find_map(|a| a.source_url.clone())),
                 )
                 .document_uuid(Some(doc.document_uuid.clone()))
-                .build_or_record(
-                    source_id,
-                    &doc.document_uuid,
-                    profile.render_version,
-                    problems,
-                ),
+                .build_or_record(source_id, &doc.document_uuid, problems),
         );
         for r in &item.reactions {
             rows.extend(reaction_row(profile, chat, doc, r, source_id, problems));
@@ -1161,12 +1150,7 @@ fn build_datalib_nodes(
                 .source_label(profile.source_label.clone())
                 .words(group.target_native_id.clone())
                 .document_uuid(Some(doc.document_uuid.clone()))
-                .build_or_record(
-                    source_id,
-                    &doc.document_uuid,
-                    profile.render_version,
-                    problems,
-                ),
+                .build_or_record(source_id, &doc.document_uuid, problems),
         );
         for r in &group.reactions {
             rows.extend(reaction_row(profile, chat, doc, r, source_id, problems));
@@ -1366,12 +1350,7 @@ fn reaction_row(
         .item_count((r.reactor_kind == AuthorKind::NoAuthor).then_some(i64::from(r.count)))
         .words(r.emoji.clone())
         .document_uuid(Some(doc.document_uuid.clone()))
-        .build_or_record(
-            source_id,
-            &doc.document_uuid,
-            profile.render_version,
-            problems,
-        )
+        .build_or_record(source_id, &doc.document_uuid, problems)
 }
 
 /// A row's `author`: the label shown, unless it names no one. An empty
@@ -1453,7 +1432,7 @@ fn human_bytes(n: i64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use datalib_schema::problems::{Outcome, Reason, ScopeKind, Severity, Stage};
+    use datalib_schema::problems::{Reason, ScopeKind, Severity};
 
     /// `(row uuid, kind, value)` for every term the render puts on `chat`'s
     /// rows, in row order and each row's terms sorted.
@@ -2207,16 +2186,13 @@ mod tests {
 
         assert_eq!(problems.len(), 1, "exactly one problem: {problems:?}");
         let p = &problems[0];
-        assert_eq!(p.outcome, Outcome::Dropped);
         assert_eq!(p.severity, Severity::Error);
-        assert_eq!(p.stage, Stage::DatalibNode);
         assert_eq!(p.source_id, "test_source");
         assert_eq!(
             p.scope_key, chat.render_units[0].document_uuid,
             "swept with the document it belongs to"
         );
         assert_eq!(p.scope_kind, ScopeKind::Markdown);
-        assert_eq!(p.render_version, Some(i64::from(profile.render_version)));
         // A row with no uuid names no item; its id comes from the scope
         // and the field, so the same bad record does not accumulate a
         // new row every run.
@@ -2229,7 +2205,7 @@ mod tests {
     }
 
     /// A problem the provider found while normalizing an item — a
-    /// stamp that would not parse — reaches the store as a parse-stage
+    /// stamp that would not parse — reaches the store as a
     /// row on the document, keyed to the item, beside the builder's
     /// own rows.
     #[test]
@@ -2257,7 +2233,6 @@ mod tests {
         );
         assert_eq!(problems.len(), 1, "{problems:?}");
         let p = &problems[0];
-        assert_eq!(p.stage, Stage::Parse);
         assert_eq!(p.severity, Severity::Warning);
         assert_eq!(p.reason, Reason::CoercionFailed);
         assert_eq!(p.field.as_deref(), Some("created_at"));

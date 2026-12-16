@@ -211,7 +211,7 @@ async fn a_doc_in_the_store_renders_with_its_image_and_its_thread() {
         .expect("committed");
     let listing = store::load(&db, RawRange::cold()).await.unwrap();
     // The form renders nothing, and one problem row says so.
-    let row = listing.unrendered_row("drive", 1).unwrap();
+    let row = listing.unrendered_row("drive").unwrap();
     assert_eq!(row.scope_key, "unrendered_files:all");
     assert_eq!(
         row.sample,

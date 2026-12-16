@@ -116,13 +116,9 @@ impl SourceRender for LinkedinRender {
         let skills = crate::skills::render_skills(&source, ctx.progress, &mut on_doc)
             .context("linkedin skills render")?;
 
-        let not_read: Vec<_> = tables_not_read_row(
-            ctx.name,
-            &tables_the_render_skips(&source)?,
-            crate::render::RENDER_VERSION,
-        )
-        .into_iter()
-        .collect();
+        let not_read: Vec<_> = tables_not_read_row(ctx.name, &tables_the_render_skips(&source)?)
+            .into_iter()
+            .collect();
         ctx.report_entity_problems(&ReadScope::Whole(vec![not_read::SCOPE]), &not_read)?;
         // Each feed names the render units it looked at, with nothing, and then
         // the ones it rendered, with what they read — in that order, so a

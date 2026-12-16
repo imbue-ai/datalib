@@ -243,7 +243,7 @@ pub fn render_all(
                         .source_label(profile.source_label)
                         .words(words)
                         .document_uuid(Some(m_uuid.clone()))
-                        .build_or_record(source_id, &m_uuid, profile.render_version, problems),
+                        .build_or_record(source_id, &m_uuid, problems),
                 );
             }
             rows
@@ -626,7 +626,6 @@ fn build_datalib_nodes(
 ) -> Vec<DatalibNode> {
     let title = profile.page_title(source_id);
     let by_device = by_device(page.series);
-    let version = profile.render_version;
     let in_devices = parts.in_devices();
 
     let mut doc_text = format!(
@@ -654,7 +653,7 @@ fn build_datalib_nodes(
         .document_uuid(Some(m_uuid.to_string()))
         .upstream_id(Some(source_id.to_string()))
         .upstream_entity_kind(Some(KIND_PAGE.to_string()))
-        .build_or_record(source_id, m_uuid, version, problems)
+        .build_or_record(source_id, m_uuid, problems)
         .into_iter()
         .collect();
 
@@ -686,7 +685,7 @@ fn build_datalib_nodes(
                 .upstream_entity_kind(Some(KIND_DEVICE.to_string()))
                 .document_uuid(Some(m_uuid.to_string()))
                 .lineage(&in_devices)
-                .build_or_record(source_id, m_uuid, version, problems),
+                .build_or_record(source_id, m_uuid, problems),
         );
     }
     rows

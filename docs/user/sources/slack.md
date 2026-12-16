@@ -335,8 +335,10 @@ Run each against `<data_root>/<id>/ingest/entities.doltlite_db` with
    (a name is missing), `silent:channels` (every channel read came back
    empty: check `since` and `channels`), `config:channels:<name>` and
    `config:dm_conversations:<id>` (a name in the config matches nothing).
-   An `info` row for `listing:client.counts` or `listing:saved.list`
-   means the token may not make that call; it is asked again a week
+   A call Slack refuses this token (`client.counts`, `saved.list`,
+   `emoji.list`) is not a problem row: its refusal is the
+   `sync_scope_state` row `slack:sweep:refused:<method>`, the download's
+   log says what the copy goes without, and it is asked again a week
    later.
 
    ```sql

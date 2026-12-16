@@ -54,7 +54,6 @@ impl SourceRender for CalendarRender {
         ctx.report_unparsed(
             &ReadScope::Whole(vec!["ics_objects", "google_events", "calendly_events"]),
             &parsed.unparsed,
-            Some(self.render_version()),
         )?;
         let mut on_doc = |md| ctx.emit_doc(md);
         let rendered = render::render_all(

@@ -332,8 +332,8 @@ its `took_ms`, whether or not it changed anything.
   A person sees it there; a `warn!` reaches nobody who is not reading
   the log, so do not write one beside a problem. The step logs what is
   new, once, at its end: one `problems_recorded` line per kind of
-  problem (stage, reason, rule, field) with its `count`, at its loudest
-  row's severity (`error`, `warn`, or `debug` for a finding), and never
+  problem (reason, rule, field) with its `count`, at its loudest
+  row's severity (`error` or `warn`), and never
   a row's `sample` or key, which hold the record's own contents. A row
   that says what it said last run is not news and says nothing in the
   log. A writer that stores a row it made, new or changed

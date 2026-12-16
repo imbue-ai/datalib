@@ -10,15 +10,13 @@
 use std::collections::BTreeMap;
 use std::sync::Mutex;
 
-use crate::{Outcome, ProblemRow, Reason, Severity, Stage};
+use crate::{ProblemRow, Reason, Severity};
 
 /// One kind of problem: every column of a row that comes from the code
 /// rather than from the record.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Kind {
     pub source_id: String,
-    pub stage: &'static str,
-    pub outcome: &'static str,
     pub reason: &'static str,
     pub rule: Option<String>,
     pub field: Option<String>,
@@ -38,8 +36,6 @@ impl Tally {
         for row in rows {
             let kind = Kind {
                 source_id: row.source_id.clone(),
-                stage: Stage::as_str(row.stage),
-                outcome: Outcome::as_str(row.outcome),
                 reason: Reason::as_str(row.reason),
                 rule: row.rule.clone(),
                 field: row.field.clone(),
@@ -59,15 +55,9 @@ impl Tally {
 }
 
 pub(crate) fn louder(a: Severity, b: Severity) -> Severity {
-    let rank = |s| match s {
-        Severity::Error => 2,
-        Severity::Warning => 1,
-        Severity::Info => 0,
-    };
-    if rank(b) > rank(a) {
-        b
-    } else {
-        a
+    match (a, b) {
+        (Severity::Warning, Severity::Warning) => Severity::Warning,
+        _ => Severity::Error,
     }
 }
 
@@ -91,8 +81,6 @@ pub fn log_recorded() {
                 tracing::$level!(
                     event = "problems_recorded",
                     source,
-                    stage = k.stage,
-                    outcome = k.outcome,
                     reason = k.reason,
                     rule = k.rule.as_deref(),
                     field = k.field.as_deref(),
@@ -107,7 +95,6 @@ pub fn log_recorded() {
                 warn,
                 "records were degraded or left out; each is a problems row"
             ),
-            Severity::Info => line!(debug, "findings were recorded; each is a problems row"),
         }
     }
 }
@@ -115,17 +102,16 @@ pub fn log_recorded() {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Problem, Scope};
+    use crate::{Problem, Scope, Stage};
 
-    fn row(key: &str, problem: Problem) -> ProblemRow {
+    fn row(key: &str, severity: Severity, problem: Problem) -> ProblemRow {
         ProblemRow::new(
             "tng-takeout",
             Stage::Fetch,
             Scope::Entity(key),
             None,
-            Outcome::Dropped,
+            severity,
             problem,
-            None,
         )
     }
 
@@ -138,6 +124,7 @@ mod tests {
             .map(|i| {
                 row(
                     &format!("skipped:places:{i}"),
+                    Severity::Error,
                     Problem::field("google_maps_url", Reason::NoIdentity, "Quark's Bar"),
                 )
             })
@@ -146,11 +133,13 @@ mod tests {
         t.add(&[
             row(
                 "skipped:watch:a",
-                Problem::lossy("not_a_video", None, "/post/1").severity(Severity::Info),
+                Severity::Warning,
+                Problem::lossy("not_a_video", None, "/post/1"),
             ),
             row(
                 "skipped:watch:b",
-                Problem::lossy("not_a_video", None, "/post/2").severity(Severity::Warning),
+                Severity::Error,
+                Problem::lossy("not_a_video", None, "/post/2"),
             ),
         ]);
 
@@ -165,7 +154,7 @@ mod tests {
         let (watch, n) = by_reason("deliberate_loss");
         assert_eq!(
             (watch.rule.as_deref(), n.rows, n.severity),
-            (Some("not_a_video"), 2, Severity::Warning),
+            (Some("not_a_video"), 2, Severity::Error),
             "the loudest row sets the level"
         );
         assert!(!format!("{lines:?}").contains("Quark"), "{lines:?}");

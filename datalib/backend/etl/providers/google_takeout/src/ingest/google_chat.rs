@@ -12,7 +12,7 @@ use datalib_etl::download_problems::SkippedRecord;
 use datalib_etl::progress::Progress;
 use datalib_etl::run_problems::RunProblems;
 use datalib_etl_files::file_checkpoint;
-use datalib_problems::{Problem, Reason};
+use datalib_problems::{Problem, Reason, Severity};
 use serde_json::Value;
 use sqlx::{Sqlite, Transaction};
 
@@ -86,6 +86,7 @@ pub async fn ingest(
     let mut unread = |f: &file_changes_scan::ListedFile, e: anyhow::Error| {
         skipped.push(SkippedRecord {
             entry: f.rel.clone(),
+            severity: Severity::Error,
             problem: Problem::record(
                 Reason::Undeserializable,
                 &format!("{}: {}", super::shape::shape_rel(&f.rel), e.root_cause()),
