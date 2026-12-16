@@ -829,8 +829,9 @@ async fn concurrent_reloads_of_one_edit_start_the_applet_once() {
 
 /// A renamed applet's old id is refused, not answered (AGENTS.md
 /// §"Keep a forward path for existing data": no aliases), and the
-/// refusal names the ids there are, so a script written against an old
-/// name says what to call instead.
+/// refusal lists the ids there are. Its `error` stays exactly
+/// `no applet "<id>"`: the UI's `appletAbsent` matches it, and a longer
+/// message once made every card read a missing applet as a broken one.
 #[tokio::test(flavor = "multi_thread")]
 async fn an_old_index_prefix_is_refused_and_the_refusal_names_the_index() {
     let tmp = tempfile::tempdir().unwrap();
@@ -841,12 +842,16 @@ async fn an_old_index_prefix_is_refused_and_the_refusal_names_the_index() {
     for old_prefix in ["unified_index", "unified_document_index"] {
         let (status, body) = get_json(&app, &format!("/applet/{old_prefix}/channels")).await;
         assert_eq!(status, StatusCode::BAD_GATEWAY, "{old_prefix}: {body}");
-        let error = body["error"].as_str().unwrap();
-        assert!(
-            error.contains(&format!("no applet \"{old_prefix}\"")),
-            "{error}"
+        assert_eq!(
+            body["error"],
+            format!("no applet \"{old_prefix}\""),
+            "{body}"
         );
-        assert!(error.contains("unified_grid_and_search_index"), "{error}");
+        assert_eq!(
+            body["applets"],
+            serde_json::json!(["unified_grid_and_search_index"]),
+            "{body}"
+        );
     }
 }
 

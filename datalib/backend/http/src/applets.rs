@@ -545,7 +545,12 @@ impl AppletRegistry {
                             "applet {id:?} is unavailable because {} could not be loaded: {why}",
                             datalib_config::root_config_path(&self.data_root).display()
                         ),
-                        None => no_such_applet(id, &self.configured_ids()),
+                        None => {
+                            return Err(ProxyError::NoSuchApplet {
+                                id: id.to_string(),
+                                configured: self.configured_ids(),
+                            })
+                        }
                     },
                 ))
             }
@@ -1092,32 +1097,24 @@ pub fn encode_path(decoded: &str) -> String {
     out
 }
 
-/// A renamed applet's old id is refused like any other unknown one, so
-/// the refusal names the ids the config has.
-fn no_such_applet(id: &str, configured: &[String]) -> String {
-    if configured.is_empty() {
-        format!("no applet {id:?}: the config has no [[applets]] entries")
-    } else {
-        format!(
-            "no applet {id:?}; the config's applets are {}",
-            configured.join(", ")
-        )
-    }
-}
-
 /// Why a request did not reach the applet and back. A timeout is its own
 /// kind because it is the gateway giving up on a live applet, not the
 /// applet failing, and the caller answers it with 504 rather than 502.
+/// An id the config lacks carries the ids it has, so the refusal can name
+/// them; its message stays exactly `no applet "<id>"`, which the UI
+/// matches to tell an absent applet from a broken one.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ProxyError {
     TimedOut(String),
     Failed(String),
+    NoSuchApplet { id: String, configured: Vec<String> },
 }
 
 impl std::fmt::Display for ProxyError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             ProxyError::TimedOut(msg) | ProxyError::Failed(msg) => f.write_str(msg),
+            ProxyError::NoSuchApplet { id, .. } => write!(f, "no applet {id:?}"),
         }
     }
 }

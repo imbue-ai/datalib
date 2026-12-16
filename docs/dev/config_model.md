@@ -742,9 +742,9 @@ it leaves both and logs an error naming them.
 
 Row 3's old names answer nowhere else: `datalib-applet` refuses them,
 and the gateway answers `/applet/unified_index/…` and
-`/applet/unified_document_index/…` with 502 and `no applet "<id>"`,
-naming the config's applets. A config that names them is rewritten
-first.
+`/applet/unified_document_index/…` with 502, `no applet "<id>"` and
+the config's applets in `applets`. A config that names them is
+rewritten first.
 
 `datalib-migrate-config` is Datalib's own migration tool, not a step
 program's protocol: most of its rewrites are about `datalib-step`'s
