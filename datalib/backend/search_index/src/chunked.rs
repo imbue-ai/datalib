@@ -52,6 +52,18 @@ const SEARCH_CHUNKED_DDL: &str = "CREATE TABLE IF NOT EXISTS search_chunked (
         model TEXT NOT NULL,
         source_id TEXT NOT NULL,
         document_uuid TEXT NOT NULL,
+        digest TEXT NOT NULL,
+        text_version INTEGER NOT NULL,
+        UNIQUE (document_uuid, model)
+    )";
+
+/// `search_chunked` as builds that filed a document under its rendering's
+/// hash made it, before its nodes' digest.
+const SEARCH_CHUNKED_DDL_BEFORE_DIGESTS: &str = "CREATE TABLE IF NOT EXISTS search_chunked (
+        doc_id INTEGER PRIMARY KEY,
+        model TEXT NOT NULL,
+        source_id TEXT NOT NULL,
+        document_uuid TEXT NOT NULL,
         text_hash_blake3 TEXT NOT NULL,
         text_version INTEGER NOT NULL,
         UNIQUE (document_uuid, model)
@@ -61,7 +73,7 @@ const SEARCH_CHUNKED_DDL: &str = "CREATE TABLE IF NOT EXISTS search_chunked (
 /// place in the whole document made them: dropped and made again in
 /// [`DDL`]'s shape ([`crate::cache::cut_by_node`]).
 pub(crate) const DDL_BEFORE_NODES: [&str; 3] = [
-    SEARCH_CHUNKED_DDL,
+    SEARCH_CHUNKED_DDL_BEFORE_DIGESTS,
     "CREATE INDEX IF NOT EXISTS search_chunked_by_source ON search_chunked (model, source_id)",
     SEARCH_CHUNKS_DDL_BEFORE_NODES,
 ];
@@ -100,7 +112,7 @@ const BATCH: usize = 5_000;
 /// the chunks came to be filed.
 pub(crate) const OWED_SQL: Sql = sql!(
     "search_index.chunks.list_unembedded_chunks",
-    "SELECT d.document_uuid, d.text_hash_blake3, d.text_version, \
+    "SELECT d.document_uuid, d.digest, d.text_version, \
         n.uuid AS node, n.hash AS node_hash, c.start_byte, c.end_byte, c.first_section, c.last_section, c.hash \
    FROM search_chunks c JOIN search_cut_nodes n ON n.node_id = c.node_id \
    JOIN search_chunked d ON d.doc_id = n.doc_id \
@@ -184,7 +196,7 @@ impl InferenceCache {
     ) -> Result<BTreeMap<String, IndexKey>> {
         let rows: Vec<(String, String, u32)> = sql!(
             "search_index.chunks.list_cut_documents_of_source",
-            "SELECT document_uuid, text_hash_blake3, text_version FROM search_chunked \
+            "SELECT document_uuid, digest, text_version FROM search_chunked \
               WHERE model = ? AND source_id = ?"
         )
         .query_as()
@@ -419,7 +431,7 @@ pub struct OwedChunk {
 #[derive(sqlx::FromRow)]
 pub(crate) struct FiledRow {
     document_uuid: String,
-    text_hash_blake3: String,
+    digest: String,
     text_version: u32,
     node: String,
     node_hash: String,
@@ -444,7 +456,7 @@ impl FiledRow {
             hash: self.hash,
         };
         let key = IndexKey {
-            text_hash_blake3: self.text_hash_blake3,
+            digest: self.digest,
             text_version: self.text_version,
         };
         Ok((self.document_uuid, key, self.node_hash, chunk))
@@ -456,18 +468,18 @@ async fn file_one(conn: &mut SqliteConnection, model: &str, doc: &ChunkedDoc) ->
     let doc_id: i64 = sql!(
         "search_index.chunks.upsert_cut_document",
         "INSERT INTO search_chunked \
-         (source_id, document_uuid, text_hash_blake3, text_version, model) \
+         (source_id, document_uuid, digest, text_version, model) \
          VALUES (?1, ?2, ?3, ?4, ?5) \
          ON CONFLICT (document_uuid, model) DO UPDATE \
            SET source_id = excluded.source_id, \
-               text_hash_blake3 = excluded.text_hash_blake3, \
+               digest = excluded.digest, \
                text_version = excluded.text_version \
          RETURNING doc_id"
     )
     .query_scalar()
     .bind(&doc.source_id)
     .bind(&doc.document_uuid)
-    .bind(&doc.key.text_hash_blake3)
+    .bind(&doc.key.digest)
     .bind(doc.key.text_version)
     .bind(model)
     .fetch_one(&mut *conn)
@@ -584,7 +596,7 @@ pub(crate) async fn read_cut(
 ) -> Result<HashMap<String, IndexKey>> {
     let rows: Vec<(String, String, u32)> = sql!(
         "search_index.chunks.list_cut_documents",
-        "SELECT document_uuid, text_hash_blake3, text_version FROM search_chunked \
+        "SELECT document_uuid, digest, text_version FROM search_chunked \
           WHERE model = ?"
     )
     .query_as()
@@ -595,13 +607,13 @@ pub(crate) async fn read_cut(
     Ok(rows.into_iter().map(keyed).collect())
 }
 
-/// A `(document_uuid, text_hash_blake3, text_version)` row as the uuid and
+/// A `(document_uuid, digest, text_version)` row as the uuid and
 /// its key.
-fn keyed((uuid, text_hash_blake3, text_version): (String, String, u32)) -> (String, IndexKey) {
+fn keyed((uuid, digest, text_version): (String, String, u32)) -> (String, IndexKey) {
     (
         uuid,
         IndexKey {
-            text_hash_blake3,
+            digest,
             text_version,
         },
     )
@@ -619,7 +631,7 @@ pub(crate) async fn read_filed(
     let mut out: BTreeMap<String, (IndexKey, Vec<FiledChunk>)> = BTreeMap::new();
     let all = sql!(
         "search_index.chunks.read_all_filed_chunks",
-        "SELECT d.document_uuid, d.text_hash_blake3, d.text_version, \
+        "SELECT d.document_uuid, d.digest, d.text_version, \
                 n.uuid AS node, n.hash AS node_hash, c.start_byte, c.end_byte, \
                 c.first_section, c.last_section, c.hash \
            FROM search_chunked d \
@@ -632,7 +644,7 @@ pub(crate) async fn read_filed(
     // reads every cut document whatever is asked.
     let asked = sql!(
         "search_index.chunks.read_filed_chunks_of_documents",
-        "SELECT d.document_uuid, d.text_hash_blake3, d.text_version, \
+        "SELECT d.document_uuid, d.digest, d.text_version, \
                 n.uuid AS node, n.hash AS node_hash, c.start_byte, c.end_byte, \
                 c.first_section, c.last_section, c.hash \
            FROM json_each(?) j \
@@ -646,7 +658,7 @@ pub(crate) async fn read_filed(
         for row in rows {
             let entry = out.entry(row.document_uuid.clone()).or_insert_with(|| {
                 let key = IndexKey {
-                    text_hash_blake3: row.text_hash_blake3.clone(),
+                    digest: row.digest.clone(),
                     text_version: row.text_version,
                 };
                 (key, Vec::new())
@@ -684,7 +696,7 @@ pub(crate) async fn read_filed(
 #[derive(sqlx::FromRow)]
 struct MaybeFiledRow {
     document_uuid: String,
-    text_hash_blake3: String,
+    digest: String,
     text_version: u32,
     node: Option<String>,
     node_hash: Option<String>,
@@ -699,7 +711,7 @@ impl MaybeFiledRow {
     fn filed(self) -> Option<FiledRow> {
         Some(FiledRow {
             document_uuid: self.document_uuid,
-            text_hash_blake3: self.text_hash_blake3,
+            digest: self.digest,
             text_version: self.text_version,
             node: self.node?,
             node_hash: self.node_hash?,

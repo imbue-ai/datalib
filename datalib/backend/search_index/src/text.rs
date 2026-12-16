@@ -107,6 +107,37 @@ pub fn title(name: Option<String>, facts: &Facts) -> String {
         .unwrap_or_default()
 }
 
+/// What a document's nodes take from the document as a whole, as one
+/// hash: its title, its head, and whether its first piece is a message.
+/// While it holds, a change to some of its pieces moves only the nodes
+/// that hold them, where the document has no head and opens with a
+/// message ([`by_node`]); otherwise it is drawn whole again.
+pub fn frame(title: &str, head: Option<&str>, opens_with_a_message: bool) -> String {
+    let mut hash = blake3::Hasher::new();
+    hash.update(&INDEX_TEXT_VERSION.to_le_bytes());
+    hash.update(&(title.len() as u64).to_le_bytes());
+    hash.update(title.as_bytes());
+    match head {
+        Some(head) => {
+            hash.update(&[1]);
+            hash.update(head.as_bytes());
+        }
+        None => {
+            hash.update(&[0]);
+        }
+    }
+    hash.update(&[u8::from(opens_with_a_message)]);
+    hash.finalize().to_hex().to_string()
+}
+
+/// Whether a document whose frame is made of these is filed node by node
+/// when some of its pieces change: no head, which would sit on its first
+/// piece with words, and a message first, so it is a conversation
+/// whichever of its pieces change.
+pub fn by_node(head: Option<&str>, opens_with_a_message: bool) -> bool {
+    head.is_none() && opens_with_a_message
+}
+
 /// What every chunk of a document repeats: a page's facts line. `None`
 /// for a conversation, whose chunks repeat their item's envelope instead.
 pub fn head(pieces: &[Piece], facts: &Facts) -> Option<String> {

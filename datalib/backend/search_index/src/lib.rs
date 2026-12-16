@@ -26,7 +26,7 @@ pub use holdings::{holdings, Holding};
 pub use images::{FiledImage, PictureKey, OWN_PICTURE};
 pub use owed::{owed, Owed};
 pub use read::{Held, HeldChunk, HeldDoc, KeptRows, MessageHit, Reader};
-pub use store::{Index, ReadAt, DDL as KEYWORD_DDL};
+pub use store::{Filed, Index, ReadAt, DDL as KEYWORD_DDL};
 
 /// What every table of the index starts with. The index shares the grid
 /// index's file as one of its parts, and the grid index's writer knows its
@@ -79,48 +79,69 @@ pub fn kept_models() -> Vec<String> {
         .collect()
 }
 
-/// What a document the search index filed was drawn from, and the
-/// drawing it was made with. The keyword index and the chunks each file a
-/// document under one, and draw it again when either part moves.
+/// What a document the search index filed is: the [`NodeDigest`] of its
+/// nodes as drawn, and the drawing's version. The keyword index and the
+/// chunks each file a document under one, and cut it again when it moves.
 #[derive(Debug, Clone, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct IndexKey {
-    /// What it was drawn from: its rendering's `node_renders.text_hash_blake3`,
-    /// and where it sits, since a page's text names its places
-    /// ([`IndexKey::drawn_now_at`]).
-    pub text_hash_blake3: String,
+    /// [`NodeDigest::hex`] of its nodes.
+    pub digest: String,
     /// The drawing: the [`text::INDEX_TEXT_VERSION`] it was drawn with.
     pub text_version: u32,
 }
 
 impl IndexKey {
-    /// `text_hash_blake3`, drawn by this build.
-    pub fn drawn_now(text_hash_blake3: impl Into<String>) -> Self {
+    /// `digest`, drawn by this build.
+    pub fn drawn_now(digest: impl Into<String>) -> Self {
         IndexKey {
-            text_hash_blake3: text_hash_blake3.into(),
+            digest: digest.into(),
             text_version: text::INDEX_TEXT_VERSION,
         }
     }
+}
 
-    /// The rendering `text_hash_blake3` sitting at `places`, drawn by this
-    /// build. A page's text opens with where it sits (`In: Bridge
-    /// (Folder)`), which its rendering does not hold: a document moved, or
-    /// whose place was renamed, is drawn again with the same rendering. One
-    /// that sits nowhere is filed under its rendering's hash alone.
-    pub fn drawn_now_at(text_hash_blake3: &str, places: &[text::Place]) -> Self {
-        if places.is_empty() {
-            return Self::drawn_now(text_hash_blake3);
+/// The XOR of each of a document's nodes' marks, a mark being blake3 of
+/// the node's uuid and its [`IndexNode::hash`]. The same nodes give the
+/// same digest in any order, so the keyword index keeps it up to date one
+/// node at a time ([`NodeDigest::toggle`]) and it still equals the digest
+/// of the document drawn whole.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct NodeDigest([u8; 32]);
+
+impl NodeDigest {
+    pub fn of<'a>(nodes: impl IntoIterator<Item = (&'a str, &'a str)>) -> Self {
+        let mut digest = Self::default();
+        for (uuid, hash) in nodes {
+            digest.toggle(uuid, hash);
         }
-        let mut hash = blake3::Hasher::new();
-        hash.update(text_hash_blake3.as_bytes());
-        for place in places {
-            hash.update(b"\x1e");
-            for name in &place.path {
-                hash.update(name.as_bytes());
-                hash.update(b"\x1f");
-            }
-            hash.update(place.kind.as_bytes());
+        digest
+    }
+
+    /// Adds the node, or takes it out again where it is in.
+    pub fn toggle(&mut self, uuid: &str, hash: &str) {
+        let mut mark = blake3::Hasher::new();
+        mark.update(&(uuid.len() as u64).to_le_bytes());
+        mark.update(uuid.as_bytes());
+        mark.update(hash.as_bytes());
+        for (d, m) in self.0.iter_mut().zip(mark.finalize().as_bytes()) {
+            *d ^= m;
         }
-        Self::drawn_now(hash.finalize().to_hex().to_string())
+    }
+
+    pub fn hex(&self) -> String {
+        self.0.iter().map(|b| format!("{b:02x}")).collect()
+    }
+
+    /// The digest `hex` spells; `None` where it spells none.
+    pub fn parse(hex: &str) -> Option<Self> {
+        if hex.len() != 64 || !hex.is_ascii() {
+            return None;
+        }
+        let mut out = [0u8; 32];
+        for (i, b) in out.iter_mut().enumerate() {
+            *b = u8::from_str_radix(&hex[2 * i..2 * i + 2], 16).ok()?;
+        }
+        Some(Self(out))
     }
 }
 
@@ -132,7 +153,8 @@ impl IndexKey {
 pub struct IndexDoc {
     pub source_id: String,
     pub document_uuid: String,
-    /// The rendering the render store records, and this build's drawing.
+    /// What it is filed under: the digest of its nodes and this build's
+    /// drawing ([`IndexDoc::drawn`]).
     pub key: IndexKey,
     pub title: String,
     /// What every chunk of it says first, as its title frames it: a
@@ -195,7 +217,11 @@ impl IndexNode<'_> {
         field(self.frame.title.as_bytes());
         field(self.frame.head.unwrap_or("\0").as_bytes());
         field(&[u8::from(self.frame.head.is_some())]);
-        field(&[u8::from(self.frame.opens), u8::from(self.frame.crowded)]);
+        // Only a head is dropped for being crowded (`chunk::chunks`), so a
+        // document with none is cut the same either way, and a message
+        // that makes it crowded moves no other node's hash.
+        let crowded = self.frame.crowded && self.frame.head.is_some();
+        field(&[u8::from(self.frame.opens), u8::from(crowded)]);
         for s in self.sections {
             field(s.uuid.as_deref().unwrap_or_default().as_bytes());
             field(&[u8::from(s.uuid.is_some()), u8::from(s.lead.is_some())]);
@@ -225,6 +251,44 @@ impl IndexNode<'_> {
 }
 
 impl IndexDoc {
+    /// The document drawn as `sections`, filed under the digest of its
+    /// nodes.
+    pub fn drawn(
+        source_id: String,
+        document_uuid: String,
+        title: String,
+        head: Option<String>,
+        sections: Vec<IndexSection>,
+    ) -> Self {
+        let mut doc = IndexDoc {
+            source_id,
+            document_uuid,
+            key: IndexKey::default(),
+            title,
+            head,
+            sections,
+        };
+        let digest = NodeDigest::of(
+            doc.nodes()
+                .iter()
+                .map(|n| (n.uuid, n.hash()))
+                .collect::<Vec<_>>()
+                .iter()
+                .map(|(u, h)| (*u, h.as_str())),
+        );
+        doc.key = IndexKey::drawn_now(digest.hex());
+        doc
+    }
+
+    /// [`text::frame`] of it.
+    pub fn frame(&self) -> String {
+        text::frame(
+            &self.title,
+            self.head.as_deref(),
+            self.sections.first().is_some_and(|s| s.lead.is_some()),
+        )
+    }
+
     /// Whether its pieces are messages (items drawn with an envelope),
     /// rather than the parts of one page.
     pub fn is_conversation(&self) -> bool {
@@ -292,6 +356,49 @@ impl IndexDoc {
             out.extend(node.prompted(ends)?);
         }
         Ok(out)
+    }
+}
+
+/// Some of a document's nodes drawn again around what changed in it, and
+/// the nodes it no longer has: the rest are as the index holds them. Only
+/// for a document of messages with no head ([`text::frame`]), whose nodes
+/// are cut the same wherever they sit.
+#[derive(Debug, Clone)]
+pub struct IndexNodes {
+    pub source_id: String,
+    pub document_uuid: String,
+    pub title: String,
+    pub nodes: Vec<DrawnNode>,
+    /// The uuids of nodes the index may hold that the document no longer
+    /// has.
+    pub gone: Vec<String>,
+}
+
+/// One node of [`IndexNodes`].
+#[derive(Debug, Clone)]
+pub struct DrawnNode {
+    pub uuid: String,
+    pub sections: Vec<IndexSection>,
+    /// It opens the document, so its first section carries the title.
+    pub opens: bool,
+}
+
+impl IndexNodes {
+    /// Its nodes as [`IndexDoc::nodes`] gives them.
+    pub fn nodes(&self) -> Vec<IndexNode<'_>> {
+        self.nodes
+            .iter()
+            .map(|n| IndexNode {
+                uuid: &n.uuid,
+                sections: &n.sections,
+                frame: chunk::Frame {
+                    title: &self.title,
+                    head: None,
+                    opens: n.opens,
+                    crowded: false,
+                },
+            })
+            .collect()
     }
 }
 

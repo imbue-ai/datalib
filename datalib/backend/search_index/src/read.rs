@@ -265,7 +265,7 @@ impl Held {
 
 const DOCUMENTS_OF_SOURCE: Sql = sql!(
     "search_index.read.list_documents_of_source",
-    "SELECT document_uuid, text_hash_blake3, text_version \
+    "SELECT document_uuid, digest, text_version \
      FROM search_documents INDEXED BY search_documents_by_source WHERE source_id = ?"
 );
 
@@ -277,7 +277,7 @@ pub(crate) fn held_documents_sql(source_id: Option<&str>) -> Sql {
         Some(_) => DOCUMENTS_OF_SOURCE,
         None => sql!(
             "search_index.read.list_every_document",
-            "SELECT document_uuid, text_hash_blake3, text_version FROM search_documents"
+            "SELECT document_uuid, digest, text_version FROM search_documents"
         ),
     }
 }
@@ -401,7 +401,7 @@ impl Reader {
         for batch in uuids.chunks(BATCH) {
             let rows: Vec<KeyRow> = sql!(
                 "search_index.read.read_document_hashes",
-                "SELECT document_uuid, text_hash_blake3, text_version FROM search_documents \
+                "SELECT document_uuid, digest, text_version FROM search_documents \
                   WHERE document_uuid IN (SELECT value FROM json_each(?))"
             )
             .query_as()
@@ -579,7 +579,7 @@ impl Reader {
         let mapped = Arc::new(Mapped::open(cache_path, model, &at)?);
         let docs: Vec<DocRow> = sql!(
             "search_index.read.list_documents_with_ids",
-            "SELECT doc_id, document_uuid, source_id, text_hash_blake3, text_version \
+            "SELECT doc_id, document_uuid, source_id, digest, text_version \
                FROM search_documents"
         )
         .query_as()
@@ -966,28 +966,28 @@ struct DocRow {
     doc_id: i64,
     document_uuid: String,
     source_id: String,
-    text_hash_blake3: String,
+    digest: String,
     text_version: u32,
 }
 
 impl DocRow {
     fn key(&self) -> IndexKey {
         IndexKey {
-            text_hash_blake3: self.text_hash_blake3.clone(),
+            digest: self.digest.clone(),
             text_version: self.text_version,
         }
     }
 }
 
-/// `(document_uuid, text_hash_blake3, text_version)`.
+/// `(document_uuid, digest, text_version)`.
 type KeyRow = (String, String, u32);
 
 /// A [`KeyRow`] as the uuid and its key.
-fn keyed((uuid, text_hash_blake3, text_version): KeyRow) -> (String, IndexKey) {
+fn keyed((uuid, digest, text_version): KeyRow) -> (String, IndexKey) {
     (
         uuid,
         IndexKey {
-            text_hash_blake3,
+            digest,
             text_version,
         },
     )

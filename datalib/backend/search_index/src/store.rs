@@ -15,7 +15,7 @@ use anyhow::{Context, Result};
 use sqlx::sqlite::SqlitePool;
 use sqlx::SqliteConnection;
 
-use crate::{IndexDoc, IndexKey};
+use crate::{IndexDoc, IndexKey, IndexNodes, NodeDigest};
 use datalib_sql::{sql, sql_id};
 use sqlx::Row;
 
@@ -26,12 +26,15 @@ pub const DDL: [&str; 7] = [
     // `conversation`: its pieces are messages, each its own utterance, so a
     // word search needs one to hold every word; otherwise it is a page,
     // whose pieces are parts of one thing and may hold the words between
-    // them.
+    // them. `digest`: its nodes' (`crate::NodeDigest`), kept up to date as
+    // they change. `frame`: what its nodes take from it as a whole
+    // (`text::frame`).
     "CREATE TABLE IF NOT EXISTS search_documents (
         doc_id INTEGER PRIMARY KEY,
         source_id TEXT NOT NULL,
         document_uuid TEXT NOT NULL UNIQUE,
-        text_hash_blake3 TEXT NOT NULL,
+        digest TEXT NOT NULL,
+        frame TEXT NOT NULL,
         text_version INTEGER NOT NULL,
         conversation INTEGER NOT NULL
     )",
@@ -141,7 +144,7 @@ impl Index {
     pub async fn indexed(&self, source_id: &str) -> Result<BTreeMap<String, IndexKey>> {
         let rows: Vec<(String, String, u32)> = sql!(
             "search_index.store.list_documents_of_source",
-            "SELECT document_uuid, text_hash_blake3, text_version \
+            "SELECT document_uuid, digest, text_version \
              FROM search_documents INDEXED BY search_documents_by_source WHERE source_id = ?"
         )
         .query_as()
@@ -151,11 +154,11 @@ impl Index {
         .context("read the indexed documents")?;
         Ok(rows
             .into_iter()
-            .map(|(uuid, text_hash_blake3, text_version)| {
+            .map(|(uuid, digest, text_version)| {
                 (
                     uuid,
                     IndexKey {
-                        text_hash_blake3,
+                        digest,
                         text_version,
                     },
                 )
@@ -163,18 +166,18 @@ impl Index {
             .collect())
     }
 
-    /// [`Index::indexed`] of these documents alone: those of them the index
-    /// holds for `source_id`.
-    pub async fn indexed_in(
+    /// What the index holds of these documents of `source_id`: each one's
+    /// key and frame. A document it does not hold is left out.
+    pub async fn filed_in(
         &self,
         source_id: &str,
         document_uuids: &[String],
-    ) -> Result<BTreeMap<String, IndexKey>> {
+    ) -> Result<BTreeMap<String, Filed>> {
         let mut out = BTreeMap::new();
         for batch in document_uuids.chunks(500) {
-            let rows: Vec<(String, String, u32)> = sql!(
+            let rows: Vec<(String, String, u32, String)> = sql!(
                 "search_index.store.list_documents_in_set",
-                "SELECT d.document_uuid, d.text_hash_blake3, d.text_version FROM json_each(?1) j \
+                "SELECT d.document_uuid, d.digest, d.text_version, d.frame FROM json_each(?1) j \
                    JOIN search_documents d INDEXED BY sqlite_autoindex_search_documents_1 \
                      ON d.document_uuid = j.value WHERE d.source_id = ?2"
             )
@@ -184,20 +187,30 @@ impl Index {
             .fetch_all(&self.pool)
             .await
             .context("read the indexed documents")?;
-            out.extend(
-                rows.into_iter()
-                    .map(|(uuid, text_hash_blake3, text_version)| {
-                        (
-                            uuid,
-                            IndexKey {
-                                text_hash_blake3,
-                                text_version,
-                            },
-                        )
-                    }),
-            );
+            out.extend(rows.into_iter().map(|(uuid, digest, text_version, frame)| {
+                let key = IndexKey {
+                    digest,
+                    text_version,
+                };
+                (uuid, Filed { key, frame })
+            }));
         }
         Ok(out)
+    }
+
+    /// Every document of `source_id` with its frame.
+    pub async fn frames(&self, source_id: &str) -> Result<BTreeMap<String, String>> {
+        let rows: Vec<(String, String)> = sql!(
+            "search_index.store.list_frames_of_source",
+            "SELECT document_uuid, frame \
+             FROM search_documents INDEXED BY search_documents_by_source WHERE source_id = ?"
+        )
+        .query_as()
+        .bind(source_id)
+        .fetch_all(&self.pool)
+        .await
+        .context("read the indexed documents' frames")?;
+        Ok(rows.into_iter().collect())
     }
 
     /// Indexes `docs`, committing after about [`PUT_BYTES`] of their text
@@ -226,6 +239,45 @@ impl Index {
                 moved(&mut tx).await?;
             }
             tx.commit().await.context("commit the indexed documents")?;
+            rest = later;
+        }
+        Ok(())
+    }
+
+    /// Files `parts`, each some nodes of a document the index holds drawn
+    /// again ([`IndexNodes`]), committing after about [`PUT_BYTES`] of
+    /// their text. A node whose hash did not move is left as it is; a gone
+    /// one is deleted; the document's digest moves by the nodes that did.
+    /// Fails on a document the index does not hold, which is put whole.
+    pub async fn put_nodes(&self, parts: &[IndexNodes]) -> Result<()> {
+        let mut rest = parts;
+        while !rest.is_empty() {
+            let mut bytes = 0;
+            let take = rest
+                .iter()
+                .take_while(|p| {
+                    let first = bytes == 0;
+                    bytes += p
+                        .nodes
+                        .iter()
+                        .flat_map(|n| &n.sections)
+                        .map(|s| s.text.len())
+                        .sum::<usize>();
+                    first || bytes <= PUT_BYTES
+                })
+                .count();
+            let (now, later) = rest.split_at(take);
+            let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
+            let mut wrote = false;
+            for part in now {
+                wrote |= put_part(&mut tx, part).await.with_context(|| {
+                    format!("index some nodes of document {}", part.document_uuid)
+                })?;
+            }
+            if wrote {
+                moved(&mut tx).await?;
+            }
+            tx.commit().await.context("commit the indexed nodes")?;
             rest = later;
         }
         Ok(())
@@ -396,18 +448,26 @@ impl Index {
     }
 }
 
+/// What the index holds of a document: its key and its frame
+/// ([`crate::text::frame`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Filed {
+    pub key: IndexKey,
+    pub frame: String,
+}
+
 /// Indexes `docs` in a few statements: those already held with the same
-/// source and key are left alone; a changed one keeps the id it had and
-/// the nodes whose hash did not move, and has the others replaced; a new
-/// one gets an id. `false` when nothing was written.
+/// source, key and frame are left alone; a changed one keeps the id it had
+/// and the nodes whose hash did not move, and has the others replaced; a
+/// new one gets an id. `false` when nothing was written.
 async fn put_batch(conn: &mut SqliteConnection, docs: &[IndexDoc]) -> Result<bool> {
-    let held: BTreeMap<String, (i64, String, IndexKey)> = sql!(
+    let held: BTreeMap<String, (i64, String, Filed)> = sql!(
         "search_index.store.find_documents_of_batch",
-        "SELECT document_uuid, doc_id, source_id, text_hash_blake3, text_version \
+        "SELECT document_uuid, doc_id, source_id, digest, text_version, frame \
            FROM search_documents \
           WHERE document_uuid IN (SELECT value FROM json_each(?))"
     )
-    .query_as::<(String, i64, String, String, u32)>()
+    .query_as::<(String, i64, String, String, u32, String)>()
     .bind(serde_json::to_string(
         &docs
             .iter()
@@ -417,12 +477,12 @@ async fn put_batch(conn: &mut SqliteConnection, docs: &[IndexDoc]) -> Result<boo
     .fetch_all(&mut *conn)
     .await?
     .into_iter()
-    .map(|(uuid, id, source, text_hash_blake3, text_version)| {
+    .map(|(uuid, id, source, digest, text_version, frame)| {
         let key = IndexKey {
-            text_hash_blake3,
+            digest,
             text_version,
         };
-        (uuid, (id, source, key))
+        (uuid, (id, source, Filed { key, frame }))
     })
     .collect();
     // The last of a document named twice is the one indexed.
@@ -430,11 +490,13 @@ async fn put_batch(conn: &mut SqliteConnection, docs: &[IndexDoc]) -> Result<boo
     for doc in docs {
         last.insert(&doc.document_uuid, doc);
     }
-    let owed: Vec<&IndexDoc> = last
+    let owed: Vec<(&IndexDoc, String)> = last
         .into_values()
-        .filter(|d| {
-            held.get(&d.document_uuid)
-                .is_none_or(|(_, source, key)| *source != d.source_id || *key != d.key)
+        .map(|d| (d, d.frame()))
+        .filter(|(d, frame)| {
+            held.get(&d.document_uuid).is_none_or(|(_, source, filed)| {
+                *source != d.source_id || filed.key != d.key || filed.frame != *frame
+            })
         })
         .collect();
     if owed.is_empty() {
@@ -444,17 +506,18 @@ async fn put_batch(conn: &mut SqliteConnection, docs: &[IndexDoc]) -> Result<boo
         conn,
         sql_id!("search_index.store.upsert_documents"),
         "INSERT INTO search_documents \
-         (source_id, document_uuid, text_hash_blake3, text_version, conversation)",
-        5,
+         (source_id, document_uuid, digest, frame, text_version, conversation)",
+        6,
         "ON CONFLICT (document_uuid) DO UPDATE SET source_id = excluded.source_id, \
-         text_hash_blake3 = excluded.text_hash_blake3, \
+         digest = excluded.digest, frame = excluded.frame, \
          text_version = excluded.text_version, conversation = excluded.conversation \
          RETURNING document_uuid, doc_id",
         &owed,
-        |q, d| {
+        |q, (d, frame)| {
             q.bind(&d.source_id)
                 .bind(&d.document_uuid)
-                .bind(&d.key.text_hash_blake3)
+                .bind(&d.key.digest)
+                .bind(frame)
                 .bind(d.key.text_version)
                 .bind(d.is_conversation())
         },
@@ -481,7 +544,7 @@ async fn put_batch(conn: &mut SqliteConnection, docs: &[IndexDoc]) -> Result<boo
     }
     let mut gone: Vec<i64> = Vec::new();
     let mut nodes: Vec<Drawn> = Vec::new();
-    for doc in &owed {
+    for (doc, _) in &owed {
         let doc_id = *ids
             .get(&doc.document_uuid)
             .with_context(|| format!("no id for document {}", doc.document_uuid))?;
@@ -498,8 +561,92 @@ async fn put_batch(conn: &mut SqliteConnection, docs: &[IndexDoc]) -> Result<boo
         gone.extend(held.into_values().map(|(node_id, _)| node_id));
     }
     clear_nodes(conn, &gone).await?;
+    let inserted = insert_nodes(conn, &nodes).await?;
+    Ok(inserted || !gone.is_empty())
+}
+
+/// Files some nodes of a document the index holds ([`Index::put_nodes`]).
+/// `false` when nothing was written.
+async fn put_part(conn: &mut SqliteConnection, part: &IndexNodes) -> Result<bool> {
+    let held_doc: Option<(i64, String)> = sql!(
+        "search_index.store.find_document_of_part",
+        "SELECT doc_id, digest FROM search_documents \
+          INDEXED BY sqlite_autoindex_search_documents_1 \
+          WHERE document_uuid = ? AND source_id = ?"
+    )
+    .query_as()
+    .bind(&part.document_uuid)
+    .bind(&part.source_id)
+    .fetch_optional(&mut *conn)
+    .await?;
+    let Some((doc_id, digest)) = held_doc else {
+        anyhow::bail!("the index does not hold it, so it is put whole");
+    };
+    let mut digest =
+        NodeDigest::parse(&digest).with_context(|| format!("its digest {digest:?} is not one"))?;
+    let drawn = part.nodes();
+    let named: Vec<&str> = drawn
+        .iter()
+        .map(|n| n.uuid)
+        .chain(part.gone.iter().map(String::as_str))
+        .collect();
+    let mut held: BTreeMap<String, (i64, String)> = sql!(
+        "search_index.store.find_nodes_of_part",
+        "SELECT n.uuid, n.node_id, n.hash FROM json_each(?2) j \
+           JOIN search_nodes n INDEXED BY sqlite_autoindex_search_nodes_1 \
+             ON n.doc_id = ?1 AND n.uuid = j.value"
+    )
+    .query_as::<(String, i64, String)>()
+    .bind(doc_id)
+    .bind(serde_json::to_string(&named)?)
+    .fetch_all(&mut *conn)
+    .await?
+    .into_iter()
+    .map(|(uuid, node_id, hash)| (uuid, (node_id, hash)))
+    .collect();
+    let mut gone: Vec<i64> = Vec::new();
+    let mut nodes: Vec<Drawn> = Vec::new();
+    for node in drawn {
+        let hash = node.hash();
+        match held.remove(node.uuid) {
+            Some((_, h)) if h == hash => continue,
+            Some((node_id, h)) => {
+                gone.push(node_id);
+                digest.toggle(node.uuid, &h);
+            }
+            None => {}
+        }
+        digest.toggle(node.uuid, &hash);
+        nodes.push(Drawn { doc_id, node, hash });
+    }
+    for uuid in &part.gone {
+        if let Some((node_id, h)) = held.remove(uuid) {
+            gone.push(node_id);
+            digest.toggle(uuid, &h);
+        }
+    }
+    if nodes.is_empty() && gone.is_empty() {
+        return Ok(false);
+    }
+    clear_nodes(conn, &gone).await?;
+    insert_nodes(conn, &nodes).await?;
+    sql!(
+        "search_index.store.update_document_digest",
+        "UPDATE search_documents SET digest = ? WHERE doc_id = ?"
+    )
+    .query()
+    .bind(digest.hex())
+    .bind(doc_id)
+    .execute(&mut *conn)
+    .await?;
+    Ok(true)
+}
+
+/// Inserts `nodes`, their sections and their words. `false` when there
+/// were none.
+async fn insert_nodes(conn: &mut SqliteConnection, nodes: &[Drawn<'_>]) -> Result<bool> {
     if nodes.is_empty() {
-        return Ok(!gone.is_empty());
+        return Ok(false);
     }
     let node_ids: BTreeMap<(i64, String), i64> = datalib_sql::values::fetch(
         conn,
@@ -507,7 +654,7 @@ async fn put_batch(conn: &mut SqliteConnection, docs: &[IndexDoc]) -> Result<boo
         "INSERT INTO search_nodes (doc_id, uuid, hash)",
         3,
         "RETURNING doc_id, uuid, node_id",
-        &nodes,
+        nodes,
         |q, n| q.bind(n.doc_id).bind(n.node.uuid).bind(&n.hash),
     )
     .await?
@@ -515,7 +662,7 @@ async fn put_batch(conn: &mut SqliteConnection, docs: &[IndexDoc]) -> Result<boo
     .map(|r| Ok(((r.try_get(0)?, r.try_get(1)?), r.try_get(2)?)))
     .collect::<Result<_, sqlx::Error>>()?;
     let mut sections: Vec<Placed> = Vec::new();
-    for n in &nodes {
+    for n in nodes {
         let node_id = *node_ids
             .get(&(n.doc_id, n.node.uuid.to_string()))
             .with_context(|| format!("no id for node {}", n.node.uuid))?;
