@@ -14,7 +14,7 @@ use datalib_columns::{
 };
 use datalib_handle::{Handle, HandleKind};
 use datalib_query::table::{Column, FreeText, SearchTable};
-use datalib_schema::datalib_nodes::{DatalibNode, DatalibNodeColumn};
+use datalib_schema::datalib_nodes::DatalibNode;
 use datalib_unified_grid_and_search_index::grid_columns::GridColumn;
 use datalib_unified_grid_and_search_index::kind_columns::KIND_COLUMNS;
 use datalib_unified_grid_and_search_index::query::{AT, MUTED, MUTED_WORDS};
@@ -716,6 +716,7 @@ impl Sources {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use datalib_schema::datalib_nodes::DatalibNodeColumn;
 
     /// A document's chip is its title, led by its source's mark, and
     /// named by its `datalib:node` URI; with no title it says so rather
