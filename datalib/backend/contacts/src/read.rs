@@ -3,8 +3,8 @@
 //! takes no lock the `datalib_contacts` applet needs. It answers a
 //! `contact:` value with the handles it reaches, the people suggestions
 //! with the contacts whose name holds what was typed, and the contacts
-//! list's counts and Unfiled tab with who is filed. The Annotations app
-//! reads it too, to follow a merge.
+//! list's counts and its *Not in contacts* tab with who is filed. The
+//! Annotations app reads it too, to follow a merge.
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::path::Path;

@@ -294,6 +294,13 @@ pub const AUTHORS_SQL: Sql = sql!(
      GROUP BY author_handle, author"
 );
 
+/// Every handle the sources name, with the one of its names that sorts
+/// first: who the index knows, whether they wrote anything or not.
+pub const NAMED_SQL: Sql = sql!(
+    "unified_grid_and_search_index.list_named_handles",
+    "SELECT handle, MIN(name) FROM names GROUP BY handle"
+);
+
 #[derive(sqlx::FromRow)]
 struct PersonRecord {
     handle: String,
@@ -1825,6 +1832,17 @@ impl IndexRepo for DoltRepo {
                 })
                 .collect(),
         ))
+    }
+
+    async fn named(&self) -> Result<Vec<(String, String)>, RepoError> {
+        let Some(mut at) = self.pinned().await? else {
+            return Ok(Vec::new());
+        };
+        NAMED_SQL
+            .query_as()
+            .fetch_all(&mut *at.tx)
+            .await
+            .map_err(|e| RepoError::Internal(format!("list everyone the sources name: {e}")))
     }
 
     async fn people(
