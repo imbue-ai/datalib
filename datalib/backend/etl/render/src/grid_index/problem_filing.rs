@@ -599,10 +599,10 @@ mod tests {
         super::super::close_index(pool).await.unwrap();
     }
 
-    /// The index files a problem again after its document is rendered
-    /// again, and after the source's render store is read whole, neither
-    /// of which knows of it; and takes it out when the step clears it or
-    /// the config drops the step.
+    /// A problem the index filed in a document is there at every commit
+    /// while its document is rendered again and while the source's render
+    /// store is read whole, neither of which knows of it; and goes when the
+    /// step clears it or the config drops the step.
     #[tokio::test(flavor = "multi_thread")]
     async fn a_problem_stays_until_its_step_says_otherwise() {
         let td = tempfile::tempdir().unwrap();
@@ -623,8 +623,9 @@ mod tests {
             "enterprise",
             &[doc("enterprise", "log-1", "Make it so.")],
         );
-        pass(&pool, root, &all()).await;
-        assert_eq!(filed(&pool).await, before);
+        read_renders(&pool, root).await;
+        assert_eq!(filed(&pool).await, before, "before the index files again");
+        assert_eq!(pass(&pool, root, &all()).await, Filed::default());
 
         test_sql!("DELETE FROM source_cursors")
             .query()
@@ -632,14 +633,8 @@ mod tests {
             .await
             .unwrap();
         read_renders(&pool, root).await;
-        assert_eq!(
-            filed(&pool).await,
-            before[1..],
-            "reading a whole render store writes its documents again, and takes \
-             nothing that is in none of them"
-        );
-        assert_eq!(pass(&pool, root, &all()).await.written, 1);
-        assert_eq!(filed(&pool).await, before);
+        assert_eq!(filed(&pool).await, before, "a whole read of a render store");
+        assert_eq!(pass(&pool, root, &all()).await, Filed::default());
 
         record(root, EMBED, &found[..1]).await;
         assert_eq!(

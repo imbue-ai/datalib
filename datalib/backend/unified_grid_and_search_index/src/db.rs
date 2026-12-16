@@ -50,7 +50,8 @@ fn set_of<C: Column>(q: &ParsedQuery<C>) -> &'static str {
         | Field::Is(_)
         | Field::Terms(_)
         | Field::Text
-        | Field::Names => false,
+        | Field::Names
+        | Field::Muted => false,
     });
     if starts_at_a_key {
         "+"
@@ -98,6 +99,7 @@ pub fn build_where<C: Column>(q: &ParsedQuery<C>) -> (String, Vec<String>) {
             Field::At => crate::at_node::clause(&term.value, term.arms, term.negate),
             Field::Under(under) => crate::under_node::clause(under, &term.value, term.negate),
             Field::OfKind(column) => crate::kind_columns::clause(column, &term.value, term.negate),
+            Field::Muted => crate::query::muted_clause(pk, term),
             Field::Before | Field::After | Field::Is(_) | Field::Column(_) => {
                 (String::new(), Vec::new())
             }
@@ -310,7 +312,8 @@ fn documents_and_sources_only(q: &ParsedQuery<DatalibNodeColumn>) -> bool {
             | Field::Names
             | Field::At
             | Field::Under(_)
-            | Field::OfKind(_) => false,
+            | Field::OfKind(_)
+            | Field::Muted => false,
         })
 }
 

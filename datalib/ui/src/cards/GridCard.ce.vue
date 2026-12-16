@@ -1,24 +1,20 @@
 <script setup lang="ts">
-// Search-grid card: a search bar + a slickgrid over a table the
-// unified_grid_and_search_index applet pages — its /search results by default, or another
-// endpoint that pages the same way (/problems) — a page at a time
-// (grid/pagedWindow.ts). The server orders the rows: a header click asks
-// it again in the new order. What a row is named by, the document it
-// opens and whether the search index ranks its free text, the server declares
-// (`RowsSpec`).
+// The Search card: the unified_grid_and_search_index applet's /search, a
+// page at a time (grid/pagedWindow.ts). The server orders the rows: a
+// header click asks it again in the new order.
 //
-// Over the search itself the card is the Search card, with two views of
-// the one query: a list with a preview (SearchList.ce.vue) and this
-// table, picked by the tabs above them. A new search opens on the view
-// picked last (searchViewPref.ts). Both stay mounted once shown, so
-// switching keeps each one's selection and scroll. Its search box is the
-// toolbar's (search/searchCards.ts), and its query is the one thing it keeps.
+// It has two views of the one query: a list with a preview
+// (SearchList.ce.vue) and this table, picked by the tabs above them. A new
+// search opens on the view picked last (searchViewPref.ts). Both stay
+// mounted once shown, so switching keeps each one's selection and scroll.
+// Its search box is the toolbar's (search/searchCards.ts), and its query
+// is the one thing it keeps.
 //
 // A click only selects a row (grid/rowIdioms.ts). A double-click, Enter
-// or the row menu opens the row's document as a new card via
-// ctx.host.open — structural changes never go through the bus —
-// and the menu can open it in a new tab instead. On the problems, the
-// menu also mutes or unmutes the rows it is about (`RowsResponse.mutes`).
+// or the row menu opens what the row is as a new card via ctx.host.open
+// (rowCard.ts) — structural changes never go through the bus — and the
+// menu can open it in a new tab instead. On problems, the menu also
+// mutes or unmutes them.
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from "vue";
 import { timeView } from "@/config/timeView";
 // The grid is the framework-agnostic bundle, not the Vue wrapper: a
@@ -77,13 +73,12 @@ import {
   type ChipHost,
 } from "./chipActions";
 import {
-  SEARCH,
   healthSnapshot,
   type ColumnSpec,
   type DocIndexState,
-  type RowsResponse,
-  type RowsSpec,
+  SEARCH,
   type SearchKeySpec,
+  type SearchResponse,
   type SearchRow,
 } from "@/api";
 import { isUuid, parseNode, writeNode } from "@/uri";
@@ -102,7 +97,6 @@ import { pictureRowHeight } from "@/grid/pictureRows";
 import {
   keepExcludeEntries,
   sameSearch,
-  searchDelay,
   withToken,
   filterToken,
   type FilterEntry,
@@ -157,8 +151,8 @@ import { searchFailure, type SearchFailure } from "./searchFailure";
 import { DEFAULT_QUERY } from "./searchDefaults";
 import { endWait, startWait, type Wait } from "@/telemetry";
 import SearchList from "./SearchList.ce.vue";
+import { openRow } from "./rowCard";
 import { freeText, searchTitle } from "./search";
-import SearchField from "@/search/SearchField.vue";
 import { lastSearchView, rememberSearchView, type SearchViewId } from "./searchViewPref";
 import { pushToast } from "@/toasts";
 import type { CardCtx } from "./types";
@@ -167,30 +161,24 @@ import { TEXT_ONLY_GRID } from "@/grid/textOnly";
 const api = useApi();
 const { fetchIndexState, muteProblems } = api;
 
-/// A row of whichever table the card pages: a search row's fields where
-/// it is one, and nothing is assumed of any of them.
-type Row = Partial<SearchRow> & Record<string, unknown>;
+/// A search row, whose columns the applet declares by name.
+type Row = SearchRow & Record<string, unknown>;
 
 const props = defineProps<{
   ctx: CardCtx;
-  // Initial query from the card source (`gridView({q: "…"})`); the
+  // Initial query from the card source (`searchView({q: "…"})`); the
   // persisted state's `q` wins over it when present.
   q?: string;
   // Which columns this card opens with, from the card source
-  // (`gridView({columns: ["kind", …]})`) — a Browse card names the set
+  // (`searchView({columns: ["kind", …]})`) — a Browse card names the set
   // that suits its source's type (see config/browsePresets.ts).
   // Undefined keeps the grid's own defaults. A persisted column state
   // wins over it, same as `q`: once the user has moved a column, this
   // card is theirs.
   columns?: string[];
-  // The card's name, from the card source (`gridView({name: "Slack
+  // The card's name, from the card source (`searchView({name: "Slack
   // documents"})`). Without one the card is named for its live query.
   name?: string;
-  // The table the card pages (`gridView({url: "/applet/unified_grid_and_search_index/problems"})`);
-  // the search when absent (`searchView()`). Its groups are at `${url}/groups`.
-  url?: string;
-  // What the empty search bar suggests typing.
-  placeholder?: string;
   // The view a search opens in when the card source insists on one
   // (a Browse opens on the list, so a click shows the document). Without
   // it the search opens on the view picked last; the persisted state's
@@ -202,12 +190,6 @@ const props = defineProps<{
   // The document that place is, when it is one.
   lead?: string;
 }>();
-
-const url = props.url ?? SEARCH;
-// The search itself, not another table that pages the way it does.
-// A search card's box, a place's among them, is the toolbar's; a grid over
-// any other table keeps a box of its own.
-const isSearch = url === SEARCH;
 
 // Each view's tab: its name and its glyph, a stroked path on a 24px grid.
 const VIEWS: { id: SearchViewId; label: string; icon: string }[] = [
@@ -228,9 +210,7 @@ const initialState = new URLSearchParams(props.ctx.initialState);
 const query = ref(initialState.get("q") ?? props.q ?? "");
 
 const view = ref<SearchViewId>(
-  isSearch
-    ? (VIEWS.find((v) => v.id === initialState.get("view"))?.id ?? props.view ?? lastSearchView())
-    : "table",
+  VIEWS.find((v) => v.id === initialState.get("view"))?.id ?? props.view ?? lastSearchView(),
 );
 // Kept with the card once the person has picked one, so a change of
 // the view the next search opens on does not move this one.
@@ -243,14 +223,13 @@ const lastRunQuery = ref(query.value);
 let tableBehind = false;
 
 props.ctx.setHelp(
-  isSearch
-    ? `${
-        props.place
-          ? `<p>This part of your library and everything under it, newest first. The place is
+  `${
+    props.place
+      ? `<p>This part of your library and everything under it, newest first. The place is
 the first term in the search box: take it out to search all your data, or pick <b>Only what
 is directly in</b> from its menu.</p>`
-          : ""
-      }
+      : ""
+  }
 <p>Type what you are looking for. Plain words find the ids, people, titles and names a row
 answers to, the words anywhere in a document, and documents about the same thing whatever
 words they use, all merged into one list, best match first. Add <code>semantic:off</code> to
@@ -271,8 +250,7 @@ picked last.</p>
 <p>In either view, ↑ and ↓ move from result to result, Enter opens the one picked, and Tab
 moves on past the results. In the table, F6 reaches the column headers, and with several
 rows selected ↑ and ↓ move among them alone.</p>
-`
-    : null,
+`,
 );
 
 // What the card's place is called now: a conversation by its people.
@@ -286,7 +264,7 @@ const { title: placeName } = useNodeTitle(
 // person in it by their name once it is known, a date as its chip, and a
 // node by the title its chip shows.
 const searchKeys = shallowRef<SearchKeySpec[]>([]);
-if (isSearch) void keysOf(url).then((keys) => (searchKeys.value = keys));
+void keysOf(SEARCH).then((keys) => (searchKeys.value = keys));
 function shownValue(value: string, key: string): string | null {
   if (props.place && placeTerm(props.place) === filterToken(key, value, false))
     return placeName.value;
@@ -328,13 +306,6 @@ watch(
 const rows = shallowRef<Row[]>([]);
 /// The columns the applet declares for its rows — see `ColumnSpec`.
 const columns = ref<ColumnSpec[]>([]);
-/// How the rows are named, what they open, and what free text matches —
-/// see `RowsSpec`. Set by the first answer, before the grid is built.
-let rowsSpec: RowsSpec | null = null;
-/// The search index ranks this table's free text, and indexes its documents.
-const rankedTable = () => rowsSpec?.free_text === "ranked";
-/// The rows can be muted (the problems): each says whether it is.
-let mutable = false;
 // The query whose results are actually painted right now — not `query`
 // (what is typed) and not `!loading` (which flips in both directions
 // within one tick, so an observer can miss the transition entirely).
@@ -393,7 +364,6 @@ function indexColumnsVisible(): boolean {
 // searchable" line under the grid, which is the only thing on screen that
 // hints the columns exist.
 function refreshIndexState() {
-  if (!rankedTable()) return;
   indexStateGeneration++;
   indexStateAsked.clear();
   for (const ctrl of indexStateInflight) ctrl.abort();
@@ -729,23 +699,10 @@ function pickSort(sort: string) {
   void runSearch(query.value);
 }
 
-function rowKey(row: Row): string {
-  return String(row[rowsSpec?.row_key ?? "uuid"] ?? "");
-}
+const rowKey = (row: Row): string => row.uuid;
 
 function rowKeyOf(row: Row | undefined): string | null {
   return row ? rowKey(row) : null;
-}
-
-/// The document a row opens, and the section in it, or null for a row
-/// with none.
-function documentOf(row: Row): { md: string; anchor: string | null } | null {
-  const spec = rowsSpec?.document;
-  if (!spec) return null;
-  const md = spec.fields.map((f) => row[f]).find((v) => typeof v === "string" && v !== "");
-  if (typeof md !== "string") return null;
-  const anchor = row[spec.anchor];
-  return { md, anchor: typeof anchor === "string" && anchor !== "" ? anchor : null };
 }
 
 /// The record at a grid row, or null where the row is a group header
@@ -887,7 +844,6 @@ function buildFilterCtx(colId: string, data: Row): FilterCtx | null {
 }
 
 let inflight: AbortController | null = null;
-let debounceTimer: ReturnType<typeof setTimeout> | null = null;
 
 /// The rows the grid holds, a prefix of the search's.
 let win: PagedWindow<Row, number> | null = null;
@@ -907,7 +863,7 @@ function answered(q: string, outcome: "rows" | "refused" | "failed", more = {}) 
   endWait("search_answered", wait, {
     card: props.ctx.cardId,
     card_type: props.ctx.cardType,
-    url,
+    url: SEARCH,
     view: "table",
     q,
     outcome,
@@ -959,7 +915,7 @@ function display(rows: Row[]): Row[] {
 }
 
 /// An answer as a page of the rows, read on by offset.
-function searchPage(r: RowsResponse<Row>): Page<Row, number> {
+function searchPage(r: SearchResponse): Page<Row, number> {
   return { rows: r.rows, next: r.next_offset, total: r.total, at: r.at };
 }
 
@@ -995,24 +951,15 @@ async function runSearch(q: string, refresh = false) {
   searchIndexMissing.value = false;
   try {
     // The card shows a failure itself, beside the rows it concerns.
-    const r = await api.fetchRows<Row>(
-      url,
-      q,
-      limit,
-      ctrl.signal,
-      { toast: false },
-      { sort, through },
-    );
+    const r = await api.fetchSearch(q, limit, ctrl.signal, { toast: false }, { sort, through });
     unfinished.value = r.refused?.[0] ?? null;
     if (unfinished.value !== null) return answered(q, "refused");
-    rowsSpec = { row_key: r.row_key, document: r.document, free_text: r.free_text };
-    mutable = !!r.mutes;
     if (r.columns?.length && JSON.stringify(r.columns) !== JSON.stringify(columns.value)) {
       columns.value = r.columns;
     }
     win = firstWindow(searchPage(r));
     // The search's rank is not an order in time.
-    const ranked = rankedTable() && !!r.query_echo?.free_text;
+    const ranked = !!r.query_echo.free_text;
     if (!again) {
       shown = { q, sort, tail: sort === null && !ranked };
       nowAt = r.now_at ?? null;
@@ -1021,8 +968,8 @@ async function runSearch(q: string, refresh = false) {
     rows.value = win.rows;
     total.value = r.total;
     searchError.value =
-      typeof r.query_echo?.search_error === "string" ? r.query_echo.search_error : null;
-    searchIndexMissing.value = r.query_echo?.search_index_missing === true;
+      typeof r.query_echo.search_error === "string" ? r.query_echo.search_error : null;
+    searchIndexMissing.value = r.query_echo.search_index_missing === true;
     shownQuery.value = q;
     searchEcho.value = r.query_echo ?? null;
     if (again) showChanged(true);
@@ -1053,8 +1000,7 @@ async function loadThrough(through: number, uuid: string | null = null) {
   win = asking(win, fetch);
   const load = (async () => {
     try {
-      const r = await api.fetchRows<Row>(
-        url,
+      const r = await api.fetchSearch(
         search.q,
         fetch.limit,
         undefined,
@@ -1153,7 +1099,7 @@ async function runGrouped(q: string, refresh: boolean) {
   searchError.value = null;
   searchIndexMissing.value = false;
   try {
-    const r = await api.fetchGroups<Row>(q, by.join(","), ctrl.signal, url);
+    const r = await api.fetchGroups(q, by.join(","), ctrl.signal);
     unfinished.value = r.refused?.[0] ?? null;
     if (unfinished.value !== null) return answered(q, "refused", { grouped_by: by });
     const windows = new Map(r.groups.map((g) => [groupKey(g.values), unread(g, r.at)]));
@@ -1163,8 +1109,7 @@ async function runGrouped(q: string, refresh: boolean) {
           const held = was.windows.get(groupKey(g.values));
           const last = held?.rows[held.rows.length - 1];
           if (!last) return;
-          const page = await api.fetchRows<Row>(
-            url,
+          const page = await api.fetchSearch(
             q,
             refreshLimit(held!),
             ctrl.signal,
@@ -1211,8 +1156,7 @@ async function loadGroupPage(key: string) {
   g.windows.set(key, asking(held, fetch));
   const values = JSON.parse(key) as (string | null)[];
   try {
-    const r = await api.fetchRows<Row>(
-      url,
+    const r = await api.fetchSearch(
       g.q,
       fetch.limit,
       undefined,
@@ -1250,7 +1194,7 @@ function loadGroupsInView() {
 /// rows of a group, or the grouping read again, touch only what changed.
 function showGroups(kind: "new" | "refresh" | "more") {
   if (!vueGrid || !grouped) return;
-  const items = groupItems(grouped.groups, grouped.windows, rowsSpec?.row_key ?? "uuid");
+  const items = groupItems(grouped.groups, grouped.windows, "uuid");
   rows.value = items.filter((r) => !(MORE in r));
   total.value = grouped.groups.reduce((n, g) => n + g.count, 0);
   if (kind === "new") {
@@ -1285,27 +1229,13 @@ function redrawGroupRows() {
   grid.render();
 }
 
-watch(query, (q, before) => {
-  if (debounceTimer) clearTimeout(debounceTimer);
+// The toolbar's box changes the query only when it means it, on Enter.
+watch(query, (q) => {
   seekingSelection = false;
-  // Show the spinner immediately on input change — otherwise the
-  // debounce leaves the user staring at the old rows with no feedback.
-  loading.value = true;
-  // Before the table's first answer says so, the search is known to be ranked.
-  const ranked = rowsSpec === null ? isSearch : rankedTable();
-  debounceTimer = setTimeout(
-    () => {
-      if (sameSearch(q, lastRunQuery.value)) {
-        loading.value = false;
-        return;
-      }
-      lastRunQuery.value = q;
-      void runSearch(q);
-    },
-    // The toolbar's box asks only when it means it, on Enter.
-    isSearch ? 0 : searchDelay(before, q, ranked),
-  );
   saveState();
+  if (sameSearch(q, lastRunQuery.value)) return;
+  lastRunQuery.value = q;
+  void runSearch(q);
 });
 
 watch(view, (v) => {
@@ -1417,9 +1347,10 @@ function applyAdaptiveVisibility() {
   for (const [colId, field] of adaptiveFields()) {
     const first = stringifyForCompare(rows.value[0][field]);
     hidden[colId] =
-      colId === "image"
-        ? // One photo alone is still worth its picture.
-          rows.value.every((r) => r.image == null)
+      colId === "image" || colId === "severity"
+        ? // One photo alone is still worth its picture, and errors alone
+          // are still worth saying so.
+          rows.value.every((r) => r[field] == null)
         : rows.value.every((r) => stringifyForCompare(r[field]) === first);
   }
   // A photo's picture is what it says; its caption is in its card.
@@ -1517,8 +1448,6 @@ function applyPatch(patch: RowPatch<Row>, order: Row[]) {
 
 onMounted(() => runSearch(query.value));
 
-const hint = computed(() => props.placeholder ?? "search…");
-
 // The index moved under us — the `unified_grid_and_search_index` step
 // committed, which under streaming happens many times per sync, as each
 // source's rows arrive.
@@ -1534,7 +1463,7 @@ onMounted(() => {
     {
       root: (e) => {
         // A mute is in a store of its own, which says when it publishes.
-        if (e.kind === "index_changed" || (mutable && changed(e, "curated"))) refreshRows();
+        if (e.kind === "index_changed" || changed(e, "curated")) refreshRows();
       },
     },
     { onScreen: cardEl.value ?? undefined },
@@ -1546,22 +1475,15 @@ onBeforeUnmount(stopPages);
 onBeforeUnmount(stopEntities);
 onBeforeUnmount(stopNodes);
 
-function docSource(doc: { md: string; anchor: string | null }): string {
-  const args = [doc.md, doc.anchor].map((a) => JSON.stringify(a)).join(", ");
-  return `documentView(${args})`;
-}
-
 function openBeside(row: Row) {
-  const doc = documentOf(row);
-  if (doc) props.ctx.host.open(docSource(doc));
+  void openRow(row, (source) => props.ctx.host.open(source));
 }
 
 /// A standalone single-column page, with the row's section highlighted.
 function openInNewTab(row: Row) {
-  const doc = documentOf(row);
-  if (!doc) return;
-  const href = encodeColumns([{ code: docSource(doc), state: "" }]);
-  window.open(href, "_blank", "noopener");
+  void openRow(row, (source) => {
+    window.open(encodeColumns([{ code: source, state: "" }]), "_blank", "noopener");
+  });
 }
 
 /// The Author cell: a chip where the author has a handle, drawn from
@@ -1712,8 +1634,7 @@ watch(
       specs.filter((s) => startsDescending(s.type)).map((s) => s.field),
     );
     const at = typed.findIndex((c) => c.id === "project") + 1;
-    const own = rankedTable() ? extraColumns : [];
-    gridColumns.value = [...typed.slice(0, at), ...own, ...typed.slice(at)].map((c) => ({
+    gridColumns.value = [...typed.slice(0, at), ...extraColumns, ...typed.slice(at)].map((c) => ({
       ...c,
       sortComparer: serverOrder,
       defaultSortAsc: !descendingFirst.has(String(c.id)),
@@ -1868,7 +1789,7 @@ async function addCards(m: MenuScope) {
 }
 
 const mutedAmong = (m: MenuScope, muted: boolean) =>
-  mutable ? m.targets.filter((r) => (r.muted === "yes") === muted) : [];
+  m.targets.filter((r) => r.muted === (muted ? "yes" : "no"));
 
 /// Mute the rows aimed at that are not muted yet, or unmute those that
 /// are. The table then reads again, since the store says so only once
@@ -1876,7 +1797,7 @@ const mutedAmong = (m: MenuScope, muted: boolean) =>
 async function setMuted(m: MenuScope, mute: boolean) {
   const ids = mutedAmong(m, !mute).map(rowKey);
   try {
-    await muteProblems(url, ids, mute);
+    await muteProblems(ids, mute);
   } catch (e) {
     pushToast((e as Error).message);
     return;
@@ -1910,15 +1831,15 @@ const chipSlots = menuSlots(24, (args) => {
 const menuItems: (MenuCommandItem | "divider")[] = [
   entry(
     "open",
-    (m) => (m.anchor && documentOf(m.anchor) ? "Open document" : null),
+    (m) => (m.anchor ? (m.anchor.document_uuid ? "Open document" : "Open") : null),
     (m) => openBeside(m.anchor!),
   ),
   entry(
     "open-tab",
-    (m) => (m.anchor && documentOf(m.anchor) ? "Open in a new tab" : null),
+    (m) => (m.anchor ? "Open in a new tab" : null),
     (m) => openInNewTab(m.anchor!),
   ),
-  dividerAfter((m) => m.anchor !== null && documentOf(m.anchor) !== null),
+  dividerAfter((m) => m.anchor !== null),
   entry(
     "mute",
     (m) => {
@@ -2038,7 +1959,7 @@ const GROUP_HINT = "Drag columns here to group rows by them — source, then typ
 
 function gridOptions(): GridOption {
   return {
-    datasetIdPropertyName: rowsSpec?.row_key ?? "uuid",
+    datasetIdPropertyName: "uuid",
     // Cells are text, never markup: a row's snippet is the source's own.
     ...TEXT_ONLY_GRID,
     // A pin the header menu asks for that the box is too narrow to hold.
@@ -2257,7 +2178,7 @@ const searchWrapEl = ref<HTMLDivElement | null>(null);
 /// Where a search card's header drag lands: its box is out of the card's
 /// reach, in the toolbar, so the row above its results takes it.
 function viewRowRef(el: unknown) {
-  if (isSearch) searchWrapEl.value = el as HTMLDivElement | null;
+  searchWrapEl.value = el as HTMLDivElement | null;
 }
 let removeSearchDrop: (() => void) | null = null;
 
@@ -2342,7 +2263,7 @@ const AMONG_BATCH = 100;
 /// the rest (`among`).
 async function keepWhatTheSearchHolds() {
   const search = shown;
-  if (!vueGrid || !win || !search || !isSearch) return;
+  if (!vueGrid || !win || !search) return;
   const { dataView } = vueGrid;
   const asked = [...kept].filter((id) => dataView.getRowById(id) == null);
   if (asked.length === 0) return;
@@ -2355,14 +2276,7 @@ async function keepWhatTheSearchHolds() {
     try {
       const answers = await Promise.all(
         batches.map((among) =>
-          api.fetchRows<Row>(
-            url,
-            search.q,
-            1,
-            undefined,
-            { toast: false },
-            { sort: search.sort, among },
-          ),
+          api.fetchSearch(search.q, 1, undefined, { toast: false }, { sort: search.sort, among }),
         ),
       );
       if (answers.some((a) => !a.among)) throw new Error("the search did not answer `among`");
@@ -2422,7 +2336,7 @@ function pickAndOpen(data: Row) {
 /// above the row names another node.
 function isRowDocument(uri: string, row: Row): boolean {
   const node = parseNode(uri);
-  return node !== null && node === documentOf(row)?.md;
+  return node !== null && node === row.document_uuid;
 }
 
 /// The chip under a pointer event in a cell, if any.
@@ -2520,7 +2434,7 @@ function onDblClick(e: SlickEventData, args: OnDblClickEventArgs) {
   // row's source, a group's dashboard, a step's log, the row's document
   // at the row, or a place above it (docs/dev/chips.md § Clicks).
   const el = chipAt(e);
-  const chip = el ? chipOf(el) : null;
+  const chip = el ? chipOf(el, e.getNativeEvent<MouseEvent>()?.target) : null;
   if (!chip) return;
   e.stopImmediatePropagation();
   const data = rowData(args.row);
@@ -2528,7 +2442,7 @@ function onDblClick(e: SlickEventData, args: OnDblClickEventArgs) {
     pickAndOpen(data);
     return;
   }
-  openChip(chip.ref, data?.source_id || null, (source) => props.ctx.host.open(source));
+  openChip(chip, data?.source_id || null, (source) => props.ctx.host.open(source));
 }
 
 // Any change a USER can make to columns gets reflected in the persisted
@@ -2565,30 +2479,28 @@ onMounted(() => {
   });
 });
 // The toolbar's box speaks for this card while it is the one in use.
-if (isSearch) {
-  const registered = registerSearchCard({
-    id: props.ctx.cardId,
-    query,
-    lastRun: lastRunQuery,
-    holds: (q) => !props.place || holdsPlace(q, props.place),
-    run: (q) => {
-      query.value = q;
-    },
-    open: (source) => props.ctx.host.open(source),
-  });
-  let onScreen: IntersectionObserver | null = null;
-  onMounted(() => {
-    const el = cardEl.value;
-    if (!el) return;
-    onScreen = new IntersectionObserver(([e]) => registered.setShown(e.isIntersecting));
-    onScreen.observe(el);
-    el.addEventListener("pointerdown", registered.used);
-  });
-  onBeforeUnmount(() => {
-    onScreen?.disconnect();
-    registered.remove();
-  });
-}
+const registered = registerSearchCard({
+  id: props.ctx.cardId,
+  query,
+  lastRun: lastRunQuery,
+  holds: (q) => !props.place || holdsPlace(q, props.place),
+  run: (q) => {
+    query.value = q;
+  },
+  open: (source) => props.ctx.host.open(source),
+});
+let onScreen: IntersectionObserver | null = null;
+onMounted(() => {
+  const el = cardEl.value;
+  if (!el) return;
+  onScreen = new IntersectionObserver(([e]) => registered.setShown(e.isIntersecting));
+  onScreen.observe(el);
+  el.addEventListener("pointerdown", registered.used);
+});
+onBeforeUnmount(() => {
+  onScreen?.disconnect();
+  registered.remove();
+});
 
 onBeforeUnmount(() => {
   removeSearchDrop?.();
@@ -2602,33 +2514,8 @@ onBeforeUnmount(() => {
 
 <template>
   <div ref="cardEl" class="grid-column">
-    <div v-if="!isSearch" class="search-bar">
-      <div ref="searchWrapEl" class="search-input-wrap">
-        <SearchField
-          v-model="query"
-          :base="url"
-          :placeholder="hint"
-          class="search-input"
-          testid="grid-search-input"
-          :open-card="(source: string) => props.ctx.host.open(source)"
-          autofocus
-        />
-        <button
-          v-if="query.length > 0"
-          type="button"
-          class="search-clear"
-          aria-label="Clear search"
-          title="Clear search"
-          data-testid="grid-search-clear"
-          @click="query = ''"
-        >
-          ×
-        </button>
-      </div>
-    </div>
-
     <!-- The sort and how the results are shown, last before them. -->
-    <div v-if="isSearch" :ref="viewRowRef" class="view-row">
+    <div :ref="viewRowRef" class="view-row">
       <label class="sort-pick">
         <span class="sort-label">Sort</span>
         <select
@@ -2777,17 +2664,6 @@ onBeforeUnmount(() => {
 .grid-column {
   position: relative;
 }
-.search-bar {
-  display: flex;
-  align-items: center;
-  gap: 0.75rem;
-  flex-wrap: wrap;
-}
-.search-input-wrap {
-  position: relative;
-  flex: 1 1 16rem;
-  min-width: 0;
-}
 /* The chips, then the views' tabs at the row's end. The row's rule is
    the top edge of what the tabs switch; the tab in use is open onto it. */
 .view-row {
@@ -2882,42 +2758,6 @@ onBeforeUnmount(() => {
   inset: 0;
   visibility: hidden;
   pointer-events: none;
-}
-.search-input {
-  width: 100%;
-  padding: 0.5rem 2rem 0.5rem 0.75rem;
-  font-size: 1rem;
-  box-sizing: border-box;
-  background: var(--datalib-input-bg);
-  color: var(--datalib-fg);
-  border: 1px solid var(--datalib-border);
-  border-radius: 4px;
-}
-.search-input:focus-within {
-  border-color: var(--datalib-accent);
-}
-.search-clear {
-  position: absolute;
-  top: 50%;
-  right: 0.4rem;
-  transform: translateY(-50%);
-  width: 1.4rem;
-  height: 1.4rem;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 0;
-  font-size: 1.1rem;
-  line-height: 1;
-  color: var(--datalib-muted);
-  background: transparent;
-  border: none;
-  border-radius: 50%;
-  cursor: pointer;
-}
-.search-clear:hover {
-  color: var(--datalib-fg);
-  background: var(--datalib-border);
 }
 .status {
   font-size: 0.85rem;
@@ -3077,13 +2917,5 @@ onBeforeUnmount(() => {
      clean, only the visible truncation cuts mid-word. */
   word-break: normal;
   overflow-wrap: break-word;
-}
-/* A header dragged over the search bar is put in it for the length of the
-   drag; it is not shown there, and the bar lights up instead. */
-.search-input-wrap > .slick-header-column {
-  display: none;
-}
-.search-input-wrap:has(> .slick-header-column) .search-input {
-  outline: 2px solid var(--datalib-accent, #4a8bff);
 }
 </style>

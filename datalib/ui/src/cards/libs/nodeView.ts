@@ -10,7 +10,7 @@ import { vueCard } from "../vueCard";
 import type { NodeViewOpts } from "../cardSources";
 import { nodeCardProps, placeQuery } from "../library";
 import type { CardRender } from "../types";
-import { STYLES } from "./gridView";
+import { STYLES } from "./searchView";
 
 export function nodeView(opts?: Partial<NodeViewOpts>): CardRender {
   const { node, name, doc, q } = nodeCardProps(opts);

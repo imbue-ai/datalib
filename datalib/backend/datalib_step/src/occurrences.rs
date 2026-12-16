@@ -10,7 +10,6 @@ use datalib_etl::doltlite_raw;
 use datalib_etl_calendar_common::occurrences::Window;
 use datalib_etl_calendar_config::CalendarOccurrencesConfig;
 use datalib_etl_calendar_render::occurrences::{self, store};
-use datalib_schema::problems::{metric_label, Severity, METRIC};
 use datalib_time::IsoOffsetTimestamp;
 use jiff::civil::Time;
 use jiff::tz::Offset;
@@ -79,13 +78,9 @@ pub async fn run(
         return Ok(Vec::new());
     };
     // An event whose occurrences could not be listed is a warning row in
-    // this step's own store, where the Manage row counts it
+    // this step's own store, which the index files a node for
     // (`datalib_step_problems::of_step`).
     let problems = listed.problems(&env.group);
-    let progress = emitter.progress();
-    for (severity, n) in [(Severity::Error, 0), (Severity::Warning, problems.len())] {
-        progress.metric(METRIC, &[metric_label(severity)], n as i64);
-    }
 
     let db = datalib_etl::layout::render_occurrences_db(data_root, &env.group);
     let pool = store::open(&db).await?;
@@ -110,7 +105,9 @@ pub async fn run(
     .await;
     pool.close().await;
     let head = sealed?.context("the occurrences store has no commit after its seal")?;
-    progress.metric("last_pass_occurrences", &[], listed.rows.len() as i64);
+    emitter
+        .progress()
+        .metric("last_pass_occurrences", &[], listed.rows.len() as i64);
     tracing::info!(
         occurrences = listed.rows.len(),
         unlisted = listed.unlisted.len(),

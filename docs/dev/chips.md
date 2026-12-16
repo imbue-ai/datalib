@@ -353,9 +353,11 @@ people's chips (`nodeChip.ts::decoratePageTitle`).
   its node card led by the page, any other node of a source's tree as its
   node card (`nodeView`, a search of it and everything under it), and
   a group or a step as its card. A node only the Library makes (a
-  folder of *Home*, a person's label) is shown where it lives. In the
-  search and problems grids the chip of the row's own document opens
-  beside the grid at the row's own section, as clicking the row does.
+  folder of *Home*, a person's label) is shown where it lives. In a
+  search's table the chip of the row's own document opens beside the
+  table at the row's own section, as double-clicking the row does. On the
+  red or amber count in a group's or a step's chip, it opens the search
+  that lists those problems (`cards/problems.ts`).
 - **right-click**: Open “<title>”; *Show in canonical location*; Copy
   ID (the uuid), the title, or Copy title and link, a link as rich text
   and `Captain's log (datalib:node/<uuid>?library=<id>)` as plain; then

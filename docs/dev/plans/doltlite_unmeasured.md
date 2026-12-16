@@ -20,9 +20,7 @@ delete the item here.
 - **How long a large store takes to open while it is being written.**
   On a real library during a sync, with a 1–5 GB render store, the
   first statement on each reopen took 1.1–2.8 s on 0.51.13, whose open
-  held the read lock through its replay; not measured on 0.51.16. The
-  Manage counts skip a running step's stores on the strength of that
-  number (`datalib/backend/problem_mutes/README.md`).
+  held the read lock through its replay; not measured on 0.51.16.
 - **Full-size numbers.** The 1.3 GB read-transaction measurement and
   the multi-GB open time were taken on 0.50.3 and earlier against real
   stores, and re-checked only on synthetic ones since. A 197 MB store

@@ -4,12 +4,7 @@
 // Read from endpoints other cards already use (the manage rows and the
 // search), so it adds no backend of its own.
 import { computed, onBeforeUnmount, onMounted, reactive, ref, type Ref } from "vue";
-import {
-  UNIFIED_GRID_AND_SEARCH_INDEX,
-  type ManageResponse,
-  type ManageRow,
-  type SearchRow,
-} from "@/api";
+import { type ManageResponse, type ManageRow, type SearchRow } from "@/api";
 import { useApi } from "@/cards/cardApi";
 import { changed, oneAtATime, subscribeLive } from "@/live";
 import { formatRelative } from "@/config/timeFormat";
@@ -19,7 +14,7 @@ import { isDesktopApp, revealActionLabel, revealInFileManager } from "@/desktop"
 import { copyToClipboard } from "@/clipboard";
 import { pushToast } from "@/toasts";
 import { logSource } from "./libs/logView";
-import { problemsSource } from "./cardSources";
+import { followProblems, problemsSource, withProblems } from "./problems";
 import { statusTone, needsYou, type Tone } from "./dashboard";
 import type { CardCtx } from "./types";
 
@@ -60,7 +55,9 @@ export function useDashboard(
     }
   }
 
-  const groups = computed(() => (manage.value?.rows ?? []).filter((r) => r.kind === "group"));
+  const groups = computed(() =>
+    (manage.value?.rows ?? []).filter((r) => r.kind === "group").map(withProblems),
+  );
   const sources = computed(() => groups.value.filter((r) => r.type !== null && !r.dropped));
   const attention = computed(() => needsYou(groups.value));
 
@@ -144,12 +141,8 @@ export function useDashboard(
   }
 
   function openProblems(row: ManageRow) {
-    if (!row.problems_query) return;
-    const name =
-      row.id === "unified_grid_and_search_index"
-        ? "Problems: the index"
-        : `Problems: ${row.name.label}`;
-    open(problemsSource(`${UNIFIED_GRID_AND_SEARCH_INDEX}/problems`, row.problems_query, name));
+    const list = problemsSource(row, row.name.label);
+    if (list) open(list);
   }
 
   function openDocument(row: SearchRow) {
@@ -180,6 +173,7 @@ export function useDashboard(
   let stop: (() => void) | null = null;
   let tick: ReturnType<typeof setInterval> | null = null;
   onMounted(() => {
+    followProblems();
     void loadRows();
     void loadRecent();
     stop = subscribeLive(

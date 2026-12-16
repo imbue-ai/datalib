@@ -972,3 +972,37 @@ export async function entryIdOf(page: Page, chip: Locator): Promise<string> {
   expect(id, `the Sources row of ${node}`).toBeTruthy();
   return id!;
 }
+
+// ---- problems ----
+
+export type Problem = {
+  uuid: string;
+  source_id: string;
+  step_id: string;
+  severity: string;
+  document_uuid: string | null;
+  above_uuid: string | null;
+  muted: string;
+};
+
+/// Every problem a search finds.
+export async function problems(request: APIRequestContext, q: string): Promise<Problem[]> {
+  const r = await request.get(
+    `/applet/unified_grid_and_search_index/search?q=${encodeURIComponent(q)}&limit=2000`,
+  );
+  expect(r.ok()).toBe(true);
+  return ((await r.json()) as { rows: Problem[] }).rows;
+}
+
+/// The search a source's count counts, and opens.
+export const problemsOf = (source: string) => `kind:Problem source:${source} muted:no`;
+
+/// The card listing problems, and the rows its table holds.
+export const problemsCard = (page: Page) => cardOf(page, 'searchView({"q":"kind:Problem');
+export async function heldProblems(page: Page): Promise<Problem[]> {
+  await problemsCard(page).locator(SEARCH_ROWS).first().waitFor({ timeout: 15_000 });
+  await untilGridLoaded(page);
+  return (await page.evaluate(() =>
+    (window as unknown as { __fwGridApi: GridApi }).__fwGridApi.rows(),
+  )) as Problem[];
+}

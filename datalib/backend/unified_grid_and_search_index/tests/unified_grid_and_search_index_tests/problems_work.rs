@@ -9,24 +9,28 @@ use std::sync::Arc;
 
 use datalib_etl_render::indexed_markdown::IndexedMarkdownStore;
 use datalib_schema::datalib_nodes::DatalibNode;
-use datalib_schema::problems::{Outcome, Problem, ProblemRow, ProblemRowColumn, Reason, Scope};
+use datalib_schema::datalib_nodes::DatalibNodeColumn;
+use datalib_schema::problems::{Outcome, Problem, ProblemRow, Reason, Scope};
 use datalib_schema::problems::{Severity, Stage};
 use datalib_schema::providers::Provider;
 use datalib_sql::{test_sql_id, Sql};
 use datalib_sql_work::Budget;
 use datalib_table::BulkUpsertable;
 use datalib_unified_grid_and_search_index::dolt_repo::DoltRepo;
-use datalib_unified_grid_and_search_index::kind_columns::RowValue;
-use datalib_unified_grid_and_search_index::problems::{Ids, ProblemsQuery};
+use datalib_unified_grid_and_search_index::kind_columns::{RowValue, SEVERITY, STEP};
+use datalib_unified_grid_and_search_index::query::parse_query;
 use datalib_unified_grid_and_search_index::repo::IndexRepo;
 
-use super::dolt_backend_integration::{commit, copy_problems, insert_rows, writer};
+use super::dolt_backend_integration::{commit, file_problems, insert_rows, writer};
 
 /// How many problems each step the request is not about holds.
 const ELSEWHERE: usize = 2_000;
 /// How many other records of the document's own source a download had a
 /// problem with, and render linked to a row, in `entity_items`.
 const LINKED_ELSEWHERE: usize = ELSEWHERE;
+
+/// How many messages the library holds that have no problem.
+const MESSAGES: usize = 20_000;
 
 const LISTED: &str = "step_problems.list_problems";
 const COPIED: &str = "etl.render.grid.insert_step_problems";
@@ -41,6 +45,7 @@ fn problem(source: &str, stage: Stage, scope: Scope, sample: &str) -> ProblemRow
         Problem::record(Reason::RenderFailed, sample).severity(Severity::Warning),
         None,
     )
+    .stamped(None, "2369-04-01T00:00:00Z", None)
 }
 
 fn fetch(source: &str, key: &str) -> ProblemRow {
@@ -53,6 +58,7 @@ fn fetch(source: &str, key: &str) -> ProblemRow {
         Problem::record(Reason::FetchFailed, "404").severity(Severity::Error),
         None,
     )
+    .stamped(None, "2369-04-01T00:00:00Z", None)
 }
 
 fn message(uuid: &str, document: &str, source: &str) -> DatalibNode {
@@ -124,14 +130,14 @@ fn store_path(root: &Path, step: &str) -> PathBuf {
         .unwrap_or_else(|| panic!("no store in {}", dir.display()))
 }
 
-/// Two sources. The Enterprise's document `log-1` has one row of its
-/// own and one download problem linked to its message; the Enterprise
-/// has [`ELSEWHERE`] problems on other documents and records besides,
-/// and the Defiant as many again in each of its steps.
+/// Two sources and [`MESSAGES`] messages. One download problem is linked
+/// to the message of the Enterprise's document `log-1`; the Enterprise has
+/// [`ELSEWHERE`] problems on other documents and records besides, and the
+/// Defiant as many again in each of its steps. The index files each
+/// download's; the ones a render store keeps are not read here.
 struct Library {
     root: PathBuf,
     repo: DoltRepo,
-    own: ProblemRow,
     linked: ProblemRow,
     stores: Vec<PathBuf>,
 }
@@ -143,15 +149,14 @@ async fn library() -> Library {
         .keep();
     let root = dir.clone();
     let index = writer(&root).await;
-    insert_rows(
-        &index,
-        &[
-            message("log-1-row", "log-1", "enterprise"),
-            message("msg-1", "log-1", "enterprise"),
-            message("msg-other", "log-2", "enterprise"),
-        ],
-    )
-    .await;
+    let mut messages = vec![
+        message("log-1-row", "log-1", "enterprise"),
+        message("msg-1", "log-1", "enterprise"),
+        message("msg-other", "log-2", "enterprise"),
+    ];
+    messages
+        .extend((0..MESSAGES).map(|i| message(&format!("quiet-{i}"), "log-quiet", "enterprise")));
+    insert_rows(&index, &messages).await;
     commit(&index, "rows").await;
     index.close().await;
 
@@ -199,13 +204,12 @@ async fn library() -> Library {
         ),
     ];
     let index = writer(&root).await;
-    copy_problems(&index, &root).await;
+    assert_eq!(file_problems(&index, &root).await, 2 * ELSEWHERE + 1);
     index.close().await;
     let repo = DoltRepo::open(Arc::new(root.clone())).await.unwrap();
     Library {
         root,
         repo,
-        own,
         linked,
         stores,
     }
@@ -218,18 +222,10 @@ fn opened(stores: &[PathBuf]) -> Vec<usize> {
         .collect()
 }
 
-fn ids(rows: &[ProblemRow]) -> Vec<&str> {
-    let mut ids: Vec<&str> = rows.iter().map(|r| r.problem_uuid.as_str()).collect();
-    ids.sort();
-    ids
-}
-
 /// Opening one document read every problem in the library and copied
 /// each into a table of the request's own, one `INSERT` a row: 3.8 s on a
-/// library of 114k problems, for a banner of none. Later it opened its
-/// own source's stores, and waited on one a running step was writing. It
-/// reads the few rows of the index's copy that are about the document,
-/// and opens no store.
+/// library of 114k problems, for a banner of none. It reads the few nodes
+/// filed in the document, and opens no store.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_documents_problems_cost_its_problems_not_the_librarys() {
     let lib = library().await;
@@ -241,88 +237,77 @@ async fn a_documents_problems_cost_its_problems_not_the_librarys() {
         .check("a document's problems", lib.repo.document_problems("log-1"))
         .await;
     let rows = rows.unwrap();
-    let mut want = vec![
-        lib.own.problem_uuid.as_str(),
-        lib.linked.problem_uuid.as_str(),
-    ];
-    want.sort();
-    assert_eq!(ids(&rows), want);
-    let linked = rows
-        .iter()
-        .find(|r| r.problem_uuid == lib.linked.problem_uuid)
-        .unwrap();
-    assert_eq!(linked.item_uuid.as_deref(), Some("msg-1"));
+    let [linked] = &rows[..] else {
+        panic!("{rows:?}");
+    };
+    assert_eq!(
+        linked.uuid,
+        datalib_id::problem_node_id(&lib.linked.problem_uuid)
+    );
+    assert_eq!(linked.severity, "error");
+    assert_eq!(linked.about.as_deref(), Some("msg-1"));
     assert_eq!(opened(&lib.stores), before, "a step's store was opened");
 }
 
-/// The problems grid copied every step's problems into a table of its
-/// connection's own while the person waited: on a library of 114k
-/// problems, 5 to 7 s a page. It reads the index's copy of them: no
-/// route opens a step's store or copies a row, and each walks what its
-/// answer covers.
+/// The numbers on the Manage screen and the list each opens are asked for
+/// whenever the index changes, so they walk the problems, never the rest
+/// of the library, and open no step's store.
 #[tokio::test(flavor = "multi_thread")]
-async fn the_problems_grid_reads_the_index_and_opens_no_store() {
+async fn counting_and_listing_problems_walks_the_problems_alone() {
     let lib = library().await;
-    let q = ProblemsQuery::parse("");
     let before = opened(&lib.stores);
-    let total = lib
-        .repo
-        .problem_keys(&q, &Ids::Any, &[], &[])
-        .await
-        .unwrap()
-        .uuids
-        .len();
-    assert_eq!(total, 4 * ELSEWHERE + 2);
-
-    // Every route walks at most the rows it covers, a few times over.
-    let whole = Budget::rows_scanned(4 * total as u64)
+    let total = 2 * ELSEWHERE + 1;
+    let q = parse_query("kind:Problem muted:no").with_muted(&[]);
+    // Each problem is found, looked up in its own table once a column,
+    // and sampled.
+    let whole = Budget::rows_scanned(5 * total as u64)
         .runs(LISTED, 0)
         .runs(COPIED, 0);
-    let (listing, _) = whole
-        .check(
-            "the problem keys",
-            lib.repo.problem_keys(&q, &Ids::Any, &[], &[]),
-        )
-        .await;
-    let keys = listing.unwrap().uuids;
-    let (page, _) = Budget::rows_scanned(200)
-        .runs(LISTED, 0)
-        .runs(COPIED, 0)
-        .check(
-            "a page of problems by key",
-            lib.repo.problems_by_keys(&keys[..20]),
-        )
-        .await;
-    assert_eq!(page.unwrap().len(), 20);
     let (groups, _) = whole
         .check(
-            "the problem groups",
-            lib.repo.problem_groups(
+            "the counts by source, step and severity",
+            lib.repo.group_counts(
                 &q,
-                &Ids::Any,
-                &[RowValue::Column(ProblemRowColumn::Severity)],
+                &[
+                    RowValue::Column(DatalibNodeColumn::SourceId),
+                    RowValue::OfKind(&STEP),
+                    RowValue::OfKind(&SEVERITY),
+                ],
+                None,
             ),
         )
         .await;
-    assert_eq!(groups.unwrap().groups.len(), 2);
-    let (values, _) = whole
+    let mut counts: Vec<(Vec<String>, u64)> = groups
+        .unwrap()
+        .groups
+        .into_iter()
+        .map(|g| (g.values.into_iter().flatten().collect(), g.count))
+        .collect();
+    counts.sort();
+    let of = |source: &str, count: usize| {
+        (
+            vec![
+                source.to_string(),
+                format!("{source}/ingest"),
+                "error".to_string(),
+            ],
+            count as u64,
+        )
+    };
+    assert_eq!(
+        counts,
+        [of("defiant", ELSEWHERE), of("enterprise", ELSEWHERE + 1)]
+    );
+
+    let one = parse_query("kind:Problem source:defiant muted:no").with_muted(&[]);
+    let (listing, _) = whole
         .check(
-            "a column's values",
-            lib.repo
-                .problem_value_counts(&q, ProblemRowColumn::SourceId, ""),
+            "one source's problems",
+            lib.repo.ordered_uuids(&one, &[], &[]),
         )
         .await;
-    assert_eq!(values.unwrap().len(), 2);
-    // One source's rows are a fraction of the library's.
-    let (defiant, _) = Budget::rows_scanned(3 * 2 * ELSEWHERE as u64)
-        .check(
-            "one source's problem keys",
-            lib.repo
-                .problem_keys(&ProblemsQuery::parse("source:defiant"), &Ids::Any, &[], &[]),
-        )
-        .await;
-    assert_eq!(defiant.unwrap().uuids.len(), 2 * ELSEWHERE);
-    assert_eq!(opened(&lib.stores), before, "a route opened a step's store");
+    assert_eq!(listing.unwrap().uuids.len(), ELSEWHERE);
+    assert_eq!(opened(&lib.stores), before, "a read opened a step's store");
 }
 
 /// The index step's copy reads a source's stores again only once one of
@@ -364,10 +349,4 @@ async fn the_index_copies_a_source_again_only_once_its_stores_moved() {
         datalib_sql_work::budget::table(&statements)
     );
     index.close().await;
-    let listed = lib
-        .repo
-        .problem_keys(&ProblemsQuery::parse(""), &Ids::Any, &[], &[])
-        .await
-        .unwrap();
-    assert_eq!(listed.uuids.len(), 4 * ELSEWHERE + 3);
 }

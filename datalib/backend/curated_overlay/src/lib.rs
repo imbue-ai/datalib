@@ -6,7 +6,6 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use datalib_problems::Severity;
 use datalib_store_dump::Keep;
 use serde_json::{json, Value};
 
@@ -26,6 +25,14 @@ const MAY_BE_EMPTY: &[(&str, &str, &str)] = &[(
     "datalib_contacts",
     "labels",
     "labels are the Annotations app's; a later rung drops this table",
+)];
+
+/// Muted findings that are no problem now, with why: a release before
+/// 0.64 counted what it called `info` as a row to mute, and no node is
+/// filed for one. Only the frozen sets hold them.
+const MUTES_OF_NO_PROBLEM: &[(&str, &str)] = &[(
+    "00000000-0000-84bb-9b2e-38f5aaa4f904",
+    "slack: a message holds a call block, which is not shown",
 )];
 
 /// The `_datalib_meta` keys naming the build that last opened a store,
@@ -242,8 +249,20 @@ pub fn library_tree(applet: &Path, data_root: &Path, counted: bool) -> String {
     tree
 }
 
-/// One search, as the app's search box answers it, by the shipped binary.
+/// One search, as the app's search box answers it, by the shipped binary:
+/// each row's uuid and source.
 fn search(applet: &Path, data_root: &Path, q: &str) -> Vec<(String, String)> {
+    found(applet, data_root, q)
+        .iter()
+        .map(|r| (text(r, "uuid"), text(r, "source_id")))
+        .collect()
+}
+
+fn text(row: &Value, key: &str) -> String {
+    row[key].as_str().unwrap_or_default().to_string()
+}
+
+fn found(applet: &Path, data_root: &Path, q: &str) -> Vec<Value> {
     let out = Command::new(applet)
         .arg("search")
         .arg(data_root)
@@ -262,15 +281,7 @@ fn search(applet: &Path, data_root: &Path, q: &str) -> Vec<(String, String)> {
             && answer["query_echo"]["search_error"].is_null(),
         "search {q:?} was not answered: {answer}"
     );
-    let found: Vec<(String, String)> = answer["rows"]
-        .as_array()
-        .expect("rows")
-        .iter()
-        .map(|r| {
-            let s = |k: &str| r[k].as_str().unwrap_or_default().to_string();
-            (s("uuid"), s("source_id"))
-        })
-        .collect();
+    let found = answer["rows"].as_array().expect("rows").clone();
     assert_eq!(
         Some(found.len() as u64),
         answer["total"].as_u64(),
@@ -390,7 +401,7 @@ pub fn overlay(applet: &Path, data_root: &Path) -> Value {
 
     let annotations = annotations_overlay(data_root, &find, &mut failures);
     let said = said_overlay(data_root, &find, &mut failures);
-    let mutes = mutes_overlay(data_root, &mut failures);
+    let mutes = mutes_overlay(applet, data_root, &mut failures);
     let home = home_overlay(data_root, &mut failures);
     assert!(
         failures.is_empty(),
@@ -520,58 +531,44 @@ fn record_sources(data_root: &Path, handle: &str) -> Vec<String> {
     })
 }
 
-/// Each mute names a problem this root has, and the counts leave it out.
-fn mutes_overlay(data_root: &Path, failures: &mut Vec<String>) -> BTreeMap<String, String> {
+/// Each mute names a problem this root has, and no search for the ones
+/// not muted, which every count is, finds it.
+fn mutes_overlay(
+    applet: &Path,
+    data_root: &Path,
+    failures: &mut Vec<String>,
+) -> BTreeMap<String, String> {
     let store = raw_dump(&datalib_problem_mutes::store_path(data_root));
     let muted: BTreeSet<String> = rows(&store, "mutes")
         .iter()
-        .filter_map(|m| m["problem_uuid"].as_str().map(str::to_string))
+        .filter_map(|m| m["node_uuid"].as_str().map(str::to_string))
         .collect();
-    let rt = runtime();
-    let problems: Vec<datalib_problems::ProblemRow> = rt
-        .block_on(datalib_step_problems::of_steps(data_root))
-        .into_iter()
-        .flat_map(|step| step.rows)
-        .map(|kept| kept.row)
+    let out: BTreeMap<String, String> = found(applet, data_root, "kind:Problem muted:yes")
+        .iter()
+        .map(|r| {
+            let said = format!(
+                "{} {} {}: {}",
+                text(r, "source_id"),
+                text(r, "severity"),
+                text(r, "code"),
+                text(r, "name")
+            );
+            (text(r, "uuid"), said)
+        })
         .collect();
-    let mut out = BTreeMap::new();
-    let mut counted = 0;
     for id in &muted {
-        let Some(p) = problems.iter().find(|p| &p.problem_uuid == id) else {
+        let known = MUTES_OF_NO_PROBLEM.iter().any(|(node, _)| node == id);
+        if !out.contains_key(id) && !known {
             failures.push(format!(
                 "the mute of {id} names no problem this root has: the data changed, \
-                 or what problem_id mints it from moved"
+                 or what problem_node_id mints it from moved"
             ));
-            continue;
-        };
-        if matches!(p.severity, Severity::Error | Severity::Warning) {
-            counted += 1;
         }
-        out.insert(
-            id.clone(),
-            format!(
-                "{} {} {}: {}",
-                p.source_id,
-                p.stage.as_str(),
-                p.reason.as_str(),
-                p.scope_key
-            ),
-        );
     }
-    let counts = rt
-        .block_on(datalib_problem_mutes::counts(
-            data_root,
-            &Default::default(),
-        ))
-        .expect("count the problems as the Manage rows do")
-        .expect("counts");
-    let muted_in_counts: i64 = counts
-        .values()
-        .map(|c| c.muted.errors + c.muted.warnings)
-        .sum();
-    if muted_in_counts != counted {
+    let counted = search(applet, data_root, "kind:Problem muted:no");
+    for (id, _) in counted.iter().filter(|(id, _)| muted.contains(id)) {
         failures.push(format!(
-            "the Manage counts set aside {muted_in_counts} muted rows, not the {counted} muted"
+            "`muted:no`, which every count searches, still finds {id}, which is muted"
         ));
     }
     out

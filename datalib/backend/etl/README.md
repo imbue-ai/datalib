@@ -119,9 +119,10 @@ A reader finds a step's problems in the stores directly in its folder, each read
 commit has it, which is what the step last sealed
 (`datalib_step_problems::of_step`); a step with no store of its own
 keeps a `problems.sqlite` there instead (`docs/dev/step_protocol.md`
-§"Problems: what you could not do"). So a download's problem is seen at
-its next seal. The Manage counts read it there
-([`problem_mutes/README.md`](../problem_mutes/README.md)).
+§"Problems: what you could not do"). Nothing the app shows reads them
+there: it shows the nodes filed from them, below
+([`problem_mutes/README.md`](../problem_mutes/README.md) says how they are
+counted).
 
 A download mints its rows under its source's id, which `datalib-step`
 names once from its group (`datalib_problems::step_source`); a run first
@@ -166,7 +167,7 @@ unchanged.
 The `unified_grid_and_search_index` step copies every step's rows into
 its `step_problems` table at the end of each run
 (`render/src/grid_index/step_problems.rs`), so a problem found since is
-not in that copy yet.
+not in that copy yet. Only the index's own filing reads it.
 
 It then files a node for each problem no render store files
 (`render/src/grid_index/problem_filing.rs`): those kept in a

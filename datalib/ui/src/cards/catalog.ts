@@ -42,12 +42,6 @@ export const BUILTIN_META: Record<keyof ViewLibs, BuiltinMeta> = {
     icon: "search",
     gallery: "searchView()",
   },
-  // Not in the gallery: it needs the url of the table to show.
-  gridView: {
-    title: "Grid",
-    description: "A table over the problems, which page, sort and group the way the search does.",
-    icon: "table",
-  },
   umapView: {
     title: "Embedding map",
     description:

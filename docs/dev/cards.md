@@ -21,7 +21,7 @@ has, with values:
 searchView()
 documentView("e28ed67d-507b-5319-8732-00e249b6ebf6")
 documentView("e28ed67d-…", "11ec65e9-…")   // doc + section to highlight
-gridView({ q: "picard", columns: ["kind", "title"] })
+searchView({ q: "picard", columns: ["kind", "title"] })
 comp.user.tetris()
 ```
 
@@ -72,7 +72,7 @@ too: `system/frontend/user/` holds what a person or an agent wrote, and
 one directory per applet holds what that applet wrote (see
 `docs/dev/applets.md`). A component name is a member of its namespace,
 never a global — which is what lets two applet instances both offer
-`channels`, and what lets a user component be called `gridView` without
+`channels`, and what lets a user component be called `searchView` without
 shadowing the builtin.
 
 ## CardRender: the rendering contract
@@ -200,7 +200,7 @@ generic label for anything else.
 ```ts
 type CardCtx = {
   cardId: string;        // a UUIDv7 minted when the card opens (cards/cardId.ts)
-  cardType: string;      // what its source calls: `gridView`, `comp.user.tetris`
+  cardType: string;      // what its source calls: `searchView`, `comp.user.tetris`
   initialState: string;  // persisted state from the host ("" when absent)
   setTitle(title: string | null): void;  // its tab's title (see above)
   setHelp(html: string | null): void;    // the bar's "?" (see below)
@@ -330,7 +330,7 @@ works like a web browser:
   no favorite.
 - **A tab** shows two cards side by side: the **list column**, a list of
   things, each of which opens beside it (a place and what is under it,
-  `nodeView`; a search, `searchView`; a table of rows, `gridView`; a log,
+  `nodeView`; a search, `searchView`; a log,
   `logView`), and the **view**, any other card. Its edge drags to resize
   the list, and the list button in the bar hides it. A card opened with ⌥
   goes in a **pane beside the view**, with its own ✕; what it opens stays
@@ -479,15 +479,6 @@ know before changing it.
     of every row, which the grid would have to load to reach.
   - A line above the results says what part of the search could not answer
     (`grid/searchCoverage.ts`, from `query_echo`).
-- `gridView({ url, q, columns, name, placeholder })` — the same grid over
-  another table that pages, sorts and groups the way the search does, such
-  as the search applet's `/problems`, with a box beside it. The box, the
-  toolbar's and the run log's are one field (`search/SearchField.vue`, on
-  CodeMirror 6). Since a link can write card source, `url` must be one of
-  the tables `cards/tableUrls.ts` names in full (`GRID_TABLES`); any other
-  is refused before anything is fetched. Each answer says which field
-  names a row, which document a row opens and whether the search index
-  ranks its free text (`RowsSpec`).
 - `nodeView({ node, name, doc, q })` — one node of the Library tree
   (`libs/nodeView.ts`): a Search card, in the list column, whose query
   starts with the node's term, `under:<uuid>`, the node and everything
@@ -613,7 +604,7 @@ know before changing it.
 - `tableView({ url })` — the typed table viewer over one of the app's
   tables that answer `{columns, rows}` (plus `tree: true` when each row
   carries a `path`): `TYPED_TABLES` in `cards/tableUrls.ts`, refused
-  otherwise, as for `gridView`. See "Typed tables" below.
+  otherwise, since a link can write card source. See "Typed tables" below.
 - `galleryView()` — the new-card gallery (§ "Titles and icons").
 - `aliasView()` — every custom component in the frontend store, by
   qualified name; a click opens it with its stored arguments.
@@ -777,11 +768,8 @@ own layout shape and decodes to nothing when it cannot be read.
 
 Beside its type a column can say how it is laid out: `width`, the
 pixels it starts at where its type's usual width is wrong for what it
-holds (the problems grid's one-chip Severity, its Detail); and
-`hide_when_uniform`, which has `GridCard` hide it while every row it
-holds has the same value in it and show it again when they differ — the
-problems grid's Source, which a source's own problems would repeat on
-every line. It compares the value the column's search names (the id),
+holds; and `hide_when_uniform`, which has `GridCard` hide it while every
+row it holds has the same value in it and show it again when they differ. It compares the value the column's search names (the id),
 not its label.
 
 The producer resolves, the viewer presents: an `identity` arrives with

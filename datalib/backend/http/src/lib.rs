@@ -1410,12 +1410,9 @@ pub struct DagSnapshot {
     pub steps: std::collections::BTreeMap<String, datalib_supervisor_store::record::StepRow>,
     /// step id → what its newest invocation has reported.
     pub progress: std::collections::HashMap<String, DagStepProgress>,
-    /// step id → what it last reported of its problems, and the streaming
-    /// processes of its last run that failed and were started again.
-    pub problems: std::collections::HashMap<String, manage::ProblemCounts>,
-    /// The grid index's error and warning rows, by whose they are and
-    /// whether muted: what a row's red and yellow numbers are.
-    pub problem_rows: manage::IndexCounts,
+    /// step id → the streaming processes of its last run that failed and
+    /// were started again.
+    pub failed_passes: std::collections::HashMap<String, manage::FailedPasses>,
     /// step id → the Items cell: what its store held the last time it
     /// counted, and the series behind that. Only render steps report it.
     pub items: std::collections::HashMap<String, datalib_columns::Timeseries>,
@@ -1433,7 +1430,7 @@ pub struct SnapshotTimings {
     /// The loop's store, `system/supervisor.sqlite`.
     pub loop_store: std::time::Duration,
     /// The rest is the run store, `system/runs/runs.sqlite`: the newest
-    /// invocations' progress, then the metrics behind Problems, Items and
+    /// invocations' progress, then the metrics behind failed passes, Items and
     /// what a step owes.
     pub run_progress: std::time::Duration,
     pub run_metrics: std::time::Duration,
@@ -1474,19 +1471,9 @@ pub async fn dag_snapshot(
     let progress = live_progress(root).await?;
     let run_progress = started.elapsed() - loop_store;
 
-    let problems = manage::counts_by_step(
-        &datalib_runs::latest_metric(root, datalib_problems::METRIC).await?,
+    let failed_passes = manage::failed_passes_by_step(
         &datalib_runs::latest_metric(root, datalib_metrics::FAILED_PROCESSES).await?,
     );
-    // Read-only, from every step's stores and the mutes store; a running
-    // step's own stores are not opened (problem_mutes/README.md).
-    let writing = manage::writing(&state.steps, &problems);
-    let problem_rows = datalib_problem_mutes::counts(root, &writing)
-        .await
-        .unwrap_or_else(|e| {
-            tracing::warn!("could not count the problems in the index, so none are drawn: {e:#}");
-            None
-        });
     let (since, _) = datalib_time::IsoOffsetTimestamp::now_local()
         .bump_micros(-(manage::ITEMS_WINDOW.as_micros() as i64))
         .to_utc_and_offset();
@@ -1514,8 +1501,7 @@ pub async fn dag_snapshot(
         states,
         steps: state.steps,
         progress,
-        problems,
-        problem_rows,
+        failed_passes,
         items,
         spend,
         owed,
@@ -1589,8 +1575,7 @@ async fn get_dag(State(s): State<AppState>) -> Result<Json<DagResponse>, Refusal
         states,
         steps: records,
         progress,
-        problems: _,
-        problem_rows: _,
+        failed_passes: _,
         items: _,
         spend: _,
         owed: _,

@@ -1,6 +1,6 @@
 // Shapes for cards and the host that lays them out.
 //
-// A card is defined by its source — a call like `gridView()` or
+// A card is defined by its source — a call like `searchView()` or
 // `documentView("abcd…")` — that the host compiles with the view
 // factories in scope (see cardSource.ts). The call must produce a
 // CardRender: a function that takes a ShadowRoot and a CardCtx and
@@ -58,7 +58,7 @@ export type CardCtx = {
   // Replace the card's human-readable title, shown on its tab and at the
   // end of the breadcrumbs. This is the ONLY title channel: a card typically calls it first thing
   // in its render (computing the title from its arguments — e.g.
-  // `gridView({ q: "kraken" })` titles itself "Search: kraken") and
+  // `searchView({ q: "kraken" })` titles itself "Search: kraken") and
   // again whenever a better title emerges — the grid retitles as the
   // user searches, the document view switches from "Document" to the
   // document's actual name once fetched. The host resets the title on
@@ -108,7 +108,7 @@ export type EdgeHoverPayload = {
 
 // A view factory takes view-specific arguments and returns a
 // CardRender. These are the names in scope when card source is
-// evaluated; `gridView()` in a card's source calls ViewLibs.gridView.
+// evaluated; `searchView()` in a card's source calls ViewLibs.searchView.
 export type ViewLibs = {
   // The Dashboard, and each of its sections as a card of its own
   // (libs/dashboardSections.ts).
@@ -119,20 +119,11 @@ export type ViewLibs = {
   sourcesOverviewView: () => CardRender;
   latestActivityView: () => CardRender;
   // The Search card: results as a list, the picked one read in place.
-  // The Search card, and the general-purpose grid over another
-  // endpoint's table (libs/gridView.ts).
   searchView: (opts?: {
     q?: string;
     columns?: string[];
     name?: string;
     view?: "list" | "table";
-  }) => CardRender;
-  gridView: (opts?: {
-    url: string;
-    q?: string;
-    columns?: string[];
-    name?: string;
-    placeholder?: string;
   }) => CardRender;
   documentView: (documentUuid?: string | null, sectionUuid?: string | null) => CardRender;
   // Parameter-less gallery stand-in for documentView: lists every

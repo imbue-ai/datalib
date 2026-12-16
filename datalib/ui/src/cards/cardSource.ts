@@ -1,4 +1,4 @@
-// Turns card source (`gridView()`, `comp.user.tetris()`) into a runnable
+// Turns card source (`searchView()`, `comp.user.tetris()`) into a runnable
 // CardRender: parse the call, look its name up, call it with the values.
 // There is no evaluator: card source cannot say anything else.
 import { viewLibs } from "./libs";

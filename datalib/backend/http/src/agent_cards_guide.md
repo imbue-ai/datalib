@@ -27,9 +27,9 @@ restarted and minted a new one.
 ## The model
 
 The UI is a stack of **cards**. Each card has a **card source**: one
-call of a builtin view (`gridView`, `documentView`, …) or a component
+call of a builtin view (`searchView`, `documentView`, …) or a component
 (`comp.<namespace>.<name>`), with JSON5 values as its arguments, such as
-`gridView({ q: "picard" })` or `comp.user.tetris()`. Card source is
+`searchView({ q: "picard" })` or `comp.user.tetris()`. Card source is
 never evaluated: anything that is not such a call does not open. What
 it calls returns a `CardRender`:
 
@@ -94,7 +94,7 @@ export default (args) => (root, ctx) => {
 ## Rules for the component
 
 - **It sees only browser globals.** The module is imported:
-  `gridView`, `comp` and other components are not in scope inside it.
+  `searchView`, `comp` and other components are not in scope inside it.
 - **Opening a card never writes.** Your arguments come from whoever
   wrote the card source, which can be a link from anywhere. Read and
   show what they name; save, sync or delete only when the person acts
@@ -118,7 +118,7 @@ export default (args) => (root, ctx) => {
   automatically; the token is deliberately not reachable from page JS.
 
 A pre-filtered grid needs no component at all: a card whose source is
-`gridView({ q: "…" })` is one.
+`searchView({ q: "…" })` is one.
 
 ## Publishing to the new-card gallery
 

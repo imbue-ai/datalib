@@ -1,7 +1,7 @@
 # A problem is a node
 
-*Proposal (2026-12-10); steps 1 to 7 of §"Order of work" built, the
-rest not. Decided 2026-12-14: everything is a `datalib_node`, the
+*Proposal (2026-12-10); steps 1 to 7 of §"Order of work" and the
+first half of step 8 built, the rest not. Decided 2026-12-14: everything is a `datalib_node`, the
 config's groups and steps included, indexed and kept current in the
 grid index (§"The config's entries are rows"); Manage keeps reading the
 config itself for now. Decided 2026-12-14: what only a problem has
@@ -338,11 +338,10 @@ changes.
    goes under the nearest node its source names for it
    (`RenderProcessor::nodes_of_record`, one method in place of
    `item_of_entity` and `upstream_of_entity`), and a run's under its
-   step. The raw stores keep their `problems` table until step 9: the
-   Manage counts, the problems list and the banner read it until step 8,
-   so dropping it here would have emptied them. A library upgraded to
-   this sees a source's download problems as nodes the next time that
-   source syncs.
+   step. The raw stores keep their `problems` table until step 9. A
+   library upgraded to this has its sources' download problems as nodes
+   once the upgrade has rebuilt the index, with no sync: the index files
+   them itself until it has read a render that did.
 7. **The index files the problems no render does.** Built
    (`grid_index::problem_filing`): those of the other steps, the runner's,
    and a download's while the index has read no render of its source, so
@@ -350,14 +349,23 @@ changes.
    step and which kind of store each came from, which is what decides.
    A time-series or occurrences problem names its record's node
    (`item_uuid`).
-8. **The Manage counts, "Needs you", the banner and the grid** read the
-   nodes; mutes become annotations.
+8. **The app reads problems from the nodes**, in two changes:
+   1. The Manage counts, "Needs you", the banner and the list. Built
+      (`ui/src/cards/problems.ts`): each count is a search over
+      `kind:Problem`, and opens that search. The `/problems` routes, the
+      problems grid, `CountedBy` and `step_problems/src/counted.rs` are
+      gone. A mute names the problem's node, and `muted:` is a key of the
+      main search. A finding at `info` severity, which has no node, is no
+      longer shown.
+   2. Mutes become annotations (§"Mutes are annotations"). Not built.
 9. **Delete** what §"What goes" lists, with the rung that takes
    `problems` out of each raw store (§"Forward path for existing data"),
    and rewrite
    `etl/README.md` §"Problems stay in the step that found them",
    `docs/dev/step_protocol.md` §"Problems: what you could not do" and
-   `problem_mutes/README.md` to match.
+   `problem_mutes/README.md` to match. With the index's `problems` and
+   `step_problems` tables go the search keys they declare and
+   `FreeText::Like`, which no table searched by a person uses any more.
 
 ## Open questions
 

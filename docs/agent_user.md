@@ -783,7 +783,7 @@ document.
   it unable to open an internet socket. Each refused attempt is an
   error line in the step's log and a `network_refused` row in the
   `problems` table of `<data_root>/<step id>/sandbox.sqlite`, which the
-  app's problems grid shows. On macOS only some refused attempts are
+  app shows as a problem of the step. On macOS only some refused attempts are
   reported. Set `network = "any"` on a step that has to reach the
   internet.
 - **A sync stuck on `database is locked`**: something holds a write

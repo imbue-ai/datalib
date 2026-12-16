@@ -12,6 +12,7 @@ import { pushToast } from "@/toasts";
 import { drawChip, type ChipLook } from "./contacts";
 import { logSource, sourceSource } from "./cardSources";
 import { countOf, statusTone } from "./dashboard";
+import { followProblems, onProblemsCounted, problemChips, problemsSource } from "./problems";
 import { Resolver } from "./resolver";
 
 /** `datalib_http::manage::EntityView`, hand-kept: a group or a step as
@@ -97,8 +98,8 @@ export function movesEntities(e: RootEvent): boolean {
 }
 
 /// How often, at most, a burst of `manage.rows` frames asks again. During
-/// a sync those frames come about once a second, and each answer of
-/// `/api/entities` reads every step's problems.
+/// a sync those frames come about once a second, and a page of chips has
+/// many to ask about.
 export const REVALIDATE_EVERY_MS = 5000;
 
 /** `run` now, then at most once per `everyMs` however often it is called,
@@ -139,6 +140,11 @@ function followLive() {
     entries.revalidate();
   };
   const rowsMoved = throttled(revalidate, REVALIDATE_EVERY_MS);
+  followProblems();
+  onProblemsCounted(() => {
+    entities.redraw();
+    entries.redraw();
+  });
   subscribeLive({
     root: (e) => {
       if (!movesEntities(e)) return;
@@ -213,10 +219,16 @@ export function entityTitle(
   return lines.join("\n");
 }
 
-/** The errors and warnings its row counts, less the muted ones: what the
- *  Sources card draws as red and amber pills after the name. */
+/** Its errors and warnings, less the muted ones: what the Sources card
+ *  draws as red and amber pills after the name. */
 function problemCounts(view: EntityView | undefined): ManageRow["problems"] {
-  return (view?.row?.problems ?? []).filter((c) => c.kind === "error" || c.kind === "warning");
+  return view?.row ? problemChips(view.row) : [];
+}
+
+/** The list of the problems a chip's red and amber pills count. */
+export function entityProblemsSource(uri: string): string | null {
+  const e = entryOf(uri);
+  return e && problemsSource(e, entities.get(uri)?.label || e.id);
 }
 
 /** A chip as copied text: its name and its URI, so a paste loses neither. */

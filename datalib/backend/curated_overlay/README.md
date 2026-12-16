@@ -3,7 +3,7 @@
 `datalib_curated/` holds what a person made and nothing can rebuild:
 their contacts (`datalib_contacts/contacts.doltlite_db`), their labels
 and what they said about things
-(`datalib_annotations/annotations.doltlite_db`), the problem rows they
+(`datalib_annotations/annotations.doltlite_db`), the problems they
 muted (`datalib_problem_mutes/mutes.doltlite_db`) and their folders and
 links under *Home* (`datalib_home/home.doltlite_db`). No sync writes
 them. After an upgrade, the new build opens files the previous one
@@ -65,8 +65,8 @@ Both go through this crate, in this order:
      `pick:` or `comment:` finds nothing for;
    - `from:me` misses a row that one of the "me" contact's handles
      finds;
-   - a mute names no problem the root has, or the Manage counts still
-     count it;
+   - a mute names no problem the root has, or a search for the
+     ones not muted, which every count is, still finds it;
    - a link under *Home* names something the root does not have: a node
      or a photo the index holds, a source or step it holds rows of, an
      applet the config runs, a label the Annotations store places. A

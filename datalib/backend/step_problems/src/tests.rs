@@ -391,14 +391,7 @@ async fn a_store_without_a_problems_table_is_in_another_shape() {
 
     let read = of_step(dir.path(), step).await;
     assert!(read.unread.is_empty(), "{:?}", read.unread);
-    assert_eq!(read.other_shape, std::slice::from_ref(&path));
-    let counts =
-        counts_of_steps_but_writing(dir.path(), &Default::default(), &Default::default()).await;
-    let [count] = &counts[..] else {
-        panic!("one step: {counts:?}");
-    };
-    assert!(count.unread.is_empty(), "{:?}", count.unread);
-    assert_eq!(count.other_shape, [path]);
+    assert_eq!(read.other_shape, [path]);
 }
 
 /// A step's own file from before it recorded its shape is in another

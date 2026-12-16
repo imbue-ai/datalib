@@ -8,11 +8,10 @@ const index: RootEvent = { kind: "index_changed" };
 const storage: RootEvent = { kind: "table_changed", table: "storage" };
 
 describe("refetchesOn", () => {
-  /// The loop that pegged a desktop app for hours: a Problems card
-  /// refetched on the `log` frame its own request line caused.
+  /// The loop that pegged a desktop app for hours: a table card refetched on the `log` frame its own request line caused.
   it("never refetches on a log frame", () => {
     for (const url of [
-      "/applet/unified_grid_and_search_index/problems?q=",
+      "/applet/unified_grid_and_search_index/search",
       "/api/manage/rows",
       "/api/remote_media/allow",
     ]) {
@@ -20,8 +19,8 @@ describe("refetchesOn", () => {
     }
   });
 
-  it("refetches a Problems card when the index commits", () => {
-    const url = "/applet/unified_grid_and_search_index/problems?q=source%3Agmail";
+  it("refetches the search when the index commits", () => {
+    const url = "/applet/unified_grid_and_search_index/search?q=source%3Agmail";
     expect(refetchesOn(url, index)).toBe(true);
     expect(refetchesOn(url, rows)).toBe(false);
   });

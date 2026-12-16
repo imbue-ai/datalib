@@ -53,9 +53,8 @@ export const SIDEBAR_WIDTH = 280;
 export const LIST_WIDTH = 380;
 
 /// The cards that go in the list column: a list of things, each of which
-/// opens beside it — a place's contents, a search, a table of rows (the
-/// problems), a log and its lines.
-const LIST_CARDS = new Set(["nodeView", "searchView", "gridView", "logView"]);
+/// opens beside it — a place's contents, a search, a log and its lines.
+const LIST_CARDS = new Set(["nodeView", "searchView", "logView"]);
 
 export function isListSource(source: string): boolean {
   return LIST_CARDS.has(cardType(source));
