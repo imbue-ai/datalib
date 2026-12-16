@@ -1,6 +1,6 @@
 // What a person's page shows (docs/dev/contacts.md § "In the UI"): who it
-// is about, each source's record of them as a section of its own, and,
-// while they are not in your contacts, the handles adding them would take.
+// is about, the handles on your contact, each source's record of them, and
+// the handles that could still go on a contact.
 // Pure; `PersonCard.ce.vue` draws it and the resolvers (contacts.ts,
 // contactPages.ts) supply the answers.
 
@@ -10,14 +10,14 @@ import {
   nameOf,
   onlyMine,
   sharedName,
-  stoppedBy,
   suggestedName,
+  type ContactEdit,
+  type FieldKind,
   type FullNumbers,
   type NormalizedContact,
   type Who,
 } from "./contacts";
 import { contactSubject, pageSubject } from "./cardSources";
-import { detailValue, orgValue, titleValue, type SourceValue } from "./contactFields";
 import type { PageAnswer } from "./contactPages";
 
 /** Who a person's page is about: whoever holds a handle, one of your
@@ -315,35 +315,54 @@ export function offerNote(o: Offer, sourceName: (id: string) => string): string 
     .join(" · ");
 }
 
-/** One line of a section, and what *Use* copies from it into your
- *  contact, where it is something a contact holds. */
-export type SectionLine = { label: string; value: string; use: SourceValue | null };
+/** One line of what a source, or your contact, says. */
+export type SaidLine = { label: string; value: string };
 
-/** The lines a section shows under its source's name, in reading order:
- *  the names it adds beyond the first, its title and organization, and
- *  the rest of what it says. Empty parts are left out. `stamp` writes a
- *  stamp for reading. */
-export function sectionLines(
-  c: NormalizedContact,
-  stamp: (iso: string) => string = (iso) => iso,
-): SectionLine[] {
-  const out: SectionLine[] = [];
-  if (c.names.length > 1) {
-    out.push({ label: "Also called", value: c.names.slice(1).join(", "), use: null });
-  }
-  if (c.title?.trim()) out.push({ label: "Title", value: c.title, use: titleValue(c.title) });
-  if (c.org?.trim()) out.push({ label: "Organization", value: c.org, use: orgValue(c.org) });
-  for (const d of c.details ?? []) out.push({ ...d, use: detailValue(d) });
-  if (c.note?.trim()) {
-    const note = c.note.trim();
-    out.push({ label: "Note", value: note, use: { part: "note", value: note } });
-  }
-  if (c.seen) {
-    const items = `${c.seen.items} ${c.seen.items === 1 ? "item" : "items"}`;
-    const last = c.seen.last_at ? `, last ${stamp(c.seen.last_at)}` : "";
-    out.push({ label: "Seen", value: `${items}${last}`, use: null });
-  }
+/** What a source says beyond the name and the handles, in reading order:
+ *  its other names, its title and organization, and the rest. Empty parts
+ *  are left out. */
+export function sectionLines(c: NormalizedContact): SaidLine[] {
+  const out: SaidLine[] = [];
+  if (c.names.length > 1) out.push({ label: "Also called", value: c.names.slice(1).join(", ") });
+  if (c.title?.trim()) out.push({ label: "Title", value: c.title });
+  if (c.org?.trim()) out.push({ label: "Organization", value: c.org });
+  out.push(...(c.details ?? []));
+  if (c.note?.trim()) out.push({ label: "Note", value: c.note.trim() });
   return out;
+}
+
+/** How much of the source they wrote, in words; null for nothing. `stamp`
+ *  writes a stamp for reading. */
+export function wroteText(c: NormalizedContact, stamp: (iso: string) => string): string | null {
+  if (!c.seen?.items) return null;
+  const items = `${c.seen.items} ${c.seen.items === 1 ? "item" : "items"}`;
+  return `wrote ${items}${c.seen.last_at ? `, last ${stamp(c.seen.last_at)}` : ""}`;
+}
+
+const FIELD_LABELS: Record<FieldKind, string> = {
+  email: "Email",
+  phone: "Phone",
+  organization: "Organization",
+  title: "Title",
+  birthday: "Birthday",
+  address: "Address",
+  url: "Website",
+  other: "Other",
+};
+
+/** What your contact holds beyond its name, its photo and its handles: its
+ *  fields, less those that are one of its handles, and its note. */
+export function savedLines(saved: ContactEdit, mine: NormalizedContact): SaidLine[] {
+  const held = new Set(mine.handles.map((h) => h.handle));
+  const fields = saved.fields
+    .filter((f) => !f.handle || !held.has(f.handle))
+    .map((f) => {
+      const kind = FIELD_LABELS[f.kind];
+      const label = f.kind === "other" ? f.label || kind : f.label ? `${kind} (${f.label})` : kind;
+      return { label, value: f.value };
+    });
+  const note = saved.note?.trim();
+  return [...fields, ...(note ? [{ label: "Note", value: note }] : [])];
 }
 
 /** Where one handle stands against the card's contact: on it (and maybe
@@ -369,14 +388,7 @@ export function othersWith(
   return (whoOf(handle)?.mine ?? []).filter((c) => c.key !== mine?.key);
 }
 
-const HANDLE_ACTIONS = [
-  "handle-add",
-  "handle-share",
-  "handle-move",
-  "handle-remove",
-  "handle-stopped",
-  "handle-works",
-] as const;
+const HANDLE_ACTIONS = ["handle-add", "handle-share", "handle-move", "handle-remove"] as const;
 export type HandleAction = (typeof HANDLE_ACTIONS)[number];
 
 export function isHandleAction(id: string): id is HandleAction {
@@ -397,12 +409,7 @@ export function handleMenu(
     case "none":
       return [{ id: "handle-add", label: `Add to ${model.title}`, separator: true }];
     case "this":
-      return [
-        { id: "handle-remove", label: "Not theirs", separator: true },
-        stoppedBy(model.mine, handle)
-          ? { id: "handle-works", label: "Works again" }
-          : { id: "handle-stopped", label: "No longer works" },
-      ];
+      return [{ id: "handle-remove", label: `Remove from ${model.title}`, separator: true }];
     case "other": {
       const others = othersWith(handle, model.mine, whoOf).map(nameOf).join(" and ");
       return [
@@ -413,22 +420,47 @@ export function handleMenu(
   }
 }
 
-/** The handles a source's record holds that no contact has: what its
- *  "Add its other handles" button puts on the card's contact. Left alone:
- *  one someone else holds, since adding it would take it from them, and
- *  one you said is not theirs. */
-export function linkableHandles(
-  section: PersonSection,
+/** A handle some source says is theirs and no contact has. */
+export type AlsoTheirs = {
+  handle: string;
+  shown: string;
+  label: string | null;
+  /** The sources that say so, the page's order. */
+  sources: string[];
+  card: { source_id: string; key: string };
+};
+
+/** The handles the sources say are your contact's that are on nobody:
+ *  what the page offers to add. Left out: one someone else holds, since
+ *  adding it would take it from them; one you took off this contact; and
+ *  what a record found only by a shared handle lists, since it may be the
+ *  other person's. */
+export function alsoTheirs(
   model: PersonModel,
   whoOf: (handle: string) => Who | undefined,
-  notTheirs: ReadonlySet<string>,
-): string[] {
+  takenOff: ReadonlySet<string>,
+): AlsoTheirs[] {
   const { mine } = model;
-  if (!mine || section.contact.kind !== "person") return [];
-  return recordHandles(section.contact, model.fullNumbers)
-    .filter((h) => h.sure && !notTheirs.has(h.handle))
-    .map((h) => h.handle)
-    .filter((h) => linkState(h, mine, whoOf) === "none");
+  if (!mine) return [];
+  const out = new Map<string, AlsoTheirs>();
+  for (const s of model.sections) {
+    if (s.contact.kind !== "person") continue;
+    if (s.via.length > 0 && s.via.every((h) => othersWith(h, mine, whoOf).length > 0)) continue;
+    for (const h of recordHandles(s.contact, model.fullNumbers)) {
+      if (!h.sure || takenOff.has(h.handle)) continue;
+      if (linkState(h.handle, mine, whoOf) !== "none") continue;
+      const had = out.get(h.handle);
+      if (!had) {
+        const card = { source_id: s.contact.source_id, key: s.contact.key };
+        const { handle, shown, label } = h;
+        out.set(handle, { handle, shown, label, sources: [s.sourceId], card });
+      } else {
+        if (!had.sources.includes(s.sourceId)) had.sources.push(s.sourceId);
+        had.label ??= h.label;
+      }
+    }
+  }
+  return [...out.values()];
 }
 
 /** Every handle the page shows or offers, for asking who each belongs to. */

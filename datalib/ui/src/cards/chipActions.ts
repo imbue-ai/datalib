@@ -315,7 +315,7 @@ function ownMenuOf(chip: Chip): ChipEntry[] {
     }
     case "page": {
       const add: ChipEntry[] = hasContactsApp()
-        ? [{ id: "add", label: "Add to contacts…", separator: true }]
+        ? [{ id: "add", label: "Add to a contact…", separator: true }]
         : [];
       return withLocate(ref, [
         { id: "open", label: "Open" },
@@ -424,10 +424,10 @@ function subjectOf(ref: PersonRef): string {
   }
 }
 
-/** The person a chip just opened, as their page's source names them. Their
- *  page takes the keyboard from it, so Enter adds them; a page opened any
- *  other way leaves it alone. */
-export const justOpened = shallowRef<{ subject: string } | null>(null);
+/** The person a chip just opened, as their page's source names them, and
+ *  whether to add them. Their page takes the keyboard from it, so Enter
+ *  adds them; a page opened any other way leaves it alone. */
+export const justOpened = shallowRef<{ subject: string; adding: boolean } | null>(null);
 
 /** Open what a chip names, or the problems behind the count in it that
  *  was pressed; false for one that names nothing to open. A node chip's
@@ -436,6 +436,7 @@ export function openChip(
   { ref, onCount }: Chip,
   seenIn: string | null,
   openCard: (source: string) => void,
+  adding = false,
 ): boolean {
   if (ref.kind === "node") {
     const id = parseNode(ref.uri);
@@ -457,7 +458,7 @@ export function openChip(
   const source = chipCardSource(ref, seenIn);
   if (!source) return false;
   const person = ref.kind === "person" || ref.kind === "contact" || ref.kind === "page";
-  justOpened.value = person ? { subject: subjectOf(ref) } : null;
+  justOpened.value = person ? { subject: subjectOf(ref), adding } : null;
   openCard(source);
   return true;
 }
@@ -531,7 +532,7 @@ export async function runChipAction(id: ChipEntryId, chip: Chip, host: ChipHost)
   switch (id) {
     case "open":
     case "add":
-      openChip(chip, host.seenIn ?? null, host.openCard);
+      openChip(chip, host.seenIn ?? null, host.openCard, id === "add");
       return;
     case "annotate": {
       const target = annotationTarget(ref);

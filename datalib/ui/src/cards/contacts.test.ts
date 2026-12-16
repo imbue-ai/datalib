@@ -19,13 +19,10 @@ import {
   addedSummary,
   rewriteChipsForCopy,
   suggestedName,
-  todayPartialDate,
   chipAnchors,
   searchQueryFor,
   movesPeople,
-  draftOf,
-  saveDraft,
-  setContactPhoto,
+  renameContact,
   people,
   linkHandle,
   unlinkHandle,
@@ -178,7 +175,7 @@ describe("chipMenu", () => {
       "Copy “Will Riker”",
       "Copy “Will Riker <riker@enterprise.org>”",
       "Everything with Will Riker",
-      "Add to contacts…",
+      "Add to a contact…",
     ]);
     expect(unlinked.filter((e) => e.separator).map((e) => e.id)).toEqual([
       "compose",
@@ -331,12 +328,6 @@ describe("suggestedName", () => {
   });
 });
 
-describe("todayPartialDate", () => {
-  it("is a full local date", () => {
-    expect(todayPartialDate(new Date(2026, 0, 5))).toBe("2026-01-05");
-  });
-});
-
 describe("isAbsent", () => {
   /** With no contacts app configured the gateway answers 502 in JSON, and
    *  the quotes in its message arrive escaped; reading the raw text for
@@ -466,60 +457,37 @@ describe("identifierLook", () => {
 });
 
 describe("the card's edit calls", () => {
-  type Sent = { url: string; method: string; type: string | null; body: unknown };
-  function answer(status: number, body: unknown): Sent[] {
+  type Sent = { url: string; body: unknown };
+  function answer(body: unknown): Sent[] {
     const sent: Sent[] = [];
     vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
-      const headers = (init?.headers ?? {}) as Record<string, string>;
-      sent.push({
-        url,
-        method: init?.method ?? "GET",
-        type: headers["content-type"] ?? null,
-        body: init?.body,
-      });
-      return new Response(JSON.stringify(body), { status });
+      sent.push({ url, body: init?.body ? JSON.parse(init.body as string) : null });
+      return new Response(JSON.stringify(body), { status: 200 });
     });
     return sent;
   }
   afterEach(() => vi.unstubAllGlobals());
 
-  it("reads a contact with no draft as none, not as a failure", async () => {
-    answer(404, { error: "c1 has no draft" });
-    expect(await draftOf("c1")).toBeNull();
-  });
-
-  it("names the published commit the card showed when it saves, and what is whose", async () => {
-    const sent = answer(200, { outcome: "saved", commit: "abc" });
-    const held = { "tel:+15550123456": "share" as const };
-    expect(await saveDraft("c 1", "seen-hash", held)).toEqual({ outcome: "saved", commit: "abc" });
+  it("renames a contact at once, with no draft", async () => {
+    const sent = answer({ found: true });
+    await renameContact("c1", "Number One");
     expect(sent).toEqual([
       {
-        url: "/applet/datalib_contacts/contact/c%201/draft/save",
-        method: "POST",
-        type: "application/json",
-        body: JSON.stringify({ seen: "seen-hash", held }),
+        url: "/applet/datalib_contacts/rename",
+        body: { contact_id: "c1", name: "Number One" },
       },
     ]);
   });
 
   it("links a handle with the label and the card it came from", async () => {
-    const sent = answer(200, { ok: true });
+    const sent = answer({ ok: true });
     const from = { label: "work", copied_from: { source_id: "contacts", key: "riker.vcf" } };
     await linkHandle("email:riker@enterprise.test", "c1", undefined, from);
-    expect(JSON.parse(sent[0]!.body as string)).toEqual({
+    expect(sent[0]!.body).toEqual({
       handle: "email:riker@enterprise.test",
       contact_id: "c1",
       ...from,
     });
-  });
-
-  it("sends a photo as its own bytes and type, not as JSON", async () => {
-    const sent = answer(200, { photo_url: "/applet/datalib_contacts/photo/c1?v=1" });
-    const photo = new Blob(["png"], { type: "image/png" });
-    await setContactPhoto("c1", photo);
-    expect(sent[0]).toMatchObject({ url: "/applet/datalib_contacts/photo/c1", method: "PUT" });
-    expect(sent[0]!.type).toBe("image/png");
-    expect(sent[0]!.body).toBe(photo);
   });
 });
 

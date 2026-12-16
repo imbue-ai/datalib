@@ -1,8 +1,8 @@
 <script setup lang="ts">
-// Unfiled, the contacts card's second tab: everyone who wrote something
-// and is on no contact, most first (`GET …/people/unfiled`). Select rows
-// and Add to contacts makes each a contact with every handle a source
-// ties to them (`peopleToAdd`). A sender marked not real is left out
+// *Not in contacts*, the contacts card's second tab: everyone the sources
+// know who is on no contact, whoever wrote the most first
+// (`GET …/people/unfiled`). Select rows and *Add to contacts* makes each
+// a contact with every handle a source ties to them (`peopleToAdd`). A sender marked not real is left out
 // unless asked for. docs/dev/contacts.md § "The contacts list".
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef } from "vue";
 import type { ColumnSpec } from "@/api";
@@ -91,7 +91,7 @@ function addSelected() {
 }
 
 /// Hide a sender: the person files them out of the Annotations app's
-/// label with the role `real` (spam), so Unfiled leaves them out; or,
+/// label with the role `real` (spam), so this list leaves them out; or,
 /// shown again, files them in.
 async function setReal(targets: UnfiledRow[], real: boolean) {
   try {
@@ -177,9 +177,13 @@ onBeforeUnmount(() => {
         class="contacts-input"
         type="search"
         placeholder="Filter by name or handle"
-        aria-label="Filter unfiled people"
+        aria-label="Filter people not in contacts"
       />
-      <select v-model="sort" class="contacts-input contacts-sort" aria-label="Sort unfiled people">
+      <select
+        v-model="sort"
+        class="contacts-input contacts-sort"
+        aria-label="Sort people not in contacts"
+      >
         <option v-for="s in LIST_SORTS" :key="s.sort" :value="s.sort">{{ s.label }}</option>
       </select>
       <span v-if="loaded" class="contacts-count">
@@ -197,7 +201,7 @@ onBeforeUnmount(() => {
     <div v-if="error" class="contacts-error">{{ error }}</div>
     <p v-if="!loaded && !error" class="contacts-empty">Loading…</p>
     <p v-if="loaded && !error && rows.length === 0" class="contacts-empty">
-      Everyone who wrote something here is in your contacts.
+      Everyone your sources know is in your contacts.
     </p>
     <div class="contacts-grid">
       <TableGrid

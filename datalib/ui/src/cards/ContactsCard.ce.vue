@@ -7,7 +7,7 @@
 // opens the person card, a right-click offers the card, everything with
 // them, copying the name, merging the selected rows into the one
 // clicked, and deleting. A new contact is made from the box at the top.
-// Unfiled lists everyone else who wrote (`UnfiledList.ce.vue`). While an
+// *Not in contacts* lists everyone else (`UnfiledList.ce.vue`). While an
 // agent's suggestions wait, a banner opens them (`SuggestionsList.ce.vue`).
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef } from "vue";
 import { copyToClipboard } from "@/clipboard";
@@ -53,17 +53,18 @@ const props = defineProps<{ ctx: CardCtx }>();
 props.ctx.setTitle("Contacts");
 props.ctx.setHelp(`
 <p>The people you have added, and nobody else: no source fills this list.
-To add someone, double-click them anywhere and choose <em>Add to
-contacts</em>, pick them from <b>Unfiled</b>, or type a new name above.
-Double-click a row for the person's page: your contact, and what every
-source says about them. Right-click for everything with them, or to
-delete the contact. To merge duplicates, select them all and right-click
-the one to keep.</p>
+A contact is a name and the handles you put on it. To add someone,
+double-click them anywhere and choose <em>Add to a contact…</em>, pick
+them from <b>Not in contacts</b>, or type a new name above. Double-click a
+row for the person's page: their handles, which you add to and remove
+from there, and what every source says about them. Right-click for
+everything with them, or to delete the contact. To merge duplicates,
+select them all and right-click the one to keep.</p>
 <p><em>Items</em> is how much someone wrote, which is what
 <code>from:</code> finds, and <em>Last</em> when they last did; sort by
 either, or by name.</p>
-<p><b>Unfiled</b> lists everyone else who wrote something here, the most
-first. Select some and <em>Add selected to contacts</em>: each comes with
+<p><b>Not in contacts</b> lists everyone else your sources know, whoever
+wrote the most first. Select some and <em>Add selected to contacts</em>: each comes with
 every handle a source says is theirs. Right-click a sender and <em>Hide
 this sender</em> to say they are not real (spam). Senders you or an agent
 marked not real are left out unless you ask for them.</p>
@@ -164,6 +165,12 @@ async function create() {
   } finally {
     creating.value = false;
   }
+}
+
+/** Every person's card in the sources: select some and right-click to add
+ *  them. */
+function openAddressBooks() {
+  props.ctx.host.open(searchSource(filterToken("kind", "Contact", false)));
 }
 
 function openPerson(row: ContactRow) {
@@ -282,7 +289,7 @@ onBeforeUnmount(() => {
         :aria-selected="mode === 'unfiled'"
         @click="mode = 'unfiled'"
       >
-        Unfiled
+        Not in contacts
       </button>
     </div>
     <UnfiledList v-if="!absent && mode === 'unfiled'" :ctx="props.ctx" @added="load" />
@@ -332,8 +339,14 @@ onBeforeUnmount(() => {
       <div v-if="error" class="contacts-error">{{ error }}</div>
       <p v-if="!loaded && !error" class="contacts-empty">Loading…</p>
       <p v-if="loaded && !error && rows.length === 0" class="contacts-empty">
-        No contacts yet. Double-click anyone in a message and choose <em>Add to contacts</em>, or
-        pick people from <b>Unfiled</b>.
+        No contacts yet: nobody is one until you add them. Pick people from
+        <button type="button" class="contacts-link" @click="mode = 'unfiled'">
+          Not in contacts
+        </button>
+        or from
+        <button type="button" class="contacts-link" @click="openAddressBooks">
+          your address books</button
+        >, or double-click anyone in a message and choose <em>Add to a contact…</em>
       </p>
       <div class="contacts-grid">
         <TableGrid
@@ -426,6 +439,17 @@ onBeforeUnmount(() => {
   background: var(--datalib-surface);
   color: var(--datalib-fg);
   cursor: pointer;
+}
+.contacts-link {
+  font: inherit;
+  padding: 0;
+  border: none;
+  background: none;
+  color: var(--datalib-accent);
+  cursor: pointer;
+}
+.contacts-link:hover {
+  text-decoration: underline;
 }
 .contacts-button:disabled {
   cursor: default;

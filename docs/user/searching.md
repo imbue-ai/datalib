@@ -407,10 +407,10 @@ that can say which person is you. `me` matches:
   phone's message backup, an AI chat), and, in a phone's backup, the
   recipient of every message someone else sent you;
 - every handle a source says belongs to the account it mirrors;
-- every handle linked to a contact you marked as you: tick *This is
-  me* under *Your contact* on its person card. Link an old address, a
-  second number or your Notion user to that contact and `me` finds
-  them too, from the next search on.
+- every handle on a contact you marked as you: choose *This is me* from
+  the ⋯ menu on its page. Add an old address, a second number or your
+  Notion user to that contact and `me` finds them too, from the next
+  search on.
 
 A handle counts in every source once one source has said it is yours.
 If your mailbox is `picard@enterprise.org`, a calendar event organized
