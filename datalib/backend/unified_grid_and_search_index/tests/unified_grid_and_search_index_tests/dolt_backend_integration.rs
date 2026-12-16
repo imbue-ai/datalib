@@ -4,7 +4,6 @@ use datalib_query::table::SearchTable;
 use datalib_schema::data_nodes::PLACE_INDEX;
 use datalib_schema::data_nodes::UNDER_INDEXES;
 use datalib_schema::datalib_nodes::{DatalibNode, DatalibNodeColumn, INDEXES as GRID_INDEXES};
-use datalib_schema::problems::{Outcome, Problem, ProblemRow, Reason, Scope, Stage};
 use datalib_schema::providers::Provider;
 use datalib_sql::{test_sql, test_sql_id, Sql};
 use datalib_table::BulkUpsertable;
@@ -16,9 +15,8 @@ use datalib_unified_grid_and_search_index::dolt_repo::{listing_sql, DoltRepo};
 use datalib_unified_grid_and_search_index::grid_columns::GridColumn;
 use datalib_unified_grid_and_search_index::group::{group_sql, where_within, Within};
 use datalib_unified_grid_and_search_index::kind_columns::RowValue;
-use datalib_unified_grid_and_search_index::problems::{Ids, ProblemsQuery};
 use datalib_unified_grid_and_search_index::query::{parse_query, ParsedQuery};
-use datalib_unified_grid_and_search_index::repo::{DocumentStore, IndexRepo, LocatedProblem};
+use datalib_unified_grid_and_search_index::repo::{DocumentStore, IndexRepo};
 use datalib_unified_grid_and_search_index::sort::Sort;
 use datalib_unified_grid_and_search_index::view;
 use std::path::{Path, PathBuf};
@@ -44,13 +42,17 @@ pub(crate) async fn commit(writer: &sqlx::SqlitePool, _what: &str) {
         .expect("raise the generation");
 }
 
-/// What the step does at the end of each pass: copy every step's
-/// problems under `root` into the index the problems grid reads.
-pub(crate) async fn copy_problems(writer: &sqlx::SqlitePool, root: &Path) {
+/// What the step does at the end of each pass: file the problems under
+/// `root` that no render store files. How many it wrote.
+pub(crate) async fn file_problems(writer: &sqlx::SqlitePool, root: &Path) -> usize {
     let lock = datalib_etl_render::grid_index::WriteLock::for_index(writer.clone());
     datalib_etl_render::grid_index::step_problems::copy(&lock, root)
         .await
         .expect("copy the steps' problems into the index");
+    datalib_etl_render::grid_index::problem_filing::file(writer, None)
+        .await
+        .expect("file the steps' problems")
+        .written
 }
 
 /// The INSERT the index itself uses, from the derived column list, so the
@@ -618,7 +620,7 @@ async fn every_wire_field_survives_the_round_trip() {
     }
     // Set from the card `contact_records` holds for the row's document,
     // which this one has none of, or what only a problem has.
-    let not_the_rows = ["contact", "severity", "code", "step_id"];
+    let not_the_rows = ["contact", "severity", "code", "step_id", "muted"];
     for (key, value) in wire.as_object().unwrap() {
         if not_the_rows.contains(&key.as_str()) {
             continue;
@@ -1221,128 +1223,6 @@ async fn a_narrowing_to_documents_reads_their_index_alone() {
         let (sql, _) = matching_sql("datalib_nodes", KEPT_ROWS, &parse_query(q));
         assert!(!sql.contains("INDEXED BY"), "{q:?}: {sql}");
     }
-}
-
-/// The problems banner reads the problems a source's step keeps, and
-/// the table the index's copy of them, located through the same read
-/// transaction as the grid: a problem the step recorded is there, by
-/// query and by document.
-#[tokio::test]
-async fn a_committed_problem_is_read_back_by_query_and_by_document() {
-    let db_path = unique_db_path();
-    let root = Arc::new(db_path.parent().unwrap().to_path_buf());
-    let repo = DoltRepo::open(root.clone()).await.unwrap();
-    let writer = writer(&root).await;
-    let document = DatalibNode {
-        name: Some("Away team".to_string()),
-        ..chat_row("md-1", "slack")
-    };
-    insert_rows(&writer, &[document]).await;
-    let row = ProblemRow::new(
-        "slack",
-        Stage::DatalibNode,
-        Scope::Markdown("md-1"),
-        Some("row-1"),
-        Outcome::Nulled,
-        Problem::field("created_at", Reason::CoercionFailed, "yesterday"),
-        Some(1),
-    );
-    commit(&writer, "rows").await;
-    let row = step_problems(&root, "slack/render_markdown", &[row])
-        .await
-        .remove(0);
-    copy_problems(&writer, &root).await;
-
-    let listing = repo
-        .problem_keys(&ProblemsQuery::parse(""), &Ids::Any, &[], &[])
-        .await
-        .unwrap();
-    let all = repo.problems_by_keys(&listing.uuids).await.unwrap();
-    assert_eq!(
-        all,
-        vec![LocatedProblem {
-            row: row.clone(),
-            document_uuid: Some("md-1".into()),
-            document_title: Some("Away team".into()),
-        }]
-    );
-    assert_eq!(repo.document_problems("md-1").await.unwrap(), vec![row]);
-    assert!(repo.document_problems("md-2").await.unwrap().is_empty());
-}
-
-/// `rows` in `step`'s own `problems.sqlite`, written as a step that
-/// sends `problem` lines has the runner write them; each as stored,
-/// stamped, in the order given.
-async fn step_problems(root: &Path, step: &str, rows: &[ProblemRow]) -> Vec<ProblemRow> {
-    let stamp = datalib_time::split_stamp("2370-01-01T00:00:00+02:00");
-    let mut file = datalib_step_problems::StepFile::open(root, step, stamp)
-        .await
-        .unwrap();
-    file.record(rows.to_vec()).await.unwrap();
-    file.finish(&[], datalib_step_problems::Ended::Succeeded)
-        .await
-        .unwrap();
-    let stored = datalib_step_problems::read(&datalib_step_problems::file_of(root, step))
-        .await
-        .unwrap();
-    rows.iter()
-        .map(|r| {
-            stored
-                .iter()
-                .find(|s| s.problem_uuid == r.problem_uuid)
-                .cloned()
-                .expect("stored")
-        })
-        .collect()
-}
-
-/// A download's problem knows only its raw entity; the one whose item is
-/// a row of a document is located at that document, in the table and in
-/// the document's banner, and one whose item the index lacks is at none.
-#[tokio::test]
-async fn an_entity_problem_is_located_at_its_items_document() {
-    let db_path = unique_db_path();
-    let root = Arc::new(db_path.parent().unwrap().to_path_buf());
-    let repo = DoltRepo::open(root.clone()).await.unwrap();
-    let writer = writer(&root).await;
-    let message = DatalibNode::builder()
-        .uuid("msg-2")
-        .provider(Provider::Slack)
-        .kind(datalib_schema::kinds::Kind::new("Slack Message"))
-        .source_label("Slack")
-        .words("a file")
-        .document_uuid(Some("md-2".to_string()))
-        .build()
-        .unwrap();
-    insert_rows(&writer, &[chat_row("md-2", "slack"), message]).await;
-    let fetch_failed = |key: &str, item: &str| {
-        ProblemRow::new(
-            "slack",
-            Stage::Fetch,
-            Scope::Entity(key),
-            Some(item),
-            Outcome::Ok,
-            Problem::record(Reason::FetchFailed, "curl: (22) 403"),
-            None,
-        )
-    };
-    let located = fetch_failed("slack_attachments:T1#C1#1.1#F1", "msg-2");
-    let lost = fetch_failed("slack_attachments:T1#C1#2.2#F2", "not-in-the-index");
-    commit(&writer, "rows").await;
-    let stored = step_problems(&root, "slack/ingest", &[located, lost]).await;
-    let (located, lost) = (stored[0].clone(), stored[1].clone());
-    copy_problems(&writer, &root).await;
-
-    let keys = [located.problem_uuid.clone(), lost.problem_uuid.clone()];
-    let documents: Vec<Option<String>> = repo
-        .problems_by_keys(&keys)
-        .await
-        .unwrap()
-        .into_iter()
-        .map(|p| p.document_uuid)
-        .collect();
-    assert_eq!(documents, [Some("md-2".to_string()), None]);
-    assert_eq!(repo.document_problems("md-2").await.unwrap(), vec![located]);
 }
 
 /// `place:<cell>` finds the rows located in a cell by H3's parent links;

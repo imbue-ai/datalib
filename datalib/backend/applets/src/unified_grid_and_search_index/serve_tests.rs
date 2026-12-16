@@ -2068,51 +2068,29 @@ fn what_the_sources_said_of_a_thing_is_read_off_its_terms() {
     child.kill().ok();
 }
 
-/// After an upgrade that moved the mutes store up its ladder, the Manage
-/// counts were not drawn until a read of the problems grid or a mute made
-/// this applet open the store. Started, it climbs the store before it
-/// says it is ready, and the counts `datalib-http` makes read it.
+/// After an upgrade that moved the mutes store up its ladder, no search
+/// could read it until a mute made this applet open it. Started, it climbs
+/// the store before it says it is ready, and what was muted still is.
 #[test]
 fn a_mutes_store_in_the_previous_shape_is_climbed_when_the_applet_starts() {
-    use datalib_problem_mutes::{counter_of, Counted, Tally, Writing};
-    use datalib_problems::{
-        CountedBy, Outcome, Problem, ProblemRow, Reason, Scope, Severity, Stage,
-    };
-
     let root = tempfile::tempdir().unwrap();
     datalib_search_fixture::copy_grid_index(root.path());
-    let warning = |key: &str| {
-        ProblemRow::new(
-            "enterprise",
-            Stage::Parse,
-            Scope::Entity(key),
-            None,
-            Outcome::Dropped,
-            Problem::record(Reason::RenderFailed, key).severity(Severity::Warning),
-            None,
-        )
-    };
-    let shown = warning("logs:1");
-    let muted = warning("logs:2");
     let rt = tokio::runtime::Runtime::new().unwrap();
-    let counts = || rt.block_on(datalib_problem_mutes::counts(root.path(), &Writing::new()));
-    rt.block_on(async {
-        let stamp = datalib_time::split_stamp("2370-01-01T00:00:00+02:00");
-        let mut file =
-            datalib_step_problems::StepFile::open(root.path(), "enterprise/render_markdown", stamp)
-                .await
-                .unwrap();
-        file.record(vec![shown, muted.clone()]).await.unwrap();
-        file.finish(&[], datalib_step_problems::Ended::Succeeded)
-            .await
-            .unwrap();
-        super::mutes::tests::store_before_rung_1(root.path(), &[&muted.problem_uuid]).await;
+    let problem: String = rt.block_on(async {
+        let path = datalib_runtime::layout::grid_index_db(root.path());
+        let pool = datalib_pin::open_reader(&path).await.unwrap();
+        let problem: String = datalib_sql::test_sql!(
+            "SELECT problem_uuid FROM step_problems WHERE severity = 'warning' \
+             ORDER BY problem_uuid LIMIT 1"
+        )
+        .query_scalar()
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        pool.close().await;
+        super::mutes::tests::store_before_rung_1(root.path(), &[&problem]).await;
+        problem
     });
-    let refused = counts().expect_err("a store before rung 1 was read");
-    assert!(
-        datalib_store_meta::other_shape(&refused).is_some(),
-        "{refused:#}"
-    );
 
     let socket = Socket::new();
     let mut child = applet(&socket)
@@ -2124,17 +2102,13 @@ fn a_mutes_store_in_the_previous_shape_is_climbed_when_the_applet_starts() {
         .spawn()
         .expect("start the applet");
     wait_until_ready(&mut child);
-
-    let counted = counts()
-        .unwrap_or_else(|e| panic!("the counts were not served: {e:#}"))
-        .expect("a count");
-    let t = |errors, warnings| Tally { errors, warnings };
+    let (status, found) = get(&socket, "/search?q=muted:yes", Some(SECRET));
+    assert_eq!(status, 200, "{found}");
+    assert_eq!(found["errors"], serde_json::Value::Null, "{found}");
+    assert_eq!(found["total"], 1, "{found}");
     assert_eq!(
-        counted[&counter_of("enterprise", CountedBy::Render)],
-        Counted {
-            shown: t(0, 1),
-            muted: t(0, 1)
-        }
+        found["rows"][0]["uuid"],
+        datalib_id::problem_node_id(&problem)
     );
 
     drop(child.stdin.take());

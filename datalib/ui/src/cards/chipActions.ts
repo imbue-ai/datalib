@@ -39,6 +39,7 @@ import {
   entities,
   entryOf,
   entityCardSource,
+  entityProblemsSource,
   entityCopyText,
   entityLogSource,
   entityMenu,
@@ -69,7 +70,12 @@ export type { ChipRef };
 
 /** A chip as it was drawn: what it names, and the name its producer
  *  showed before the resolver answered. */
-export type Chip = { ref: AnyChipRef; shownAs: string };
+export type Chip = {
+  ref: AnyChipRef;
+  shownAs: string;
+  /** The press was on the red or amber count in it, not on its name. */
+  onCount?: boolean;
+};
 
 /** Every menu entry any chip offers, in the one order every menu shows
  *  them: open what it names first (the double-click's card) and a step's
@@ -192,8 +198,15 @@ export function chipElAt(target: EventTarget | null | undefined): HTMLElement | 
   return el?.closest?.<HTMLElement>(CHIP_SELECTOR) ?? null;
 }
 
-/** What a chip element names. */
-export function chipOf(el: HTMLElement): Chip | null {
+/** What a chip element names, and, given where in it a press landed,
+ *  whether that was one of its counts. */
+export function chipOf(el: HTMLElement, at?: EventTarget | null): Chip | null {
+  const chip = namedBy(el);
+  const onCount = !!(at as Element | null | undefined)?.closest?.(".chip-count");
+  return chip && onCount ? { ...chip, onCount } : chip;
+}
+
+function namedBy(el: HTMLElement): Chip | null {
   const shownAs = el.dataset.shownAs ?? "";
   if (el.dataset.entity) return { ref: { kind: "entity", uri: el.dataset.entity }, shownAs };
   if (el.dataset.handle) return { ref: { kind: "person", handle: el.dataset.handle }, shownAs };
@@ -416,10 +429,11 @@ function subjectOf(ref: PersonRef): string {
  *  other way leaves it alone. */
 export const justOpened = shallowRef<{ subject: string } | null>(null);
 
-/** Open what a chip names; false for one that names nothing to open. A
- *  node chip's card opens once `nodes` has said what the node is. */
+/** Open what a chip names, or the problems behind the count in it that
+ *  was pressed; false for one that names nothing to open. A node chip's
+ *  card opens once `nodes` has said what the node is. */
 export function openChip(
-  ref: AnyChipRef,
+  { ref, onCount }: Chip,
   seenIn: string | null,
   openCard: (source: string) => void,
 ): boolean {
@@ -435,7 +449,7 @@ export function openChip(
     // have answered yet for a chip drawn a moment ago.
     justOpened.value = null;
     void entities.ask([ref.uri]).then(() => {
-      const source = entityCardSource(ref.uri);
+      const source = (onCount && entityProblemsSource(ref.uri)) || entityCardSource(ref.uri);
       if (source) openCard(source);
     });
     return true;
@@ -517,7 +531,7 @@ export async function runChipAction(id: ChipEntryId, chip: Chip, host: ChipHost)
   switch (id) {
     case "open":
     case "add":
-      openChip(ref, host.seenIn ?? null, host.openCard);
+      openChip(chip, host.seenIn ?? null, host.openCard);
       return;
     case "annotate": {
       const target = annotationTarget(ref);

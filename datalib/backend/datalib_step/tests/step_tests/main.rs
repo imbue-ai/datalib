@@ -21,7 +21,6 @@ mod no_op_ingest;
 mod offline;
 mod photo_render_units;
 mod probe;
-mod reset;
 mod run_record;
 mod runtime_fetch;
 mod scan_progress;

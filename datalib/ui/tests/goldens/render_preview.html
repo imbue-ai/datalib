@@ -1525,14 +1525,11 @@ time.date-from-t0 {
 .problem-warning .problem-severity {
   color: var(--datalib-log-warn);
 }
-.problem-info .problem-severity {
-  color: var(--datalib-muted);
-}
 .problem-text {
   flex: 1 1 auto;
   min-width: 0;
 }
-/* Muted from the problems grid: still listed, faded. */
+/* Muted from a search: still listed, faded. */
 .problem-muted {
   opacity: 0.6;
 }
@@ -1557,17 +1554,6 @@ time.date-from-t0 {
 .problem-jump {
   color: inherit;
   text-decoration: underline dotted;
-}
-.problem-sample {
-  display: inline-block;
-  margin-left: 0.4rem;
-  font-size: 0.75rem;
-  opacity: 0.8;
-  max-width: 100%;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  vertical-align: bottom;
 }
 /* The remote-images banner: above the body with the problems, since
    what the document would fetch from elsewhere is something to know

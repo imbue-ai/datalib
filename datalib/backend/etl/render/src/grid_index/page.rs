@@ -208,6 +208,27 @@ fn rows_written(md: &RenderedDocument, store: Store) -> Vec<DatalibNode> {
         .collect()
 }
 
+const DELETE_DROPPED_ROWS: Sql = sql!(
+    "etl.render.grid.delete_rows_documents_dropped",
+    "DELETE FROM datalib_nodes INDEXED BY nodes_by_document \
+      WHERE document_uuid IN (SELECT DISTINCT value ->> 0 FROM json_each(?1)) \
+        AND (document_uuid, uuid) NOT IN \
+            (SELECT value ->> 0, value ->> 1 FROM json_each(?1)) \
+     RETURNING uuid"
+);
+
+/// The same in the index, which keeps the problems it filed in a document
+/// (`super::problem_filing`): the render that writes it knows none of them.
+const DELETE_DROPPED_ROWS_BUT_PROBLEMS_FILED_HERE: Sql = sql!(
+    "etl.render.grid.delete_rows_documents_dropped_but_problems_filed_here",
+    "DELETE FROM datalib_nodes INDEXED BY nodes_by_document \
+      WHERE document_uuid IN (SELECT DISTINCT value ->> 0 FROM json_each(?1)) \
+        AND (document_uuid, uuid) NOT IN \
+            (SELECT value ->> 0, value ->> 1 FROM json_each(?1)) \
+        AND uuid NOT IN (SELECT uuid FROM problems_filed_here) \
+     RETURNING uuid"
+);
+
 /// Each document's rows: only the rows it no longer has are deleted, the
 /// rest are written where they differ, and one that did not change is not
 /// written at all. A uuid another document holds is decided by who wrote
@@ -228,14 +249,10 @@ async fn put_datalib_nodes(
         .iter()
         .filter_map(|r| Some((r.document_uuid.as_deref()?, r.uuid.as_str())))
         .collect();
-    let gone: Vec<String> = sql!(
-        "etl.render.grid.delete_rows_documents_dropped",
-        "DELETE FROM datalib_nodes INDEXED BY nodes_by_document \
-          WHERE document_uuid IN (SELECT DISTINCT value ->> 0 FROM json_each(?1)) \
-            AND (document_uuid, uuid) NOT IN \
-                (SELECT value ->> 0, value ->> 1 FROM json_each(?1)) \
-         RETURNING uuid"
-    )
+    let gone: Vec<String> = match write_lock.store() {
+        Store::Render => DELETE_DROPPED_ROWS,
+        Store::Index => DELETE_DROPPED_ROWS_BUT_PROBLEMS_FILED_HERE,
+    }
     .query_scalar()
     .bind(serde_json::to_string(&held)?)
     .fetch_all(&mut *conn)

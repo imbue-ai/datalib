@@ -9,14 +9,15 @@ use std::collections::HashMap;
 use std::path::Path;
 
 use datalib_columns::{
-    source_catalog, ColumnSearch, ColumnSpec, ColumnType, DocumentLink, FreeTextMatch, Identity,
-    KeyValues, RowsSpec, SearchKeySpec, ValueSuggestion,
+    source_catalog, ColumnSearch, ColumnSpec, ColumnType, Identity, KeyValues, SearchKeySpec,
+    ValueSuggestion,
 };
 use datalib_handle::{Handle, HandleKind};
 use datalib_query::table::{Column, FreeText, SearchTable};
-use datalib_schema::datalib_nodes::{DatalibNode, DatalibNodeColumn};
+use datalib_schema::datalib_nodes::DatalibNode;
 use datalib_unified_grid_and_search_index::grid_columns::GridColumn;
 use datalib_unified_grid_and_search_index::kind_columns::KIND_COLUMNS;
+use datalib_unified_grid_and_search_index::query::{AT, MUTED, MUTED_WORDS};
 use datalib_unified_grid_and_search_index::search::{AboveNode, SearchRow, SubjectPerson};
 use datalib_unified_grid_and_search_index::terms_keys::{Cells, TERMS_KEYS};
 use datalib_unified_grid_and_search_index::under_node;
@@ -128,28 +129,24 @@ pub(crate) fn handle_mark(kind: HandleKind) -> &'static str {
 }
 
 pub fn columns() -> Vec<ColumnSpec> {
-    searchable::<GridColumn>(declared())
-}
-
-/// A search row opens its document at itself; a row with no document
-/// named opens as one.
-pub fn rows_spec() -> RowsSpec {
-    use DatalibNodeColumn as G;
-    RowsSpec {
-        row_key: G::Uuid.as_str(),
-        document: DocumentLink {
-            fields: &["document_uuid", "uuid"],
-            anchor: "uuid",
-        },
-        free_text: free_text_of::<DatalibNode>(),
-    }
-}
-
-pub fn free_text_of<T: SearchTable>() -> FreeTextMatch {
-    match T::FREE_TEXT {
-        FreeText::Ranked => FreeTextMatch::Ranked,
-        FreeText::Like(_) => FreeTextMatch::Like,
-    }
+    let mut columns = searchable::<GridColumn>(declared());
+    // No column of the index: `mutes::mark` fills it.
+    columns.push(ColumnSpec {
+        search: Some(ColumnSearch {
+            key: MUTED.into(),
+            field: "muted".into(),
+            partial: false,
+        }),
+        ..ColumnSpec::new("muted_chip", "Muted", ColumnType::Chips)
+            .describe(
+                "On a problem a person muted: someone has seen it and asked not to be told \
+                 again. It counts toward nothing until it changes or is unmuted. Right-click \
+                 problems to mute or unmute them; `muted:no` leaves the muted ones out.",
+            )
+            .hidden()
+            .unsorted()
+    });
+    columns
 }
 
 /// Every key `T`'s search reads (`datalib_unified_grid_and_search_index::query`), with
@@ -215,7 +212,7 @@ pub fn grid_keys() -> Vec<SearchKeySpec> {
         partial: true,
     }));
     keys.push(SearchKeySpec {
-        key: datalib_unified_grid_and_search_index::query::AT,
+        key: AT,
         aliases: &[],
         values: KeyValues::Node,
         partial: false,
@@ -229,6 +226,14 @@ pub fn grid_keys() -> Vec<SearchKeySpec> {
         },
         partial: false,
     }));
+    keys.push(SearchKeySpec {
+        key: MUTED,
+        aliases: &[],
+        values: KeyValues::Words {
+            words: MUTED_WORDS.to_vec(),
+        },
+        partial: false,
+    });
     keys.extend(under_node::names().map(|key| SearchKeySpec {
         key,
         aliases: &[],
@@ -711,6 +716,7 @@ impl Sources {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use datalib_schema::datalib_nodes::DatalibNodeColumn;
 
     /// A document's chip is its title, led by its source's mark, and
     /// named by its `datalib:node` URI; with no title it says so rather
@@ -1009,6 +1015,12 @@ mod tests {
             severity: Some("error".into()),
             code: Some("render_failed".into()),
             step_id: Some("slack/render_markdown".into()),
+            muted: Some("yes".into()),
+            muted_chip: vec![datalib_columns::Chip {
+                kind: datalib_columns::ChipKind::Metric,
+                text: "MUTED".into(),
+                title: "Muted by you".into(),
+            }],
             score: Some(0.5),
             link: Some("datalib:node/m-1".into()),
         };
@@ -1038,6 +1050,7 @@ mod tests {
             "upstream_entity_kind",
             "is_document",
             "link",
+            "muted",
         ];
         let specs = columns();
         for spec in &specs {
@@ -1056,6 +1069,10 @@ mod tests {
                 ColumnType::Identities => value.as_array().is_some_and(|all| {
                     all.iter()
                         .all(|v| v.get("id").is_some() && v.get("label").is_some())
+                }),
+                ColumnType::Chips => value.as_array().is_some_and(|all| {
+                    all.iter()
+                        .all(|v| v.get("kind").is_some() && v.get("text").is_some())
                 }),
                 other => panic!("column `{}`: no rule for {other:?} here yet", spec.field),
             };

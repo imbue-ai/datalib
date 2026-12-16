@@ -1,10 +1,8 @@
 load("@rules_rust//rust:defs.bzl", "rust_library", "rust_test")
 
-# Problem rows a person muted (`datalib_curated/datalib_problem_mutes/`):
-# the store's shape, its reads and writes over a pool the caller opened,
-# and the Manage counts over every step's problem rows. No ingest
-# machinery, so `datalib-http` reads it; the
-# `unified_grid_and_search_index` applet is its one writer. See README.md.
+# Problems a person muted (`datalib_curated/datalib_problem_mutes/`): the
+# store's shape, and its reads and writes over a pool the caller opened.
+# The `unified_grid_and_search_index` applet is its one writer. See README.md.
 rust_library(
     name = "datalib_problem_mutes",
     srcs = ["src/lib.rs"],
@@ -14,11 +12,10 @@ rust_library(
     visibility = ["//datalib:__subpackages__"],
     deps = [
         "//datalib/backend/decided_how:datalib_decided_how",
+        "//datalib/backend/id:datalib_id",
         "//datalib/backend/pin:datalib_pin",
-        "//datalib/backend/problems:datalib_problems",
         "//datalib/backend/runtime:datalib_runtime",
         "//datalib/backend/sql:datalib_sql",
-        "//datalib/backend/step_problems:datalib_step_problems",
         "//datalib/backend/store_meta:datalib_store_meta",
         # For the `BulkUpsertable` impl `PortableTable` generates.
         "//datalib/backend/table:datalib_table",
@@ -27,7 +24,6 @@ rust_library(
         "@datalib_crates//:serde",
         "@datalib_crates//:serde_json",
         "@datalib_crates//:sqlx",
-        "@datalib_crates//:tokio",
     ],
 )
 
@@ -38,5 +34,6 @@ rust_test(
     edition = "2021",
     deps = [
         "@datalib_crates//:tempfile",
+        "@datalib_crates//:tokio",
     ],
 )

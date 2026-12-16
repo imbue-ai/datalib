@@ -1,4 +1,4 @@
-// Muting problem rows a person has seen: select them in the problems grid
+// Muting problems a person has seen: select them in the table
 // the Dashboard's "Review" opens, right-click, Mute. "Review" opens on
 // exactly the rows the source's count counts, which leave out the muted
 // ones, so the rows leave the grid (still listed, marked, under
@@ -10,43 +10,22 @@ import { test, expect, type APIRequestContext, type Page } from "@playwright/tes
 import {
   actOnRowByUuid,
   backButton,
-  cardOf,
-  untilGridLoaded,
+  entryChip,
+  heldProblems,
+  problems,
+  problemsOf,
   searchMenuItem,
   selectRowByUuid,
   SEARCH_MENU,
   type GridApi,
-  entryChip,
+  type Problem,
 } from "./grid-helpers";
 
-const PROBLEMS = "/applet/unified_grid_and_search_index/problems";
+const MUTE = "/applet/unified_grid_and_search_index/problems/mute";
 
-type Problem = {
-  problem_uuid: string;
-  source_id: string;
-  severity: string;
-  stage: string;
-  muted: string;
-};
 type SyncRequest = { id: string; roots: string[]; state: string };
 
-async function problems(request: APIRequestContext, q: string): Promise<Problem[]> {
-  const r = await request.get(`${PROBLEMS}?q=${encodeURIComponent(q)}&limit=2000`);
-  expect(r.ok()).toBe(true);
-  return ((await r.json()) as { rows: Problem[] }).rows;
-}
-
-const ids = (rows: Problem[]) => rows.map((p) => p.problem_uuid).sort();
-
-/// The query a group's counts open with, as the server sends it.
-async function countedQuery(request: APIRequestContext, source: string): Promise<string> {
-  const r = await request.get("/api/manage/rows");
-  expect(r.ok()).toBe(true);
-  const rows = (await r.json()) as { rows: { key: string; problems_query: string | null }[] };
-  const query = rows.rows.find((x) => x.key === `group:${source}`)?.problems_query;
-  expect(query, `group:${source} counts some`).toBeTruthy();
-  return query!;
-}
+const ids = (rows: Problem[]) => rows.map((p) => p.uuid).sort();
 
 const isSelected = (page: Page, uuid: string) =>
   page.evaluate(
@@ -60,17 +39,17 @@ const lineOf = (page: Page, source: string) =>
     .locator(".row")
     .filter({ has: page.locator(entryChip(source)) });
 
-/// Of the sources whose render could not read a record, the one with the
-/// fewest such problems, so its every problem is loaded and selected at
-/// once. A record that would not parse is found again on every render.
+/// Of the sources whose render found problems, the one with the fewest of
+/// any kind, so its every problem is loaded and selected at once.
 async function quietestRendered(request: APIRequestContext): Promise<string> {
-  const counted = new Map<string, number>();
-  for (const p of await problems(request, "stage:parse -severity:info")) {
-    counted.set(p.source_id, (counted.get(p.source_id) ?? 0) + 1);
-  }
-  const sources = [...counted.entries()].sort((a, b) => a[1] - b[1]);
-  expect(sources.length, "the fixture has a source whose render found problems").toBeGreaterThan(0);
-  return sources[0][0];
+  const all = await problems(request, "kind:Problem muted:no");
+  const rendered = new Set(
+    all.filter((p) => p.step_id === `${p.source_id}/render_markdown`).map((p) => p.source_id),
+  );
+  const count = (source: string) => all.filter((p) => p.source_id === source).length;
+  const [quietest] = [...rendered].sort((a, b) => count(a) - count(b));
+  expect(quietest, "the fixture has a source whose render found problems").toBeDefined();
+  return quietest;
 }
 
 /// Sync `step` and what reads it, and wait for the request to close.
@@ -93,18 +72,21 @@ let muted: string[] = [];
 
 test.afterEach(async ({ request }) => {
   if (muted.length === 0) return;
-  await request.post(`${PROBLEMS}/mute`, { data: { problem_uuids: muted, muted: false } });
+  await request.post(MUTE, { data: { uuids: muted, muted: false } });
   muted = [];
 });
 
-test("muting a source's problems in the grid takes it off Needs you", async ({ page, request }) => {
+test("muting a source's problems in their table takes it off Needs you", async ({
+  page,
+  request,
+}) => {
   // The source's download, its render and the index after it run first.
   // The library has never run a download, so a sync of the render alone
   // fails on a download that has never published.
   test.setTimeout(180_000);
   const source = await quietestRendered(request);
   await sync(request, `${source}/ingest`);
-  const query = await countedQuery(request, source);
+  const query = problemsOf(source);
   const theirs = await problems(request, query);
   // Rendered again from an emptied render store, every problem has the
   // id it had: a mute keyed on the id holds across syncs.
@@ -114,7 +96,7 @@ test("muting a source's problems in the grid takes it off Needs you", async ({ p
   expect(reset.ok(), await reset.text()).toBe(true);
   await sync(request, `${source}/render_markdown`);
   expect(ids(await problems(request, query))).toEqual(ids(theirs));
-  expect(theirs.every((p) => p.muted === "no" && p.severity !== "info")).toBe(true);
+  expect(theirs.every((p) => p.muted === "no")).toBe(true);
 
   await page.goto("/");
   await expect(lineOf(page, source)).toHaveCount(1, { timeout: 15_000 });
@@ -123,28 +105,22 @@ test("muting a source's problems in the grid takes it off Needs you", async ({ p
   await expect(heading).toHaveText(new RegExp(`· ${listed}$`));
 
   await lineOf(page, source).getByRole("button", { name: "Review" }).click();
-  const grid = cardOf(page, "gridView(");
-  await expect(grid).toBeVisible({ timeout: 10_000 });
-  await expect(page.getByTestId("grid-search-input")).toHaveAttribute("data-query", query);
-  await grid.locator(".grid-box .slick-row").first().waitFor({ timeout: 15_000 });
-  await untilGridLoaded(page);
-  const held = (await page.evaluate(() =>
-    (window as unknown as { __fwGridApi: GridApi }).__fwGridApi.rows(),
-  )) as Problem[];
+  await expect(page.getByTestId("search-input")).toHaveAttribute("data-query", query);
+  const held = await heldProblems(page);
   expect(ids(held)).toEqual(ids(theirs));
 
   // Every row selected: the first by a click, the rest by ⌘/Ctrl-click.
   const [first, ...rest] = theirs;
-  await selectRowByUuid(page, first.problem_uuid);
+  await selectRowByUuid(page, first.uuid);
   for (const p of rest) {
-    await actOnRowByUuid(page, p.problem_uuid, async (row) => {
-      if (await isSelected(page, p.problem_uuid)) return;
+    await actOnRowByUuid(page, p.uuid, async (row) => {
+      if (await isSelected(page, p.uuid)) return;
       await row.click({ modifiers: ["ControlOrMeta"], position: { x: 40, y: 10 }, timeout: 3_000 });
-      await expect.poll(() => isSelected(page, p.problem_uuid), { timeout: 1_000 }).toBe(true);
+      await expect.poll(() => isSelected(page, p.uuid), { timeout: 1_000 }).toBe(true);
     });
   }
 
-  await actOnRowByUuid(page, first.problem_uuid, (row) =>
+  await actOnRowByUuid(page, first.uuid, (row) =>
     row.click({ button: "right", position: { x: 40, y: 10 }, timeout: 3_000 }),
   );
   await expect(page.locator(SEARCH_MENU)).toBeVisible({ timeout: 5_000 });
@@ -155,8 +131,8 @@ test("muting a source's problems in the grid takes it off Needs you", async ({ p
   // The store has them, each still listed and marked; the grid, which
   // lists what the count counts, no longer holds them.
   const marked = async () =>
-    (await problems(request, `source:${source} muted:yes`)).filter((p) =>
-      theirs.some((t) => t.problem_uuid === p.problem_uuid),
+    (await problems(request, `kind:Problem source:${source} muted:yes`)).filter((p) =>
+      theirs.some((t) => t.uuid === p.uuid),
     );
   await expect.poll(async () => ids(await marked())).toEqual(ids(theirs));
   expect((await marked()).every((p) => p.muted === "yes")).toBe(true);
@@ -182,7 +158,7 @@ test("muting a source's problems in the grid takes it off Needs you", async ({ p
 
   // Unmuted through the gateway, it is back, on the page as it stands:
   // the mute is a commit the app hears, and the counts are read again.
-  await request.post(`${PROBLEMS}/mute`, { data: { problem_uuids: muted, muted: false } });
+  await request.post(MUTE, { data: { uuids: muted, muted: false } });
   muted = [];
   await expect(lineOf(page, source)).toHaveCount(1, { timeout: 15_000 });
 });

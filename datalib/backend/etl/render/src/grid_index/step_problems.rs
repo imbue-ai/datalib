@@ -1,5 +1,5 @@
 //! Every step's problems, copied into the grid index beside `datalib_nodes`,
-//! so the problems grid reads one indexed table and opens no step's store.
+//! so the index's own filing of them (`problem_filing.rs`) reads one table.
 //! The stores still own their rows (`etl/README.md` §"Problems stay in the
 //! step that found them"); this is a derived copy, like `datalib_nodes` of the
 //! rendered documents, replaced one source (group) at a time, and only for
@@ -23,7 +23,7 @@ type Conn = sqlx::pool::PoolConnection<sqlx::Sqlite>;
 
 use super::WriteLock;
 
-/// The table the problems grid reads.
+/// The table `problem_filing.rs` files nodes from.
 pub const TABLE: &str = "step_problems";
 
 /// Where a row was copied from, beside the problems table's own columns:
@@ -62,15 +62,6 @@ pub(super) const INDEXES: &[&str] = &[
     // A group's rows, replaced together, and those of one kind of store
     // in it, which `problem_filing` reads.
     "CREATE INDEX IF NOT EXISTS step_problems_by_group ON step_problems (group_id, kept_in)",
-    // The grid's default order, and the same within one source.
-    "CREATE INDEX IF NOT EXISTS step_problems_by_changed \
-     ON step_problems (changed_at_utc DESC, problem_uuid)",
-    "CREATE INDEX IF NOT EXISTS step_problems_by_source \
-     ON step_problems (source_id, changed_at_utc DESC, problem_uuid)",
-    // A document's banner while a step of its source runs: the rows about
-    // the document, and those about one of its rows.
-    "CREATE INDEX IF NOT EXISTS step_problems_by_document ON step_problems (scope_key)",
-    "CREATE INDEX IF NOT EXISTS step_problems_by_item ON step_problems (item_uuid)",
 ];
 
 /// Whether `table` is one of these, by its name.

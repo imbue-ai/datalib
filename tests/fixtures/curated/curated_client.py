@@ -164,8 +164,8 @@ class Applets:
         )
         assert saved["outcome"] == "saved", saved
 
-    def mute(self, problem_uuids, agent=None):
-        body = {"problem_uuids": problem_uuids, "muted": True}
+    def mute(self, uuids, agent=None):
+        body = {"uuids": uuids, "muted": True}
         if agent:
             body["agent"] = agent
         return self.call(

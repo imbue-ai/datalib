@@ -267,7 +267,7 @@ function onPlaceChipClick(ev: MouseEvent) {
 /// document's source, or a group's or a step's (docs/dev/chips.md § Clicks).
 function onChipDblClick(ev: MouseEvent) {
   const el = chipElAt(asElement(ev.target));
-  const chip = el ? chipOf(el) : null;
+  const chip = el ? chipOf(el, ev.target) : null;
   if (!el || !chip || (chip.ref.kind === "person" && isBrowserClick(ev))) return;
   ev.preventDefault();
   ev.stopPropagation();

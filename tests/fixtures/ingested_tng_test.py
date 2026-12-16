@@ -741,7 +741,6 @@ class IngestedTngPipelineTest(unittest.TestCase):
         cls.fixture_paths = argv[7:]
 
         cls.workspace = Path(os.environ["TEST_TMPDIR"]) / "sync_workspace"
-        cls._after_reset_file = Path(os.environ["TEST_TMPDIR"]) / "after_reset.json"
         cls.workspace.mkdir(parents=True, exist_ok=True)
 
         runfiles_root = os.environ.get("TEST_SRCDIR")
@@ -751,15 +750,6 @@ class IngestedTngPipelineTest(unittest.TestCase):
             cls.cwd = Path.cwd()
 
     # ── doltlite store access ───────────────────────────────────────
-
-    def _ingest_steps(self) -> list[str]:
-        """Every download step the pipeline's config declares."""
-        config = tomllib.loads((self.workspace / "dag.toml").read_text())
-        return sorted(
-            s["id"]
-            for s in config.get("steps", [])
-            if s["id"].split("/", 1)[1:] == ["ingest"]
-        )
 
     def _index_step_inputs(self) -> tuple[str, ...]:
         """What the config's `unified_grid_and_search_index` reads: every source's render.
@@ -1470,10 +1460,8 @@ class IngestedTngPipelineTest(unittest.TestCase):
         env = {**os.environ}
         if reset:
             env["INGESTED_TNG_RESET"] = "1"
-            env["INGESTED_TNG_AFTER_RESET"] = str(self._after_reset_file)
         else:
             env.pop("INGESTED_TNG_RESET", None)
-            env.pop("INGESTED_TNG_AFTER_RESET", None)
         argv = [
             sys.executable,
             self.driver_script,
@@ -2816,18 +2804,6 @@ class IngestedTngPipelineTest(unittest.TestCase):
         # the reset were silently dropped, this run would behave like
         # run 2.)
         run3 = self._run_pipeline(reset=True, now=TEN_MINUTES_ON)
-        # Between the reset and the sync: every download store is empty,
-        # so every Problems cell must read zero. A reset that reported no
-        # count left the one from before it standing — claude-api's and
-        # facebook's fetch warnings here — until the step's next run.
-        after_reset = json.loads(self._after_reset_file.read_text())
-        zero = {"severity=error": 0, "severity=warning": 0}
-        self.assertEqual(
-            {step: after_reset.get(step) for step in self._ingest_steps()},
-            {step: zero for step in self._ingest_steps()},
-            "right after a reset, each download's Problems cell counts its "
-            "emptied store",
-        )
         self.assertNotIn(
             EV_SIGNAL_ALREADY_INGESTED,
             run3.stderr,

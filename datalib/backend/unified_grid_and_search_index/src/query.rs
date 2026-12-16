@@ -39,6 +39,9 @@ pub enum Field<C: 'static> {
     At,
     /// A node and every row under it, however deep (`crate::under_node`).
     Under(Under),
+    /// `muted:yes`, the problems a person muted, or `muted:no`, every other
+    /// row ([`FilterTerm::said`] holds which are).
+    Muted,
 }
 
 /// One filter occurrence from the query string.
@@ -55,9 +58,9 @@ pub struct FilterTerm<C: 'static> {
     /// For `at:`, what puts a row there, read when the search
     /// runs.
     pub arms: Arms,
-    /// On a key that finds what a person said ([`terms_keys::Said`]), the
-    /// rows of what their matching annotations are about, read when the
-    /// search runs; `None` finds none of theirs.
+    /// On a key that finds what a person said ([`terms_keys::Said`], or
+    /// `muted:`), the rows of what that is about, read when the search
+    /// runs; `None` finds none of theirs.
     pub said: Option<SaidRows>,
 }
 
@@ -273,6 +276,22 @@ impl<C: Column> ParsedQuery<C> {
         self
     }
 
+    /// Whether the search asks which problems are muted.
+    pub fn asks_muted(&self) -> bool {
+        self.terms.iter().any(|t| t.field == Field::Muted)
+    }
+
+    /// Each `muted:` term given the problems a person muted.
+    pub fn with_muted(mut self, muted: &[String]) -> Self {
+        for t in self.terms.iter_mut().filter(|t| t.field == Field::Muted) {
+            t.said = Some(SaidRows {
+                nodes: muted.to_vec(),
+                handles: Vec::new(),
+            });
+        }
+        self
+    }
+
     /// Whether a term names the owner (`from:me`).
     pub fn names_me(&self) -> bool {
         self.terms.iter().any(is_me)
@@ -320,6 +339,25 @@ impl ParsedQuery<DatalibNodeColumn> {
 
 /// The key that holds a search to one node of the tree.
 pub const AT: &str = "at";
+
+/// The key that keeps or leaves out the problems a person muted.
+pub const MUTED: &str = "muted";
+pub const MUTED_WORDS: &[&str] = &[MUTED_YES, "no"];
+const MUTED_YES: &str = "yes";
+
+/// The rows a `muted:` term keeps, as one clause and what it binds.
+pub(crate) fn muted_clause<C>(pk: &str, term: &FilterTerm<C>) -> (String, Vec<String>) {
+    let muted = term.said.as_ref().map_or(&[][..], |said| &said.nodes);
+    let not = if (term.value == MUTED_YES) == term.negate {
+        "NOT "
+    } else {
+        ""
+    };
+    (
+        format!("{pk} {not}IN (SELECT value FROM json_each(?))"),
+        vec![serde_json::Value::from(muted.to_vec()).to_string()],
+    )
+}
 
 /// The key a row's kind is matched by, whose value may be a kind's old
 /// spelling.
@@ -415,6 +453,9 @@ fn field<C: Column>(
     }
     if let Some(under) = under_node::key(key).filter(|_| !terms.is_empty()) {
         return Ok(Field::Under(under));
+    }
+    if key == MUTED && !terms.is_empty() {
+        return within_vocabulary(key, Some(|| MUTED_WORDS.to_vec()), value).map(|()| Field::Muted);
     }
     if let Some(k) = kind_columns::key(key).filter(|_| !terms.is_empty()) {
         return within_vocabulary(key, k.vocabulary, value).map(|()| Field::OfKind(k));

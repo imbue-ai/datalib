@@ -5,7 +5,6 @@ import { computed, nextTick, onMounted, onUnmounted, ref, useTemplateRef } from 
 import { TOPIC_CONFIG_WRITTEN, type CardCtx } from "./types";
 import { takeSourcesAsk } from "./sourcesAsk";
 import {
-  UNIFIED_GRID_AND_SEARCH_INDEX,
   installPackage,
   type ManageResponse,
   type ManageRow,
@@ -58,6 +57,7 @@ import type { TableGridApi } from "./tableGridApi";
 import type { MenuEntry } from "@/grid/menu";
 import { catalogForStep, type CatalogEntry } from "@/config/catalog";
 import { rowMenu, type MenuAction } from "@/config/rowMenu";
+import { followProblems } from "./problems";
 import { menuTarget, rowActions, withBrowse, type ActionRow } from "./rowActions";
 import { changed, oneAtATime, subscribeLive } from "@/live";
 import { confirmAction, isDesktopApp, revealActionLabel } from "@/desktop";
@@ -114,9 +114,9 @@ row's menu.
 step's log — from the run in flight while it runs, else from the run it last took
 part in, with a picker for its other runs — as a grid you can sort, filter and
 search; on a group row, the log of the step its status came from.
-A <b>red or yellow number</b> after a name counts the errors and warnings that step
-found in its last run; a source's is the sum of its steps'. A row with none shows
-nothing. <b>Double-click the number</b> for the list.
+A <b>red or yellow number</b> after a name counts errors and warnings: on a source,
+those in its data; on a step, those it found. A row with none shows nothing.
+<b>Double-click the number</b> for the list of exactly those.
 While a row has work queued, its Status goes on to say how much the step says is
 still ahead of it (<i>1,204 to go</i>; the search index says it in bytes of text, <i>1.4 GB to go</i>), and when
 that work is done (<i>3m left</i>) at the pace work has come off the queue over the last two minutes
@@ -465,13 +465,11 @@ export function useSourcesCard(ctx: CardCtx) {
 
   /// Double-clicking a status opens the log it came from; a problems count,
   /// exactly the problems it counts, or on System, whose count is the
-  /// config's warnings, the config. A count of only what the log holds
-  /// opens the log.
+  /// config's warnings, the config.
   function onCellDoubleClicked(data: Row, field: string) {
     if (field === "problems" && data.kind === "system") openConfig();
-    else if (field === "problems" && data.problems_query)
-      actions.openProblems(data, `${UNIFIED_GRID_AND_SEARCH_INDEX}/problems`);
-    else if (field === "problems" || field === "status") void actions.openStepLog(data);
+    else if (field === "problems") actions.openProblems(data);
+    else if (field === "status") void actions.openStepLog(data);
   }
 
   /// The row whose name the menu's Rename is opening, the one edit a
@@ -1161,6 +1159,7 @@ export function useSourcesCard(ctx: CardCtx) {
   }
 
   onMounted(async () => {
+    followProblems();
     // Listen before the first load: a card closed while that load is out
     // has already run its unmount, and would never stop listening.
     unsubscribe = subscribeLive(

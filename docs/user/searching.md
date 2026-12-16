@@ -166,12 +166,15 @@ dashes, match the same uuid however it is written and however its
 source stored it, dashed or not, in capitals or not.
 
 A problem, something Datalib could not fully fetch or show, is a node
-under what it is about, and three keys are its alone: `severity:`
+under what it is about, and four keys are its alone: `severity:`
 (`error`, when the thing is not in your library, or `warning`, when part
 of it is not or it was changed), `code:` (what went wrong in one word,
-`render_failed`) and `step:` (the step that found it,
+`render_failed`), `step:` (the step that found it,
 `slack/ingest` for the download, `slack/render_markdown` for making it
-readable). `kind:Problem under:<uuid>` lists what went wrong with a
+readable) and `muted:` (`no`, or `yes` for one you muted). The red and
+yellow numbers on a source or a step are searches like these: each is how
+many `kind:Problem source:slack muted:no` finds, and double-clicking it
+opens them. `kind:Problem under:<uuid>` lists what went wrong with a
 thing and with everything under it, and `-kind:Problem` leaves problems
 out of a search. What a download could not fetch is under the message,
 page or file it belongs to, or under the nearest thing that would hold

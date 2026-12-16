@@ -42,70 +42,6 @@ pub const SHAPE_VERSION: u32 = 1;
 /// with, before the program's name.
 pub const PROCESS_PREFIX: &str = "process:";
 
-/// Which step's Manage count a row in the grid index is in: each step
-/// counts only the rows it found itself (`problem_mutes/README.md`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum CountedBy {
-    /// The source's download: a fetch-stage row.
-    Download,
-    /// The source's render: every other row of the source.
-    Render,
-    /// The source's `render_time_series`: a time-series-stage row.
-    TimeSeries,
-    /// The source's `render_occurrences`: an occurrences-stage row.
-    Occurrences,
-    /// The grid index, about a render store it could not read.
-    Index,
-}
-
-impl CountedBy {
-    pub fn of(stage: Stage, scope_kind: ScopeKind, scope_key: &str) -> Self {
-        match (stage, scope_kind) {
-            (_, ScopeKind::Entity) if scope_key == INDEX_OWN_SCOPE_KEY => CountedBy::Index,
-            (Stage::Fetch, _) => CountedBy::Download,
-            (Stage::TimeSeries, _) => CountedBy::TimeSeries,
-            (Stage::Occurrences, _) => CountedBy::Occurrences,
-            _ => CountedBy::Render,
-        }
-    }
-
-    /// The stages whose rows are this step's alone; empty for the render,
-    /// whose rows are every stage the others leave, and for the index,
-    /// whose one row is a render-stage row named by its key.
-    pub fn own_stages(self) -> &'static [Stage] {
-        match self {
-            CountedBy::Download => &[Stage::Fetch],
-            CountedBy::TimeSeries => &[Stage::TimeSeries],
-            CountedBy::Occurrences => &[Stage::Occurrences],
-            CountedBy::Render | CountedBy::Index => &[],
-        }
-    }
-}
-
-/// The metric series a step reports its whole-store problem counts on,
-/// one sample per severity under the [`METRIC_LABEL`] label, every run
-/// and zero included: the Manage screen reads a missing series as
-/// "never counted", not as clean.
-pub const METRIC: &str = "problems";
-pub const METRIC_LABEL: &str = "severity";
-
-/// The `severity=<word>` label a [`METRIC`] sample carries.
-pub fn metric_label(severity: Severity) -> (&'static str, &'static str) {
-    (METRIC_LABEL, severity.as_str())
-}
-
-/// The severity a run-store label string names, `severity=error` as the
-/// store canonicalizes it.
-pub fn severity_in_metric_labels(labels: &str) -> Option<Severity> {
-    labels
-        .split(',')
-        .find_map(|kv| {
-            kv.strip_prefix(METRIC_LABEL)
-                .and_then(|v| v.strip_prefix('='))
-        })
-        .and_then(Severity::parse)
-}
-
 /// The sweep key, typed: what must be reprocessed for this row to be
 /// re-evaluated.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -645,55 +581,6 @@ mod tests {
             Severity::Warning,
             "a writer that says a severity keeps it"
         );
-    }
-
-    /// A mute takes a row off the count of the step that found it, so a
-    /// fetch row the render copied must still be the download's.
-    #[test]
-    fn each_row_is_counted_by_the_step_that_found_it() {
-        assert_eq!(
-            CountedBy::of(Stage::Fetch, ScopeKind::Entity, "emails:1"),
-            CountedBy::Download
-        );
-        assert_eq!(
-            CountedBy::of(Stage::Fetch, ScopeKind::Markdown, "md-1"),
-            CountedBy::Download
-        );
-        assert_eq!(
-            CountedBy::of(Stage::DatalibNode, ScopeKind::Markdown, "md-1"),
-            CountedBy::Render
-        );
-        assert_eq!(
-            CountedBy::of(Stage::Parse, ScopeKind::Entity, "e-1"),
-            CountedBy::Render
-        );
-        assert_eq!(
-            CountedBy::of(Stage::Render, ScopeKind::Entity, INDEX_OWN_SCOPE_KEY),
-            CountedBy::Index
-        );
-        assert_eq!(
-            CountedBy::of(Stage::TimeSeries, ScopeKind::Entity, "activities:1"),
-            CountedBy::TimeSeries
-        );
-        assert_eq!(
-            CountedBy::of(Stage::Occurrences, ScopeKind::Entity, "events:1"),
-            CountedBy::Occurrences
-        );
-    }
-
-    #[test]
-    fn metric_labels_round_trip_through_the_run_stores_spelling() {
-        let (k, v) = metric_label(Severity::Warning);
-        assert_eq!(
-            severity_in_metric_labels(&format!("{k}={v}")),
-            Some(Severity::Warning)
-        );
-        assert_eq!(
-            severity_in_metric_labels("table=x,severity=error"),
-            Some(Severity::Error)
-        );
-        assert_eq!(severity_in_metric_labels("severity=loud"), None);
-        assert_eq!(severity_in_metric_labels(""), None);
     }
 
     #[test]

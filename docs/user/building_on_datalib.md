@@ -659,13 +659,11 @@ datalib-doltlite -readonly gmail/ingest/entities.doltlite_db \
      FROM problems ORDER BY changed_at_utc DESC LIMIT 20"
 ```
 
-With the app up, `GET /applet/unified_grid_and_search_index/problems?q=…`
-serves every step's problems together, a page at a time, in the search
-bar's grammar: `source:gmail severity:error`, with `outcome:`, `reason:`,
-`stage:` and `field:` too. The route reads the copy of every step's
-problems that `unified_grid_and_search_index` makes at the end of each of
-its runs, so it answers as of the index's last run; the raw store's table
-above has a download's problems as of its last seal.
+With the app up, the search finds every step's problems together, since
+each is a node under what it is about:
+`GET /applet/unified_grid_and_search_index/search?q=kind:Problem source:gmail severity:error`,
+with `code:` and `step:` too. It answers as of the index's last run; the
+raw store's table above has a download's problems as of its last seal.
 
 Reading a download's problem (`stage = 'fetch'`):
 

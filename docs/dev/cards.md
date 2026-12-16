@@ -21,7 +21,7 @@ has, with values:
 searchView()
 documentView("e28ed67d-507b-5319-8732-00e249b6ebf6")
 documentView("e28ed67d-…", "11ec65e9-…")   // doc + section to highlight
-gridView({ q: "picard", columns: ["kind", "title"] })
+searchView({ q: "picard", columns: ["kind", "title"] })
 comp.user.tetris()
 ```
 
@@ -72,7 +72,7 @@ too: `system/frontend/user/` holds what a person or an agent wrote, and
 one directory per applet holds what that applet wrote (see
 `docs/dev/applets.md`). A component name is a member of its namespace,
 never a global — which is what lets two applet instances both offer
-`channels`, and what lets a user component be called `gridView` without
+`channels`, and what lets a user component be called `searchView` without
 shadowing the builtin.
 
 ## CardRender: the rendering contract
@@ -200,7 +200,7 @@ generic label for anything else.
 ```ts
 type CardCtx = {
   cardId: string;        // a UUIDv7 minted when the card opens (cards/cardId.ts)
-  cardType: string;      // what its source calls: `gridView`, `comp.user.tetris`
+  cardType: string;      // what its source calls: `searchView`, `comp.user.tetris`
   initialState: string;  // persisted state from the host ("" when absent)
   setTitle(title: string | null): void;  // its tab's title (see above)
   setHelp(html: string | null): void;    // the bar's "?" (see below)
@@ -331,7 +331,7 @@ works like a web browser:
   no favorite.
 - **A tab** shows two cards side by side: the **list column**, a list of
   things, each of which opens beside it (a place and what is under it,
-  `nodeView`; a search, `searchView`; a table of rows, `gridView`; a log,
+  `nodeView`; a search, `searchView`; a log,
   `logView`), and the **view**, any other card. Its edge drags to resize
   the list, and the list button in the bar hides it. A card opened with ⌥
   goes in a **pane beside the view**, with its own ✕; what it opens stays
@@ -435,7 +435,6 @@ the file named below says how it decides. Paths are under
 |---|---|---|
 | `dashboardView()` | `Dashboard*.ce.vue`, `libs/dashboardSections.ts` | what a new window opens on: five sections, each also a card of its own (`syncStatusView()`, `needsYouView()`, `libraryView()`, `sourcesOverviewView()`, `latestActivityView()`), reading only `GET /api/manage/rows` and the search (`useDashboard.ts`) |
 | `searchView({ q, columns, name, view })` | `GridCard.ce.vue`, `SearchList.ce.vue` | the Search card: one query as a **List** and as a **Table** |
-| `gridView({ url, q, columns, name, placeholder })` | `GridCard.ce.vue` | the same grid over another table that pages, sorts and groups as the search does, such as the search applet's `/problems` |
 | `nodeView({ node, name, doc, q })` | `libs/nodeView.ts` | one node of the Library tree: a Search card of it and everything under it (`under:<uuid>`), led by the document it opens as |
 | `libraryTreeView()` | `LibraryCard.ce.vue`, `library.ts` | the Library tree down the sidebar, one per window |
 | `documentView(documentUuid, sectionUuid)` | `DocCard.ce.vue` | one document, scrolled to a section, read a page at a time (`pieceWindow.ts`); its title bar's menu is `documentMenu.ts`, its edges [`edges.md`](edges.md) |
@@ -462,16 +461,12 @@ the file named below says how it decides. Paths are under
 What to keep when changing one:
 
 - **A `url` is one of the app's own tables.** Since a link can write
-  card source, `gridView` takes only a table `GRID_TABLES` names in full
-  and `tableView` only one `TYPED_TABLES` names (`tableUrls.ts`); any
-  other is refused before anything is fetched. Each answer says which
-  field names a row, which document a row opens and whether the search
-  index ranks its free text (`RowsSpec`).
+  card source, `tableView` takes only a table `TYPED_TABLES` names
+  (`tableUrls.ts`); any other is refused before anything is fetched.
 - **The Search card has no box of its own.** The toolbar's
   (`components/CommandBox.vue`) is the box of the search card last used
-  among those on screen (`search/searchCards.ts`); it, `gridView`'s box
-  and the run log's are one field (`search/SearchField.vue`, on
-  CodeMirror 6). The query string is the card's only record of a search
+  among those on screen (`search/searchCards.ts`); it and the run log's
+  are one field (`search/SearchField.vue`, on CodeMirror 6). The query string is the card's only record of a search
   (`search.ts`), and its one order is its `sort` state, which the Sort
   control and the table's headers both write (`grid/searchSort.ts`).
 - **`nodeView` refuses any other shape of `node` or `doc`**
@@ -660,11 +655,8 @@ own layout shape and decodes to nothing when it cannot be read.
 
 Beside its type a column can say how it is laid out: `width`, the
 pixels it starts at where its type's usual width is wrong for what it
-holds (the problems grid's one-chip Severity, its Detail); and
-`hide_when_uniform`, which has `GridCard` hide it while every row it
-holds has the same value in it and show it again when they differ — the
-problems grid's Source, which a source's own problems would repeat on
-every line. It compares the value the column's search names (the id),
+holds; and `hide_when_uniform`, which has `GridCard` hide it while every
+row it holds has the same value in it and show it again when they differ. It compares the value the column's search names (the id),
 not its label.
 
 The producer resolves, the viewer presents: an `identity` arrives with
