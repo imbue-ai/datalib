@@ -150,24 +150,23 @@ fn chapter_doc_carries_chapter_and_section_rows_sharing_document_uuid() {
     let parsed = parse::parse(&fixture_dir()).unwrap();
     let (_, emitted) = render_fixture(&parsed);
 
-    // Book 1 Chapter 1 Greek: 2 sections → 1 chapter + 2 section rows.
+    // Book 1 Chapter 1 Greek: 2 sections → the chapter, its opening and 2 section rows.
     let ch11_grc = chapter_uuid("1", "1", GRC);
     let doc = emitted
         .iter()
         .find(|d| d.document_uuid == ch11_grc)
         .expect("ch1.1 grc doc not emitted");
-    assert_eq!(doc.rows.len(), 3, "expected chapter + 2 section rows");
-    assert_eq!(doc.rows[0].kind, "Chapter");
-    assert_eq!(doc.rows[1].kind, "Section");
-    assert_eq!(doc.rows[2].kind, "Section");
+    let kinds: Vec<&str> = doc.rows.iter().map(|r| r.kind.as_str()).collect();
+    assert_eq!(kinds, ["Chapter", "Opening", "Section", "Section"]);
     assert_eq!(
-        doc.rows[1].document_uuid.as_deref(),
+        doc.rows[2].document_uuid.as_deref(),
         Some(ch11_grc.as_str())
     );
-    assert_eq!(doc.rows[1].uuid, paragraph_uuid("1", "1", "1", GRC));
-    assert_eq!(doc.rows[2].uuid, paragraph_uuid("1", "1", "2", GRC));
-    assert_eq!(doc.rows[1].message_index, Some(0));
-    assert_eq!(doc.rows[2].message_index, Some(1));
+    assert_eq!(doc.rows[1].parent_uuid.as_deref(), Some(ch11_grc.as_str()));
+    assert_eq!(doc.rows[2].uuid, paragraph_uuid("1", "1", "1", GRC));
+    assert_eq!(doc.rows[3].uuid, paragraph_uuid("1", "1", "2", GRC));
+    assert_eq!(doc.rows[2].message_index, Some(0));
+    assert_eq!(doc.rows[3].message_index, Some(1));
 
     // English side has only section 1.
     let ch11_eng = chapter_uuid("1", "1", ENG);
@@ -175,11 +174,11 @@ fn chapter_doc_carries_chapter_and_section_rows_sharing_document_uuid() {
         .iter()
         .find(|d| d.document_uuid == ch11_eng)
         .unwrap();
-    assert_eq!(doc_e.rows.len(), 2);
+    assert_eq!(doc_e.rows.len(), 3);
 
     // Each section row's uuid has a matching div anchor in the md.
     let chapter_md = doc.markdown();
-    for r in doc.rows.iter().skip(1) {
+    for r in doc.rows.iter().filter(|r| r.kind == "Section") {
         let needle = format!("data-section-uuid=\"{}\"", r.uuid);
         assert!(
             chapter_md.contains(&needle),
@@ -188,6 +187,10 @@ fn chapter_doc_carries_chapter_and_section_rows_sharing_document_uuid() {
             r.uuid
         );
     }
+    let nodes: Vec<&str> = doc.rows.iter().map(|r| r.uuid.as_str()).collect();
+    let strays =
+        datalib_etl_render::section::not_node_bodies(&doc.document_uuid, &doc.sections, &nodes);
+    assert!(strays.is_empty(), "{strays:?}");
 }
 
 #[test]

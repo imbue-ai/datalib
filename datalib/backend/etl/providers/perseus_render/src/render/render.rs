@@ -8,7 +8,9 @@ use datalib_etl::progress::Progress;
 use datalib_etl_render::blocks::{attrs, para, text as plain, Block, Inline};
 use datalib_etl_render::front_matter::Front;
 use datalib_etl_render::grid_index::{RenderedDocument, RenderedNode};
+use datalib_etl_render::parts;
 use datalib_etl_render::section::Section as DocSection;
+use datalib_schema::data_nodes::Lineage;
 use datalib_schema::datalib_nodes::DatalibNode;
 use datalib_schema::edges::EdgeRow;
 use datalib_schema::problems::ProblemRow;
@@ -157,7 +159,7 @@ fn render_book(
         render_version: RENDER_VERSION,
         rows,
         front,
-        sections: vec![DocSection::says(None, says)],
+        sections: vec![DocSection::says(Some(&m_uuid), says)],
         edges,
         contact: None,
         filings: Vec::new(),
@@ -193,6 +195,20 @@ fn render_chapter(
         source_id,
         &mut problems,
     ));
+    let opening = parts::opening(
+        ids::chapter_opening(source_id, &book.n, &chapter.n, &edition.id),
+        source_id,
+        &Lineage::top(),
+    );
+    rows.extend(
+        DatalibNode::builder()
+            .node(&opening)
+            .provider(Provider::Perseus)
+            .source_label("Perseus")
+            .words(conversation_name(&book.n, &chapter.n, edition))
+            .document_uuid(Some(m_uuid.clone()))
+            .build_or_record(source_id, &m_uuid, RENDER_VERSION, &mut problems),
+    );
     let mut idx = 0i64;
     for sec in &chapter.sections {
         let text = sec.text(&edition.id);
@@ -297,7 +313,8 @@ fn render_chapter_sections(
         .text("name", &title)
         .text("language", &edition.lang);
     let head = Block::Heading(1, vec![plain(title)]);
-    let mut sections = vec![DocSection::says(None, vec![head])];
+    let opening = ids::chapter_opening(source_id, &chapter.book_n, &chapter.n, &edition.id);
+    let mut sections = vec![DocSection::says(Some(&opening.uuid), vec![head])];
     let aligned = alignments.is_aligned(&edition.id);
     for sec in &chapter.sections {
         let text = sec.text(&edition.id);
