@@ -286,6 +286,7 @@ test("contacts are labelled together, and a label's own row takes a drop and a n
 
 /// A row that arrives lands at the top, as new mail does: a person there
 /// sees it, and one who has scrolled down keeps the row they are reading.
+/// The row the keyboard is on is never pushed out of sight.
 test("a newer result shows at the top, and moves nobody who has scrolled down", async ({
   page,
   request,
@@ -295,7 +296,9 @@ test("a newer result shows at the top, and moves nobody who has scrolled down", 
   const messages = encodeURIComponent('kind:"Discord Message"');
   const r = await request.get(`${SEARCH}?q=${messages}&limit=60`);
   const newestFirst = ((await r.json()) as { rows: { uuid: string }[] }).rows.map((x) => x.uuid);
-  const [newest, newer, ...older] = newestFirst;
+  const [newest, ...rest] = newestFirst;
+  const many = rest.slice(0, 20);
+  const [next, newer, ...older] = rest.slice(20);
   expect(older.length, "enough rows to scroll").toBeGreaterThan(20);
   const file = async (uuids: string[]) => {
     const done = await request.post("/applet/datalib_annotations/file", {
@@ -329,8 +332,26 @@ test("a newer result shows at the top, and moves nobody who has scrolled down", 
   await expect.poll(first).toBe(newer);
   expect(await atTop(), "someone at the top sees what arrives").toBe(newer);
 
+  const active = () =>
+    page.evaluate(() => (window as unknown as { __fwGridApi: GridApi }).__fwGridApi.activeUuid());
+  await actOnRowByUuid(
+    page,
+    newer!,
+    (row) => row.locator('[col-id="touched_at"]').click({ timeout: 3_000 }),
+    "touched_at",
+  );
+  await expect.poll(active).toBe(newer);
+  await file([next!]);
+  await expect.poll(first).toBe(next);
+  expect(await atTop(), "the row picked is still in view, so this one shows").toBe(next);
+  expect(await active()).toBe(newer);
+  await file(many);
+  await expect.poll(first).toBe(many[0]);
+  expect(await atTop(), "showing these would hide the row picked").toBe(next);
+  expect(await active(), "the keyboard lost its row").toBe(newer);
+
   await grid.evaluate((el) => (el.scrollTop = el.scrollHeight / 3));
-  await expect.poll(atTop).not.toBe(newer);
+  await expect.poll(atTop).not.toBe(next);
   const reading = await atTop();
   await file([newest!]);
   await expect.poll(first).toBe(newest);

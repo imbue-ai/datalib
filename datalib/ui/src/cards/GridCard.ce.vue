@@ -1415,8 +1415,9 @@ function showChanged(indexMoved: boolean, keep: PlaceToKeep) {
 }
 
 /// What new rows leave where it is. A person at the top, or at now, sees
-/// them arrive, as a mailbox shows new mail; one who has scrolled on keeps
-/// the row they are reading where it was.
+/// them arrive, as a mailbox shows new mail, until they would push the row
+/// the keyboard is on out of sight; one who has scrolled on keeps the row
+/// they are reading where it was.
 type PlaceToKeep = "top" | "now" | "row";
 function placeToKeep(): PlaceToKeep {
   const top = vueGrid?.slickGrid.getViewport().top;
@@ -1427,7 +1428,9 @@ function placeToKeep(): PlaceToKeep {
 function applyPatch(patch: RowPatch<Row>, order: Row[], keep: PlaceToKeep = "row") {
   if (!vueGrid || isEmpty(patch)) return;
   const { dataView, slickGrid: grid } = vueGrid;
-  const top = grid.getViewport().top;
+  const { top, bottom } = grid.getViewport();
+  const active = grid.getActiveCell();
+  const activeRow = active ? rowData(active.row) : null;
   const anchorRow = rowData(top);
   const anchor = anchorRow ? rowKey(anchorRow) : null;
   const position = new Map(order.map((r, i) => [rowKey(r), i]));
@@ -1443,7 +1446,11 @@ function applyPatch(patch: RowPatch<Row>, order: Row[], keep: PlaceToKeep = "row
       }),
     );
     const held = anchor ? dataView.getRowById(anchor) : undefined;
-    const at = keep === "top" ? 0 : keep === "now" ? nowRow() : held;
+    const arrivals = keep === "top" ? 0 : keep === "now" ? nowRow() : null;
+    const on = activeRow ? dataView.getRowById(rowKey(activeRow)) : undefined;
+    // `bottom` is one past the last row in view, which may be cut off.
+    const onStaysInView = on === undefined || on - (arrivals ?? 0) < bottom - top - 1;
+    const at = arrivals !== null && onStaysInView ? arrivals : held;
     if (at != null && at !== top) grid.scrollRowToTop(at);
   });
 }
