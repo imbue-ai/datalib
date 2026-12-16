@@ -148,22 +148,10 @@ pub struct KeptSection {
     pub author: Option<String>,
     pub author_handle: Option<String>,
     pub created_at: Option<String>,
-    pub node_kind: Option<String>,
 }
 
 impl KeptSection {
-    /// The node a search hit in this piece lands on. What a document shows
-    /// above its first part is the document's own text, so a hit in its
-    /// `Opening` is a hit on the document.
-    fn found_as(&self) -> Option<String> {
-        if self.node_kind.as_deref() == Some(crate::kinds::OPENING.label()) {
-            return Some(self.document_uuid.clone());
-        }
-        self.uuid.clone()
-    }
-
     fn piece(self) -> Result<datalib_search_index::text::Piece> {
-        let uuid = self.found_as();
         let addressed = self
             .addressed
             .as_deref()
@@ -187,7 +175,7 @@ impl KeptSection {
         }
         let words = blocks::structured_words(&says);
         Ok(datalib_search_index::text::Piece {
-            uuid,
+            uuid: self.uuid,
             words: words.text,
             parts: words.parts,
             framed: self.form.is_none(),
@@ -2100,7 +2088,7 @@ impl IndexedMarkdownStore {
                 "SELECT s.document_uuid, s.order_key, s.uuid, s.text, s.text_form, s.form, f.summary, \
                         s.addressed, \
                         s.labels, COALESCE(g.author, s.heading) AS author, \
-                        g.author_handle, g.created_at, g.kind AS node_kind \
+                        g.author_handle, g.created_at \
                  FROM sections s LEFT JOIN datalib_nodes g ON g.uuid = s.uuid \
                  LEFT JOIN folds f INDEXED BY sqlite_autoindex_folds_1 \
                    ON f.document_uuid = s.document_uuid AND f.order_key = s.order_key \
@@ -4041,42 +4029,6 @@ mod tests {
                 ("short".into(), "Ten Forward".into())
             ]
         );
-        st.close();
-    }
-
-    /// A search for a pull request's title found the PR's `Opening` and
-    /// ranked it above the PR: a hit in what a document shows above its
-    /// first part lands on the document, and a hit in a message on the
-    /// message.
-    #[test]
-    fn a_hit_in_a_documents_opening_lands_on_the_document() {
-        use crate::section::Section;
-        let td = tempfile::tempdir().unwrap();
-        let st = store(td.path());
-        let mut d = with_pieces(
-            doc("pr", "fp"),
-            vec![
-                Section::says(Some("pr-opening"), blocks::markdown("Warp core retrofit\n")),
-                Section::says(Some("pr-1"), blocks::markdown("Looks good to me\n")),
-            ],
-        );
-        let opening = d.rows.iter_mut().find(|r| r.uuid == "pr-opening").unwrap();
-        *opening = row_of(
-            DatalibNode::builder()
-                .uuid("pr-opening")
-                .kind(crate::kinds::OPENING),
-            "pr",
-        );
-        opening.is_document = false;
-        st.put_document(&d).unwrap();
-        let found: Vec<Option<String>> = st
-            .index_docs("src", &["pr".to_string()])
-            .unwrap()
-            .into_iter()
-            .flat_map(|d| d.sections)
-            .map(|s| s.uuid)
-            .collect();
-        assert_eq!(found, [Some("pr".to_string()), Some("pr-1".to_string())]);
         st.close();
     }
 

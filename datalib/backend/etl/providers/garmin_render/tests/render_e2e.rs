@@ -117,11 +117,7 @@ async fn renders_every_document_then_renders_an_unchanged_store_the_same() {
     }
     let doc = &emitted[0];
     assert_eq!(doc.document_uuid, document_uuid(SOURCE));
-    assert_eq!(
-        doc.rows.len(),
-        5,
-        "the page, its opening, Devices, 1 device and Store"
-    );
+    assert_eq!(doc.rows.len(), 4, "the page, Devices, 1 device and Store");
     let page_row = doc.rows.iter().find(|r| r.kind == "Garmin Weight").unwrap();
     assert_eq!(page_row.author.as_deref(), Some("Jean-Luc Picard"));
     assert!(page_row.preview.contains("77.6 kg"), "{}", page_row.preview);
@@ -260,7 +256,6 @@ async fn renders_every_document_then_renders_an_unchanged_store_the_same() {
             "Garmin Badge",
             "Garmin Gear",
             "Garmin Workout",
-            "Opening",
             "Part",
             "Part",
             "Part",

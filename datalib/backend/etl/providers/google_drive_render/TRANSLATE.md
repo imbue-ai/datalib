@@ -177,13 +177,13 @@ so a thread follows the table or the block holding that text.
 | the deck | `Google Slides` | as above | as above |
 | each comment and reply | `Google Doc Comment`, `Google Sheet Comment`, `Google Slides Comment` | its own `createdTime` | as above |
 
-Every piece of a document is one node's body: a heading's or a
-slide's part is its node's, and a comment is its own. For the rest
-Datalib composes nodes keyed on the file id (`ids::part`): an
-`Opening`, whose body is the file's title line and the text above its
-first heading; a `Part` for each run of text after a comment thread;
-and a `Part` "Comments not tied to the text", holding those threads,
-where there are any.
+Every piece of a document is one node's body: the file's title line
+and the text above its first heading are the file's own, a heading's
+or a slide's part is its node's, and a comment is its own. For the
+rest Datalib composes nodes keyed on the file id (`ids::part`): a
+`Part` for each run of text after a comment thread, and a `Part`
+"Comments not tied to the text", holding those threads, where there
+are any.
 
 Each node's `source_url` opens the file in Docs, Sheets or Slides; a comment's
 opens that comment (`?disco=<comment id>`). The document's id is minted from the

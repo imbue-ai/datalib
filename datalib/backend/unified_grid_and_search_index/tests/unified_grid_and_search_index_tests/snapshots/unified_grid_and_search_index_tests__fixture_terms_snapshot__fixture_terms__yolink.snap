@@ -13,7 +13,6 @@ expression: source.render()
 00000000-0000-8bfa-9046-e6e84f594bf2  Sensor Timeseries
   title: YoLink sensors — yolink
 00000000-0000-810b-b8e3-bba3f635a3cd  Part
-00000000-0000-85bb-9f6e-f238b7d56f4c  Opening
 00000000-0000-8f6b-9622-879cfd2bea68  Part
 00000000-0000-8b59-84d5-1f5a9303f5f8  Sensor Device
 00000000-0000-81b2-aa2e-04f4bb40e79c  Sensor Device

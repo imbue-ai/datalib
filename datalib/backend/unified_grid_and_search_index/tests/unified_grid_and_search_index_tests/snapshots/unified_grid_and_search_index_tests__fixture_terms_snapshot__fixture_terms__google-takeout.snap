@@ -87,7 +87,6 @@ expression: source.render()
   from: me:self
   title: Starred places
   author: Me
-00000000-0000-8b85-b36a-736701705046  Opening
 019b8805-3000-8dc7-83a2-b52d9473a0b6  Google Maps Saved Place
   from: me:self
   author: Me
@@ -173,7 +172,6 @@ expression: source.render()
   from: me:self
   title: Away team favourites
   author: Me
-00000000-0000-80ba-8a6e-7d0445acfc45  Opening
 00000000-0000-8ca1-8efa-122f379051ef  Google Maps Saved Item
   from: me:self
   author: Me
@@ -260,7 +258,6 @@ expression: source.render()
   from: me:self
   title: Shore leave
   author: Me
-00000000-0000-821e-a340-38a59aa7aa88  Opening
 00000000-0000-8d5a-a527-e0def2490afc  Google Maps Saved Item
   from: me:self
   author: Me

@@ -31,7 +31,6 @@ expression: source.render()
 00000000-0000-89ee-b1af-ddeae24f034c  Part
   from: github:jlpicard
   author: jlpicard
-00000000-0000-8bbd-a837-a661f9675697  Opening
 00000000-0000-8ebf-88d4-333c0becc2fa  Part
 0b75ba67-2100-8529-bfb2-1f76fc06af93  GitHub Review
   from: github:wtriker
@@ -54,7 +53,6 @@ expression: source.render()
   reference: replicator-firmware#43
 00000000-0000-8793-b891-30e82241fae0  Part
 00000000-0000-87eb-af0c-4263b2e88581  Part
-00000000-0000-8aa5-b69b-7e2d618f30dd  Opening
 00000000-0000-8b14-9c2d-f955695bc21f  Part
 00000000-0000-8b4c-91fc-483c2997db7f  Part
   from: github:jlpicard

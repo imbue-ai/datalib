@@ -20,7 +20,6 @@ pub const SOURCE_LABEL: &str = "PDF";
 /// because `uuid` is derived from them.
 pub const ENTITY_KIND_DOCUMENT: &str = "document";
 pub const ENTITY_KIND_PAGE: &str = "page";
-pub const ENTITY_KIND_OPENING: &str = "opening";
 pub const ENTITY_KIND_FOLDER: &str = "folder";
 
 pub const ID_NAMESPACE: IdNamespace = IdNamespace::Pdf;
@@ -90,12 +89,6 @@ pub fn folders(source_id: &str, md: &str, rel_path: &str, paths: &[String]) -> F
         }
     }
     Folders { at, filings }
-}
-
-/// What the document shows above its first page, its title. No stamp: it
-/// has no time of its own.
-pub fn opening(source_id: &str, blake3: &str) -> Identity {
-    identity(source_id, ENTITY_KIND_OPENING, blake3.to_string(), None)
 }
 
 pub fn page(source_id: &str, blake3: &str, number: u32, when: Option<&str>) -> Identity {

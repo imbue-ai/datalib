@@ -40,8 +40,8 @@ folder of the export (`render::product_node`).
   may be 5 km off, so it is drawn as `Approximate location` with that
   radius (`src/places.rs`, `src/s2.rs`). Google exports no date for it,
   so it has none, and says when the same place was starred or reviewed.
-- **A list's title and what it says above its places** are the body of
-  its `Opening` (`ids::opening`), each place's box its own node's. A
+- **A list's title and what it says above its places** are the list's
+  own body, its first piece, and each place's box is its own node's. A
   review is one piece, the document's own.
 
 **What render does not read is a warning**, on the entry, the message or

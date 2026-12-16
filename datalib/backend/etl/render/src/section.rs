@@ -222,23 +222,25 @@ pub fn order_keys(document_uuid: &str, sections: &[Section]) -> anyhow::Result<V
 /// What in `sections` is not the body of one of the document's nodes,
 /// `nodes` being their uuids: a piece names a node of its document, no
 /// node has two pieces, and a piece names the document itself only where
-/// it is the document's one piece. A fold's opening or close that says
-/// nothing and names no node is a mark of where the fold is, not a piece.
+/// it is the document's first piece, its own text above its parts. A
+/// fold's opening or close that says nothing and names no node is a mark
+/// of where the fold is, not a piece.
 pub fn not_node_bodies(document_uuid: &str, sections: &[Section], nodes: &[&str]) -> Vec<String> {
     let nodes: HashSet<&str> = nodes.iter().copied().collect();
     let is_mark = |s: &Section| s.fold.is_some() && s.uuid.is_none() && s.says.is_empty();
-    let pieces = sections.iter().filter(|s| !is_mark(s)).count();
     let mut seen: HashMap<&str, usize> = HashMap::new();
     let mut out = Vec::new();
-    if pieces > 1 {
-        if let Some(i) = sections
-            .iter()
-            .position(|s| s.uuid.as_deref() == Some(document_uuid))
-        {
-            out.push(format!(
-                "the piece at {i} names the document, which has {pieces} pieces"
-            ));
-        }
+    if let Some(i) = sections
+        .iter()
+        .enumerate()
+        .filter(|(_, s)| !is_mark(s))
+        .skip(1)
+        .find(|(_, s)| s.uuid.as_deref() == Some(document_uuid))
+        .map(|(i, _)| i)
+    {
+        out.push(format!(
+            "the piece at {i} names the document, which only its first piece may"
+        ));
     }
     for (i, s) in sections.iter().enumerate() {
         if is_mark(s) {
@@ -443,19 +445,19 @@ mod tests {
     #[test]
     fn each_piece_is_one_node_of_its_documents_body() {
         let says = |u: Option<&str>, t: &str| Section::says(u, markdown(t));
-        let nodes = ["d", "d-opening", "m1", "m2"];
+        let nodes = ["d", "m1", "m2"];
         let check = |sections: &[Section]| not_node_bodies("d", sections, &nodes);
 
         assert!(check(&[says(Some("d"), "the whole page\n")]).is_empty());
         assert!(check(&[
-            says(Some("d-opening"), "# Ten Forward\n"),
+            says(Some("d"), "# Ten Forward\n"),
             Section::fold_open("tool-group", "2 steps"),
             Section::in_box("m1", "msg".into(), markdown("Tea\n")),
             Section::fold_close(),
             Section::in_box("m2", "msg".into(), markdown("Earl Grey\n")),
         ])
         .is_empty());
-        // Fold marks are not pieces: the document's one piece may name it.
+        // Fold marks are not pieces: the document's first piece may name it.
         assert!(check(&[
             Section::fold_open("tool-group", "1 step"),
             says(Some("d"), "the whole page\n"),
@@ -474,8 +476,12 @@ mod tests {
             "as the piece at 0 does",
         );
         refused(
-            &[says(Some("d"), "a\n"), says(Some("m1"), "b\n")],
-            "names the document, which has 2 pieces",
+            &[says(Some("m1"), "a\n"), says(Some("d"), "b\n")],
+            "the piece at 1 names the document",
+        );
+        refused(
+            &[says(Some("d"), "a\n"), says(Some("d"), "b\n")],
+            "the piece at 1 names the document",
         );
         refused(
             &[Section::fold_open("tool-group", "2 steps").then(markdown("more\n"))],

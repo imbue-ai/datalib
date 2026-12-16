@@ -9,18 +9,14 @@ Folder "archive"  00000000-0000-88f8-b1ff-c893230dad95 [place]
     Folder "stardate_41153"  00000000-0000-84fc-b3dd-f6370166624a [place]
       PDF Document "Captain's Log"  0b50f5ba-0c60-856f-8ff1-ea60e22c037d [document]
         also under 00000000-0000-88f8-b1ff-c893230dad95 (Folder)
-        Opening "Opening"  00000000-0000-8dc3-9274-7a8ac4217888
         PDF Page  0b50f5ba-0c60-8a87-b679-02b6594b484d
 Problem "An entry in documents_without_text was trimmed: 2 PDFs are not searchable, with no text we can read (no OCR yet, or fonts that do not decode). One is holodeck/scanned_blueprint.pdf"  00000000-0000-8af7-a704-8e91368d73ee
 Folder "engineering"  00000000-0000-8f52-b89b-de803b47abaf [place]
   PDF Document "Hull Integrity Survey"  00000000-0000-8a13-8568-fa91d9598906 [document]
-    Opening "Opening"  00000000-0000-8c28-838a-a050f383042b
     PDF Page  00000000-0000-8304-97dd-79bdf3daf5a9
     PDF Page  00000000-0000-8265-bbd2-e4a99caa876c
   PDF Document "warp_core_manual.pdf"  00000000-0000-8ccc-b967-791c3561a091 [document]
-    Opening "Opening"  00000000-0000-8a73-a89f-71b14bebe3a2
     PDF Page  00000000-0000-8d04-9829-adab9230b668
 PDF Document "Captain's Log"  0b50f5ba-0c60-8e25-aebf-920f19049521 [document]
-  Opening "Opening"  00000000-0000-8b2f-b17d-47c0c2c36aa3
   PDF Page  0b50f5ba-0c60-8edf-85f3-e3cdf98e44f5
   PDF Page  0b50f5ba-0c60-828f-a3f2-f7e158ffca66

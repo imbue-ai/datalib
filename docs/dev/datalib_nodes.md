@@ -168,13 +168,12 @@ A kind put in other capitals keeps its old spelling on `kinds::RESPELLED`,
 so a saved `kind:` still finds it; a kind renamed outright gets no such
 entry.
 
-Two kinds are shared across sources, for a piece of a document that is
-no upstream record: `Opening`, named "Opening", for its title and what
-comes before its first part, and `Part`, for a group such as a day, a
-list of comments or a heading over the records under it
-(`datalib_etl_render::parts`). With them, every piece of a document's
-page is the body of one of its nodes. A search hit in an `Opening` lands
-on its document.
+One kind is shared across sources, for a piece of a document that is
+no upstream record: `Part`, for a group such as a day, a list of
+comments or a heading over the records under it
+(`datalib_etl_render::parts`). A document's title and what comes before
+its first part are the document's own body. So every piece of a
+document's page is the body of one of its nodes.
 
 `search_key` is the search key that finds nodes of this kind by name
 (`channel`, `project`, `org`, `account`, `calendar`), which its `Kind` says

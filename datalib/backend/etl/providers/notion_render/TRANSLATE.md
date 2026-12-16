@@ -19,7 +19,7 @@ a time. A layout tag such as `<columns>` shows its children, and HTML
 Notion wrote inside a line passes through. Each heading is a node of the
 page (doc-common's `outline`), and its part of the page is that node's
 body. The title, the path and the text above the first heading are the
-body of the page's `Opening`, a node under the page's own.
+page's own body, its first piece.
 
 - **An empty body is not an empty page.** Most real pages have none: a
   database row's content is its properties, and the properties table is
@@ -44,8 +44,8 @@ under it is left out. `tree` keeps no position among siblings.
 
 A thread opens with the text its block holds (`comment_anchors`) as a
 quote, or says the text was deleted (`original_content_deleted`); that
-head is the body of the thread's `Opening`, and a thread with neither
-has no opening. An
+head is the thread's own body, and a thread with neither starts at its
+first comment. An
 author Notion will not name is shown as an id prefix. The token's owner
 (`account`'s `bot.owner.user`) is the account's card under `People`, by
 the address Notion gives for them, else by their user id; an

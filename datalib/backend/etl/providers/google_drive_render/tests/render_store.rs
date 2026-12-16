@@ -393,7 +393,6 @@ async fn a_doc_in_the_store_renders_with_its_image_and_its_thread() {
         vec![
             ("Google Doc", Some("email:picard@enterprise.test")),
             ("Heading", None),
-            ("Opening", None),
             ("Google Doc Comment", Some("google:name/Geordi La Forge")),
         ]
     );
@@ -508,13 +507,13 @@ fn a_doc_sits_in_its_folder_and_its_threads_inside_it() {
     .unwrap();
     // kind, name, is a place, parent
     type Role<'a> = (&'a str, Option<&'a str>, bool, Option<&'a str>);
-    // The Doc's heading and its opening are rows of their own; this
+    // The Doc's heading is a row of its own; this
     // thread quotes nothing, so it sits in the group of threads tied to
     // no text rather than in the heading.
     let rows: Vec<_> = md
         .rows
         .iter()
-        .filter(|r| !["Heading", "Opening", "Part"].contains(&r.kind.as_str()))
+        .filter(|r| !["Heading", "Part"].contains(&r.kind.as_str()))
         .collect();
     let unplaced = md
         .rows

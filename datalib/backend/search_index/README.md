@@ -115,10 +115,7 @@ author line a message is drawn with) and a uuid of its own, holds words,
 and is not named by an earlier node or by the document; every section
 before the first such one is the document's own node, named by its
 `document_uuid`, and a section that starts no node stays with the node
-before it. A document with no sections is one empty node. The render
-store hands a document's `Opening` (its title and what comes before its
-first part) to the index under the document's uuid, so a hit there lands
-on the document, not on the `Opening` (`KeptSection::found_as`).
+before it. A document with no sections is one empty node.
 
 **Each node has a hash** (`IndexNode::hash`): the blake3 of everything
 that makes up its keyword rows and its chunks' prompts, which is its

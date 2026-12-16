@@ -145,11 +145,7 @@ async fn renders_one_plot_per_quantity_with_data_then_skips_until_data_lands() {
     assert_eq!(emitted.len(), 1, "the whole store renders as one document");
     let doc = &emitted[0];
     assert_eq!(doc.document_uuid, document_uuid(STANZA));
-    assert_eq!(
-        doc.rows.len(),
-        6,
-        "the page, its opening, Devices, 2 devices and Store"
-    );
+    assert_eq!(doc.rows.len(), 5, "the page, Devices, 2 devices and Store");
     assert!(
         doc.rows.iter().all(|r| r.provider == "airvisual"),
         "{:?}",

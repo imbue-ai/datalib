@@ -8,8 +8,8 @@ hash to the document.
 
 ## Nodes
 
-A `PDF Document` holds an `Opening`, whose body is its title, and one
-`PDF Page` for each page the conversion returns. It sits in
+A `PDF Document`'s own body is its title, and it holds one `PDF Page`
+for each page the conversion returns. It sits in
 the folder of its first path (the least, as text) and is filed under the
 folder of each other path that holds its bytes; one at the root sits at
 the top. The folders are those a PDF is in, at any depth, worked out from

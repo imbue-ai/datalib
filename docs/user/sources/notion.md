@@ -76,9 +76,9 @@ and not what they link.
 
 ### Reading the copy
 
-- One rendered document per page: its title, the path of pages and databases it sits under, then its body; a page with no body (most database rows) shows its properties as a table instead. A page in Notion's trash says so under its title. Grid kind `Notion Page`; the title, the path and the text above the first heading are a node under it of kind `Opening`.
+- One rendered document per page: its title, the path of pages and databases it sits under, then its body; a page with no body (most database rows) shows its properties as a table instead. A page in Notion's trash says so under its title. Grid kind `Notion Page`.
 - Each heading in a page body is a node of its own, kind `Heading`, named by its text. It sits under the nearest heading above it with fewer `#`s, or under the page when there is none, so `under:` on a heading finds it and the headings below it. A heading's node holds its text up to the next heading, whatever that heading's level, and a link to it opens the page there. A heading has no date or place of its own. A heading is known by its text, so renaming it makes a new node, and a link to the old one finds nothing. Cause: Datalib's implementation (the store keeps a page's body as Notion's markdown, which names no block).
-- One rendered document per comment discussion, separate from its page: the quoted text it was made on, then each comment. Grid kind `Notion Comment Thread` for the thread and `Notion Comment` for each comment; the quote, or the line saying the text was deleted, is the thread's `Opening`.
+- One rendered document per comment discussion, separate from its page: the quoted text it was made on, then each comment. Grid kind `Notion Comment Thread` for the thread and `Notion Comment` for each comment.
 - The Library tree holds every page under the pages and databases above it. A database, or a page roots mode places and does not mirror, is a place there with no document of its own, shown when a mirrored page is under it.
 - The person a personal access token acts for has a card under the source's `People`; an internal integration's token acts for no one.
 - No time series and no occurrences.

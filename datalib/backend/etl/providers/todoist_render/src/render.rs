@@ -279,13 +279,7 @@ pub fn build(
         })
         .collect();
 
-    let opening = parts::opening(
-        ids::part(source_id, project_id, "opening"),
-        source_id,
-        &in_project,
-    );
-    let opening_says = head(&facts, project);
-    let mut composed = vec![(opening.clone(), words(&opening_says).text)];
+    let mut composed = Vec::new();
     let comments_name = "Comments on the project";
     let comments = parts::named(
         ids::part(source_id, project_id, "comments"),
@@ -302,7 +296,7 @@ pub fn build(
         in_comments,
         in_section,
         task_uuids,
-        sections: vec![Section::says(Some(&opening.uuid), opening_says)],
+        sections: vec![Section::says(Some(&facts.id.uuid), head(&facts, project))],
         rows: Vec::new(),
         problems: Vec::new(),
         stamps: Vec::new(),

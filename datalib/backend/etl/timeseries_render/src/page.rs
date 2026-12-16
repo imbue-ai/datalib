@@ -366,11 +366,10 @@ fn plot_facts(
 }
 
 /// The nodes Datalib composes on the page, so that every piece of it is
-/// one node's body: the opening, the Devices group the devices sit in,
-/// and the Store.
+/// one node's body: the Devices group the devices sit in, and the Store.
+/// What the page shows above them is the page's own.
 struct Parts {
     in_page: Lineage,
-    opening: DataNodeRow,
     devices: DataNodeRow,
     store: DataNodeRow,
 }
@@ -380,7 +379,6 @@ impl Parts {
         let in_page = Lineage::top().below(&page_node(profile, source_id, m_uuid));
         let id = |part: &str| profile.part_id(source_id, part);
         Parts {
-            opening: parts::opening(id("opening"), source_id, &in_page),
             devices: parts::named(id("devices"), source_id, &in_page, "Devices", "1 devices"),
             store: parts::named(id("store"), source_id, &in_page, "Store", "2 store"),
             in_page,
@@ -441,12 +439,11 @@ fn render_markdown(
     let (devices_top, devices) = device_sections(profile, page, source_id);
     let store = page.store_section.clone();
     let composed = vec![
-        (parts.opening.clone(), row_words(&top)),
         (parts.devices.clone(), row_words(&devices_top)),
         (parts.store.clone(), row_words(&store)),
     ];
     let mut sections = vec![
-        Section::says(Some(&parts.opening.uuid), top),
+        Section::says(parts.in_page.parent_uuid.as_deref(), top),
         Section::says(Some(&parts.devices.uuid), devices_top),
     ];
     sections.extend(devices);

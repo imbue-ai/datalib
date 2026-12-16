@@ -56,11 +56,12 @@ upload, `…/ref/github_remote_media/<url>` for any other host
 - **The parts of its page GitHub has no record for** are nodes Datalib
   composes in the PR (`datalib_etl_render::parts`), keyed on the PR's
   `id` and what the part is (`ids::part`), so every piece of the page
-  is one node's body: an `Opening` whose body is the title, the state
-  line and the Description heading; a `Part` "Description" whose body
-  is the description, where there is one; a `Part` "Reviews", "General
+  is one node's body: a `Part` "Description" whose body is the
+  description, where there is one; a `Part` "Reviews", "General
   discussion" and "Inline comments" whose body is that heading; and
   under "Inline comments" a `Part` named `path:line` for each thread.
+  The title, the state line and the Description heading are the PR's
+  own body, the page's first piece.
 - **Each review and comment** sits under its list's part or its
   thread's, in the document's order, with `message_index` counting
   from 0. A review comment's `in_reply_to_id` is a `ReplyTo` edge to

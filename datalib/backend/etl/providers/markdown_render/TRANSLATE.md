@@ -37,9 +37,8 @@ in the raw store ([`../markdown/INGEST.md`](../markdown/INGEST.md)).
   pointed at what they name (below), cut into sections: the text before
   the first heading, then one section from each heading to the next
   (`src/render/headings.rs`). The title, the properties block and the
-  text before the first heading are one section, the body of the
-  note's `Opening`, a node under the note minted from what the note is
-  known by (entity kind `opening`, no stamp). A heading is an ATX
+  text before the first heading are one section, the note's own body,
+  its first piece. A heading is an ATX
   heading, `#` to `######` at the start of a line outside a fenced
   code block; a setext heading (text underlined with `===`) starts no
   section. Each

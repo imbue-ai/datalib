@@ -8,7 +8,6 @@ use datalib_etl_render::blocks::{self, Block};
 use datalib_etl_render::front_matter::Front;
 use datalib_etl_render::grid_index::RenderedDocument;
 use datalib_etl_render::inputs::{changed_rows, Input, Inputs, RenderUnit};
-use datalib_etl_render::parts;
 use datalib_etl_render::section::{msg_class, Section};
 use datalib_etl_render::title::Title;
 use datalib_schema::data_nodes::{DataNodeRow, Lineage};
@@ -119,17 +118,8 @@ pub fn build(source_id: &str, rows: &[(String, Value)]) -> Option<SkillsDoc> {
         .named(Some(TITLE.to_string()))
         .upstream(doc_id.entity_kind, doc_id.natural_key.clone(), None);
     let in_doc = Lineage::top().below(&node);
-    let opening = parts::opening(ids::skills_opening(source_id), source_id, &in_doc);
-    let mut sections = vec![Section::says(Some(&opening.uuid), head(&doc_id))];
-    let mut rows_out: Vec<DatalibNode> = DatalibNode::builder()
-        .node(&opening)
-        .provider(Provider::Linkedin)
-        .source_label(SOURCE_LABEL)
-        .words(TITLE)
-        .document_uuid(Some(doc_id.uuid.clone()))
-        .build_or_record(source_id, TABLE, RENDER_VERSION, &mut problems)
-        .into_iter()
-        .collect();
+    let mut sections = vec![Section::says(Some(&doc_id.uuid), head(&doc_id))];
+    let mut rows_out: Vec<DatalibNode> = Vec::new();
     for (index, (row_id, name)) in skills.iter().enumerate() {
         let id = ids::skill(source_id, row_id);
         sections.push(Section::in_box(
@@ -235,7 +225,6 @@ mod tests {
                     crate::kinds::LINKEDIN_SKILLS.label(),
                     "Diplomacy Tactical Analysis"
                 ),
-                ("Opening", "LinkedIn skills"),
                 (crate::kinds::LINKEDIN_SKILL.label(), "Diplomacy"),
                 (crate::kinds::LINKEDIN_SKILL.label(), "Tactical Analysis"),
             ]
@@ -252,10 +241,10 @@ mod tests {
             .collect();
         assert_eq!(
             keyed,
-            [&doc.rows[1].uuid, &doc.rows[2].uuid, &doc.rows[3].uuid]
+            [&doc.rows[0].uuid, &doc.rows[1].uuid, &doc.rows[2].uuid]
         );
         let diplomacy = &datalib_etl_render::section::join(&doc.sections[1..2]);
-        let uuid = &doc.rows[2].uuid;
+        let uuid = &doc.rows[1].uuid;
         assert!(
             diplomacy.starts_with(&format!(
                 "<div id=\"m-{uuid}\" data-section-uuid=\"{uuid}\" class=\"msg"
@@ -287,7 +276,7 @@ mod tests {
             md.contains("&lt;script&gt;x&lt;/script&gt; &amp; co"),
             "{md}"
         );
-        assert_eq!(doc.rows[2].preview, "<script>x</script> & co");
+        assert_eq!(doc.rows[1].preview, "<script>x</script> & co");
     }
 
     #[test]
@@ -300,7 +289,7 @@ mod tests {
         let mut rows = skill_rows(&["Diplomacy"]);
         rows.push(("hash".to_string(), json!({ "Name": " " })));
         let doc = build("li", &rows).unwrap().doc;
-        assert_eq!(doc.rows.len(), 3, "the document, its opening and Diplomacy");
+        assert_eq!(doc.rows.len(), 2, "the document and Diplomacy");
         assert_eq!(doc.problems.len(), 1);
     }
 }

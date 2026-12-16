@@ -15,10 +15,8 @@ use datalib_etl_render::blocks::{em, markdown, name, Block};
 use datalib_etl_render::front_matter::Front;
 use datalib_etl_render::grid_index::RenderedDocument;
 use datalib_etl_render::inputs::{Input, RawRange, RenderUnit, RenderUnits};
-use datalib_etl_render::parts;
 use datalib_etl_render::section::{msg_class, Section, PAGE_PART};
 use datalib_etl_render::words::of_markdown;
-use datalib_schema::datalib_nodes::DatalibNode;
 use datalib_schema::problems::{Outcome, Problem, ProblemRow, Reason, Scope, Stage};
 
 pub use convert::RENDER_VERSION;
@@ -265,12 +263,10 @@ fn render_one(
     let doc_stamp =
         datalib_nodes::document_stamp(t.doc_created_at.as_deref(), t.doc_modified_at.as_deref());
     let page_uuid = |number| datalib_nodes::page(source_id, &t.blake3, number, doc_stamp).uuid;
-    let opening_id = datalib_nodes::opening(source_id, &t.blake3);
     let mut sections = Vec::new();
-    let (page_rows, mut problems) = match content {
+    let (page_rows, problems) = match content {
         Content::Pages(converted) => {
-            let (pages, page_rows) =
-                pages_markdown(&title, &converted.pages, page_uuid, &opening_id.uuid);
+            let (pages, page_rows) = pages_markdown(&title, &converted.pages, page_uuid, doc_uuid);
             sections.extend(pages);
             // A warning: the document is here, and short of what the file holds.
             let problems = converted.absent.map(|said| {
@@ -323,22 +319,6 @@ fn render_one(
     let mut rows = datalib_nodes::rows_for_document(source_id, &meta, &page_rows, &folders.at);
     let node = datalib_nodes::document_node(source_id, &meta, &folders.at);
     rows[0].set_node(&node);
-    let opening_uuid = opening_id.uuid.clone();
-    if sections
-        .iter()
-        .any(|s| s.uuid.as_deref() == Some(opening_uuid.as_str()))
-    {
-        let opening = parts::opening(opening_id, source_id, &folders.at.below(&node));
-        rows.extend(
-            DatalibNode::builder()
-                .node(&opening)
-                .provider(datalib_nodes::PROVIDER)
-                .source_label(datalib_nodes::SOURCE_LABEL)
-                .words(title.clone())
-                .document_uuid(Some(doc_uuid.to_string()))
-                .build_or_record(source_id, doc_uuid, RENDER_VERSION, &mut problems),
-        );
-    }
 
     RenderedDocument {
         heading: None,
@@ -365,16 +345,16 @@ fn heading(title: &str) -> Block {
     Block::Heading(1, vec![name(title)])
 }
 
-/// The document under its title, which is the opening's body: one
+/// The document under its title, which is the document's own body: one
 /// section per page, a page that could not be read saying so. Returns
 /// the sections and each page's number and text, for its node.
 fn pages_markdown(
     title: &str,
     pages: &[convert::Page],
     page_uuid: impl Fn(u32) -> String,
-    opening_uuid: &str,
+    document_uuid: &str,
 ) -> (Vec<Section>, Vec<(u32, String)>) {
-    let mut sections = vec![Section::says(Some(opening_uuid), vec![heading(title)])];
+    let mut sections = vec![Section::says(Some(document_uuid), vec![heading(title)])];
     let mut page_rows: Vec<(u32, String)> = Vec::with_capacity(pages.len());
     for p in pages {
         // Each page in a box of its own, so it renders alone.
@@ -470,10 +450,10 @@ mod tests {
         assert_eq!(rows[0], (1, String::new()));
     }
 
-    /// A file whose conversion gave no page is its title alone, which is
-    /// still its opening's body.
+    /// A file whose conversion gave no page is its title alone, the
+    /// document's own body.
     #[test]
-    fn a_file_with_no_page_has_its_opening() {
+    fn a_file_with_no_page_is_its_title_alone() {
         let t = RenderTarget {
             blake3: "b3".into(),
             title: Some("Blank".into()),
@@ -491,7 +471,8 @@ mod tests {
             pages: Vec::new(),
             absent: None,
         };
-        let md = render_one(&t, Content::Pages(converted), "pdfs", "doc");
+        let doc_uuid = datalib_nodes::document("pdfs", &t.blake3, None).uuid;
+        let md = render_one(&t, Content::Pages(converted), "pdfs", &doc_uuid);
         let nodes: Vec<&str> = md.rows.iter().map(|r| r.uuid.as_str()).collect();
         let strays =
             datalib_etl_render::section::not_node_bodies(&md.document_uuid, &md.sections, &nodes);

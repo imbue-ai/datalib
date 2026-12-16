@@ -292,8 +292,8 @@ fn text_of(blocks: &[Block]) -> String {
 /// The document's pieces, and the nodes Datalib composes for them.
 struct Laid {
     sections: Vec<Section>,
-    /// The opening, each run of text that goes on after a comment thread,
-    /// and the group of threads tied to no text, with their search words.
+    /// Each run of text that goes on after a comment thread, and the
+    /// group of threads tied to no text, with their search words.
     composed: Vec<(DataNodeRow, String)>,
     /// Where the threads tied to no text sit, when there are any.
     unplaced: Option<Lineage>,
@@ -302,7 +302,7 @@ struct Laid {
 /// The body with each thread after the block it was made on; threads
 /// placed nowhere go at the end, in a group of their own. Every piece is
 /// one node's body: the title and the text above the first heading are
-/// the opening's, a heading's part up to the first thread in it is the
+/// the document's own, a heading's part up to the first thread in it is the
 /// heading's, boxed so a link to it opens the Doc there, and the text
 /// that goes on after a thread is a part named for that thread.
 fn interleave(
@@ -328,17 +328,10 @@ fn interleave(
         composed: Vec::new(),
         unplaced: None,
     };
-    let opening = parts::opening(
-        ids::part(source_id, file_id, &["opening"]),
-        source_id,
-        in_file,
-    );
     let open = |laid: &mut Laid, part: Range<usize>| {
         let mut says = vec![file.head()];
-        says.extend(drawn(&blocks[part.clone()]));
-        let text = [file.title.as_str(), &text_of(&blocks[part])].join("\n");
-        laid.sections.push(Section::says(Some(&opening.uuid), says));
-        laid.composed.push((opening.clone(), text));
+        says.extend(drawn(&blocks[part]));
+        laid.sections.push(Section::says(Some(&file.id.uuid), says));
     };
     let piece = |laid: &mut Laid, part: Range<usize>, follows: Option<&Thread>| {
         if let Some(node) = headings.starting_at(part.start) {
@@ -841,7 +834,7 @@ mod tests {
     }
 
     /// Every piece is one node's body: the title and the text above the
-    /// first heading are the opening's, the text that goes on after a
+    /// first heading are the document's own, the text that goes on after a
     /// thread is a part in the heading it is in, and the threads tied to
     /// no text sit in a group of their own.
     #[test]
@@ -858,14 +851,17 @@ mod tests {
         ];
         let headings = headings_of(&b);
         let laid = laid(&b, &t, &headings);
+        let doc = file();
         let mut nodes: Vec<&str> = headings.nodes.iter().map(|n| n.uuid.as_str()).collect();
+        nodes.push(&doc.id.uuid);
         nodes.extend(laid.composed.iter().map(|(n, _)| n.uuid.as_str()));
         nodes.extend(
             t.iter()
                 .flat_map(|t| &t.messages)
                 .map(|m| m.id.uuid.as_str()),
         );
-        let strays = not_node_bodies(&file().id.uuid, &laid.sections, &nodes);
+        let strays = not_node_bodies(&doc.id.uuid, &laid.sections, &nodes);
+        assert_eq!(laid.sections[0].uuid.as_deref(), Some(doc.id.uuid.as_str()));
         assert!(strays.is_empty(), "{strays:?}");
         let named = |name: &str| {
             laid.composed
@@ -874,7 +870,6 @@ mod tests {
                 .find(|n| n.name.as_deref() == Some(name))
                 .unwrap_or_else(|| panic!("no part {name}: {:?}", laid.composed))
         };
-        assert_eq!(named("Opening").parent_uuid, None);
         assert_eq!(
             named("Beam down.").parent_uuid.as_deref(),
             Some(headings.nodes[0].uuid.as_str()),

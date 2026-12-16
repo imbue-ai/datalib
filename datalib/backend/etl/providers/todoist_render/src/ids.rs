@@ -24,7 +24,7 @@ pub fn project(source_id: &str, project_id: &str) -> Identity {
 }
 
 /// A part of the project's document Datalib composes, by what it is:
-/// `opening` or `comments`. No stamp: a part has no time of its own.
+/// `comments`. No stamp: a part has no time of its own.
 pub fn part(source_id: &str, project_id: &str, what: &str) -> Identity {
     IDS.mint(
         source_id,

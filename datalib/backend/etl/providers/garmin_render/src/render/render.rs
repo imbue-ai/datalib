@@ -115,7 +115,7 @@ pub fn item_uuid(source_id: &str, item_id: &str) -> String {
     entity_id_str(ID_NAMESPACE, source_id, None, KIND_ITEM, item_id, None)
 }
 
-/// A part of a page Datalib composes, the opening or a group: `page`
+/// A group of a page Datalib composes: `page`
 /// is the page's upstream kind and key, `part` what the part is. No
 /// stamp: a part has no time of its own.
 pub fn part_id(source_id: &str, page: (&str, &str), part: &str) -> Identity {
@@ -199,7 +199,7 @@ impl Out<'_> {
 
 /// Puts the document's own row at the top of the source, a record a
 /// group holds (a device, a listing) under the group, and every other
-/// row it holds (a day, an opening, a group) under the document's row.
+/// row it holds (a day, a group) under the document's row.
 fn place(
     source_id: &str,
     kind: Kind,
@@ -224,9 +224,9 @@ fn place(
     }
 }
 
-/// A document's pieces, each one node's body: the document's own when
-/// it is the only piece, else an opening, the groups Datalib composes,
-/// and the records (a device, a day, a listing) they hold.
+/// A document's pieces, each one node's body: the document's own, the
+/// groups Datalib composes, and the records (a device, a day, a listing)
+/// they hold.
 struct Pieces {
     source_id: String,
     /// The page's upstream kind and key, which its parts' ids name.
@@ -267,9 +267,10 @@ impl Pieces {
         part_id(&self.source_id, (self.page.0, &self.page.1), part)
     }
 
-    fn opening(&mut self, says: Vec<Block>) {
-        let node = parts::opening(self.id("opening"), &self.source_id, &self.inside);
-        self.compose(node, says);
+    /// The document's own text, above its groups.
+    fn own(&mut self, says: Vec<Block>) {
+        let document = self.inside.parent_uuid.as_deref();
+        self.sections.push(Section::says(document, says));
     }
 
     /// A group called `name` whose body is `says`; where what it holds goes.
@@ -494,7 +495,7 @@ fn render_daily_log(out: &mut Out<'_>, parsed: &ParsedGarmin, who: &str) -> Resu
         &m_uuid,
         (KIND_DAILY_LOG, source_id),
     );
-    pieces.opening(top);
+    pieces.own(top);
     let mut lines: Vec<(&String, Vec<(Family, String)>)> = Vec::new();
     for (date, day) in days.iter().rev() {
         let by_family: Vec<(Family, String)> = Family::ALL
@@ -616,9 +617,9 @@ fn render_listings(out: &mut Out<'_>, parsed: &ParsedGarmin, who: &str) -> Resul
         .collect();
     let activity_name = |id: &str| names.get(id).cloned();
     let (front, title_line) = head(&m_uuid, &title, None);
-    let mut opening = vec![title_line];
+    let mut own = vec![title_line];
     if parsed.items.is_empty() {
-        opening.push(note(
+        own.push(note(
             "(no records, badges, gear, workouts or goals mirrored yet)",
         ));
     }
@@ -628,7 +629,7 @@ fn render_listings(out: &mut Out<'_>, parsed: &ParsedGarmin, who: &str) -> Resul
         &m_uuid,
         (KIND_LISTINGS, source_id),
     );
-    pieces.opening(opening);
+    pieces.own(own);
     let mut lines = Vec::new();
     for (i, (kind, listing, row_kind)) in records::KINDS.iter().enumerate() {
         let items: Vec<_> = parsed.items.iter().filter(|i| i.kind == *kind).collect();
@@ -701,7 +702,7 @@ fn render_markdown(parsed: &ParsedGarmin, source_id: &str, m_uuid: &str) -> (Fro
     );
     let mut top = vec![title_line];
     top.extend(weight(parsed, source_id));
-    pieces.opening(top);
+    pieces.own(top);
     let mut devices = vec![heading(2, "Devices")];
     if parsed.devices.is_empty() {
         devices.push(note("(no devices registered)"));

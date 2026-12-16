@@ -13,7 +13,6 @@ pub const KIND_BOOK: &str = "book";
 pub const KIND_CHAPTER: &str = "chapter";
 pub const KIND_SECTION: &str = "section";
 pub const KIND_SENTENCE: &str = "sentence";
-pub const KIND_OPENING: &str = "opening";
 pub const KIND_WORK: &str = "work";
 pub const KIND_EDITION: &str = "edition";
 
@@ -51,17 +50,6 @@ pub fn chapter(source_id: &str, book_n: &str, ch_n: &str, version: &str) -> Iden
     IDS.mint(
         source_id,
         KIND_CHAPTER,
-        passage_urn(Some(version), &format!("{book_n}.{ch_n}")),
-        None,
-    )
-}
-
-/// What a chapter's document shows above its first section, its title,
-/// by the chapter's own key.
-pub fn chapter_opening(source_id: &str, book_n: &str, ch_n: &str, version: &str) -> Identity {
-    IDS.mint(
-        source_id,
-        KIND_OPENING,
         passage_urn(Some(version), &format!("{book_n}.{ch_n}")),
         None,
     )

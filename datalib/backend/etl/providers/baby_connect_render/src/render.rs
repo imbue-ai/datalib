@@ -7,7 +7,7 @@
 use std::collections::BTreeMap;
 
 use datalib_etl_render::blocks::{
-    em, joined, name, para, strong, text as plain, typed, words, Block, Inline,
+    em, joined, name, para, strong, text as plain, typed, Block, Inline,
 };
 use datalib_etl_render::front_matter::Front;
 use datalib_etl_render::grid_index::RenderedDocument;
@@ -131,15 +131,13 @@ pub fn build(
         .place()
         .under(&Lineage::top());
     let in_kid = Lineage::top().below(&kid_node);
-    let opening = parts::opening(ids::part(source_id, kid, &["opening"]), source_id, &in_kid);
-    let opening_says = head(&id, &title, zone);
 
     let mut out = Out {
         source_id,
         doc: &id,
         at: in_kid.clone(),
-        sections: vec![Section::says(Some(&opening.uuid), opening_says.clone())],
-        composed: vec![(opening, words(&opening_says).text)],
+        sections: vec![Section::says(Some(&id.uuid), head(&id, &title, zone))],
+        composed: Vec::new(),
         rows: Vec::new(),
         problems: Vec::new(),
         stamps: Vec::new(),
@@ -285,7 +283,7 @@ struct Out<'a> {
     /// Where the next entry sits: in its day.
     at: Lineage,
     sections: Vec<Section>,
-    /// The nodes Datalib composes, the opening and each day, with their
+    /// The nodes Datalib composes, one for each day, with their
     /// search words.
     composed: Vec<(DataNodeRow, String)>,
     /// The entries'.
@@ -452,7 +450,7 @@ mod tests {
         assert!(node.is_place, "{node:?}");
         assert_eq!(node.uuid, doc.document_uuid);
         assert_eq!(doc.render_unit_key.as_deref(), Some("11"));
-        let composed = |r: &&DatalibNode| ["Opening", "Part"].contains(&r.kind.as_str());
+        let composed = |r: &&DatalibNode| r.kind == "Part";
         let days: Vec<&DatalibNode> = doc.rows.iter().filter(|r| r.kind == "Part").collect();
         let days_named: Vec<Option<&str>> = days.iter().map(|d| d.name.as_deref()).collect();
         assert_eq!(

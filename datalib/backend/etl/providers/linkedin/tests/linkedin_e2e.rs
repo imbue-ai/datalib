@@ -406,11 +406,7 @@ fn ingests_complete_export_and_renders_all_message_feeds() -> Result<()> {
             md_skills.contains("Diplomacy") && md_skills.contains("Starship Command"),
             "every skill on the page: {md_skills}"
         );
-        assert_eq!(
-            skill_docs[0].rows.len(),
-            4,
-            "the page, its opening and a row per skill"
-        );
+        assert_eq!(skill_docs[0].rows.len(), 3, "the page and a row per skill");
 
         // ── connections → contacts ───────────────────────────────
         let mut contact_docs: Vec<RenderedDocument> = Vec::new();

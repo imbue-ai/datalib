@@ -4,7 +4,6 @@ expression: text
 ---
 GitHub Repository "enterprise-d/replicator-firmware"  00000000-0000-889d-ab8c-e960fbf429ce [place]
   GitHub PR "Recalibrate replicator templates for Earl Grey, hot (replicator-firmware#42)"  0b75b9f9-4400-8626-ba5d-6e1ccc589fe2 [document]
-    Opening "Opening"  00000000-0000-8bbd-a837-a661f9675697
     Part "Description"  00000000-0000-89ee-b1af-ddeae24f034c
     Part "Reviews"  00000000-0000-8143-8788-06d2aa025409
       GitHub Review  0b75ba67-2100-8529-bfb2-1f76fc06af93
@@ -15,7 +14,6 @@ GitHub Repository "enterprise-d/replicator-firmware"  00000000-0000-889d-ab8c-e9
         GitHub Review Comment  0b75ba67-24e8-810e-ae1f-11d11fc457fc
         GitHub Review Comment  0b75ba6b-b4e0-8bbe-a39d-9d3fa8b537eb
   GitHub PR "Add holodeck safety interlock for live phaser fire (replicator-firmware#43)"  0b75bad4-fe00-853f-a230-2a0dcdf8413f [document]
-    Opening "Opening"  00000000-0000-8aa5-b69b-7e2d618f30dd
     Part "Description"  00000000-0000-8b4c-91fc-483c2997db7f
     Part "Reviews"  00000000-0000-87eb-af0c-4263b2e88581
       GitHub Review  00000000-0000-864d-8bb4-9f653c5db5b9

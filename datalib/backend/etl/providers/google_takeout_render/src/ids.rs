@@ -31,7 +31,6 @@ pub const KIND_MY_MAPS_PLACEMARK: &str = "my_maps_placemark";
 pub const KIND_PLAY_BOOKS_ENTRY: &str = "play_books_entry";
 /// The note at the top of a page, keyed by the page.
 pub const KIND_FEED_NOTE: &str = "feed_note";
-pub const KIND_OPENING: &str = "opening";
 
 const IDS: Minter = Minter::new(ID_NAMESPACE, STAMP_PRECISION);
 
@@ -100,18 +99,6 @@ pub fn feed_item(
     date_ms: Option<i64>,
 ) -> Identity {
     IDS.mint(source_id, kind, row_id.to_string(), date_ms)
-}
-
-/// The opening of a document Datalib draws, keyed on what the document
-/// is: its title and what it says before the first of its records. No
-/// stamp: the document's own carries its time.
-pub fn opening(source_id: &str, of_kind: &str, of_key: &str) -> Identity {
-    IDS.mint(
-        source_id,
-        KIND_OPENING,
-        composite_key(&[of_kind, of_key]),
-        None,
-    )
 }
 
 #[cfg(test)]

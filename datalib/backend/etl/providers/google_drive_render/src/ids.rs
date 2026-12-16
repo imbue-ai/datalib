@@ -73,7 +73,7 @@ pub fn slide(source_id: &str, file_id: &str, object_id: &str) -> Identity {
 }
 
 /// A part of the file `file_id`'s document Datalib composes, by what it
-/// is: `["opening"]`, `["unplaced"]`, or `["after", comment_id]` for the
+/// is: `["unplaced"]`, or `["after", comment_id]` for the
 /// text that goes on after a comment thread. No stamp: a part has no
 /// time of its own.
 pub fn part(source_id: &str, file_id: &str, what: &[&str]) -> Identity {

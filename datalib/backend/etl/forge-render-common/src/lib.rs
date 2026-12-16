@@ -58,8 +58,8 @@ pub struct ForgeProfile {
     pub hosts: &'static Hosts,
     pub attachments: &'static str,
     pub remote_media: &'static str,
-    /// The id of a part of the document Datalib composes (its opening,
-    /// its description, a list, a thread of inline comments), from the
+    /// The id of a part of the document Datalib composes (its
+    /// description, a list, a thread of inline comments), from the
     /// change request's own `id` and what the part is (the provider's
     /// `ids::part`).
     pub part_id: fn(&str, i64, &[&str]) -> datalib_id::Identity,
@@ -585,7 +585,7 @@ mod tests {
         let called = |uuid: &str| {
             doc.rows
                 .iter()
-                .find(|r| r.uuid == uuid && matches!(r.kind.as_str(), "Part" | "Opening"))
+                .find(|r| r.uuid == uuid && r.kind.as_str() == "Part")
                 .and_then(|r| r.name.clone())
                 .unwrap_or_else(|| uuid.to_string())
         };
@@ -614,7 +614,6 @@ mod tests {
             at,
             vec![
                 row("pr", "repo"),
-                row("Opening", "pr"),
                 row("Reviews", "pr"),
                 row("General discussion", "pr"),
                 row("Inline comments", "pr"),

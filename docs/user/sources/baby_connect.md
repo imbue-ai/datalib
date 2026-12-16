@@ -55,7 +55,7 @@ downloads again.
 ### Reading the copy
 
 - One rendered document per child, titled with the child's name, holding every entry for that child: a heading per day, then each entry in clock order with its time, its kind, who logged it, Baby Connect's sentence for it (`Txt`) and the note typed with it (`n`). A child with no entry has no document.
-- Nodes: the child's document has kind `Child`; each entry has the kind's name (`Nursing`, `Diaper`, `Sleep`, `Diary`, `Bottle`, …, or `Entry (<code>)`). Each entry sits under its day, a node of kind `Part` named by the date (`Undated` for an entry with none), in its child's document, so the grid's In column ends at the child's name; the title is the document's `Opening`; `author` is who logged it, with an `email:` handle when Baby Connect gave that person's address.
+- Nodes: the child's document has kind `Child`; each entry has the kind's name (`Nursing`, `Diaper`, `Sleep`, `Diary`, `Bottle`, …, or `Entry (<code>)`). Each entry sits under its day, a node of kind `Part` named by the date (`Undated` for an entry with none), in its child's document, so the grid's In column ends at the child's name; `author` is who logged it, with an `email:` handle when Baby Connect gave that person's address.
 - No time series and no occurrences are rendered: a weight or a temperature is an entry with text, not a number over time.
 
 ## The raw store

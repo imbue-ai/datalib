@@ -83,8 +83,7 @@ The render writes one page for the whole source: a chart per quantity
 lifetime total on a second chart), and a section per device. The
 nodes' `kind` values: `Sensor Timeseries` (the page), `Sensor Device` (one
 row per device, its text starting with its name), and the page's
-`Opening` and its `Part`s "Devices", which holds the devices, and
-"Store". Plots convert to SI (°C,
+`Part`s "Devices", which holds the devices, and "Store". Plots convert to SI (°C,
 litres); the raw store and the time series keep the unit YoLink sent.
 
 The `render_time_series` step writes one time series per device and

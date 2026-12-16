@@ -9,10 +9,9 @@ use datalib_etl_render::blocks::{self, markdown, words, Block};
 use datalib_etl_render::front_matter::Front;
 use datalib_etl_render::grid_index::RenderedDocument;
 use datalib_etl_render::kinds::HEADING;
-use datalib_etl_render::parts;
 use datalib_etl_render::section::{msg_class, Section, PAGE_PART};
 use datalib_etl_render::title::Title;
-use datalib_id::{composite_key, IdNamespace, Identity};
+use datalib_id::{IdNamespace, Identity};
 use datalib_schema::data_nodes::{DataNodeRow, Lineage};
 use datalib_schema::datalib_nodes::DatalibNode;
 use datalib_schema::problems::{Outcome, Problem, ProblemRow, Reason, Scope, Stage};
@@ -34,7 +33,6 @@ pub const SOURCE_LABEL: &str = "Markdown";
 pub const ENTITY_KIND_NOTE: &str = "note";
 pub const ENTITY_KIND_NOTE_ID: &str = "note_id";
 pub const ENTITY_KIND_FOLDER: &str = "folder";
-pub const ENTITY_KIND_OPENING: &str = "opening";
 
 /// A note is its path under the scan root, or the `id:` it gives itself,
 /// so the id carries no stamp: an edit moves the file's mtime, and must
@@ -50,23 +48,6 @@ pub fn note_id(source_id: &str, note: NoteKey<'_>) -> Identity {
         None,
         kind,
         key.to_string(),
-        None,
-    )
-}
-
-/// What a note shows above its first heading, by the note's own key. No
-/// stamp, as for the note.
-pub fn opening_id(source_id: &str, note: NoteKey<'_>) -> Identity {
-    let (kind, key) = match note {
-        NoteKey::Path(path) => (ENTITY_KIND_NOTE, path),
-        NoteKey::Id(id) => (ENTITY_KIND_NOTE_ID, id),
-    };
-    Identity::mint(
-        IdNamespace::Markdown,
-        source_id,
-        None,
-        ENTITY_KIND_OPENING,
-        composite_key(&[kind, key]),
         None,
     )
 }
@@ -96,7 +77,7 @@ pub fn folder_nodes(source_id: &str, note_paths: &[String]) -> Vec<DataNodeRow> 
 /// images the links name, by their BLAKE3.
 #[derive(Default)]
 struct Body {
-    /// What the note says above its first heading: the opening's.
+    /// What the note says above its first heading: the note's own.
     before: Vec<Block>,
     /// Each heading's part.
     sections: Vec<Section>,
@@ -327,8 +308,8 @@ pub fn render_note(
     };
     // Each piece is drawn alone, so nothing the note's own markup leaves
     // open reaches past it.
-    let mut opening = vec![head.block()];
-    opening.extend(blocks::code("yaml", properties.unwrap_or("")));
+    let mut own = vec![head.block()];
+    own.extend(blocks::code("yaml", properties.unwrap_or("")));
     let mut problems: Vec<ProblemRow> = Vec::new();
     if let (Some(given), NoteKey::Path(_)) = (&ids.note, key) {
         let holder = vault.holder_of(given).unwrap_or_default();
@@ -354,16 +335,8 @@ pub fn render_note(
         vault,
         &mut problems,
     );
-    opening.extend(body.before);
-    let opening_node = parts::opening(opening_id(source_id, key), source_id, &at.below(&node));
-    let opening_row = DatalibNode::builder()
-        .node(&opening_node)
-        .provider(PROVIDER)
-        .source_label(SOURCE_LABEL)
-        .words(words(&opening).text)
-        .document_uuid(Some(id.uuid.clone()))
-        .build_or_record(source_id, &note.id, RENDER_VERSION, &mut problems);
-    let mut sections = vec![Section::says(Some(&opening_node.uuid), opening)];
+    own.extend(body.before);
+    let mut sections = vec![Section::says(Some(&id.uuid), own)];
     sections.extend(body.sections);
     let images = body
         .images
@@ -396,11 +369,7 @@ pub fn render_note(
         source_id: source_id.to_string(),
         render_unit_key: Some(note.id.clone()),
         render_version: RENDER_VERSION,
-        rows: row
-            .into_iter()
-            .chain(body.headings)
-            .chain(opening_row)
-            .collect(),
+        rows: row.into_iter().chain(body.headings).collect(),
         sections,
         front,
         edges: Vec::new(),
@@ -472,10 +441,9 @@ mod tests {
         assert!(page.contains("```yaml\ntags: [engineering]\n```"), "{page}");
         assert!(page.ends_with("Antimatter at 98%.\n\n"), "{page}");
         assert!(!page.contains("file://"), "{page}");
-        assert_eq!(md.rows.len(), 2, "the note and its opening");
-        assert_eq!(md.rows[1].kind, "Opening");
+        assert_eq!(md.rows.len(), 1);
         assert_eq!(md.sections.len(), 1, "{:?}", md.sections);
-        assert_eq!(md.sections[0].uuid.as_ref(), Some(&md.rows[1].uuid));
+        assert_eq!(md.sections[0].uuid.as_ref(), Some(&md.document_uuid));
         let row = &md.rows[0];
         assert!(row.is_document);
         assert_eq!(row.uuid, md.document_uuid);
@@ -600,7 +568,7 @@ mod tests {
             None,
             &vault,
         );
-        // The first is the opening's.
+        // The first is the note's own.
         let keyed: Vec<&str> = core.sections[1..]
             .iter()
             .filter_map(|s| s.uuid.as_deref())
@@ -775,7 +743,6 @@ mod tests {
                     false
                 ),
                 (Some("Undated"), None, None, false),
-                (Some("Opening"), None, None, false),
             ]
         );
         assert_eq!(

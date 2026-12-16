@@ -14,7 +14,6 @@ use datalib_etl_render::blocks::{self, strong, text, typed};
 use datalib_etl_render::front_matter::Front;
 use datalib_etl_render::grid_index::RenderedDocument;
 use datalib_etl_render::inputs::{Inputs, RenderUnit};
-use datalib_etl_render::parts;
 use datalib_etl_render::section::{msg_class, Section, PAGE_PART};
 use datalib_etl_render::title::Title;
 use datalib_handle::Handle;
@@ -513,14 +512,7 @@ fn rendered(source_id: &str, key: &str, document: Document) -> RenderedDocument 
     let head: Vec<blocks::Block> = std::iter::once(title.block())
         .chain(says.iter().cloned())
         .collect();
-    let opening = (!places.is_empty()).then(|| {
-        let id = ids::opening(source_id, itself.id.entity_kind, &itself.id.natural_key);
-        parts::opening(id, source_id, &inside)
-    });
-    let mut sections = vec![Section::says(
-        Some(opening.as_ref().map_or(&uuid, |o| &o.uuid)),
-        head,
-    )];
+    let mut sections = vec![Section::says(Some(&uuid), head)];
     let mut problems: Vec<ProblemRow> = Vec::new();
     let row = |n: &Node, node: &DataNodeRow, words: String| {
         DatalibNode::builder()
@@ -547,17 +539,6 @@ fn rendered(source_id: &str, key: &str, document: Document) -> RenderedDocument 
         .item_count(Some(places.len().max(1) as i64))
         .build_or_record(source_id, &uuid, RENDER_VERSION, &mut problems),
     );
-    if let Some(opening) = &opening {
-        rows.extend(
-            DatalibNode::builder()
-                .node(opening)
-                .provider(Provider::GoogleTakeout)
-                .source_label(PRODUCT)
-                .words(name.clone())
-                .document_uuid(Some(uuid.clone()))
-                .build_or_record(source_id, &uuid, RENDER_VERSION, &mut problems),
-        );
-    }
     for (nth, place) in places.iter().enumerate() {
         let says = place.drawn_in_list();
         rows.extend(
@@ -904,7 +885,6 @@ mod tests {
             named,
             [
                 "Starred places",
-                "Opening",
                 "Ten Forward",
                 "Quark's Bar, Deep Space Nine",
                 "Starbase 74"
@@ -914,7 +894,7 @@ mod tests {
         assert_eq!(list.created_at.as_deref(), Some("2364-03-01T08:00:00Z"));
         assert_eq!(list.modified_at.as_deref(), Some("2365-03-01T08:00:00Z"));
         assert_eq!(list.item_count, Some(3));
-        let place = &document.rows[2];
+        let place = &document.rows[1];
         assert_eq!(place.parent_uuid.as_deref(), Some(list.uuid.as_str()));
         assert_eq!(place.created_at.as_deref(), Some("2364-03-01T08:00:00Z"));
         assert!(place.h3.is_some());
@@ -968,11 +948,10 @@ mod tests {
             "its two entries and what it looked up"
         );
 
-        let [list, opening, ten_forward, risa] = document.rows.as_slice() else {
+        let [list, ten_forward, risa] = document.rows.as_slice() else {
             panic!("{:?}", document.rows)
         };
         assert_eq!(list.name.as_deref(), Some("Shore leave"));
-        assert_eq!(opening.kind, "Opening");
         let nodes: Vec<&str> = document.rows.iter().map(|r| r.uuid.as_str()).collect();
         let strays = datalib_etl_render::section::not_node_bodies(
             &document.document_uuid,

@@ -127,11 +127,7 @@ async fn renders_a_page_with_one_plot_per_quantity_then_skips_until_data_lands()
     assert_eq!(emitted.len(), 1, "the whole store renders as one document");
     let doc = &emitted[0];
     assert_eq!(doc.document_uuid, document_uuid(STANZA));
-    assert_eq!(
-        doc.rows.len(),
-        7,
-        "the page, its opening, Devices, 3 devices and Store"
-    );
+    assert_eq!(doc.rows.len(), 6, "the page, Devices, 3 devices and Store");
     let nodes: Vec<&str> = doc.rows.iter().map(|r| r.uuid.as_str()).collect();
     let strays =
         datalib_etl_render::section::not_node_bodies(&doc.document_uuid, &doc.sections, &nodes);

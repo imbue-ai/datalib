@@ -3,7 +3,7 @@
 //! provider-global. Each is a row's backpointer; `datalib_nodes.uuid` is
 //! minted from it through `datalib_id`.
 
-use datalib_id::{composite_key, IdNamespace, Identity, Minter};
+use datalib_id::{IdNamespace, Identity, Minter};
 use datalib_time::{record_stamp_ms, RecordStampPrecision};
 
 pub const ID_NAMESPACE: IdNamespace = IdNamespace::Notion;
@@ -15,7 +15,6 @@ pub const KIND_COMMENT: &str = "comment";
 pub const KIND_USER: &str = "user";
 pub const KIND_PEOPLE: &str = "people";
 pub const KIND_HEADING: &str = "heading";
-pub const KIND_OPENING: &str = "opening";
 
 /// Millis: a stamp here is the record's own string, read back whole
 /// by `record_stamp_ms`, so nothing is rounded away.
@@ -66,18 +65,6 @@ pub fn heading(source_id: &str, natural_key: String) -> Identity {
     IDS.mint(source_id, KIND_HEADING, natural_key, None)
 }
 
-/// What a page or a thread shows above its first part: `of_kind` is
-/// [`KIND_PAGE`] or [`KIND_DISCUSSION`], `of_id` Notion's id. No stamp:
-/// it has no time of its own.
-pub fn opening(source_id: &str, of_kind: &str, of_id: &str) -> Identity {
-    IDS.mint(
-        source_id,
-        KIND_OPENING,
-        composite_key(&[of_kind, of_id]),
-        None,
-    )
-}
-
 /// The source's one `People` place.
 pub fn people(source_id: &str) -> Identity {
     IDS.mint(source_id, KIND_PEOPLE, String::new(), None)
@@ -99,7 +86,6 @@ mod tests {
             comment("src", "c", AT),
             user("src", "email:picard@enterprise.test"),
             people("src"),
-            opening("src", KIND_PAGE, "p"),
         ] {
             assert_eq!(
                 got.uuid,
@@ -119,10 +105,6 @@ mod tests {
     fn kinds_separate_the_same_notion_id() {
         assert_ne!(page("src", "x", AT).uuid, comment("src", "x", AT).uuid);
         assert_ne!(page("src", "x", None).uuid, discussion("src", "x").uuid);
-        assert_ne!(
-            opening("src", KIND_PAGE, "x").uuid,
-            opening("src", KIND_DISCUSSION, "x").uuid
-        );
     }
 
     #[test]

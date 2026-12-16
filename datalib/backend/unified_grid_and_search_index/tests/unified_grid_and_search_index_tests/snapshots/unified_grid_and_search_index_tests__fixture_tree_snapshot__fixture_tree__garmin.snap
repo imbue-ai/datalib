@@ -3,11 +3,9 @@ source: datalib/backend/unified_grid_and_search_index/tests/unified_grid_and_sea
 expression: text
 ---
 Garmin Daily Log "Daily log — Jean-Luc Picard"  00000000-0000-80b6-a0f6-2a808ceb34db [document]
-  Opening "Opening"  00000000-0000-8de2-8bc1-f9e32f88fdd3
   Garmin Day  00000000-0000-8272-b240-6bc269fe64ce
   Garmin Day  00000000-0000-89c1-a2d8-721a560e2b1e
 Garmin Records "Records and badges — Jean-Luc Picard"  00000000-0000-81f8-a7be-7bc669836792 [document]
-  Opening "Opening"  00000000-0000-84db-bf9d-9f2c23708e83
   Part "Personal records"  00000000-0000-81e1-a125-a0c637c930fe
     Garmin Record  00000000-0000-8252-8e49-2a5eea9170ce
   Part "Badges"  00000000-0000-8d41-8dbf-7e76aba9a549
@@ -20,7 +18,6 @@ Garmin Metrics "Steps and activity — Jean-Luc Picard"  00000000-0000-8268-9462
 Garmin Metrics "Heart rate and HRV — Jean-Luc Picard"  00000000-0000-8622-be12-22e5f6631ff8 [document]
 Garmin Metrics "Stress and Body Battery — Jean-Luc Picard"  00000000-0000-8baa-bdd0-2e59fe76cde5 [document]
 Garmin Weight "Garmin — Jean-Luc Picard"  00000000-0000-8d0c-bb0a-d0b7f450753a [document]
-  Opening "Opening"  00000000-0000-8f4a-9ce3-a3e70fb7fe0e
   Part "Devices"  00000000-0000-8212-97a2-a20e00d88697
     Garmin Device  00000000-0000-8909-ae68-923b6b55ace2
   Part "Store"  00000000-0000-8e1e-b4a2-87d2ff9e26ea

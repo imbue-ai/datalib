@@ -14,7 +14,7 @@ pub const KIND_PART: &str = "part";
 const IDS: Minter = Minter::new(ID_NAMESPACE, RecordStampPrecision::Millis);
 
 /// A part of a child's document Datalib composes, by what it is:
-/// `["opening"]`, or `["day", date]` for a day's entries, `date` being
+/// `["day", date]` for a day's entries, `date` being
 /// `undated` for those with no time. No stamp: a part has no time of its
 /// own.
 pub fn part(source_id: &str, kid_id: &str, what: &[&str]) -> Identity {

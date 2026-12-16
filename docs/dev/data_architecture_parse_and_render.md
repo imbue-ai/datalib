@@ -190,20 +190,22 @@ Where one message ends and the next begins comes from the sections, never
 from the text.
 
 - **Every piece is the body of one node of its document**: it names
-  that node's uuid, and no two pieces name the same node.
+  that node's uuid, and no two pieces name the same node. Only the
+  document's first piece may name the document itself.
 - **A message is one boxed piece** (`Section::in_box`, or `Section::item`
   for an `Item`), named for its own node. The store keeps what is inside
   the box and the box's class; the box, `<div id="m-{uuid}"
   data-section-uuid="{uuid}" class="…">`, is drawn when the document is
   read. A box that is part of a page rather than a message on it (a
   PDF's page) also carries `section::PAGE_PART`.
-- **Text that is no upstream record is the body of a node Datalib
-  composes** (`etl/render/src/parts.rs`): the title and whatever comes
-  before the first heading or message are the document's opening
-  (`parts::opening`, kind `Opening`); a group's heading, or text that
-  goes on after a thread, is a part (`parts::named`, kind `Part`) that
-  holds what follows it. A document drawn as one piece may name the
-  document itself instead.
+- **What a document shows above its first heading or message** (a
+  title, a state line, the text before the first heading) **is the
+  document's own body**: its first piece, naming the document. A
+  document drawn as one piece is that piece alone.
+- **Other text that is no upstream record is the body of a node
+  Datalib composes** (`etl/render/src/parts.rs`): a group's heading, or
+  text that goes on after a thread, is a part (`parts::named`, kind
+  `Part`) that holds what follows it.
 - **A fold around a run of pieces** is `Section::fold_open` and
   `fold_close`, never `<details>` written into a piece. A fold's mark
   that says nothing names no node.

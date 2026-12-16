@@ -1,4 +1,4 @@
-//! A change request's one document: its opening and description, then
+//! A change request's one document: its own text and description, then
 //! its reviews, its general conversation and its inline threads, each
 //! piece the body of one node.
 //! The description and each comment are markdown their authors wrote and
@@ -43,8 +43,8 @@ pub(crate) fn front(profile: &ForgeProfile, cr: &ChangeRequest) -> Front {
         .text_or_null(profile.to_ref_key, cr.to_ref.as_deref())
 }
 
-/// The document as sections, each the body of one node: its opening
-/// (the title, the state line), its description, each list's heading
+/// The document as sections, each the body of one node: the document's
+/// own (the title, the state line), its description, each list's heading
 /// and each inline thread's heading are nodes Datalib composes
 /// ([`Parts`]), and each comment is its own. Every image a body loads is
 /// named by its key in `blob_step`'s blob store, as the download listed
@@ -85,7 +85,7 @@ pub(crate) fn render(
         parts: Parts::default(),
     };
     let body = markdown(&keyed(&cr.body));
-    let mut opening = vec![
+    let mut own = vec![
         title.block(),
         Block::Para(vec![
             blocks::em(cr.state.as_deref().unwrap_or("unknown")),
@@ -98,8 +98,8 @@ pub(crate) fn render(
         ]),
         heading("Description"),
     ];
-    opening.extend(body.is_empty().then(|| none("description")));
-    page.opening(inside, opening);
+    own.extend(body.is_empty().then(|| none("description")));
+    page.sections.push(Section::says(Some(&cr.uuid), own));
     if !body.is_empty() {
         let header = header_of(
             cr.author.as_deref(),
@@ -157,8 +157,6 @@ pub(crate) fn render(
 
 /// What each part of a change request's document is called in its id,
 /// and how it sorts among its siblings: in the order the page shows them.
-/// The opening sorts by [`parts::OPENING_SORT_KEY`], first of all.
-const OPENING: &str = "0 opening";
 const DESCRIPTION: &str = "1 description";
 const REVIEWS: &str = "2 reviews";
 const GENERAL: &str = "3 general";
@@ -201,12 +199,6 @@ impl Page<'_> {
     ) -> Lineage {
         let node = self.part_node(at, key, name, sort);
         self.body(at, node, says)
-    }
-
-    fn opening(&mut self, at: &Lineage, says: Vec<Block>) {
-        let id = (self.profile.part_id)(self.stanza, self.cr.id, &[OPENING]);
-        let node = parts::opening(id, self.stanza, at);
-        self.body(at, node, says);
     }
 
     fn body(&mut self, at: &Lineage, node: DataNodeRow, says: Vec<Block>) -> Lineage {
@@ -473,8 +465,9 @@ pub(crate) mod tests {
     }
 
     /// Every piece is the body of one node of the document, and no node
-    /// has two: the opening, the description, each list and each inline
-    /// thread is a part, and each comment sits under its list or thread.
+    /// has two: the first is the document's own, the description, each
+    /// list and each inline thread is a part, and each comment sits under
+    /// its list or thread.
     #[test]
     fn every_piece_is_one_nodes_body() {
         let (cr, comment) = sample();
@@ -490,7 +483,8 @@ pub(crate) mod tests {
             &Lineage::top(),
         );
         let mut nodes: Vec<&str> = parts.nodes.iter().map(|n| n.uuid.as_str()).collect();
-        nodes.extend(["c", "r1"]);
+        nodes.extend([cr.uuid.as_str(), "c", "r1"]);
+        assert_eq!(sections[0].uuid.as_deref(), Some(cr.uuid.as_str()));
         assert_eq!(
             datalib_etl_render::section::not_node_bodies(&cr.uuid, &sections, &nodes),
             Vec::<String>::new()

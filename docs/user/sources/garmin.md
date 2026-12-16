@@ -130,9 +130,7 @@ of records. Grid `kind` values: `Garmin Weight` (the overview),
 `Garmin Device`, `Garmin Metrics`, `Garmin Daily Log`, `Garmin Day`,
 `Garmin Activity` (its type on its text's second line), `Garmin Records`,
 `Garmin Record`, `Garmin Badge`, `Garmin Gear`, `Garmin Workout`,
-`Garmin Goal`. The overview, the daily log and the records page also
-hold an `Opening` (the title and what comes before the first part).
-The overview holds a `Part` "Devices", holding the devices, and a
+`Garmin Goal`. The overview holds a `Part` "Devices", holding the devices, and a
 `Part` "Store"; the records page a `Part` per kind of entry, holding
 its entries.
 
