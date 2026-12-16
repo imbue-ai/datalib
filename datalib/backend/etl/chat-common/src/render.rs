@@ -68,7 +68,7 @@ use datalib_schema::search_terms::{SearchTerm, SearchTermKind};
 
 use crate::types::{
     AuthorKind, ItemKind, NamedPerson, NormalizedChat, NormalizedChatItem, NormalizedDoc,
-    SharedPlace,
+    OrphanReactions, SharedPlace,
 };
 use datalib_etl_render::blocks::{self, Block, Inline};
 use datalib_etl_render::front_matter::Front;
@@ -578,9 +578,11 @@ fn render_markdown(profile: &RenderProfile, doc: &NormalizedDoc) -> Vec<Section>
         .iter()
         .map(|item| render_item(profile, item))
         .collect();
-    if let Some(orphans) = render_orphan_reactions(doc) {
-        sections.push(Section::says(None, orphans));
-    }
+    sections.extend(
+        doc.orphan_reactions
+            .iter()
+            .map(|group| Section::says(Some(&group.target_uuid), orphan_reactions(group))),
+    );
     sections
 }
 
@@ -597,24 +599,17 @@ fn reactor(r: &crate::types::NormalizedReaction) -> Inline {
     }
 }
 
-/// Reactions the provider could not place on any message in this
-/// document, listed at the end under the upstream id they name, each
-/// anchored by its own uuid so its node's click lands on it.
-fn render_orphan_reactions(doc: &NormalizedDoc) -> Option<Vec<Block>> {
-    if doc.orphan_reactions.is_empty() {
-        return None;
-    }
-    let mut out = vec![Block::Heading(
-        2,
-        vec![blocks::text("Reactions to messages not in this mirror")],
-    )];
-    for group in &doc.orphan_reactions {
-        out.push(Block::Para(vec![
-            blocks::text("target "),
+/// Reactions to a message this document does not hold, listed at the
+/// end under the upstream id they name, each anchored by its own uuid so
+/// its node's click lands on it.
+fn orphan_reactions(group: &OrphanReactions) -> Vec<Block> {
+    vec![
+        Block::Para(vec![
+            blocks::text("Reactions to a message not in this mirror, "),
             Inline::Code(group.target_native_id.clone()),
             blocks::text(":"),
-        ]));
-        out.push(blocks::bullets(
+        ]),
+        blocks::bullets(
             group
                 .reactions
                 .iter()
@@ -643,9 +638,8 @@ fn render_orphan_reactions(doc: &NormalizedDoc) -> Option<Vec<Block>> {
                     ]
                 })
                 .collect(),
-        ));
-    }
-    Some(out)
+        ),
+    ]
 }
 
 /// One message, in its box: its class says what it is (a chat's message,
@@ -955,15 +949,23 @@ fn filed(chat: &NormalizedChat, md: &str) -> Vec<FilingRow> {
 
 /// The document's own row where the document sits; every message inside
 /// it, and a reaction under its message. A reaction to a message the
-/// mirror does not hold sits inside the document as a message does.
+/// mirror does not hold sits under the node that stands for it, which
+/// sits inside the document as a message does.
 fn place_rows(rows: &mut [DatalibNode], doc: &NormalizedDoc, tree: &Tree) {
-    let reacted_to: std::collections::HashMap<&str, &str> = doc
+    let held = doc
         .items
         .iter()
-        .flat_map(|i| {
-            i.reactions
+        .map(|i| (i.message_uuid.as_str(), &i.reactions));
+    let absent = doc
+        .orphan_reactions
+        .iter()
+        .map(|g| (g.target_uuid.as_str(), &g.reactions));
+    let reacted_to: std::collections::HashMap<&str, &str> = held
+        .chain(absent)
+        .flat_map(|(target, reactions)| {
+            reactions
                 .iter()
-                .map(|r| (r.reaction_uuid.as_str(), i.message_uuid.as_str()))
+                .map(move |r| (r.reaction_uuid.as_str(), target))
         })
         .collect();
     for row in rows {
@@ -1150,6 +1152,22 @@ fn build_datalib_nodes(
         }
     }
     for group in &doc.orphan_reactions {
+        rows.extend(
+            DatalibNode::builder()
+                .uuid(group.target_uuid.clone())
+                .provider(profile.provider)
+                .kind(datalib_etl_render::kinds::PART)
+                .name(Some("A message not in this mirror".to_string()))
+                .source_label(profile.source_label.clone())
+                .words(group.target_native_id.clone())
+                .document_uuid(Some(doc.document_uuid.clone()))
+                .build_or_record(
+                    source_id,
+                    &doc.document_uuid,
+                    profile.render_version,
+                    problems,
+                ),
+        );
         for r in &group.reactions {
             rows.extend(reaction_row(profile, chat, doc, r, source_id, problems));
         }
@@ -1478,7 +1496,7 @@ mod tests {
         assert!(problems.is_empty(), "unexpected drops: {problems:?}");
         rows
     }
-    use crate::types::{NormalizedAttachment, NormalizedReaction, OrphanReactions};
+    use crate::types::{NormalizedAttachment, NormalizedReaction};
     use datalib_etl_render::layout::{joined, lay_out, Heading, Node};
     use datalib_etl_render::section::Kept;
 
@@ -1577,6 +1595,49 @@ mod tests {
     fn whole(mut chat: NormalizedChat) -> NormalizedChat {
         chat.render_units[0].document_uuid = chat.chat_uuid.clone();
         chat
+    }
+
+    /// Reactions to a message the mirror does not hold sit under a node
+    /// that stands for it, whose body lists them; every piece of the
+    /// chat is one node's body.
+    #[test]
+    fn reactions_to_an_absent_message_sit_under_its_node() {
+        let mut chat = whole(mk_chat());
+        let absent = "66666666-6666-6666-6666-666666666666";
+        let reaction = "55555555-5555-5555-5555-555555555555";
+        chat.render_units[0].orphan_reactions = vec![OrphanReactions {
+            target_uuid: absent.to_string(),
+            target_native_id: "gone-upstream".to_string(),
+            reactions: vec![NormalizedReaction {
+                count: 1,
+                reaction_uuid: reaction.to_string(),
+                reactor_handle: None,
+                reactor_kind: AuthorKind::Named,
+                reactor_display: "Will Riker".to_string(),
+                emoji: "\u{1fae1}".to_string(),
+                image: None,
+                date_ms: Some(12442118410000),
+                source_ref: None,
+            }],
+        }];
+        let doc = &chat.render_units[0];
+        let tree = tree_of(&test_profile(), &chat, doc, "src");
+        let mut rows = rows_of(&test_profile(), &chat);
+        place_rows(&mut rows, doc, &tree);
+        let parent = |uuid: &str| {
+            rows.iter()
+                .find(|r| r.uuid == uuid)
+                .unwrap_or_else(|| panic!("no row {uuid}"))
+                .parent_uuid
+                .clone()
+        };
+        assert_eq!(parent(reaction).as_deref(), Some(absent));
+        assert_eq!(parent(absent), tree.inside.parent_uuid);
+        let sections = render_markdown(&test_profile(), doc);
+        let nodes: Vec<&str> = rows.iter().map(|r| r.uuid.as_str()).collect();
+        let strays =
+            datalib_etl_render::section::not_node_bodies(&doc.document_uuid, &sections, &nodes);
+        assert!(strays.is_empty(), "{strays:?}");
     }
 
     /// A chat with nothing above it is its own place; its messages sit in
@@ -2595,6 +2656,7 @@ mod tests {
         chat.render_units[0].items[0].kind = ItemKind::System;
         chat.render_units[0].items[0].system_note = Some("Worf joined".to_string());
         chat.render_units[0].orphan_reactions = vec![OrphanReactions {
+            target_uuid: "66666666-6666-6666-6666-666666666666".to_string(),
             target_native_id: "gone-upstream".to_string(),
             reactions: vec![NormalizedReaction {
                 count: 1,
