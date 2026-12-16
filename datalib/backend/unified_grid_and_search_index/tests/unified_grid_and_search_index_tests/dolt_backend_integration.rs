@@ -11,9 +11,9 @@ use datalib_unified_grid_and_search_index::at_node::Arms;
 use datalib_unified_grid_and_search_index::db::{
     among_rows, matching_sql, DOCUMENTS_INDEX, KEPT_DOCUMENTS, KEPT_ROWS,
 };
-use datalib_unified_grid_and_search_index::dolt_repo::{listing_sql, DoltRepo};
+use datalib_unified_grid_and_search_index::dolt_repo::{groups_sql, listing_sql, DoltRepo};
 use datalib_unified_grid_and_search_index::grid_columns::GridColumn;
-use datalib_unified_grid_and_search_index::group::{group_sql, where_within, Within};
+use datalib_unified_grid_and_search_index::group::Within;
 use datalib_unified_grid_and_search_index::kind_columns::RowValue;
 use datalib_unified_grid_and_search_index::query::{parse_query, ParsedQuery};
 use datalib_unified_grid_and_search_index::repo::{DocumentStore, IndexRepo};
@@ -370,6 +370,58 @@ async fn a_listing_orders_filters_and_reads_back_by_uuid() {
         Some(head.as_str()),
         "a seal moves the head, so a cached listing is not reused past it"
     );
+
+    drop(repo);
+    let _ = std::fs::remove_file(&db_path);
+}
+
+/// Where now falls in a listing newest first by a date is found by looking
+/// at a few of its rows: the same place wherever it lies, with rows that
+/// have no date last, and with rows a sync removed since the listing.
+#[tokio::test]
+async fn what_is_still_to_come_is_counted_off_the_listing() {
+    let db_path = unique_db_path();
+    let root = Arc::new(db_path.parent().unwrap().to_path_buf());
+    let writer = writer(&root).await;
+    let dated = |day: usize| {
+        chat_row_at(
+            &format!("day-{day}"),
+            "enterprise",
+            &format!("2026-01-{day:02}T09:00:00+00:00"),
+        )
+    };
+    let undated = ["undated-1", "undated-2"].map(|uuid| DatalibNode {
+        created_at: None,
+        ..chat_row(uuid, "enterprise")
+    });
+    let rows: Vec<DatalibNode> = (1..=9).map(dated).chain(undated).collect();
+    insert_rows(&writer, &rows).await;
+    commit(&writer, "rows").await;
+    let repo = DoltRepo::open(root.clone()).await.unwrap();
+    let listing = repo
+        .ordered_uuids(&parse_query(""), &order("created_at:desc"), &[])
+        .await
+        .unwrap();
+    let listed: Vec<&str> = listing.uuids.iter().map(String::as_str).collect();
+    assert_eq!((listed[0], listed[8], listed.len()), ("day-9", "day-1", 11));
+
+    async fn after(repo: &DoltRepo, listed: &[&str], day: usize) -> usize {
+        let noon = format!("2026-01-{day:02}T12:00:00.000000+00:00");
+        repo.count_after(listed, DatalibNodeColumn::CreatedAtUtc, &noon)
+            .await
+            .unwrap()
+    }
+    for day in 0..=10 {
+        let still_to_come = 9 - day.min(9);
+        assert_eq!(after(&repo, &listed, day).await, still_to_come, "day {day}");
+    }
+    assert_eq!(after(&repo, &[], 5).await, 0);
+    // Two rows gone wherever the search looks first: those are passed over.
+    let with_gone = ["day-9", "day-8", "gone-1", "gone-2", "day-2", "day-1"];
+    assert_eq!(after(&repo, &with_gone, 1).await, 5);
+    assert_eq!(after(&repo, &with_gone, 8).await, 1);
+    assert_eq!(after(&repo, &with_gone, 9).await, 0);
+    assert_eq!(after(&repo, &["gone-1", "gone-2"], 1).await, 0);
 
     drop(repo);
     let _ = std::fs::remove_file(&db_path);
@@ -930,22 +982,10 @@ fn statements_of(
     parsed: &ParsedQuery,
     within: &[Within],
 ) -> Vec<(&'static str, (String, Vec<String>))> {
-    let (where_sql, params) = where_within(parsed, within);
-    let mut statements = vec![
-        ("listing", listing_sql(parsed, &[], within)),
-        (
-            "groups",
-            (
-                group_sql(
-                    "datalib_nodes",
-                    &where_sql,
-                    &[RowValue::Column(DatalibNodeColumn::Author)],
-                ),
-                params,
-            ),
-        ),
-    ];
+    let mut statements = vec![("listing", listing_sql(parsed, &[], within))];
     if within.is_empty() {
+        let by = [RowValue::Column(DatalibNodeColumn::Author)];
+        statements.push(("groups", groups_sql(parsed, &by, None)));
         statements.push(("matching", matching_sql("datalib_nodes", KEPT_ROWS, parsed)));
     }
     statements
@@ -1211,6 +1251,78 @@ async fn a_narrowing_to_documents_reads_their_index_alone() {
     }
 }
 
+/// A listing sorted, or a search grouped, by what its index does not hold
+/// reads the rows themselves, and by row id, in the table's order: read in
+/// the order of the index that found them, 1.4M rows took 10 to 55 s on a
+/// cold disk. What the index holds reads no row.
+#[tokio::test]
+async fn a_sort_and_a_grouping_read_their_rows_in_the_tables_order() {
+    let db_path = unique_db_path();
+    let root = Arc::new(db_path.parent().unwrap().to_path_buf());
+    let writer = writer(&root).await;
+    commit(&writer, "schema").await;
+    const BY_ROW_ID: &str = "SEARCH datalib_nodes USING INTEGER PRIMARY KEY (rowid=?)";
+    // What is read of the table, but for the few rows `under:` looks up by
+    // their uuid.
+    let read = |(sql, params): (String, Vec<String>)| {
+        let writer = writer.clone();
+        async move {
+            let mut plan = explain(&writer, &sql, &params).await;
+            plan.retain(|d| {
+                d.contains(" datalib_nodes")
+                    && !d.contains("COVERING INDEX")
+                    && !d.ends_with("sqlite_autoindex_datalib_nodes_1 (uuid=?)")
+            });
+            plan
+        }
+    };
+    let sorted = |q: &str, sort: &str| read(listing_sql(&parse_query(q), &order(sort), &[]));
+    let grouped = |q: &str, by: DatalibNodeColumn| {
+        read(groups_sql(&parse_query(q), &[RowValue::Column(by)], None))
+    };
+    let none: [&str; 0] = [];
+    let under = "under:00000000-0000-8000-a000-000000000002";
+    // What a search leaves out is tested in the index too.
+    for q in [
+        under,
+        "source:x",
+        "source:x -kind:y",
+        "is:document",
+        "is:document -kind:y -source:x",
+        "channel:x -kind:y",
+        "after:2024-01-01",
+        "after:2024-01-01 -kind:y",
+        "kind:x",
+        "kind:x -source:y",
+    ] {
+        for sort in [
+            "created_at:desc",
+            "name_ref",
+            "size_bytes:desc",
+            "author_ref:desc",
+            "source_ref,created_at",
+        ] {
+            assert_eq!(sorted(q, sort).await, [BY_ROW_ID], "{q} by {sort}");
+        }
+        for by in [DatalibNodeColumn::Author, DatalibNodeColumn::Name] {
+            assert_eq!(grouped(q, by).await, [BY_ROW_ID], "{q} grouped by {by:?}");
+        }
+        for by in [DatalibNodeColumn::SourceId, DatalibNodeColumn::Kind] {
+            assert_eq!(grouped(q, by).await, none, "{q} grouped by {by:?}");
+        }
+        for sort in ["touched_at", "source_ref", "kind:desc,touched_at:desc"] {
+            assert_eq!(sorted(q, sort).await, none, "{q} by {sort}");
+        }
+    }
+    // A ranking's rows are found by their uuids, in the uuids' order.
+    let ranked = ["x".to_string()];
+    let by = [RowValue::Column(DatalibNodeColumn::SourceId)];
+    assert_eq!(
+        read(groups_sql(&parse_query(""), &by, Some(&ranked))).await,
+        [BY_ROW_ID]
+    );
+}
+
 /// A date range grouped by source or by kind comes off an index alone: read
 /// from the table, in date order, the groups of 1.2M rows took 17 s. The
 /// rows a ranking found are found by an index alone too, then read in the
@@ -1221,12 +1333,12 @@ async fn groups_of_a_date_range_read_no_row_of_the_table() {
     let root = Arc::new(db_path.parent().unwrap().to_path_buf());
     let writer = writer(&root).await;
     commit(&writer, "schema").await;
-    let (wide, _) = where_within(&parse_query("after:2024-01-01"), &[]);
+    let wide = parse_query("after:2024-01-01");
+    let grouped = |by| groups_sql(&wide, &[RowValue::Column(by)], None).0;
     let ranked = format!(
         "SELECT uuid FROM datalib_nodes WHERE {} ORDER BY touched_at_utc",
         among_rows("datalib_nodes")
     );
-    let grouped = |by| group_sql("datalib_nodes", &wide, &[RowValue::Column(by)]);
     for (sql, index) in [
         (grouped(DatalibNodeColumn::SourceId), "nodes_by_touched"),
         (grouped(DatalibNodeColumn::Kind), "nodes_by_touched"),

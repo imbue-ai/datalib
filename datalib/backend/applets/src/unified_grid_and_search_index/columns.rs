@@ -123,6 +123,8 @@ pub(crate) fn handle_mark(kind: HandleKind) -> &'static str {
         HandleKind::Gitlab => "gitlab",
         HandleKind::Notion => "notion",
         HandleKind::Whatsapp => "whatsapp",
+        HandleKind::ApplePhotos => "apple_photos",
+        HandleKind::Lightroom => "lightroom",
         HandleKind::Me => "contacts",
         HandleKind::AiModel => "system",
     }
@@ -916,7 +918,7 @@ mod tests {
             value_source::<DatalibNode>("nope"),
             ValueSource::Nothing
         ));
-        let held: Vec<String> = words_holding(&["error", "warning", "info"], "R")
+        let held: Vec<String> = words_holding(&["error", "warning"], "R")
             .into_iter()
             .map(|v| v.value)
             .collect();

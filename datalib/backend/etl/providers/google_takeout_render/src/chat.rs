@@ -18,7 +18,7 @@ use datalib_etl_google_takeout::ingest::schema_raw::ChatAttachmentRow;
 use datalib_etl_render::blocks::{em, strong, text as plain, typed, Block, Inline};
 use datalib_etl_render::inputs::Inputs;
 use datalib_handle::Handle;
-use datalib_schema::problems::{Problem, Reason, Severity};
+use datalib_schema::problems::{Problem, Reason};
 use serde_json::Value;
 
 use crate::ids;
@@ -150,7 +150,6 @@ impl<'a> Account<'a> {
                     Some(field.to_string()),
                     &format!("{n} conversation(s) {what}, which no page says"),
                 )
-                .severity(Severity::Warning)
             })
         };
         out.extend(not_shown(
@@ -859,11 +858,8 @@ fn files(
             .and_then(Value::as_str)
             .filter(|n| !n.is_empty())
         else {
-            problems.push(
-                Problem::field("export_name", Reason::UncoveredType, &shape_of(f))
-                    .at(path)
-                    .severity(Severity::Warning),
-            );
+            problems
+                .push(Problem::field("export_name", Reason::UncoveredType, &shape_of(f)).at(path));
             continue;
         };
         let shown = f

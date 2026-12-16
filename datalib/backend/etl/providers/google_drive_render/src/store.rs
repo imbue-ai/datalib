@@ -19,7 +19,7 @@ use datalib_etl_google_drive::ingest::schema_raw::{
 use datalib_etl_google_drive::ingest::RawDb;
 use datalib_etl_render::inputs::{changed_rows, RawRange};
 use datalib_handle::Handle;
-use datalib_schema::problems::{Outcome, Problem, ProblemRow, Reason, Scope, Severity, Stage};
+use datalib_schema::problems::{Problem, ProblemRow, Reason, Scope, Severity, Stage};
 use serde_json::Value;
 use sqlx::Row as _;
 
@@ -80,7 +80,7 @@ pub struct FilePage {
 impl Listing {
     /// The one row saying what is stored and not searchable: every such
     /// file would otherwise be one row each.
-    pub fn unrendered_row(&self, source_id: &str, render_version: u32) -> Option<ProblemRow> {
+    pub fn unrendered_row(&self, source_id: &str) -> Option<ProblemRow> {
         if self.unrendered.is_empty() {
             return None;
         }
@@ -94,7 +94,7 @@ impl Listing {
             Stage::Render,
             Scope::Entity(&format!("{UNRENDERED}:all")),
             None,
-            Outcome::Dropped,
+            Severity::Warning,
             Problem::explained(
                 Reason::DeliberateLoss,
                 None,
@@ -102,9 +102,7 @@ impl Listing {
                     "Not Google Docs, Sheets or Slides, so not searchable: {}",
                     kinds.join(", ")
                 ),
-            )
-            .severity(Severity::Warning),
-            Some(render_version),
+            ),
         ))
     }
 

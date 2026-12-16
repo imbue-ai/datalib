@@ -1,5 +1,6 @@
-//! A change request's one document: its title, description,
-//! then its reviews, its general conversation and its inline threads.
+//! A change request's one document: its own text and description, then
+//! its reviews, its general conversation and its inline threads, each
+//! piece the body of one node.
 //! The description and each comment are markdown their authors wrote and
 //! go in as written, HTML included, each in a message wrapper and a
 //! section of its own, so the page renders each alone: a tag one leaves
@@ -10,9 +11,14 @@ use datalib_etl::remote_media::{self, Text};
 use datalib_etl_render::blocks::{self, chip, markdown, name, text, Block, Inline};
 use datalib_etl_render::front_matter::Front;
 use datalib_etl_render::message::MessageHeader;
+use datalib_etl_render::parts;
 use datalib_etl_render::section::{msg_class, Section};
 use datalib_etl_render::title::Title;
 use datalib_handle::Handle;
+
+use std::collections::HashMap;
+
+use datalib_schema::data_nodes::{DataNodeRow, Lineage};
 
 use crate::{ordered, ChangeRequest, Comment, ForgeProfile};
 
@@ -37,16 +43,20 @@ pub(crate) fn front(profile: &ForgeProfile, cr: &ChangeRequest) -> Front {
         .text_or_null(profile.to_ref_key, cr.to_ref.as_deref())
 }
 
-/// The document as sections: the frame (title, the part
-/// headings) unkeyed, and each message keyed by its uuid. Every image a
-/// body loads is named by its key in `blob_step`'s blob store, as the
-/// download listed it.
+/// The document as sections, each the body of one node: the document's
+/// own (the title, the state line), its description, each list's heading
+/// and each inline thread's heading are nodes Datalib composes
+/// ([`Parts`]), and each comment is its own. Every image a body loads is
+/// named by its key in `blob_step`'s blob store, as the download listed
+/// it.
 pub(crate) fn render(
     profile: &ForgeProfile,
     cr: &ChangeRequest,
     comments: &[&Comment],
     blob_step: &str,
-) -> Vec<Section> {
+    stanza: &str,
+    inside: &Lineage,
+) -> (Vec<Section>, Parts) {
     let base = (profile.hosts.base)(&cr.row_id);
     let kind = base.as_deref().map_or(Text::Markdown, Text::MarkdownUnder);
     let keyed = |body: &str| {
@@ -65,94 +75,143 @@ pub(crate) fn render(
         source_url: cr.url.as_deref(),
     };
     let code = |s: Option<&str>| Inline::Code(s.unwrap_or("?").to_string());
-    let part = |name: &str| Block::Heading(2, vec![text(name)]);
+    let heading = |name: &str| Block::Heading(2, vec![text(name)]);
     let none = |of: &str| Block::Para(vec![blocks::em(format!("(no {of})"))]);
     let mut page = Page {
         profile,
+        cr,
+        stanza,
         sections: Vec::new(),
-        frame: vec![
-            title.block(),
-            Block::Para(vec![
-                blocks::em(cr.state.as_deref().unwrap_or("unknown")),
-                text(" — "),
-                person(cr.author.as_deref(), cr.author_handle.as_ref()),
-                text(" — "),
-                code(cr.from_ref.as_deref()),
-                text(" → "),
-                code(cr.to_ref.as_deref()),
-            ]),
-            part("Description"),
-        ],
+        parts: Parts::default(),
     };
-    match markdown(&keyed(&cr.body)) {
-        body if body.is_empty() => page.frame.push(none("description")),
-        body => {
-            let header = header_of(
-                cr.author.as_deref(),
-                cr.author_handle.as_ref(),
-                cr.created_at.as_deref(),
-                cr.url.as_deref(),
-                &[],
-            );
-            page.message(&cr.uuid, header, body);
-        }
+    let body = markdown(&keyed(&cr.body));
+    let mut own = vec![
+        title.block(),
+        Block::Para(vec![
+            blocks::em(cr.state.as_deref().unwrap_or("unknown")),
+            text(" — "),
+            person(cr.author.as_deref(), cr.author_handle.as_ref()),
+            text(" — "),
+            code(cr.from_ref.as_deref()),
+            text(" → "),
+            code(cr.to_ref.as_deref()),
+        ]),
+        heading("Description"),
+    ];
+    own.extend(body.is_empty().then(|| none("description")));
+    page.sections.push(Section::says(Some(&cr.uuid), own));
+    if !body.is_empty() {
+        let header = header_of(
+            cr.author.as_deref(),
+            cr.author_handle.as_ref(),
+            cr.created_at.as_deref(),
+            cr.url.as_deref(),
+            &[],
+        );
+        let at = page.part_node(inside, &[DESCRIPTION], "Description", DESCRIPTION);
+        page.parts.description = Some(at.uuid.clone());
+        page.message(&at.uuid, header, body);
+        page.parts.nodes.push(at);
     }
 
     let ordered = ordered(comments);
     let reviews = profile.reviews.then_some(&ordered.reviews);
     let lists = [
-        ("Reviews", "reviews", reviews),
+        ("Reviews", REVIEWS, "reviews", reviews),
         (
             "General discussion",
+            GENERAL,
             "general comments",
             Some(&ordered.general),
         ),
     ];
-    for (heading, of, comments) in lists {
+    for (name, key, of, comments) in lists {
         let Some(comments) = comments else { continue };
-        page.frame.push(part(heading));
-        page.frame.extend(comments.is_empty().then(|| none(of)));
+        let mut says = vec![heading(name)];
+        says.extend(comments.is_empty().then(|| none(of)));
+        let list = page.part(inside, &[key], name, key, says);
         for c in comments {
+            page.parts.comment_at.insert(c.uuid.clone(), list.clone());
             page.message(&c.uuid, header(c), markdown(&keyed(&c.body)));
         }
     }
 
-    page.frame.push(part("Inline comments"));
-    if ordered.inline.is_empty() {
-        page.frame.push(none("inline comments"));
-    }
+    let mut says = vec![heading("Inline comments")];
+    says.extend(ordered.inline.is_empty().then(|| none("inline comments")));
+    let inline = page.part(inside, &[INLINE], "Inline comments", INLINE, says);
     for ((path, line), thread) in &ordered.inline {
-        let at = Inline::Code(format!("{path}:{line}"));
-        page.frame.push(Block::Heading(3, vec![at]));
+        let at = format!("{path}:{line}");
+        let says = vec![Block::Heading(3, vec![Inline::Code(at.clone())])];
+        let line_key = line.to_string();
+        let sort = format!("{path}\u{1f}{line:020}");
+        let thread_at = page.part(&inline, &[INLINE, path, &line_key], &at, &sort, says);
         for c in thread {
+            page.parts
+                .comment_at
+                .insert(c.uuid.clone(), thread_at.clone());
             page.message(&c.uuid, header(c), markdown(&keyed(&c.body)));
         }
     }
-    page.end_frame();
-    page.sections
+    (page.sections, page.parts)
+}
+
+/// What each part of a change request's document is called in its id,
+/// and how it sorts among its siblings: in the order the page shows them.
+const DESCRIPTION: &str = "1 description";
+const REVIEWS: &str = "2 reviews";
+const GENERAL: &str = "3 general";
+const INLINE: &str = "4 inline";
+
+/// The nodes of a change request's document Datalib composes, and where
+/// each comment sits among them.
+#[derive(Debug, Default)]
+pub(crate) struct Parts {
+    pub nodes: Vec<DataNodeRow>,
+    /// The description's node, where there is one.
+    pub description: Option<String>,
+    /// Where each comment sits: under its list, or its inline thread.
+    pub comment_at: HashMap<String, Lineage>,
 }
 
 struct Page<'a> {
     profile: &'a ForgeProfile,
+    cr: &'a ChangeRequest,
+    stanza: &'a str,
     sections: Vec<Section>,
-    /// What stands between the messages: the next section, until one
-    /// follows it.
-    frame: Vec<Block>,
+    parts: Parts,
 }
 
 impl Page<'_> {
-    fn end_frame(&mut self) {
-        if !self.frame.is_empty() {
-            let frame = std::mem::take(&mut self.frame);
-            self.sections.push(Section::says(None, frame));
-        }
+    fn part_node(&self, at: &Lineage, key: &[&str], name: &str, sort: &str) -> DataNodeRow {
+        let id = (self.profile.part_id)(self.stanza, self.cr.id, key);
+        parts::named(id, self.stanza, at, name, sort)
+    }
+
+    /// A part whose body is `says`, as plain text in no box; where its
+    /// children sit.
+    fn part(
+        &mut self,
+        at: &Lineage,
+        key: &[&str],
+        name: &str,
+        sort: &str,
+        says: Vec<Block>,
+    ) -> Lineage {
+        let node = self.part_node(at, key, name, sort);
+        self.body(at, node, says)
+    }
+
+    fn body(&mut self, at: &Lineage, node: DataNodeRow, says: Vec<Block>) -> Lineage {
+        self.sections.push(Section::says(Some(&node.uuid), says));
+        let inside = at.below(&node);
+        self.parts.nodes.push(node);
+        inside
     }
 
     /// One message in its wrapper: the header line, then the body as its
     /// author wrote it. A review with no body is a bare approval, so its
     /// header says everything.
     fn message(&mut self, uuid: &str, header: Block, body: Vec<Block>) {
-        self.end_frame();
         let mut says = vec![header];
         says.extend(body);
         let class = msg_class(self.profile.provider, &[]);
@@ -234,7 +293,7 @@ pub(crate) mod tests {
                    `![c](https://cdn.example/c.png)`"
             .into();
         comment.body = r#"<img src="https://cdn.example/b.png">"#.into();
-        let md = join(&render(&profile(), &cr, &[&comment], "gh/ingest"));
+        let md = join(&drawn(&cr, &[&comment]));
         let upload = ref_address(
             "gh/ingest",
             "test_attachments",
@@ -273,8 +332,32 @@ pub(crate) mod tests {
             hosts: &HOSTS,
             attachments: "test_attachments",
             remote_media: "test_remote_media",
+            part_id: test_part_id,
             render_version: 1,
         }
+    }
+
+    pub(crate) fn test_part_id(source: &str, id: i64, part: &[&str]) -> datalib_id::Identity {
+        let id = id.to_string();
+        let key: Vec<&str> = std::iter::once(id.as_str())
+            .chain(part.iter().copied())
+            .collect();
+        datalib_id::Identity::mint(
+            datalib_id::IdNamespace::Github,
+            source,
+            None,
+            "part",
+            datalib_id::composite_key(&key),
+            None,
+        )
+    }
+
+    /// The change request's sections.
+    fn drawn(
+        cr: &ChangeRequest,
+        comments: &[&Comment],
+    ) -> Vec<datalib_etl_render::section::Section> {
+        render(&profile(), cr, comments, "gh/ingest", "gh", &Lineage::top()).0
     }
 
     /// A login, a state, a branch and a file path are names, not markup;
@@ -331,7 +414,7 @@ pub(crate) mod tests {
     fn a_long_title_keeps_its_number_in_the_heading() {
         let (mut cr, _) = sample();
         cr.title = "Recalibrate the deflector ".repeat(6);
-        let md = join(&render(&profile(), &cr, &[], "gh/ingest"));
+        let md = join(&drawn(&cr, &[]));
         assert!(md.contains("… (repo#7)</h1>"), "{md}");
     }
 
@@ -344,7 +427,7 @@ pub(crate) mod tests {
         cr.author_handle = Handle::github("data-soong");
         comment.author = Some("Data".into());
         comment.author_handle = Handle::github("data-soong");
-        let md = join(&render(&profile(), &cr, &[&comment], "gh/ingest"));
+        let md = join(&drawn(&cr, &[&comment]));
         let chip = "[Data](datalib:handle/github/data-soong \"Data (github:data-soong)\")";
         assert!(md.contains(&format!(" — {chip} — ")), "{md}");
         assert!(
@@ -356,7 +439,7 @@ pub(crate) mod tests {
     #[test]
     fn a_change_request_in_markup_renders_escaped() {
         let (cr, comment) = sample();
-        let md = join(&render(&profile(), &cr, &[&comment], "gh/ingest"));
+        let md = join(&drawn(&cr, &[&comment]));
         let body = md.as_str();
         let escaped = "&lt;script&gt;x&lt;/script&gt; &amp; co";
         assert!(!body.contains("<script>"), "{body}");
@@ -381,8 +464,44 @@ pub(crate) mod tests {
         assert!(body.contains("\n*looks good*\n"), "a comment: {body}");
     }
 
+    /// Every piece is the body of one node of the document, and no node
+    /// has two: the first is the document's own, the description, each
+    /// list and each inline thread is a part, and each comment sits under
+    /// its list or thread.
+    #[test]
+    fn every_piece_is_one_nodes_body() {
+        let (cr, comment) = sample();
+        let mut review = comment.clone();
+        review.uuid = "r1".into();
+        review.section = Section::Review;
+        let (sections, parts) = render(
+            &profile(),
+            &cr,
+            &[&comment, &review],
+            "gh/ingest",
+            "gh",
+            &Lineage::top(),
+        );
+        let mut nodes: Vec<&str> = parts.nodes.iter().map(|n| n.uuid.as_str()).collect();
+        nodes.extend([cr.uuid.as_str(), "c", "r1"]);
+        assert_eq!(sections[0].uuid.as_deref(), Some(cr.uuid.as_str()));
+        assert_eq!(
+            datalib_etl_render::section::not_node_bodies(&cr.uuid, &sections, &nodes),
+            Vec::<String>::new()
+        );
+        let name_of = |uuid: &str| {
+            parts
+                .nodes
+                .iter()
+                .find(|n| Some(n.uuid.as_str()) == parts.comment_at[uuid].parent_uuid.as_deref())
+                .and_then(|n| n.name.clone())
+        };
+        assert_eq!(name_of("r1").as_deref(), Some("Reviews"));
+        assert_eq!(name_of("c").as_deref(), Some("src/`a`.rs:3"));
+    }
+
     /// The description and each comment are a section of their own, in
-    /// a wrapper keyed by their uuid, holding what their author wrote,
+    /// a wrapper keyed by their node's uuid, holding what their author wrote,
     /// HTML included: the page renders each alone, so a tag one leaves
     /// open cannot reach the next. Joined, the sections are the file.
     #[test]
@@ -390,27 +509,29 @@ pub(crate) mod tests {
         let (mut cr, mut comment) = sample();
         cr.body = "**Engage** <div style=\"display:none\">".into();
         comment.body = "<details><summary>Logs</summary>\n\nwarp 9\n\n</details>".into();
-        let sections = render(&profile(), &cr, &[&comment], "gh/ingest");
-        let keys: Vec<Option<&str>> = sections.iter().map(|s| s.uuid.as_deref()).collect();
-        assert_eq!(keys, [None, Some("u"), None, Some("c")], "{sections:#?}");
+        let (sections, parts) = render(
+            &profile(),
+            &cr,
+            &[&comment],
+            "gh/ingest",
+            "gh",
+            &Lineage::top(),
+        );
+        let described = parts.description.clone().expect("a description");
         let description = &join(&sections[1..2]);
         assert!(
-            description.starts_with(
-                "<div id=\"m-u\" data-section-uuid=\"u\" class=\"msg msg--github\">\n"
-            ),
+            description.starts_with(&format!(
+                "<div id=\"m-{described}\" data-section-uuid=\"{described}\" class=\"msg msg--github\">\n"
+            )),
             "{description}"
         );
+        assert_eq!(sections.last().and_then(|s| s.uuid.as_deref()), Some("c"));
         assert!(description.ends_with("\n</div>\n\n"), "{description}");
         assert!(
             description.contains("\n**Engage** <div style=\"display:none\">\n"),
             "{description}"
         );
-        assert!(
-            sections[3]
-                .md()
-                .contains("<details><summary>Logs</summary>"),
-            "{}",
-            sections[3].md()
-        );
+        let last = sections.last().unwrap().md();
+        assert!(last.contains("<details><summary>Logs</summary>"), "{last}");
     }
 }

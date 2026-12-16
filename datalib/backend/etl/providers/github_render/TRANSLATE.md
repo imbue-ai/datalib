@@ -48,16 +48,24 @@ upload, `…/ref/github_remote_media/<url>` for any other host
   `base.repo`, which a rename keeps (its full name where the payload has
   no id). It is emitted once for every repository a stored PR is in
   (render unit `repositories`).
-- **The PR** (`GitHub PR`) is the document, in its repository. Its text
-  is the description, which has no node of its own. Its uuid is minted
-  by `datalib_id` from GitHub's own `id` for it under the source and
-  stamped with the PR's `created_at`. What people call it, with the
-  owner and without (`owner/repo#12`, `repo#12`), are `Reference` search
-  terms, which `id:` finds it by.
-- **Each review and comment** sits in the PR, in the document's order,
-  with `message_index` counting from 0. A review comment's
-  `in_reply_to_id` is a `ReplyTo` edge to the comment it answers, not a
-  parent.
+- **The PR** (`GitHub PR`) is the document, in its repository. Its uuid
+  is minted by `datalib_id` from GitHub's own `id` for it under the
+  source and stamped with the PR's `created_at`. What people call it,
+  with the owner and without (`owner/repo#12`, `repo#12`), are
+  `Reference` search terms, which `id:` finds it by.
+- **The parts of its page GitHub has no record for** are nodes Datalib
+  composes in the PR (`datalib_etl_render::parts`), keyed on the PR's
+  `id` and what the part is (`ids::part`), so every piece of the page
+  is one node's body: a `Part` "Description" whose body is the
+  description, where there is one; a `Part` "Reviews", "General
+  discussion" and "Inline comments" whose body is that heading; and
+  under "Inline comments" a `Part` named `path:line` for each thread.
+  The title, the state line and the Description heading are the PR's
+  own body, the page's first piece.
+- **Each review and comment** sits under its list's part or its
+  thread's, in the document's order, with `message_index` counting
+  from 0. A review comment's `in_reply_to_id` is a `ReplyTo` edge to
+  the comment it answers, not a parent.
 
 `upstream_id` is GitHub's numeric `id`, of the PR, the review or the
 comment. A node that will not validate is dropped and

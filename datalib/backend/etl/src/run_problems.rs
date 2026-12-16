@@ -824,6 +824,7 @@ mod tests {
         let pool = store(&d).await;
         let keyless = |entry: &str| SkippedRecord {
             entry: entry.to_string(),
+            severity: Severity::Error,
             problem: Problem::record(Reason::NoIdentity, entry),
         };
         let long = format!("https://maps.example/?q={}", "x".repeat(500));
@@ -929,7 +930,6 @@ mod tests {
         let pool = store(&d).await;
         let ((), ended) = noting_run_end(run(&pool, |p| {
             p.push(RunProblem::forbidden("org Section 31", "HTTP 403"));
-            p.push(RunProblem::not_asked("counts", "unknown_method"));
             p.push(RunProblem::listing_cut_off("search", "1000 results"));
             p.record_failed("messages", "1a0b", "HTTP 404");
             p.config([DownloadProblem::not_found("calendars", "x", "no such")]);

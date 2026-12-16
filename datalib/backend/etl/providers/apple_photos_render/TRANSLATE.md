@@ -32,7 +32,8 @@ As `src/read.rs` reads them:
 | location | `ZASSET.ZLATITUDE`, `ZLONGITUDE`; `-180` in both is none |
 | keywords | `ZKEYWORD`, joined to an asset's `ZADDITIONALASSETATTRIBUTES` row by the `Z_<n>KEYWORDS` table |
 | albums and folders | `ZGENERICALBUM`, a tree by `ZPARENTFOLDER`, joined to assets by the `Z_<n>ASSETS` table that has a `Z_<n>ALBUMS` column |
-| people | `ZPERSON` (`ZFULLNAME`, else `ZDISPLAYNAME`), through `ZDETECTEDFACE.ZPERSONFORFACE`; a person nobody named is left out |
+| people | `ZPERSON` (`ZFULLNAME`, else `ZDISPLAYNAME`), through `ZDETECTEDFACE.ZPERSONFORFACE`; a person nobody named is left out. Their handle is `apple_photos:` and their `ZPERSONUUID` |
+| a face's box | `ZDETECTEDFACE`: a square centred on `ZCENTERX`, `ZCENTERY` (shares of the picture as shown, from its bottom left), `ZSIZE` of its longer side (`ZASSET.ZWIDTH`, `ZHEIGHT`) across; a `ZSIZE` of 0 is a person found by their body, and has none |
 
 The join tables are found by their columns, since their digits change
 between macOS versions; two tables that both fit one join are refused.
@@ -41,9 +42,11 @@ album), 1505 (shared), 1507 (smart), 4000 (a folder) and 3999 (the
 untitled folder at the top). An import (1506) and Photos' own system
 albums are not albums a person made, and file nothing.
 
-Not read: a face's rectangle (`ZDETECTEDFACE`'s centre and size)
-and place names (`ZADDITIONALASSETATTRIBUTES.ZREVERSELOCATIONDATA`, a
-binary plist).
+The face's box was worked out on photos never turned or cropped in
+Photos. What Photos records for one that was is not known here.
+
+Not read: place names (`ZADDITIONALASSETATTRIBUTES.ZREVERSELOCATIONDATA`,
+a binary plist).
 
 ## Where a photo sits
 

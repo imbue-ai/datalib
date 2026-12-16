@@ -20,7 +20,7 @@ use datalib_etl::run_problems::{self, RunProblems};
 use datalib_etl_files::file_changes_scan;
 use datalib_etl_files::file_checkpoint;
 use datalib_etl_files::fswalk;
-use datalib_problems::{Outcome, Problem, Reason, Severity};
+use datalib_problems::{Problem, Reason, Severity};
 use datalib_time::IsoOffsetTimestamp;
 use serde::Serialize;
 use serde_json::json;
@@ -248,13 +248,12 @@ async fn read_backups(opts: FetchOptions, found: RunProblems) -> Result<FetchSum
                         "{n} MMS part(s) hold no data, as in a backup taken without media, so \
                          they are not in the mirror"
                     ),
-                )
-                .severity(Severity::Warning);
+                );
                 file_checkpoint::record_file_with_problem(
                     &mut tx,
                     SCOPE,
                     f,
-                    Some((Outcome::Nulled, problem)),
+                    Some((Severity::Warning, problem)),
                     &now,
                 )
                 .await?;
@@ -271,7 +270,7 @@ async fn read_backups(opts: FetchOptions, found: RunProblems) -> Result<FetchSum
             &mut tx,
             SCOPE,
             f,
-            Some((Outcome::Dropped, problem)),
+            Some((Severity::Error, problem)),
             &now,
         )
         .await?;
@@ -280,13 +279,12 @@ async fn read_backups(opts: FetchOptions, found: RunProblems) -> Result<FetchSum
         let problem = Problem::record(
             Reason::Undeserializable,
             "the file is XML but not an <smses> or <calls> export, so nothing in it was read",
-        )
-        .severity(Severity::Warning);
+        );
         file_checkpoint::record_file_with_problem(
             &mut tx,
             SCOPE,
             f,
-            Some((Outcome::Dropped, problem)),
+            Some((Severity::Warning, problem)),
             &now,
         )
         .await?;

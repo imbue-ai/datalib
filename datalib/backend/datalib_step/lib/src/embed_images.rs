@@ -30,7 +30,7 @@ use datalib_runtime::layout;
 use datalib_schema::row_images::PartOf;
 use datalib_search_index::{FiledImage, InferenceCache, PictureKey, OWN_PICTURE};
 use datalib_sql::sql;
-use datalib_step_protocol::problems::{Outcome, Reason, ScopeKind, Stage};
+use datalib_step_protocol::problems::{Reason, ScopeKind};
 use datalib_step_protocol::{Covered, Problem};
 use futures::future::BoxFuture;
 use sqlx::Row;
@@ -897,13 +897,7 @@ fn problems(filed: &HashMap<PictureKey, FiledImage>, unreachable: &[Unreachable]
         } else {
             Reason::NotDecoded
         };
-        let mut p = Problem::new(
-            Stage::Embed,
-            ScopeKind::Markdown,
-            image.document_uuid.clone(),
-            Outcome::Dropped,
-            reason,
-        );
+        let mut p = Problem::new(ScopeKind::Markdown, image.document_uuid.clone(), reason);
         p.sample = why.clone();
         if image.picture != OWN_PICTURE {
             p.item_uuid = Some(image.node_uuid.clone());
@@ -922,13 +916,7 @@ fn problems(filed: &HashMap<PictureKey, FiledImage>, unreachable: &[Unreachable]
                 format!("no Photos library at {library}"),
             ),
         };
-        let mut p = Problem::new(
-            Stage::Embed,
-            ScopeKind::Entity,
-            scope,
-            Outcome::Dropped,
-            Reason::NoPicture,
-        );
+        let mut p = Problem::new(ScopeKind::Entity, scope, Reason::NoPicture);
         p.sample = format!("{sample}; its photos keep what was embedded before");
         out.push(p);
     }

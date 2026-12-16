@@ -28,7 +28,7 @@ import {
 } from "./cardSources";
 import { LIBRARY_AREAS } from "@/generated/libraryAreas";
 import { annotationsSource, MARK } from "./annotations";
-import type { MenuItem } from "./chipActions";
+import type { MenuItem } from "@/grid/menu";
 import { SOURCES_CARD } from "./sourcesAsk";
 import { parseCardSource } from "./cardCall";
 
@@ -181,39 +181,65 @@ export function nameOf(n: TreeNode): string {
   return (n.home ? n.target : undefined) ?? n.name;
 }
 
-/// The name a link may point at, from text a drag carried (a
-/// `text/uri-list`'s first link, or a chip's own href); null for any
-/// other text.
-export function linkTargetOf(text: string): string | null {
-  const first = text
-    .split(/\r?\n/)
-    .map((l) => l.trim())
-    .find((l) => l !== "" && !l.startsWith("#"));
-  return first && isLinkName(first) ? first : null;
+/// What a label is called, without the mark its row is drawn with.
+export function labelName(n: TreeNode): string {
+  return n.label.slice(MARK.length + 1);
 }
 
-/// What dropping `dragged` on `target` does: a folder of Home's own moves
-/// in; anything else gets a link there, called what it is called now.
-/// Null when it cannot land there: only Home and its folders take a drop,
-/// and a folder never goes into itself.
+/// Whether names may be dropped on `n`: Home and its folders keep links to
+/// them, a label files them.
+export function takesNames(n: TreeNode): boolean {
+  return isHomeFolder(n) || n.annotationLabel !== undefined;
+}
+
+/// What dropping things on a node does. On Home or a folder of it, its own
+/// folders and links move in and anything else gets a link there, called
+/// what it is called now. On a label, a label goes inside it, to the top on
+/// the app's own node, and anything else is filed under it.
 export type Drop =
   | { op: "move"; uuid: string; parent: string | null }
-  | { op: "link"; target: string; name: string; parent: string | null };
+  | { op: "link"; target: string; name: string; parent: string | null }
+  | { op: "nest"; label: string; parent: string | null }
+  | { op: "file"; target: string; name: string; label: string };
 
+/// Null when they cannot land on `target`, and for a folder or a label
+/// dropped on itself.
 export function dropOn(target: TreeNode | null, dragged: TreeNode[]): Drop[] | null {
-  if (!target || !isHomeFolder(target) || dragged.length === 0) return null;
+  if (!target || dragged.length === 0) return null;
+  const label = target.annotationLabel;
+  if (label !== undefined || target.name === ANNOTATIONS_NODE) {
+    const labels = dragged.flatMap((n) => n.annotationLabel ?? []);
+    if (labels.length === dragged.length) {
+      if (labels.some((l) => l === label)) return null;
+      return labels.map((l) => ({ op: "nest", label: l, parent: label ?? null }));
+    }
+    if (labels.length > 0) return null;
+  }
+  if (!takesNames(target)) return null;
   const parent = target.name === HOME ? null : homeUuid(target);
   const drops: Drop[] = [];
   for (const n of dragged) {
-    const uuid = isHomeEntry(n) ? homeUuid(n) : null;
+    const uuid = label === undefined && isHomeEntry(n) ? homeUuid(n) : null;
     if (uuid) {
       if (uuid === parent) return null;
       drops.push({ op: "move", uuid, parent });
       continue;
     }
-    drops.push({ op: "link", target: nameOf(n), name: n.label, parent });
+    drops.push(...dropNames(target, [{ target: nameOf(n), name: n.label }])!);
   }
   return drops;
+}
+
+/// The same for names from outside the tree.
+export function dropNames(
+  target: TreeNode,
+  names: { target: string; name: string }[],
+): Drop[] | null {
+  const label = target.annotationLabel;
+  if (label !== undefined) return names.map((n) => ({ op: "file", ...n, label }));
+  if (!isHomeFolder(target)) return null;
+  const parent = target.name === HOME ? null : homeUuid(target);
+  return names.map((n) => ({ op: "link", ...n, parent }));
 }
 
 /// The cards the Manage entries show, by their name. Manage itself shows
@@ -469,16 +495,31 @@ export function leadOf(source: string): string | null {
 
 /// What the tree's menu adds after a chip's own entries: a new folder in
 /// Home or one of its folders; renaming and removing a folder or a link
-/// where it lives; and a link in Home to anything with a name.
-export type TreeAction = "new-folder" | "rename" | "remove" | "add-to-home";
+/// where it lives; making, renaming and removing a label; and a link in
+/// Home to anything with a name.
 const TREE_ACTION = "tree:";
-const TREE_ACTIONS: readonly TreeAction[] = ["new-folder", "rename", "remove", "add-to-home"];
+const TREE_ACTIONS = [
+  "new-folder",
+  "rename",
+  "remove",
+  "add-to-home",
+  "new-label",
+  "rename-label",
+  "remove-label",
+] as const;
+export type TreeAction = (typeof TREE_ACTIONS)[number];
 
 export function treeMenu(node: TreeNode): MenuItem[] {
   const out: MenuItem[] = [];
   const item = (action: TreeAction, label: string, danger = false) =>
     out.push({ id: `${TREE_ACTION}${action}`, label, ...(danger ? { danger } : {}) });
   if (isHomeFolder(node)) item("new-folder", "New folder…");
+  if (node.name === ANNOTATIONS_NODE) item("new-label", "New label…");
+  if (node.annotationLabel !== undefined) {
+    item("new-label", "New label inside…");
+    item("rename-label", "Rename…");
+    item("remove-label", "Remove label…", true);
+  }
   if (isHomeEntry(node)) {
     item("rename", "Rename…");
     item("remove", node.target === undefined ? "Remove folder" : "Remove link", true);

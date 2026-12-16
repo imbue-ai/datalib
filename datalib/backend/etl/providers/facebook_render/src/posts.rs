@@ -23,7 +23,7 @@ use crate::common::{
 };
 use crate::processor::Owner;
 use datalib_schema::data_nodes::DataNodeRow;
-use datalib_schema::problems::{Problem, Reason, Severity};
+use datalib_schema::problems::{Problem, Reason};
 
 /// A group a post was posted in: a place a person opens,
 /// emitted once (`processor::places`). A post whose group the
@@ -99,15 +99,12 @@ pub fn build_posts(rows: &PostRows<'_>, owner: &Owner) -> Vec<NormalizedChat> {
         let group = group_of(v, &groups);
         if group.is_none() {
             if let Some(item) = chat.render_units[0].items.last_mut() {
-                item.problems.push(
-                    Problem::explained(
-                        Reason::NotFound,
-                        Some("group".to_string()),
-                        "the post names a group the export's list of groups lacks, so it is in \
+                item.problems.push(Problem::explained(
+                    Reason::NotFound,
+                    Some("group".to_string()),
+                    "the post names a group the export's list of groups lacks, so it is in \
                          no group here",
-                    )
-                    .severity(Severity::Warning),
-                );
+                ));
             }
         }
         chat.containers = group

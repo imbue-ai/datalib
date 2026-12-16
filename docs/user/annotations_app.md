@@ -137,7 +137,7 @@ pick with no value, so you are not asked again, and removes a comment.
 The label with the role `real` says whether a person or sender is spam:
 in when they are someone the person deals with, or a machine they want
 (a receipt, a notification); out when they are spam. The contacts
-card's *Unfiled* tab hides a sender filed out of it, which is what *Hide
+card's *Not in contacts* tab hides a sender filed out of it, which is what *Hide
 this sender* does. Find it by `role`, never by its name: the person may
 rename it.
 

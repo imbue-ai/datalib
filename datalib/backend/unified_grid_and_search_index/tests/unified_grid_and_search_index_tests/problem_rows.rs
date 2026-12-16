@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use datalib_etl_render::kinds::PROBLEM;
-use datalib_schema::problems::{Outcome, Problem, ProblemRow, Reason, Scope, Stage};
+use datalib_schema::problems::{Problem, ProblemRow, Reason, Scope, Severity, Stage};
 use datalib_unified_grid_and_search_index::dolt_repo::DoltRepo;
 use datalib_unified_grid_and_search_index::grid_columns::GridColumn;
 use datalib_unified_grid_and_search_index::kind_columns;
@@ -17,15 +17,14 @@ use datalib_unified_grid_and_search_index::view;
 use crate::dolt_backend_integration::unique_db_path;
 use crate::places::{channel, row, stamp, sync, thread_in, workspace, SOURCE};
 
-fn found(document: &str, item: &str, outcome: Outcome, problem: Problem) -> ProblemRow {
+fn found(document: &str, item: &str, severity: Severity, problem: Problem) -> ProblemRow {
     ProblemRow::new(
         SOURCE,
         Stage::Render,
         Scope::Markdown(document),
         Some(item),
-        outcome,
+        severity,
         problem,
-        None,
     )
 }
 
@@ -46,13 +45,13 @@ async fn library_at(root: &Arc<PathBuf>) -> DoltRepo {
         found(
             "t1",
             "m1",
-            Outcome::Nulled,
+            Severity::Warning,
             Problem::field("sent", Reason::CoercionFailed, "yesterday"),
         ),
         found(
             "t1",
             "m1",
-            Outcome::Nulled,
+            Severity::Warning,
             Problem::lossy("no_emoji", Some("text".into()), "warp"),
         ),
     ];
@@ -60,7 +59,7 @@ async fn library_at(root: &Arc<PathBuf>) -> DoltRepo {
     t2.problems = vec![found(
         "t2",
         "t2",
-        Outcome::Dropped,
+        Severity::Error,
         Problem::record(Reason::RenderFailed, "no warp field"),
     )];
     sync(
@@ -251,7 +250,7 @@ async fn a_problem_found_later_reaches_the_index_with_what_only_it_has() {
     t2.problems = vec![found(
         "t2",
         "t2",
-        Outcome::Nulled,
+        Severity::Warning,
         Problem::lossy("no_table", None, "a star chart"),
     )];
     sync(&root, vec![], vec![t2], vec![]).await;

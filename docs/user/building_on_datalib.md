@@ -773,7 +773,7 @@ id, current at every seal:
 
 ```sh
 datalib-doltlite -readonly gmail/ingest/entities.doltlite_db \
-  "SELECT severity, outcome, reason, scope_key, sample
+  "SELECT severity, reason, scope_key, sample
      FROM problems ORDER BY changed_at_utc DESC LIMIT 20"
 ```
 
@@ -783,7 +783,7 @@ each is a node under what it is about:
 with `code:` and `step:` too. It answers as of the index's last run; the
 raw store's table above has a download's problems as of its last seal.
 
-Reading a download's problem (`stage = 'fetch'`):
+Reading a download's problem:
 
 - **`scope_key`** says what it is about: `<table>:<id>` for one record
   (`emails:018f…`, `slack_attachments:…`), `listing:…` for a listing
@@ -791,11 +791,9 @@ Reading a download's problem (`stage = 'fetch'`):
   `phase:…` for a part of the run that gave up early.
 - **`severity`** is `error` for a record the mirror never got, and
   `warning` where an earlier fetch left a copy that may be stale, or
-  where a limit in the config kept the record out on purpose.
-- **`outcome`** is what the mirror has of the record: `dropped`,
-  nothing; `nulled`, the record less a part (an image, an export, a body
-  cut short), with one row for each cause; `ok`, a copy an earlier fetch
-  left.
+  where a limit or a rule kept the record, or a part of it, out on
+  purpose, with one row for each cause. Whether the mirror has any of a
+  record is for the record's own table to say.
 - **`reason`** is why: `fetch_failed`; `over_size_limit` (a size limit,
   the source's or the service's own, kept an attachment, an `.eml`, a
   local file or an export out); `not_found` or `forbidden` for something

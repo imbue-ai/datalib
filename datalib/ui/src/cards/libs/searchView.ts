@@ -10,6 +10,8 @@ import { DEFAULT_QUERY } from "../searchDefaults";
 import type { SearchViewId } from "../searchViewPref";
 import tableGridCss from "../tableGrid.css?inline";
 import chipCss from "../chip.css?inline";
+import ChipMenu from "../ChipMenu.ce.vue";
+import NameDialog from "../NameDialog.ce.vue";
 // The grid's theme has to be in the same root as the grid; head
 // styles stop at the shadow boundary.
 import slickCss from "@slickgrid-universal/common/dist/styles/css/slickgrid-theme-default.css?inline";
@@ -23,7 +25,9 @@ export type SearchOpts = {
   view?: SearchViewId;
 };
 
-export const STYLES = { styleSources: [SearchList, slickCss, tableGridCss, chipCss] };
+export const STYLES = {
+  styleSources: [SearchList, slickCss, tableGridCss, chipCss, ChipMenu, NameDialog],
+};
 
 export function searchView(opts?: SearchOpts): CardRender {
   return vueCard(

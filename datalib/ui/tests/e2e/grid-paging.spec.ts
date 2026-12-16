@@ -33,10 +33,17 @@ const api = (page: Page) =>
     return { first: a.uuidAt(0), last: a.uuidAt(n - 1) };
   });
 
-/// Newest first is the default order, shown the other way up: the newest
-/// row at the bottom, where the grid opens, and older ones loading above
-/// it as the grid is scrolled up, until the oldest is there too.
-test("the grid opens on the newest page and loads older rows as it is scrolled up", async ({
+/// To the last of the rows held, the oldest of them.
+const scrollToEnd = (page: Page) =>
+  page.evaluate(() => {
+    const a = (window as unknown as { __fwGridApi: GridApi }).__fwGridApi;
+    a.scrollToRow(a.rows().length - 1);
+  });
+
+/// Newest first, as a mailbox is: the newest row at the top, where the
+/// grid opens, and older ones loading below as it is scrolled down, until
+/// the oldest is there too.
+test("the grid opens on the newest page and loads older rows as it is scrolled down", async ({
   page,
   request,
 }) => {
@@ -47,20 +54,19 @@ test("the grid opens on the newest page and loads older rows as it is scrolled u
   await expect.poll(async () => (await held(page)).total).toBe(newestFirst.length);
   const opened = await held(page);
   expect(opened.loaded, "the grid held every row at once").toBeLessThan(opened.total);
-  expect((await api(page)).last).toBe(newestFirst[0]);
+  expect((await api(page)).first).toBe(newestFirst[0]);
+  expect(await inView(page, newestFirst[0]!)).toBe(true);
 
   await expect
     .poll(
       async () => {
-        await page.evaluate(() =>
-          (window as unknown as { __fwGridApi: GridApi }).__fwGridApi.scrollToRow(0),
-        );
+        await scrollToEnd(page);
         return (await held(page)).loaded;
       },
-      { timeout: 15_000, message: "scrolling up never loaded the rest" },
+      { timeout: 15_000, message: "scrolling down never loaded the rest" },
     )
     .toBe(opened.total);
-  expect((await api(page)).first).toBe(newestFirst[newestFirst.length - 1]);
+  expect((await api(page)).last).toBe(newestFirst[newestFirst.length - 1]);
 });
 
 /// A header click orders the whole search, not the rows the grid holds:
@@ -118,9 +124,7 @@ test("the Now button returns to now, and only a newest-first date order has one"
   await expect.poll(() => inView(page, newest)).toBe(true);
   await expect(now).toBeVisible();
 
-  await page.evaluate(() =>
-    (window as unknown as { __fwGridApi: GridApi }).__fwGridApi.scrollToRow(0),
-  );
+  await scrollToEnd(page);
   await expect.poll(() => inView(page, newest)).toBe(false);
   await now.click();
   await expect.poll(() => inView(page, newest)).toBe(true);

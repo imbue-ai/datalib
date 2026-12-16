@@ -223,6 +223,7 @@ const ROOT_OF: Record<string, (prefix: string) => string> = {
   "data-sources-control": bareRoot,
   contacts: peopleAppsRoot,
   "problem-mutes": peopleAppsRoot,
+  "bulk-select": peopleAppsRoot,
 };
 
 // What a sandbox's backend gets in its environment beyond the common
@@ -563,6 +564,15 @@ const SANDBOX_PROJECTS: Project[] = SANDBOXES.map((s) => ({
   timeout: 60_000,
   use: { browserName: "chromium", baseURL: s.url },
 }));
+// Dragging is where the engines differ most, and the desktop app is
+// WebKit. After Chromium's run, since both annotate the one root.
+const SANDBOX_WEBKIT: Project[] = SANDBOXES.filter((s) => s.spec === "bulk-select").map((s) => ({
+  name: `webkit-${s.spec}`,
+  testMatch: new RegExp(`${s.spec}\\.spec\\.ts`),
+  timeout: 60_000,
+  use: { browserName: "webkit", baseURL: s.url },
+  dependencies: [`chromium-${s.spec}`],
+}));
 const WEBKIT: Project = {
   // The desktop app runs in a WKWebView, and WebKit's layout has twice
   // shipped an invisible AG Grid: it resolves a child's percentage
@@ -666,7 +676,7 @@ export default defineConfig({
   projects: [
     ...(runs("chromium") || runs("webkit") ? [WARMUP] : []),
     ...(runs("chromium") ? [CHROMIUM] : []),
-    ...(runs("sandboxes") ? SANDBOX_PROJECTS : []),
+    ...(runs("sandboxes") ? [...SANDBOX_PROJECTS, ...SANDBOX_WEBKIT] : []),
     ...(runs("webkit") ? [WEBKIT] : []),
   ],
 });

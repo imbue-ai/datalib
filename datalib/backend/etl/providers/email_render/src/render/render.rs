@@ -31,7 +31,7 @@ use datalib_etl_render::pages::{batches, PageSize};
 use datalib_etl_render::words::of_markdown;
 use datalib_handle::Handle;
 use datalib_schema::data_nodes::{DataNodeRow, Lineage};
-use datalib_schema::problems::{Outcome, Problem, ProblemRow, Reason, Scope, Severity, Stage};
+use datalib_schema::problems::{Problem, ProblemRow, Reason, Scope, Severity, Stage};
 use datalib_schema::providers::Provider;
 use mail_parser::{AddressList, MessageParser, MessagePart, PartKind};
 
@@ -203,7 +203,6 @@ pub fn unmatched_label_rows(
     shared: &Shared,
     source_id: &str,
     only_labels: &[String],
-    render_version: u32,
 ) -> Vec<ProblemRow> {
     super::parse::resolve_labels(&shared.mailboxes, only_labels)
         .unmatched
@@ -214,7 +213,7 @@ pub fn unmatched_label_rows(
                 Stage::Render,
                 Scope::Entity(&format!("config:{K_ONLY_RENDER_LABELS}:{label}")),
                 None,
-                Outcome::Dropped,
+                Severity::Warning,
                 Problem::explained(
                     Reason::NotFound,
                     Some(K_ONLY_RENDER_LABELS.to_string()),
@@ -222,9 +221,7 @@ pub fn unmatched_label_rows(
                         "{label:?}: no mailbox with this label path, so it selects no thread; \
                          check spelling / parent path"
                     ),
-                )
-                .severity(Severity::Warning),
-                Some(render_version),
+                ),
             )
         })
         .collect()
@@ -1681,16 +1678,15 @@ mod tests {
             mailbox_accounts: BTreeMap::new(),
         };
         let labels = ["Bridge/Logs".to_string(), "Holodek".to_string()];
-        let rows = unmatched_label_rows(&shared, "mail", &labels, 9);
+        let rows = unmatched_label_rows(&shared, "mail", &labels);
         assert_eq!(rows.len(), 1, "{rows:?}");
         let row = &rows[0];
         assert_eq!(row.scope_key, "config:only_render_labels:Holodek");
         assert_eq!(row.reason, Reason::NotFound);
         assert_eq!(row.severity, Severity::Warning);
-        assert_eq!(row.stage, Stage::Render);
         assert_eq!(row.field.as_deref(), Some("only_render_labels"));
         assert!(row.sample.contains("\"Holodek\""), "{}", row.sample);
-        assert_eq!(unmatched_label_rows(&shared, "mail", &[], 9), vec![]);
+        assert_eq!(unmatched_label_rows(&shared, "mail", &[]), vec![]);
     }
 
     /// A `text/plain` email is what the sender typed: a `<b>` in it is

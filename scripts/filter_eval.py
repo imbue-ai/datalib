@@ -278,6 +278,8 @@ class Box:
 # ---- What the library says about each node ----
 
 PEOPLE_ROLES = {"to": "to", "cc": "cc", "bcc": "bcc", "mentioned": "mention"}
+# Who is found by name where the source gives no handle for them.
+NAMED_ROLES = {"subject": "subject", "guest": "participant", "pictured": "pictured"}
 PERSON_KEYS = {
     "from": ["from", "author"],
     "to": ["to"],
@@ -285,6 +287,7 @@ PERSON_KEYS = {
     "bcc": ["bcc"],
     "recipient": ["to", "cc", "bcc"],
     "mention": ["mention"],
+    "pictured": ["pictured"],
     "with": [
         *["from", "author", "to", "cc", "bcc", "mention"],
         *["about", "participant", "subject", "pictured"],
@@ -410,8 +413,8 @@ class Facts:
         role, handle, name = person["role"], person.get("handle"), person.get("name")
         if role == "account" and handle:
             self.mine.add(handle)
-        elif role == "subject" and (handle or name):
-            self.say(i, "subject", handle or name or "")
+        elif role in NAMED_ROLES and (handle or name):
+            self.say(i, NAMED_ROLES[role], handle or name or "")
         elif role in PEOPLE_ROLES and handle:
             self.say(i, PEOPLE_ROLES[role], handle)
         if handle:

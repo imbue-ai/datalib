@@ -6,7 +6,7 @@
 //! overlap — so the kind is the API namespace. No account: the login
 //! that fetched a PR is not on the PR.
 
-use datalib_id::{IdNamespace, Identity};
+use datalib_id::{composite_key, IdNamespace, Identity};
 use datalib_time::record_stamp_ms;
 
 pub const ID_NAMESPACE: IdNamespace = IdNamespace::Github;
@@ -18,6 +18,9 @@ pub const KIND_PR_REVIEW_COMMENT: &str = "pr_review_comment";
 pub const KIND_REPOSITORY: &str = "repository";
 pub const KIND_USER: &str = "user";
 pub const KIND_PEOPLE: &str = "people";
+/// A part of a PR's document Datalib composes: its opening, its
+/// description, a list's heading, a thread of inline comments.
+pub const KIND_PR_PART: &str = "pull_request_part";
 
 /// `created_at` is the stamp GitHub wrote on the record, as the row
 /// stores it — a PR's or a comment's own, never derived — so the id
@@ -81,6 +84,23 @@ pub fn people(source_id: &str) -> Identity {
         None,
         KIND_PEOPLE,
         KIND_PEOPLE.to_string(),
+        None,
+    )
+}
+
+/// A part of the PR whose own `id` is `id`, named by `part`
+/// (`["reviews"]`, `["inline", path, line]`). The PR has no record of
+/// it, so it is keyed on the PR's `id`, and has no stamp.
+pub fn part(source_id: &str, id: i64, part: &[&str]) -> Identity {
+    let id = id.to_string();
+    let mut key = vec![id.as_str()];
+    key.extend_from_slice(part);
+    Identity::mint(
+        ID_NAMESPACE,
+        source_id,
+        None,
+        KIND_PR_PART,
+        composite_key(&key),
         None,
     )
 }

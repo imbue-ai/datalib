@@ -1,6 +1,6 @@
 //! What a photo source says about a photo it could not fully read.
 
-use datalib_schema::problems::{Outcome, Problem, ProblemRow, Scope, Severity, Stage};
+use datalib_schema::problems::{Problem, ProblemRow, Scope, Severity, Stage};
 
 /// The rule of the warning [`assumed_utc`] makes.
 pub const ASSUMED_UTC_RULE: &str = "capture_time_assumed_utc";
@@ -13,25 +13,18 @@ pub const UNKNOWN_TIME_ZONE: &str = "unknown";
 /// UTC, on its own document, so a render of the photos that changed keeps
 /// every photo's right. `why` says where no zone was found and, where a
 /// setting fixes it, which.
-pub fn assumed_utc(
-    source_id: &str,
-    photo_uuid: &str,
-    why: &str,
-    render_version: u32,
-) -> ProblemRow {
+pub fn assumed_utc(source_id: &str, photo_uuid: &str, why: &str) -> ProblemRow {
     ProblemRow::new(
         source_id,
         Stage::Render,
         Scope::Markdown(photo_uuid),
         Some(photo_uuid),
-        Outcome::Nulled,
+        Severity::Warning,
         Problem::lossy_explained(
             ASSUMED_UTC_RULE,
             Some("created_at".to_string()),
             &format!("the photo records no time zone{why}, so its time is read as UTC"),
-        )
-        .severity(Severity::Warning),
-        Some(render_version),
+        ),
     )
 }
 
@@ -43,7 +36,7 @@ mod tests {
     /// zone was found.
     #[test]
     fn a_photo_read_as_utc_is_a_warning_on_it() {
-        let row = assumed_utc("lr", "photo-1", " in the library", 1);
+        let row = assumed_utc("lr", "photo-1", " in the library");
         assert_eq!(
             row.sample,
             "the photo records no time zone in the library, so its time is read as UTC"

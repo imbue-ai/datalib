@@ -14,7 +14,7 @@ use datalib_etl::run_problems::RunProblems;
 use datalib_etl_files::export_files::is_regular_file;
 use datalib_etl_files::file_changes_scan;
 use datalib_etl_files::file_checkpoint;
-use datalib_problems::{Problem, Reason};
+use datalib_problems::{Problem, Reason, Severity};
 use serde_json::Value;
 
 use super::db::RawDb;
@@ -99,6 +99,7 @@ pub async fn ingest(
             // re-reported until it reads.
             Err(e) => skipped.push(SkippedRecord {
                 entry: f.rel.clone(),
+                severity: Severity::Error,
                 problem: Problem::record(
                     Reason::FetchFailed,
                     &format!("{}: {}", super::shape::shape_rel(&f.rel), e.root_cause()),

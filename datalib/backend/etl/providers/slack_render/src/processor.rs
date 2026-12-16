@@ -105,7 +105,7 @@ impl SourceRender for SlackRender {
         } else {
             ReadScope::Whole(vec!["users", "messages"])
         };
-        ctx.report_unparsed(&scope, &unparsed, Some(self.render_version()))?;
+        ctx.report_unparsed(&scope, &unparsed)?;
         if let Some(head) = head {
             ctx.consumed(&head);
         }

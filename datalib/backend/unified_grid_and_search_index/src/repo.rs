@@ -110,13 +110,11 @@ pub trait IndexRepo: Send + Sync {
         within: &[Within],
     ) -> Result<Listing, RepoError>;
 
-    /// How many of the rows [`ordered_uuids`](Self::ordered_uuids) lists
-    /// for `query` and `within` are stamped after `utc` in `column`: the
-    /// head of an order newest first by it that is still to come.
+    /// How many of `listed`, rows in an order newest first by `column`, are
+    /// stamped after `utc`: the head of it that is still to come.
     async fn count_after(
         &self,
-        query: &ParsedQuery,
-        within: &[Within],
+        listed: &[&str],
         column: DatalibNodeColumn,
         utc: &str,
     ) -> Result<usize, RepoError>;
@@ -254,10 +252,13 @@ pub trait IndexRepo: Send + Sync {
     /// wrote and the name it wrote the most under.
     async fn authors(&self) -> Result<Vec<crate::authors::Author>, RepoError>;
 
+    /// Every handle a source gave a name, whether it wrote anything or
+    /// not, with one of its names.
+    async fn named(&self) -> Result<Vec<(String, String)>, RepoError>;
+
     /// List rendered documents (their document rows), newest first,
     /// for the document-picker card. Returns an empty Vec for an empty
-    /// or missing store — like [`datalib_node_refs_for_documents`](Self::datalib_node_refs_for_documents),
-    /// a bare data root just means there's nothing to pick yet.
+    /// or missing store: a bare data root has nothing to pick yet.
     async fn list_docs(&self, limit: usize) -> Result<Vec<DocRow>, RepoError>;
 
     /// [`Self::value_counts`] of what only one kind of row has.

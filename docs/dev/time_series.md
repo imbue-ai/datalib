@@ -35,8 +35,8 @@ Three sources do:
   hands them to `datalib_etl_time_series::apply`, which writes only what
   differs. A file whose time series could not be read (a FIT file that
   will not parse, or one the blob store no longer holds) costs only its
-  own time series: it is a warning row in the store's `problems`, stage
-  `time_series` (`datalib_etl_time_series::unreadable_problems`), which
+  own time series: it is a warning row in the store's `problems`
+  (`datalib_etl_time_series::unreadable_problems`), which
   the index files as a node under the record's (`etl/README.md` §"Problems stay in the step that found them").
 - **`time_series_index`** (same file) reads each source store its
   `inputs` name (`*/render_time_series`) at that store's newest commit. It copies the store's

@@ -339,33 +339,40 @@ fn refusal_key(method: &str) -> String {
 enum Optional<T> {
     Answered(T),
     Failed(anyhow::Error),
-    /// Refused at `since`, this run or one within
-    /// [`REFUSAL_REMEMBERED_FOR`], and not asked again this run.
-    Refused {
-        since: Timestamp,
-    },
+    /// Refused, this run or one within [`REFUSAL_REMEMBERED_FOR`], and
+    /// not asked again this run.
+    Refused,
 }
 
 /// `ask`, unless `method` was refused within [`REFUSAL_REMEMBERED_FOR`].
 /// A refusal is remembered as a sweep marker (`refused:<method>`); an
 /// answer deletes the marker; any other failure leaves it as it was, so a
-/// transient one is asked again next run.
+/// transient one is asked again next run. A refusal is no problem, since
+/// nothing a person does in Datalib changes it: the log says what the
+/// mirror goes `without` until the call is asked again.
 async fn ask_unless_refused<T>(
     db: &RawDb,
     method: &str,
+    without: &str,
     now: &Timestamp,
     ask: impl Future<Output = Result<T>>,
 ) -> Result<Optional<T>> {
     let key = refusal_key(method);
     let remembered = db.manifest_sweep_age(&key, now).await?;
+    let asked_again_after = |since: Timestamp| {
+        (since + REFUSAL_REMEMBERED_FOR)
+            .strftime("%Y-%m-%d")
+            .to_string()
+    };
     if let Some(age) = remembered.filter(|age| *age < REFUSAL_REMEMBERED_FOR) {
         info!(
             event = "slack_refused_call_skipped",
             method,
-            age_s = age.as_secs().max(0),
+            asked_again_after = asked_again_after(*now - age),
+            without,
             "Slack refused this call recently; not asking again yet"
         );
-        return Ok(Optional::Refused { since: *now - age });
+        return Ok(Optional::Refused);
     }
     match ask.await {
         Ok(answer) => {
@@ -379,35 +386,20 @@ async fn ask_unless_refused<T>(
                 event = "slack_call_refused",
                 method,
                 error = %format!("{e:#}"),
+                asked_again_after = asked_again_after(*now),
+                without,
                 "Slack refused this credential the call; not asking again for a while"
             );
             db.record_manifest_sweep(&key, now).await?;
-            Ok(Optional::Refused { since: *now })
+            Ok(Optional::Refused)
         }
         Err(e) => Ok(Optional::Failed(e)),
     }
 }
 
-/// The one `info` row a remembered refusal of `method` is, saying what
-/// the mirror goes without. Worded from the stored refusal alone, so a
-/// run that skips the call writes the row the refusing run wrote.
-fn refusal_problem(method: &str, since: Timestamp, without: &str) -> RunProblem {
-    let again = since + REFUSAL_REMEMBERED_FOR;
-    RunProblem::not_asked(
-        method,
-        format!(
-            "Slack refused {method} to this credential on {}, so it is not asked again until {}; \
-             {without}. Nothing else is affected.",
-            since.strftime("%Y-%m-%d"),
-            again.strftime("%Y-%m-%d"),
-        ),
-    )
-}
-
-const WITHOUT_COUNTS: &str = "until then conversations' read marks are not updated, and each \
-                              sync asks every conversation for new messages rather than only \
-                              those with some";
-const WITHOUT_SAVED: &str = "until then saved-for-later items are not mirrored";
+const WITHOUT_COUNTS: &str = "conversations' read marks are not updated, and each sync asks \
+                              every conversation for new messages rather than only those with some";
+const WITHOUT_SAVED: &str = "saved-for-later items are not mirrored";
 
 fn listing_problem(name: &str, e: &anyhow::Error) -> RunProblem {
     problem_for(name, format!("{e:#}"), refused(e))
@@ -437,7 +429,14 @@ async fn ask_counts(
     latchkey: &LatchkeySettings,
 ) -> Result<Optional<Value>> {
     let no_params = empty_params();
-    ask_unless_refused(db, M_COUNTS, now, call(M_COUNTS, &no_params, latchkey)).await
+    ask_unless_refused(
+        db,
+        M_COUNTS,
+        WITHOUT_COUNTS,
+        now,
+        call(M_COUNTS, &no_params, latchkey),
+    )
+    .await
 }
 
 /// `client.counts` has one entry per conversation open in the account's
@@ -649,10 +648,16 @@ async fn fetch_account_state(
                     }
                 }
                 Optional::Failed(e) => Optional::Failed(e),
-                Optional::Refused { since } => Optional::Refused { since },
+                Optional::Refused => Optional::Refused,
             })
         },
-        ask_unless_refused(db, M_SAVED, listing.now, list_saved_items(latchkey)),
+        ask_unless_refused(
+            db,
+            M_SAVED,
+            WITHOUT_SAVED,
+            listing.now,
+            list_saved_items(latchkey)
+        ),
         fetch_bookmarks(
             db,
             targets,
@@ -672,10 +677,7 @@ async fn fetch_account_state(
             problems.push(listing_problem(M_COUNTS, &e));
             None
         }
-        Optional::Refused { since } => {
-            problems.push(refusal_problem(M_COUNTS, since, WITHOUT_COUNTS));
-            None
-        }
+        Optional::Refused => None,
     };
 
     match saved? {
@@ -694,9 +696,7 @@ async fn fetch_account_state(
             );
         }
         Optional::Failed(e) => problems.push(listing_problem(M_SAVED, &e)),
-        Optional::Refused { since } => {
-            problems.push(refusal_problem(M_SAVED, since, WITHOUT_SAVED))
-        }
+        Optional::Refused => {}
     }
 
     let (bookmarks, pruned) = bookmarks?;
@@ -1992,7 +1992,7 @@ async fn download(opts: FetchOptions, found: RunProblems) -> Result<FetchSummary
                 Optional::Answered(answer) => {
                     involving::mentioned(answer, &datetime_to_slack_ts(&now))
                 }
-                Optional::Failed(_) | Optional::Refused { .. } => BTreeMap::new(),
+                Optional::Failed(_) | Optional::Refused => BTreeMap::new(),
             };
             counts = Some(answer);
             let first_dm = targets.len() - plan.dm_targets;

@@ -8,7 +8,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use datalib_problems::{Outcome, Problem, ProblemRow, Reason, Scope, Severity, Stage};
+use datalib_problems::{Problem, ProblemRow, Reason, Scope, Severity, Stage};
 use datalib_step_problems::{StepFile, SANDBOX_FILE_NAME};
 use datalib_step_sandbox::Attempt;
 use datalib_time::StoredStamp;
@@ -30,17 +30,15 @@ pub(crate) fn row_of(step_id: &str, attempt: &Attempt) -> ProblemRow {
         Stage::Run,
         Scope::Entity(&scope),
         None,
-        Outcome::Ok,
+        Severity::Error,
         Problem {
             reason: Reason::NetworkRefused,
             field: Some(attempt.what.clone()),
             path: None,
             rule: None,
             sample: datalib_problems::sample_of(&format!("{} (pid {})", attempt.what, attempt.pid)),
-            severity: Some(Severity::Error),
             thing: None,
         },
-        None,
     )
 }
 

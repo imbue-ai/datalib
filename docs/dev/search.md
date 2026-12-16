@@ -68,7 +68,9 @@ then turns `me` and `contact:` into handles.
 
 **With no words**, the terms become one SQL `WHERE`, and the listing is the
 uuids it keeps, newest first or in the sort asked for. A page is then read
-by uuid.
+by uuid. A grid sorted newest first opens at now: how many of its rows are
+still to come is a binary search of the listing, which reads the stamps of
+some twenty rows.
 
 **With words:**
 
@@ -144,9 +146,9 @@ Each takes its `WHERE` from `db::build_where`.
 
 | what it is for | built by | reads |
 |---|---|---|
-| the listing | `dolt_repo::listing_sql` | indexes alone, when each key has one |
+| the listing | `dolt_repo::listing_sql` | indexes alone, when each key has one and the index holds what it is sorted by; else the kept rows too, from the table |
 | the rows the terms keep, for ranking (step 1) | `db::matching_sql` | row ids from the indexes, then `rows` |
-| a grouped grid's groups | `group::group_sql` | the kept rows, from the table |
+| a grouped grid's groups | `dolt_repo::groups_sql` | indexes alone by source or by kind; else the kept rows too, from the table |
 | the values a key suggests | `group::values_sql` | the kept rows, from the table |
 | one page's rows | `rows_by_uuids` | those rows |
 
@@ -159,6 +161,18 @@ named can be a read from disk, and a search that fetches a few hundred
 thousand takes half a minute. Nearly every slow search we have found read
 the table to test a second key.
 
+**Where the table has to be read, it is read in its own order.** A listing
+sorted by a column its index lacks (`created_at`, a name, a size, an author),
+or a grouping by one, finds its rows as a set of row ids first, and reads
+them by those. Read as the index named them instead, each row was a page from
+another part of the file: 1.4M rows sorted by name took 28 to 40 s from a cold
+disk, and by row id 8 to 15 s, the two timed in turn on a busy machine. An
+index on one such column would be 0.1 GB on that library and serve that one
+sort.
+
+**A listing comes back as one row**, its uuids in one JSON array: the driver
+hands rows over one at a time, a second or two for a million of them.
+
 ### The indexes
 
 Declared on `DatalibNode` (`#[portable_table(index = …)]`), and made only in
@@ -167,24 +181,27 @@ One is for the newest-first order, and one for each key the search bar
 filters on:
 
 ```
-(key, touched_at_utc, is_document, uuid [, source_id])
+(key, touched_at_utc, is_document, uuid [, source_id, kind])
 ```
 
-The stamp puts a key's rows in the order the grid shows, `is_document` and
-`uuid` let the listing be answered without the row, and `source_id` lets
-the key beside `source:` be too. A key whose one value many rows share
-(`kind`, `change`, and the place, the parent and the document `at:`,
-`channel:`, `project:`, `org:`, `account:`, `calendar:` and `subject:` read) ends in
-`source_id`; one whose
-value names one thing (`id`) has few rows to read. Each is
-about 0.1 GB on a 1.2M-row index, `source_id` about 22 MB of it.
+The stamp puts a key's rows in the order the grid shows, and `is_document` and
+`uuid` let the listing be answered without the row. A key whose one value many
+rows share ends in the source and the kind too: `source`, `kind`, `change`,
+`is:document`, and the place, the parent and the document that `at:`,
+`channel:`, `project:`, `org:`, `account:`, `calendar:` and `subject:` read.
+`source:` and `kind:` beside the key, what `-source:` and `-kind:` leave out,
+and a grouping or a sort by either are then all answered without the row.
+`is:document -kind:…` took 27 to 52 s when each document's kind was read from
+the table, and takes under half a second from the index. A key whose value
+names one thing (`id`) has few rows to read, and ends at the `uuid`. Each is
+0.15 to 0.2 GB on a 1.4M-row index, the kind about 20 MB of it.
 
 `source:`, `kind:` and the other keys on a column stay columns rather than
 search terms: as terms they saved 0.6 GB of a 5.4 GB file, and made a listing,
 a grouping and a sort by such a column slower.
 
-A filter with no index (`email:`) and a negated key read
-every row of whatever else the search names, or of the table.
+A filter with no index (`email:`) and a negated key but `-source:` and
+`-kind:` read every row of whatever else the search names, or of the table.
 
 ### What the planner is told
 
@@ -233,10 +250,7 @@ Two things statistics cannot say:
 Where no key narrows a search it walks `nodes_by_touched`, and what that
 costs turns on whether the walk leaves the index. Testing 1.4M rows by
 row id takes a second or three; fetching a column the index lacks from the
-table, for each of them, took most of a minute. The index ends in the
-source and the kind for that reason: a year's rows without one source, or
-grouped by source, are read from it alone (17 s down to 0.6 s for 1.2M
-rows). So beside no such key,
+table, for each of them, took most of a minute. So beside no such key,
 what `-under:` and its like leave out is a set of row ids too
 (`under_node::left_out_of_a_walk`). Beside one, building the set is the
 slower way, and the columns are tested.

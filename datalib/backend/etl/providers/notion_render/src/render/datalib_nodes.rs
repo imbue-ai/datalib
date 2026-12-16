@@ -16,7 +16,7 @@ use datalib_schema::search_terms::{SearchTerm, SearchTermKind};
 use serde_json::Value;
 
 use super::parse::{parent_block_of, ParsedNotion};
-use super::render::{notion_thread_url, notion_url, RENDER_VERSION};
+use super::render::{notion_thread_url, notion_url};
 use super::tree::{self, PageNode, Placed};
 use datalib_etl_notion::ingest::db::TreeRow;
 use datalib_etl_notion::ingest::ids;
@@ -172,14 +172,15 @@ fn page_row(
         .words(title.to_string())
         .source_url(Some(notion_url(&pid)))
         .document_uuid(Some(id.uuid))
-        .build_or_record(stanza, &pid, RENDER_VERSION, problems)
+        .build_or_record(stanza, &pid, problems)
 }
 
-/// A heading's row in the page `document_uuid`: its node, and the text
-/// of its part.
-pub(super) fn heading_row(
+/// The row of a part of the document `document_uuid`, a heading's or
+/// the opening's: its node, and the text of its part. `record_id` is
+/// the page or discussion a problem is filed against.
+pub(super) fn part_row(
     stanza: &str,
-    page_id: &str,
+    record_id: &str,
     document_uuid: &str,
     node: &DataNodeRow,
     text: String,
@@ -191,7 +192,7 @@ pub(super) fn heading_row(
         .source_label("Notion")
         .words(text)
         .document_uuid(Some(document_uuid.to_string()))
-        .build_or_record(stanza, page_id, RENDER_VERSION, problems)
+        .build_or_record(stanza, record_id, problems)
 }
 
 /// The row of a page this source does not mirror: what `tree` says of
@@ -213,7 +214,7 @@ pub(super) fn unmirrored_page_row(
         .words(node.name.clone().unwrap_or_default())
         .source_url(Some(notion_url(page_id)))
         .document_uuid(Some(node.uuid.clone()))
-        .build_or_record(stanza, page_id, RENDER_VERSION, problems)
+        .build_or_record(stanza, page_id, problems)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -281,7 +282,7 @@ fn thread_rows(
             .words(aggregated_text)
             .source_url(Some(thread_url.clone()))
             .document_uuid(Some(thread.uuid.clone()))
-            .build_or_record(stanza, disc_id, RENDER_VERSION, problems),
+            .build_or_record(stanza, disc_id, problems),
     );
     for (idx, c) in members_sorted.iter().enumerate() {
         let created_time = c.get("created_time").and_then(|v| v.as_str());
@@ -313,7 +314,7 @@ fn thread_rows(
                 .upstream_entity_kind(Some(id.entity_kind.to_string()))
                 .document_uuid(Some(thread.uuid.clone()))
                 .lineage(&in_thread)
-                .build_or_record(stanza, disc_id, RENDER_VERSION, problems),
+                .build_or_record(stanza, disc_id, problems),
         );
     }
     // A pasted page id finds its discussions too, which are documents of
@@ -365,6 +366,8 @@ pub struct ThreadDocument {
     pub inputs: Inputs,
     /// Its first row is the thread's node.
     pub rows: Vec<DatalibNode>,
+    /// Where the rows inside the thread sit.
+    pub inside: Lineage,
     /// See [`PageDocument::problems`].
     pub problems: Vec<ProblemRow>,
 }
@@ -513,6 +516,7 @@ pub fn gather_documents(parsed: &ParsedNotion, stanza: &str) -> Result<DocumentR
             &mut problems,
         );
         threads.push(ThreadDocument {
+            inside: at.inside.below(&thread_node),
             document_uuid,
             discussion_uuid: disc_id.clone(),
             page_uuid: page_id,

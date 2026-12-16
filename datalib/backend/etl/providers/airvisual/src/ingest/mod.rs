@@ -27,7 +27,7 @@ use datalib_etl_files::file_checkpoint;
 use datalib_etl_files::fingerprint_cache::FingerprintCache;
 
 use datalib_etl_airvisual_config::AirvisualDevice;
-use datalib_problems::{Outcome, Problem, Reason};
+use datalib_problems::{Problem, Reason, Severity};
 
 use datalib_sql::sql;
 use schema_raw::{
@@ -409,7 +409,7 @@ async fn fetch_device(
                     &mut tx,
                     &scope,
                     &bytes.file,
-                    Some((Outcome::Dropped, problem)),
+                    Some((Severity::Error, problem)),
                     now,
                 )
                 .await?;
@@ -607,22 +607,22 @@ async fn write_one(
 /// The file's one problem row, when some of its lines could not be used or
 /// a column of it is not stored: it stands until the file changes and is read
 /// again.
-fn file_problem(parsed: &parse::Parsed) -> Option<(Outcome, Problem)> {
+fn file_problem(parsed: &parse::Parsed) -> Option<(Severity, Problem)> {
     let columns = (!parsed.unknown_columns.is_empty())
         .then(|| format!("columns not stored: {}", parsed.unknown_columns.join(", ")));
     let Some(first) = parsed.first_bad.as_deref() else {
         return columns.map(|said| {
             (
-                Outcome::Nulled,
+                Severity::Warning,
                 Problem::explained(Reason::UncoveredType, None, &said),
             )
         });
     };
     let (bad, dropped) = (parsed.stats.bad_lines, parsed.lines_dropped);
     let outcome = if dropped > 0 {
-        Outcome::Dropped
+        Severity::Error
     } else {
-        Outcome::Nulled
+        Severity::Warning
     };
     Some((
         outcome,
