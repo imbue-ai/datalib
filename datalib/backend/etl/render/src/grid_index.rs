@@ -4857,12 +4857,15 @@ mod source_cursor_tests {
         let pool = index_pool(root).await;
         for (source, size) in [("a", 100), ("b", 300)] {
             let docs: Vec<_> = (0..3)
-                .map(|i| RenderedDocument {
-                    sections: vec![crate::section::Section::says(
-                        None,
-                        crate::blocks::markdown(&"x".repeat(size)),
-                    )],
-                    ..doc(source, &format!("{source}-{i}"), "body")
+                .map(|i| {
+                    let uuid = format!("{source}-{i}");
+                    RenderedDocument {
+                        sections: vec![crate::section::Section::says(
+                            Some(&uuid),
+                            crate::blocks::markdown(&"x".repeat(size)),
+                        )],
+                        ..doc(source, &uuid, "body")
+                    }
                 })
                 .collect();
             render(root, source, &docs);

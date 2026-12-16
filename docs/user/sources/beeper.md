@@ -126,8 +126,10 @@ Lightly used — expect rough edges.
   notices), `<Network> Image`, `<Network> Video`, `<Network> File`,
   `<Network> Audio`, `<Network> Membership`, `<Network> Hidden` (events
   the app hides, drawn as a one-line note), or `<Network> <TYPE>` for
-  any other type. Reactions are `<Network> Reaction` rows. No time
-  series, no occurrences.
+  any other type. Reactions are `<Network> Reaction` rows. Reactions to
+  a message the copy does not hold sit under a `Part` named "A message
+  not in this mirror", at the end of the chat. No time series, no
+  occurrences.
 - **Everyone in a chat that renders has a `Contact` card**, with their
   names, the numbers and addresses Beeper lists for them, and the
   avatar the app cached, under the source's one `People` place (kind

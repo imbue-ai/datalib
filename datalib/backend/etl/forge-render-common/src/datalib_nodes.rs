@@ -1,5 +1,6 @@
-//! The `datalib_nodes` for one change request's document: its own row, then
-//! one per comment in the order the document shows them. A row that
+//! The `datalib_nodes` for one change request's document: its own row,
+//! the parts of it Datalib composes ([`Parts`]), then one per comment in
+//! the order the document shows them. A row that
 //! will not validate is dropped and recorded on `problems` rather than
 //! failing the source's render — see `DatalibNodeBuilder::build_or_record`.
 
@@ -8,6 +9,7 @@ use datalib_schema::datalib_nodes::DatalibNode;
 use datalib_schema::problems::ProblemRow;
 use datalib_schema::search_terms::{SearchTerm, SearchTermKind};
 
+use crate::markdown::Parts;
 use crate::tree::Tree;
 use crate::{ordered, ChangeRequest, Comment, ForgeProfile};
 
@@ -17,6 +19,7 @@ pub(crate) fn rows_for(
     comments: &[&Comment],
     stanza: &str,
     tree: &Tree,
+    parts: &Parts,
     problems: &mut Vec<ProblemRow>,
 ) -> Vec<DatalibNode> {
     let version = profile.render_version;
@@ -57,6 +60,26 @@ pub(crate) fn rows_for(
             }),
     );
 
+    for part in &parts.nodes {
+        let builder = DatalibNode::builder()
+            .node(part)
+            .provider(profile.provider)
+            .source_label(profile.source_label)
+            .document_uuid(Some(cr.uuid.clone()));
+        let builder = if parts.description.as_deref() == Some(part.uuid.as_str()) {
+            builder
+                .created_at(cr.created_at.clone())
+                .modified_at(cr.updated_at.clone())
+                .author(cr.author.clone())
+                .author_handle(cr.author_handle.as_ref().map(|h| h.as_str().to_string()))
+                .words(of_markdown(&cr.body).text)
+                .source_url(cr.url.clone())
+        } else {
+            builder.words(part.name.clone().unwrap_or_default())
+        };
+        rows.extend(builder.build_or_record(stanza, &cr.uuid, version, problems));
+    }
+
     for (idx, c) in comments.into_iter().enumerate() {
         rows.extend(
             DatalibNode::builder()
@@ -82,7 +105,7 @@ pub(crate) fn rows_for(
                 .upstream_id(Some(c.external_id.to_string()))
                 .upstream_entity_kind(Some(c.entity_kind.to_string()))
                 .document_uuid(Some(cr.uuid.clone()))
-                .lineage(&tree.inside)
+                .lineage(parts.comment_at.get(&c.uuid).unwrap_or(&tree.inside))
                 .build_or_record(stanza, &cr.uuid, version, problems),
         );
     }

@@ -130,7 +130,9 @@ of records. Grid `kind` values: `Garmin Weight` (the overview),
 `Garmin Device`, `Garmin Metrics`, `Garmin Daily Log`, `Garmin Day`,
 `Garmin Activity` (its type on its text's second line), `Garmin Records`,
 `Garmin Record`, `Garmin Badge`, `Garmin Gear`, `Garmin Workout`,
-`Garmin Goal`.
+`Garmin Goal`. The overview holds a `Part` "Devices", holding the devices, and a
+`Part` "Store"; the records page a `Part` per kind of entry, holding
+its entries.
 
 The `render_time_series` step also writes the numbers as time series,
 in `<data_root>/<group>/render_time_series/time_series.doltlite_db`:

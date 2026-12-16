@@ -5,8 +5,12 @@ One document per child, from the `kids`, `users` and `entries` tables
 
 ## The document
 
-- **Title**: the child's name, `Wesley`.
-- **Days**: a `##` heading per day, a `<time>` of the date, in order.
+- **Title**: the child's name, `Wesley`, and the note that times are
+  read as UTC where it applies (below): the child's own body, the
+  document's first piece.
+- **Days**: a `##` heading per day, a `<time>` of the date, in order,
+  each the body of a `Part` named by the date (`Undated` for entries
+  with no date, first).
 - **Entries**: one `msg` block each, in clock order, keyed by the
   entry's uuid. Its first line is the time, the kind of entry in bold
   (`categories.rs`: the web page's own codes, a kind every 50, its
@@ -29,15 +33,17 @@ each document carries a warning problem row
 | node | kind | notes |
 |---|---|---|
 | the child | `Child` | the document; created and modified are its first and last entry |
+| a day | `Part` | named by the date, or `Undated` |
 | an entry | the kind's name (`Nursing`, `Diary`, …) | `author` who logged it, with an `email:` handle when the account names their address; the body is the sentence and the note. Its child is the document it sits in (below) |
 
 ## The tree
 
 A child (`Child`) is the document's one container, both a place and
-what is read together, as a chat is. Its entries sit in it, sorted by
-their time.
+what is read together, as a chat is. Its days sit in it, and each
+entry sits in its day, sorted by its time.
 
 ## Ids
 
 A child and an entry are keyed by Baby Connect's id. An entry's uuid
-carries its time.
+carries its time. A day is keyed by the child's id and its date
+(`ids::part`).

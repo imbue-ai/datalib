@@ -34,6 +34,7 @@ use datalib_schema::source_photos::DDL as SOURCE_PHOTOS_DDL;
 
 use crate::blocks;
 use crate::grid_index::{RenderedDocument, WriteLock};
+use crate::order_key::OrderKey;
 use crate::problem::{self, ProblemRows, Severity};
 use crate::processor::Emitted;
 use datalib_etl::bulk::BulkUpsertable;
@@ -91,7 +92,7 @@ const REMOVED_KEPT: Sql = sql!(
 /// Every column of `sections`, in the order a `SectionRow` is read.
 const SECTION_COLUMNS: [&str; 18] = [
     "document_uuid",
-    "seq",
+    "order_key",
     "uuid",
     "text",
     "text_form",
@@ -110,19 +111,19 @@ const SECTION_COLUMNS: [&str; 18] = [
     "author_named",
 ];
 
-/// The pieces of these documents (`?1`) whose `(document_uuid, seq)` is
-/// not one of those kept (`?2`).
+/// The pieces of these documents (`?1`) whose `(document_uuid, order_key)`
+/// is not one of those kept (`?2`).
 const GONE_SECTIONS: Sql = sql!(
     "etl.render.store.delete_sections_gone",
     "DELETE FROM sections \
      WHERE document_uuid IN (SELECT value FROM json_each(?1)) \
-       AND (document_uuid, seq) NOT IN (SELECT value ->> 0, value ->> 1 FROM json_each(?2))"
+       AND (document_uuid, order_key) NOT IN (SELECT value ->> 0, value ->> 1 FROM json_each(?2))"
 );
 const GONE_FOLDS: Sql = sql!(
     "etl.render.store.delete_folds_gone",
     "DELETE FROM folds \
      WHERE document_uuid IN (SELECT value FROM json_each(?1)) \
-       AND (document_uuid, seq) NOT IN (SELECT value ->> 0, value ->> 1 FROM json_each(?2))"
+       AND (document_uuid, order_key) NOT IN (SELECT value ->> 0, value ->> 1 FROM json_each(?2))"
 );
 const GONE_SIZES: Sql = sql!(
     "etl.render.store.delete_sizes_gone",
@@ -135,7 +136,7 @@ const GONE_SIZES: Sql = sql!(
 #[derive(Debug, Clone, PartialEq, sqlx::FromRow)]
 pub struct KeptSection {
     pub document_uuid: String,
-    pub seq: i64,
+    pub order_key: String,
     pub uuid: Option<String>,
     pub text: String,
     pub text_form: String,
@@ -163,8 +164,12 @@ impl KeptSection {
                 handle: a.handle,
             })
             .collect();
-        let mut says = blocks::read(&self.text_form, &self.text)
-            .with_context(|| format!("piece {} of document {}", self.seq, self.document_uuid))?;
+        let mut says = blocks::read(&self.text_form, &self.text).with_context(|| {
+            format!(
+                "piece {} of document {}",
+                self.order_key, self.document_uuid
+            )
+        })?;
         if let Some(summary) = self.summary {
             says.insert(0, blocks::Block::Plain(summary));
         }
@@ -361,27 +366,39 @@ async fn put_sections(write_lock: &WriteLock, page: &[&RenderedDocument]) -> Res
         .into_iter()
         .filter(|md| !md.rows.is_empty())
         .collect();
-    let folds: Vec<_> = kept
-        .iter()
-        .flat_map(|md| crate::section::folds(&md.document_uuid, &md.sections))
-        .collect();
+    let mut folds = Vec::new();
     let mut sizes: Vec<(&str, i64)> = Vec::new();
     let mut sections = Vec::new();
     for md in &kept {
-        let stored = crate::section::stored(&md.document_uuid, &md.sections);
+        let nodes: Vec<&str> = md.rows.iter().map(|r| r.uuid.as_str()).collect();
+        let strays = crate::section::not_node_bodies(&md.document_uuid, &md.sections, &nodes);
+        anyhow::ensure!(
+            strays.is_empty(),
+            "document {} (provider {}) has pieces that are not one node's body: {}",
+            md.document_uuid,
+            md.rows.first().map_or("", |r| r.provider.as_str()),
+            strays.join("; ")
+        );
+        let keys = crate::section::order_keys(&md.document_uuid, &md.sections)?;
+        folds.extend(crate::section::folds(
+            &md.document_uuid,
+            &md.sections,
+            &keys,
+        ));
+        let stored = crate::section::stored(&md.document_uuid, &md.sections, &keys);
         if !md.sections.is_empty() {
             let text_bytes = stored.iter().map(|row| row.text.len() as i64).sum();
             sizes.push((md.document_uuid.as_str(), text_bytes));
         }
         sections.extend(stored);
     }
-    let section_keys: Vec<(&str, i64)> = sections
+    let section_keys: Vec<(&str, &str)> = sections
         .iter()
-        .map(|r| (r.document_uuid.as_str(), r.seq))
+        .map(|r| (r.document_uuid.as_str(), r.order_key.as_str()))
         .collect();
-    let fold_keys: Vec<(&str, i64)> = folds
+    let fold_keys: Vec<(&str, &str)> = folds
         .iter()
-        .map(|r| (r.document_uuid.as_str(), r.seq))
+        .map(|r| (r.document_uuid.as_str(), r.order_key.as_str()))
         .collect();
     let sized: Vec<&str> = sizes.iter().map(|(md, _)| *md).collect();
     for (gone, keys) in [
@@ -398,8 +415,8 @@ async fn put_sections(write_lock: &WriteLock, page: &[&RenderedDocument]) -> Res
     }
     let (head, tail) = crate::grid_index::upsert_where_differs(
         "folds",
-        &["document_uuid", "seq"],
-        &["document_uuid", "seq", "class", "summary"],
+        &["document_uuid", "order_key"],
+        &["document_uuid", "order_key", "class", "summary"],
     );
     values(
         conn,
@@ -410,7 +427,7 @@ async fn put_sections(write_lock: &WriteLock, page: &[&RenderedDocument]) -> Res
         &folds,
         |q, r| {
             q.bind(&r.document_uuid)
-                .bind(r.seq)
+                .bind(&r.order_key)
                 .bind(&r.class)
                 .bind(&r.summary)
         },
@@ -419,7 +436,7 @@ async fn put_sections(write_lock: &WriteLock, page: &[&RenderedDocument]) -> Res
     .context("store folds")?;
     let (head, tail) = crate::grid_index::upsert_where_differs(
         "sections",
-        &["document_uuid", "seq"],
+        &["document_uuid", "order_key"],
         &SECTION_COLUMNS,
     );
     values(
@@ -431,7 +448,7 @@ async fn put_sections(write_lock: &WriteLock, page: &[&RenderedDocument]) -> Res
         &sections,
         |q, row| {
             q.bind(&row.document_uuid)
-                .bind(row.seq)
+                .bind(&row.order_key)
                 .bind(&row.uuid)
                 .bind(&row.text)
                 .bind(&row.text_form)
@@ -480,9 +497,9 @@ pub enum PageAsk {
     /// document has no piece of it.
     At(String),
     /// The page from this cursor on.
-    After(i64),
+    After(OrderKey),
     /// The page ending just before this cursor.
-    Before(i64),
+    Before(OrderKey),
 }
 
 /// A page of a document: its nodes, drawn, and the cursors either side
@@ -490,15 +507,15 @@ pub enum PageAsk {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct DocumentPage {
     pub nodes: Vec<crate::layout::Node>,
-    pub before: Option<i64>,
-    pub after: Option<i64>,
+    pub before: Option<String>,
+    pub after: Option<String>,
 }
 
 /// What a document's layout reads of each of its pieces
 /// ([`crate::layout::Placed`]).
 #[derive(sqlx::FromRow)]
 struct PlacedRow {
-    seq: i64,
+    order_key: String,
     aside: bool,
     branch: Option<String>,
     unread: bool,
@@ -533,8 +550,8 @@ async fn outline_of(
     });
     let placed: Vec<PlacedRow> = sql!(
         "etl.render.store.read_document_placement",
-        "SELECT seq, aside, branch, unread, author_named FROM sections \
-         WHERE document_uuid = ? ORDER BY seq"
+        "SELECT order_key, aside, branch, unread, author_named FROM sections \
+         WHERE document_uuid = ? ORDER BY order_key"
     )
     .query_as()
     .bind(document_uuid)
@@ -546,8 +563,8 @@ async fn outline_of(
     }
     let folds: Vec<datalib_schema::folds::FoldRow> = sql!(
         "etl.render.store.read_document_folds",
-        "SELECT document_uuid, seq, class, summary FROM folds \
-         WHERE document_uuid = ? ORDER BY seq"
+        "SELECT document_uuid, order_key, class, summary FROM folds \
+         WHERE document_uuid = ? ORDER BY order_key"
     )
     .query_as()
     .bind(document_uuid)
@@ -559,7 +576,7 @@ async fn outline_of(
         .into_iter()
         .map(|p| {
             let row = datalib_schema::sections::SectionRow {
-                seq: p.seq,
+                order_key: p.order_key,
                 aside: p.aside,
                 branch: p.branch,
                 unread: p.unread,
@@ -589,7 +606,8 @@ async fn draw_page(
     let sections: Vec<datalib_schema::sections::SectionRow> = Sql::dynamic(
         sql_id!("etl.render.store.read_sections_in_range"),
         format!(
-            "SELECT {} FROM sections WHERE document_uuid = ? AND seq BETWEEN ? AND ? ORDER BY seq",
+            "SELECT {} FROM sections \
+             WHERE document_uuid = ? AND order_key BETWEEN ? AND ? ORDER BY order_key",
             SECTION_COLUMNS.join(", ")
         ),
     )
@@ -626,7 +644,10 @@ async fn draw_page(
     .await
     .context("read the rows of a document's items")?;
     let rows = rows.into_iter().map(|r| (r.uuid.clone(), r)).collect();
-    let sections = sections.into_iter().map(|s| (s.seq, s)).collect();
+    let sections = sections
+        .into_iter()
+        .map(|s| (s.order_key.clone(), s))
+        .collect();
     crate::layout::draw(page, heading, &sections, &rows)
 }
 
@@ -650,7 +671,12 @@ fn store_ddl_at(version: u32) -> Vec<&'static str> {
                     .iter()
                     .all(|&(rung, gone)| gone != *table || rung > version)
         })
-        .map(|(_table, ddl)| ddl)
+        .map(|(table, ddl)| {
+            RESHAPED
+                .iter()
+                .find(|&&(rung, reshaped, _)| reshaped == table && version < rung)
+                .map_or(ddl, |&(_, _, before)| before)
+        })
         .chain(std::iter::once(RENDER_INPUTS_INDEX))
         .collect()
 }
@@ -671,6 +697,17 @@ const LADDERED: &[(u32, &str)] = &[
 /// The tables [`LADDER`] retires, each with the rung that does. The
 /// owner's open drops them ([`IndexedMarkdownStore::open`]).
 const RETIRED: &[(u32, &str)] = &[(4, "problems"), (4, "entity_items")];
+
+/// The tables [`LADDER`] makes again in a new shape, each with the rung
+/// that does and its DDL below that rung.
+const RESHAPED: &[(u32, &str, &str)] = &[
+    (5, "sections", SECTIONS_KEYED_BY_POSITION),
+    (5, "folds", FOLDS_KEYED_BY_POSITION),
+];
+
+const SECTIONS_KEYED_BY_POSITION: &str = "CREATE TABLE IF NOT EXISTS sections (\n    document_uuid TEXT NOT NULL,\n    seq INTEGER NOT NULL,\n    uuid TEXT,\n    text TEXT NOT NULL,\n    text_form TEXT NOT NULL,\n    form TEXT,\n    heading TEXT,\n    link TEXT,\n    reactions TEXT,\n    replies INTEGER,\n    replies_held INTEGER,\n    aside INTEGER NOT NULL,\n    branch TEXT,\n    unread INTEGER NOT NULL,\n    author_named INTEGER NOT NULL,\n    addressed TEXT,\n    labels TEXT,\n    class TEXT,\n    PRIMARY KEY (document_uuid, seq)\n)";
+
+const FOLDS_KEYED_BY_POSITION: &str = "CREATE TABLE IF NOT EXISTS folds (\n    document_uuid TEXT NOT NULL,\n    seq INTEGER NOT NULL,\n    class TEXT,\n    summary TEXT,\n    PRIMARY KEY (document_uuid, seq)\n)";
 
 /// The render store's migration ladder (`etl/README.md` § "The migration
 /// ladder"). Every other change to its tables renders the source again.
@@ -748,6 +785,62 @@ pub const LADDER: &[datalib_store_meta::Migration] = &[
         // The owner's open drops `problems` and `entity_items`, after it
         // has filed what a store from below rung 2 holds in the first.
         apply: |_conn| Box::pin(async { Ok(()) }),
+    },
+    datalib_store_meta::Migration {
+        version: 5,
+        name: "a piece is keyed by its order key, not its position",
+        // A piece at position `seq` takes `OrderKey::position(seq)`: `i`,
+        // then `seq` with its sign bit flipped, in 16 hex digits.
+        apply: |conn| {
+            Box::pin(async move {
+                let steps = [
+                    sql!(
+                        "etl.render.store.move_sections_keyed_by_position_aside",
+                        "ALTER TABLE sections RENAME TO sections__keyed_by_position"
+                    ),
+                    Sql::ddl(
+                        sql_id!("etl.render.store.create_sections_keyed_by_order_key"),
+                        datalib_schema::sections::DDL[0].1,
+                    ),
+                    sql!(
+                        "etl.render.store.key_sections_by_order_key",
+                        "INSERT INTO sections (document_uuid, order_key, uuid, text, text_form, \
+                             form, heading, link, reactions, replies, replies_held, aside, \
+                             branch, unread, author_named, addressed, labels, class) \
+                         SELECT document_uuid, 'i8' || printf('%015x', seq), uuid, text, \
+                             text_form, form, heading, link, reactions, replies, replies_held, \
+                             aside, branch, unread, author_named, addressed, labels, class \
+                         FROM sections__keyed_by_position"
+                    ),
+                    sql!(
+                        "etl.render.store.drop_sections_keyed_by_position",
+                        "DROP TABLE sections__keyed_by_position"
+                    ),
+                    sql!(
+                        "etl.render.store.move_folds_keyed_by_position_aside",
+                        "ALTER TABLE folds RENAME TO folds__keyed_by_position"
+                    ),
+                    Sql::ddl(
+                        sql_id!("etl.render.store.create_folds_keyed_by_order_key"),
+                        datalib_schema::folds::DDL[0].1,
+                    ),
+                    sql!(
+                        "etl.render.store.key_folds_by_order_key",
+                        "INSERT INTO folds (document_uuid, order_key, class, summary) \
+                         SELECT document_uuid, 'i8' || printf('%015x', seq), class, summary \
+                         FROM folds__keyed_by_position"
+                    ),
+                    sql!(
+                        "etl.render.store.drop_folds_keyed_by_position",
+                        "DROP TABLE folds__keyed_by_position"
+                    ),
+                ];
+                for step in steps {
+                    step.query().execute(&mut *conn).await?;
+                }
+                Ok(())
+            })
+        },
     },
 ];
 
@@ -1992,15 +2085,15 @@ impl IndexedMarkdownStore {
         blocking(async {
             sql!(
                 "etl.render.store.read_kept_sections",
-                "SELECT s.document_uuid, s.seq, s.uuid, s.text, s.text_form, s.form, f.summary, \
+                "SELECT s.document_uuid, s.order_key, s.uuid, s.text, s.text_form, s.form, f.summary, \
                         s.addressed, \
                         s.labels, COALESCE(g.author, s.heading) AS author, \
                         g.author_handle, g.created_at \
                  FROM sections s LEFT JOIN datalib_nodes g ON g.uuid = s.uuid \
                  LEFT JOIN folds f INDEXED BY sqlite_autoindex_folds_1 \
-                   ON f.document_uuid = s.document_uuid AND f.seq = s.seq \
+                   ON f.document_uuid = s.document_uuid AND f.order_key = s.order_key \
                  WHERE s.document_uuid IN (SELECT value FROM json_each(?)) \
-                 ORDER BY s.document_uuid, s.seq"
+                 ORDER BY s.document_uuid, s.order_key"
             )
             .query_as()
             .bind(serde_json::to_string(document_uuids)?)
@@ -2047,12 +2140,12 @@ impl IndexedMarkdownStore {
             };
             let ask = match ask {
                 PageAsk::Start => Ask::Start,
-                PageAsk::After(cursor) => Ask::After(cursor),
-                PageAsk::Before(cursor) => Ask::Before(cursor),
+                PageAsk::After(cursor) => Ask::After(cursor.into_string()),
+                PageAsk::Before(cursor) => Ask::Before(cursor.into_string()),
                 PageAsk::At(uuid) => {
-                    let seq: Option<i64> = sql!(
-                        "etl.render.store.find_piece_seq_by_uuid",
-                        "SELECT seq FROM sections WHERE document_uuid = ? AND uuid = ?"
+                    let key: Option<String> = sql!(
+                        "etl.render.store.find_piece_key_by_uuid",
+                        "SELECT order_key FROM sections WHERE document_uuid = ? AND uuid = ?"
                     )
                     .query_scalar()
                     .bind(document_uuid)
@@ -2060,10 +2153,10 @@ impl IndexedMarkdownStore {
                     .fetch_optional(&self.pool)
                     .await
                     .context("find a piece of a document")?;
-                    seq.map_or(Ask::Start, Ask::Around)
+                    key.map_or(Ask::Start, Ask::Around)
                 }
             };
-            let Some(page) = outline.page(ask, limit) else {
+            let Some(page) = outline.page(&ask, limit) else {
                 return Ok(Some(DocumentPage::default()));
             };
             let nodes = draw_page(&self.pool, document_uuid, heading.as_ref(), &page).await?;
@@ -3300,6 +3393,23 @@ mod tests {
             .expect("row")
     }
 
+    /// A document whose pieces are `sections`, with a row under it for
+    /// each node a piece names, as a renderer hands it over.
+    fn with_pieces(
+        mut d: RenderedDocument,
+        sections: Vec<crate::section::Section>,
+    ) -> RenderedDocument {
+        for uuid in sections.iter().filter_map(|s| s.uuid.as_deref()) {
+            if d.rows.iter().all(|r| r.uuid != uuid) {
+                let mut piece = row(uuid, &d.document_uuid);
+                piece.is_document = false;
+                d.rows.push(piece);
+            }
+        }
+        d.sections = sections;
+        d
+    }
+
     fn doc(document_uuid: &str, label: &str) -> RenderedDocument {
         doc_with(document_uuid, label, Vec::new())
     }
@@ -3565,22 +3675,19 @@ mod tests {
         use crate::section::Section;
         let td = tempfile::tempdir().unwrap();
         let st = store(td.path());
-        type Kept = (String, i64, Option<String>, String, Option<String>);
+        type Kept = (String, String, Option<String>, String, Option<String>);
         let kept = |st: &IndexedMarkdownStore| -> Vec<Kept> {
             blocking(
                 test_sql!(
-                    "SELECT document_uuid, seq, uuid, text, form FROM sections \
-                     ORDER BY document_uuid, seq"
+                    "SELECT document_uuid, order_key, uuid, text, form FROM sections \
+                     ORDER BY document_uuid, order_key"
                 )
                 .query_as()
                 .fetch_all(&st.pool),
             )
             .unwrap()
         };
-        let with = |id: &str, sections: Vec<Section>| RenderedDocument {
-            sections,
-            ..doc(id, "fp")
-        };
+        let with = |id: &str, sections: Vec<Section>| with_pieces(doc(id, "fp"), sections);
         let item = |uuid: &str, said: &str| {
             Section::item(
                 uuid,
@@ -3594,21 +3701,28 @@ mod tests {
         st.put_document(&with(
             "a",
             vec![
-                item("a", "hi"),
+                item("a-1", "hi"),
                 Section::says(Some("m2"), blocks::markdown("<div>Data: yes</div>\n")),
             ],
         ))
         .unwrap();
         st.put_document(&with("b", vec![item("b", "b")])).unwrap();
         let message = || Some("message".to_string());
-        let b = ("b".into(), 0, Some("b".into()), "b".into(), message());
+        let at = |i: usize| OrderKey::position(i).into_string();
+        let b = ("b".into(), at(0), Some("b".into()), "b".into(), message());
         assert_eq!(
             kept(&st),
             vec![
-                ("a".into(), 0, Some("a".into()), "hi".into(), message()),
                 (
                     "a".into(),
-                    1,
+                    at(0),
+                    Some("a-1".into()),
+                    "hi".into(),
+                    message()
+                ),
+                (
+                    "a".into(),
+                    at(1),
                     Some("m2".into()),
                     "<div>Data: yes</div>\n".into(),
                     None
@@ -3618,7 +3732,7 @@ mod tests {
         );
 
         st.put_document(&with("a", vec![item("a", "bye")])).unwrap();
-        let a_now = ("a".into(), 0, Some("a".into()), "bye".into(), message());
+        let a_now = ("a".into(), at(0), Some("a".into()), "bye".into(), message());
         assert_eq!(kept(&st), vec![a_now.clone(), b.clone()]);
 
         let read_back = RenderedDocument {
@@ -3646,14 +3760,14 @@ mod tests {
                 )
             })
             .collect();
-        RenderedDocument {
-            sections,
-            ..doc_with(
+        with_pieces(
+            doc_with(
                 document_uuid,
                 "fp",
                 problems.iter().map(|p| problem(p, document_uuid)).collect(),
-            )
-        }
+            ),
+            sections,
+        )
     }
 
     /// The render store a page leaves, over an earlier run's documents,
@@ -3929,7 +4043,7 @@ mod tests {
         let st = store(td.path());
         for (id, text) in [("a", "Page text\n"), ("b", "Pagé\n")] {
             let d = RenderedDocument {
-                sections: vec![Section::says(None, blocks::markdown(text))],
+                sections: vec![Section::says(Some(id), blocks::markdown(text))],
                 ..doc(id, "fp")
             };
             st.put_document(&d).unwrap();
@@ -3990,7 +4104,7 @@ mod tests {
             )
             .await
             .unwrap();
-            for (id, seq, text) in [("a", 0, "abc"), ("a", 1, "dé"), ("b", 0, "xy")] {
+            for (id, at, text) in [("a", 0, "abc"), ("a", 1, "dé"), ("b", 0, "xy")] {
                 test_sql!(
                     "INSERT INTO sections \
                      (document_uuid, seq, text, text_form, aside, unread, author_named) \
@@ -3998,7 +4112,7 @@ mod tests {
                 )
                 .query()
                 .bind(id)
-                .bind(seq)
+                .bind(at)
                 .bind(text)
                 .execute(&pool)
                 .await
@@ -4018,6 +4132,81 @@ mod tests {
             .expect("the climbed store is in this build's shape");
         assert_eq!(rd.text_bytes(Some(&["a".to_string()])).unwrap(), 3 + 3);
         assert_eq!(rd.text_bytes(None).unwrap(), 3 + 3 + 2);
+        rd.close();
+    }
+
+    /// A store of 0.63.0 kept each piece at its position. It climbs in
+    /// place, each piece and fold taking the key of its position, so its
+    /// documents stay readable while its sources render again.
+    #[test]
+    fn a_store_keyed_by_position_climbs_to_order_keys() {
+        let td = tempfile::tempdir().unwrap();
+        let path = path_for(td.path());
+        let indexes: Vec<&str> = lookup_indexes().collect();
+        blocking(async {
+            let pool = datalib_etl::doltlite_raw::open_derived_indexed(
+                &path,
+                &store_ddl_at(4),
+                &indexes,
+                datalib_etl::doltlite_raw::StoreKind::Render,
+            )
+            .await
+            .unwrap();
+            for (id, seq) in [("a", 0), ("a", 1), ("a", 17), ("b", 0)] {
+                test_sql!(
+                    "INSERT INTO sections \
+                     (document_uuid, seq, text, text_form, aside, unread, author_named) \
+                     VALUES (?, ?, 'Engage.', 'plain', 0, 0, 0)"
+                )
+                .query()
+                .bind(id)
+                .bind(seq)
+                .execute(&pool)
+                .await
+                .unwrap();
+            }
+            test_sql!(
+                "INSERT INTO folds (document_uuid, seq, class, summary) \
+                 VALUES ('a', 1, 'log', 'Captain''s log')"
+            )
+            .query()
+            .execute(&pool)
+            .await
+            .unwrap();
+            datalib_store_meta::write(
+                &pool,
+                datalib_etl::doltlite_raw::StoreKind::Render,
+                &shape_at(4),
+            )
+            .await
+            .unwrap();
+            datalib_etl::doltlite_raw::commit_run(&pool, "as 0.63.0 wrote it")
+                .await
+                .unwrap();
+            pool.close().await;
+        });
+
+        store(td.path()).close();
+        let rd = IndexedMarkdownStore::open_for_reading(td.path(), None)
+            .unwrap()
+            .expect("the climbed store is in this build's shape");
+        let keys = |table: &str| -> Vec<(String, String)> {
+            blocking(
+                Sql::dynamic(
+                    test_sql_id!(),
+                    format!("SELECT document_uuid, order_key FROM {table} ORDER BY 1, 2"),
+                )
+                .query_as()
+                .fetch_all(&rd.pool),
+            )
+            .unwrap()
+        };
+        let at = |id: &str, n: usize| (id.to_string(), OrderKey::position(n).into_string());
+        assert_eq!(
+            keys("sections"),
+            [at("a", 0), at("a", 1), at("a", 17), at("b", 0)]
+        );
+        assert_eq!(keys("folds"), [at("a", 1)]);
         rd.close();
     }
 
@@ -4112,7 +4301,19 @@ mod tests {
                 )"
             )
         );
-        assert_eq!(datalib_store_meta::ladder::top(LADDER), 4);
+        assert_eq!(
+            datalib_schema::sections::DDL[0].1,
+            SECTIONS_KEYED_BY_POSITION
+                .replace("seq INTEGER", "order_key TEXT")
+                .replace("(document_uuid, seq)", "(document_uuid, order_key)")
+        );
+        assert_eq!(
+            datalib_schema::folds::DDL[0].1,
+            FOLDS_KEYED_BY_POSITION
+                .replace("seq INTEGER", "order_key TEXT")
+                .replace("(document_uuid, seq)", "(document_uuid, order_key)")
+        );
+        assert_eq!(datalib_store_meta::ladder::top(LADDER), 5);
         assert_ne!(schema_hash(), shape().tables);
     }
 
@@ -4127,11 +4328,15 @@ mod tests {
         let td = tempfile::tempdir().unwrap();
         let st = store(td.path());
         for id in ["a", "b"] {
-            let d = RenderedDocument {
-                sections: vec![
-                    Section::says(None, blocks::markdown("Page text\n")),
+            let d = with_pieces(
+                doc(id, "fp"),
+                vec![
+                    Section::says(
+                        Some(&format!("{id}-opening")),
+                        blocks::markdown("Page text\n"),
+                    ),
                     Section::item(
-                        id,
+                        &format!("{id}-1"),
                         "msg".into(),
                         crate::item::Item {
                             heading: Some("Description".into()),
@@ -4142,8 +4347,7 @@ mod tests {
                         },
                     ),
                 ],
-                ..doc(id, "fp")
-            };
+            );
             st.put_document(&d).unwrap();
         }
         st.commit("two documents").unwrap();
@@ -4157,7 +4361,7 @@ mod tests {
             .iter()
             .map(|k| {
                 (
-                    k.seq,
+                    k.order_key.clone(),
                     k.uuid.as_deref(),
                     k.form.is_none(),
                     k.author.as_deref(),
@@ -4168,10 +4372,16 @@ mod tests {
         assert_eq!(
             shape,
             vec![
-                (0, None, true, None, None),
                 (
-                    1,
-                    Some("a"),
+                    OrderKey::position(0).into_string(),
+                    Some("a-opening"),
+                    true,
+                    None,
+                    Some("2026-01-01T00:00:00+00:00")
+                ),
+                (
+                    OrderKey::position(1).into_string(),
+                    Some("a-1"),
                     false,
                     Some("Description"),
                     Some("2026-01-01T00:00:00+00:00")
@@ -5008,6 +5218,40 @@ mod tests {
         });
     }
 
+    /// Puts `sections` and `folds` back in the shape the builds below
+    /// [`LADDER`]'s fifth rung wrote, each piece at its place in order.
+    fn key_by_position(pool: &sqlx::SqlitePool) {
+        blocking(async {
+            for (table, before, columns) in [
+                (
+                    "sections",
+                    SECTIONS_KEYED_BY_POSITION,
+                    "uuid, text, text_form, form, heading, link, reactions, replies, \
+                     replies_held, aside, branch, unread, author_named, addressed, labels, class",
+                ),
+                ("folds", FOLDS_KEYED_BY_POSITION, "class, summary"),
+            ] {
+                for text in [
+                    format!("ALTER TABLE {table} RENAME TO {table}__keyed"),
+                    before.to_string(),
+                    format!(
+                        "INSERT INTO {table} (document_uuid, seq, {columns}) \
+                         SELECT document_uuid, \
+                             ROW_NUMBER() OVER (PARTITION BY document_uuid ORDER BY order_key) - 1, \
+                             {columns} FROM {table}__keyed"
+                    ),
+                    format!("DROP TABLE {table}__keyed"),
+                ] {
+                    Sql::dynamic(test_sql_id!(), text)
+                        .query()
+                        .execute(pool)
+                        .await
+                        .unwrap();
+                }
+            }
+        });
+    }
+
     fn retired_tables(s: &IndexedMarkdownStore) -> i64 {
         blocking(
             test_sql!(
@@ -5033,6 +5277,7 @@ mod tests {
         s.file_download_problems("src/ingest", &[missed("things:1")], |_, _| Vec::new())
             .unwrap();
         keep_them_in_a_table(&s, &[problem("p", "md-1")]);
+        key_by_position(&s.pool);
         blocking(async {
             datalib_store_meta::write(
                 &s.pool,
@@ -5081,6 +5326,7 @@ mod tests {
             &s,
             &[problem("p", "md-2"), failed("md-1"), missed("things:1")],
         );
+        key_by_position(&s.pool);
         blocking(async {
             for undo in [
                 test_sql!(
@@ -5289,7 +5535,7 @@ mod tests {
         let boxed =
             |u: &str| Section::in_box(u, "msg".into(), blocks::markdown(&format!("{u} said\n")));
         let sections = vec![
-            Section::says(None, blocks::markdown("# Ten Forward\n\n")),
+            Section::says(Some("d1-opening"), blocks::markdown("# Ten Forward\n\n")),
             boxed("a"),
             Section::fold_open("tool-group", "🛠 2 tool steps"),
             boxed("b"),
@@ -5298,17 +5544,14 @@ mod tests {
             boxed("d"),
             boxed("e"),
         ];
-        st.put_document(&RenderedDocument {
-            sections: sections.clone(),
-            ..doc("d1", "fp")
-        })
-        .unwrap();
+        st.put_document(&with_pieces(doc("d1", "fp"), sections.clone()))
+            .unwrap();
 
         let page = |ask| st.document_page("d1", ask, 2).unwrap().unwrap();
         let text = |p: &DocumentPage| crate::layout::joined(&p.nodes);
         let mut pages = vec![page(PageAsk::Start)];
-        while let Some(after) = pages.last().unwrap().after {
-            pages.push(page(PageAsk::After(after)));
+        while let Some(after) = pages.last().unwrap().after.clone() {
+            pages.push(page(PageAsk::After(OrderKey::parse(&after).unwrap())));
         }
         assert_eq!(
             pages.iter().map(|p| p.nodes.len()).collect::<Vec<_>>(),
@@ -5325,7 +5568,9 @@ mod tests {
         }
         let around = page(PageAsk::At("c".into()));
         assert!(holds(&around.nodes, "c"));
-        let back = page(PageAsk::Before(pages[1].after.unwrap()));
+        let back = page(PageAsk::Before(
+            OrderKey::parse(pages[1].after.as_deref().unwrap()).unwrap(),
+        ));
         assert_eq!(text(&back), text(&pages[1]));
         assert_eq!(st.document_page("nope", PageAsk::Start, 2).unwrap(), None);
         st.close();

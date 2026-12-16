@@ -43,6 +43,7 @@ pub(crate) mod warm;
 use datalib_columns::Identity;
 use datalib_etl_render::indexed_markdown::{DocumentPage, PageAsk};
 use datalib_etl_render::layout::Node;
+use datalib_etl_render::order_key::OrderKey;
 use datalib_schema::datalib_nodes::{DatalibNode, DatalibNodeColumn};
 use datalib_search_index::{Kept, KeptDocuments};
 use datalib_unified_grid_and_search_index::grid_columns::GridColumn;
@@ -460,11 +461,11 @@ pub struct DocumentResponse {
     /// Asked for a page: the cursor to ask `before=` for the page above
     /// it, or null when it starts the document.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub before: Option<i64>,
+    pub before: Option<String>,
     /// Asked for a page: the cursor to ask `after=` for the page below it,
     /// or null when it ends the document.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub after: Option<i64>,
+    pub after: Option<String>,
     /// The commit of the render store the document was read at. A cursor
     /// is good for this version; a page read at another may not line up.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -2080,10 +2081,10 @@ pub struct DocumentParams {
     limit: Option<usize>,
     /// The page around this item's piece.
     at: Option<String>,
-    /// The page ending just before this cursor.
-    before: Option<i64>,
-    /// The page from this cursor on.
-    after: Option<i64>,
+    /// The page ending just before this cursor, one a page gave.
+    before: Option<String>,
+    /// The page from this cursor on, one a page gave.
+    after: Option<String>,
 }
 
 const MAX_PAGE: usize = 1000;
@@ -2093,7 +2094,7 @@ impl DocumentParams {
     /// answered.
     fn page(&self) -> Result<Option<(PageAsk, usize)>, &'static str> {
         let Some(limit) = self.limit else {
-            return match (&self.at, self.before, self.after) {
+            return match (&self.at, &self.before, &self.after) {
                 (None, None, None) => Ok(None),
                 _ => Err("at, before and after page a document: give limit too"),
             };
@@ -2104,11 +2105,13 @@ impl DocumentParams {
         if !(1..=MAX_PAGE).contains(&limit) {
             return Err("limit takes 1 to 1000");
         }
-        let ask = match (&self.at, self.before, self.after) {
+        let cursor =
+            |c: &str| OrderKey::parse(c).ok_or("before and after take a cursor a page gave");
+        let ask = match (&self.at, &self.before, &self.after) {
             (None, None, None) => PageAsk::Start,
             (Some(uuid), None, None) => PageAsk::At(uuid.clone()),
-            (None, Some(cursor), None) => PageAsk::Before(cursor),
-            (None, None, Some(cursor)) => PageAsk::After(cursor),
+            (None, Some(c), None) => PageAsk::Before(cursor(c)?),
+            (None, None, Some(c)) => PageAsk::After(cursor(c)?),
             _ => return Err("give one of at, before and after"),
         };
         Ok(Some((ask, limit)))
@@ -2400,6 +2403,25 @@ mod tests {
         set.into_iter().collect()
     }
 
+    /// `sections` as `doc`'s pieces, with a row under it for each node a
+    /// piece names that it does not hold yet, as a renderer hands them over.
+    fn with_pieces(
+        doc: &mut datalib_etl_render::grid_index::RenderedDocument,
+        sections: Vec<datalib_etl_render::section::Section>,
+    ) {
+        for uuid in sections.iter().filter_map(|s| s.uuid.clone()) {
+            if doc.rows.iter().all(|r| r.uuid != uuid) {
+                let mut piece = document_row(&uuid, "2026-01-01T00:00:00Z", "Message")
+                    .document_uuid(Some(doc.document_uuid.clone()))
+                    .build()
+                    .unwrap();
+                piece.is_document = false;
+                doc.rows.push(piece);
+            }
+        }
+        doc.sections = sections;
+    }
+
     /// Commits each row as a document of its own.
     async fn index_rows(
         root: &std::path::Path,
@@ -2433,9 +2455,10 @@ mod tests {
         let root = tmp.path();
         let uuid = "00000000-0000-4000-8000-0000000000d1";
         let class = || "msg msg--claude".to_string();
+        let opening = "00000000-0000-4000-8000-0000000000a1";
         let sections = vec![
             Section::says(
-                None,
+                Some(opening),
                 datalib_etl_render::blocks::markdown("# Ten Forward\n\n"),
             ),
             Section::fold_open("tool-group", "🛠 1 tool step"),
@@ -2459,7 +2482,7 @@ mod tests {
                 .build()
                 .unwrap(),
         );
-        doc.sections = sections.clone();
+        with_pieces(&mut doc, sections.clone());
         doc.front = datalib_etl_render::front_matter::Front::new().name("name", "Ten Forward");
         render_and_index(root, vec![doc.clone()]).await;
 
@@ -2474,7 +2497,7 @@ mod tests {
             got,
             vec![
                 Node::Piece {
-                    uuid: None,
+                    uuid: Some(opening.into()),
                     class: None,
                     md: "# Ten Forward\n\n".into()
                 },
@@ -2503,7 +2526,7 @@ mod tests {
 
         let mut since = doc.clone();
         since.sections = vec![Section::says(
-            None,
+            Some(uuid),
             datalib_etl_render::blocks::markdown("rewritten since\n"),
         )];
         let store = datalib_etl_render::indexed_markdown::IndexedMarkdownStore::open(
@@ -2549,17 +2572,20 @@ mod tests {
                 .build()
                 .unwrap(),
         );
-        doc.sections = vec![
-            datalib_etl_render::section::Section::says(
-                None,
-                datalib_etl_render::blocks::markdown("# Ten Forward\n\n"),
-            ),
-            datalib_etl_render::section::Section::in_box(
-                "m1",
-                "msg".into(),
-                datalib_etl_render::blocks::markdown("m1 said\n\n"),
-            ),
-        ];
+        with_pieces(
+            &mut doc,
+            vec![
+                datalib_etl_render::section::Section::says(
+                    Some("00000000-0000-4000-8000-0000000000a3"),
+                    datalib_etl_render::blocks::markdown("# Ten Forward\n\n"),
+                ),
+                datalib_etl_render::section::Section::in_box(
+                    "m1",
+                    "msg".into(),
+                    datalib_etl_render::blocks::markdown("m1 said\n\n"),
+                ),
+            ],
+        );
         render_and_index(root, vec![doc]).await;
         let app = routes().with_state(index_over(root).await);
         let mut bodies = Vec::new();
@@ -2595,12 +2621,12 @@ mod tests {
                 .unwrap(),
         );
         doc.sections = vec![datalib_etl_render::section::Section::says(
-            None,
+            Some(uuid),
             datalib_etl_render::blocks::markdown("# Ten Forward\n\nfirst render\n"),
         )];
         render_and_index(root, vec![doc.clone()]).await;
         doc.sections = vec![datalib_etl_render::section::Section::says(
-            None,
+            Some(uuid),
             datalib_etl_render::blocks::markdown("# Ten Forward\n\nsecond render\n"),
         )];
         render_and_index(root, vec![doc.clone()]).await;
@@ -2653,27 +2679,30 @@ mod tests {
                 .build()
                 .unwrap(),
         );
-        doc.sections = vec![
-            Section::says(
-                None,
-                datalib_etl_render::blocks::markdown(
-                    "---\nname: \"Ten Forward\"\n---\n\n# Ten Forward\n\n",
+        with_pieces(
+            &mut doc,
+            vec![
+                Section::says(
+                    Some("00000000-0000-4000-8000-0000000000a2"),
+                    datalib_etl_render::blocks::markdown(
+                        "---\nname: \"Ten Forward\"\n---\n\n# Ten Forward\n\n",
+                    ),
                 ),
-            ),
-            boxed("m1"),
-            Section::fold_open("tool-group", "🛠 2 tool steps"),
-            boxed("m2"),
-            boxed("m3"),
-            Section::fold_close(),
-            boxed("m4"),
-        ];
+                boxed("m1"),
+                Section::fold_open("tool-group", "🛠 2 tool steps"),
+                boxed("m2"),
+                boxed("m3"),
+                Section::fold_close(),
+                boxed("m4"),
+            ],
+        );
         render_and_index(root, vec![doc]).await;
         let s = index_over(root).await;
         let ask = |params: DocumentParams| {
             let s = s.clone();
             async move { document(State(s), Path(uuid.to_string()), Query(params)).await }
         };
-        let page = |at: Option<&str>, after: Option<i64>| DocumentParams {
+        let page = |at: Option<&str>, after: Option<String>| DocumentParams {
             pieces: true,
             limit: Some(1),
             at: at.map(str::to_string),
@@ -2683,7 +2712,7 @@ mod tests {
 
         let Json(whole) = ask(DocumentParams::default()).await.unwrap();
         let mut pages = vec![ask(page(None, None)).await.unwrap().0];
-        while let Some(after) = pages.last().unwrap().after {
+        while let Some(after) = pages.last().unwrap().after.clone() {
             pages.push(ask(page(None, Some(after))).await.unwrap().0);
         }
         assert_eq!(pages.len(), 4, "the title, m1, the fold whole, m4");
@@ -2703,10 +2732,15 @@ mod tests {
         assert!(matches!(&around.pieces.unwrap()[..], [Node::Fold { .. }]));
 
         let both = DocumentParams {
-            before: Some(1),
-            ..page(None, Some(2))
+            before: pages[2].before.clone(),
+            ..page(None, pages[1].after.clone())
         };
         assert_eq!(ask(both).await.unwrap_err(), StatusCode::BAD_REQUEST);
+        let not_a_cursor = page(None, Some("2".into()));
+        assert_eq!(
+            ask(not_a_cursor).await.unwrap_err(),
+            StatusCode::BAD_REQUEST
+        );
         let no_limit = DocumentParams {
             at: Some("m1".into()),
             pieces: true,
@@ -2751,7 +2785,7 @@ mod tests {
         );
         let sections = vec![
             Section::says(
-                None,
+                Some("00000000-0000-4000-8000-0000000000a4"),
                 datalib_etl_render::blocks::markdown(
                     "---\nname: \"Engineering\"\n---\n\n# Engineering\n\n",
                 ),
@@ -2782,7 +2816,7 @@ mod tests {
             message.is_document = false;
             doc.rows.push(message);
         }
-        doc.sections = sections.clone();
+        with_pieces(&mut doc, sections.clone());
         render_and_index(root, vec![doc.clone()]).await;
 
         let index =

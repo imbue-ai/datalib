@@ -36,9 +36,12 @@ in the raw store ([`../markdown/INGEST.md`](../markdown/INGEST.md)).
 - **The body** goes in as its author wrote it, HTML included, its links
   pointed at what they name (below), cut into sections: the text before
   the first heading, then one section from each heading to the next
-  (`src/render/headings.rs`). A heading is an ATX heading, `#` to
-  `######` at the start of a line outside a fenced code block; a
-  setext heading (text underlined with `===`) starts no section. Each
+  (`src/render/headings.rs`). The title, the properties block and the
+  text before the first heading are one section, the note's own body,
+  its first piece. A heading is an ATX
+  heading, `#` to `######` at the start of a line outside a fenced
+  code block; a setext heading (text underlined with `===`) starts no
+  section. Each
   heading's section is in a box of class `msg--page`, the class a
   PDF's page has, under its uuid. Each
   section has any fence or HTML block it leaves open closed at its end

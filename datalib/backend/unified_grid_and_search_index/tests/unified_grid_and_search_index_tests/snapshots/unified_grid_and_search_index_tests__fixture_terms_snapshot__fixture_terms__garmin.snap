@@ -22,6 +22,10 @@ expression: source.render()
 00000000-0000-81f8-a7be-7bc669836792  Garmin Records
   title: Records and badges — Jean-Luc Picard
   author: Jean-Luc Picard
+00000000-0000-81e1-a125-a0c637c930fe  Part
+00000000-0000-8cda-8448-c66cb0d56cd7  Part
+00000000-0000-8d41-8dbf-7e76aba9a549  Part
+00000000-0000-8d4c-80fc-518e927b442c  Part
 00000000-0000-8252-8e49-2a5eea9170ce  Garmin Record
   author: Jean-Luc Picard
 00000000-0000-8787-a9bf-fa3ecd707a65  Garmin Badge
@@ -42,6 +46,8 @@ expression: source.render()
 00000000-0000-8d0c-bb0a-d0b7f450753a  Garmin Weight
   title: Garmin — Jean-Luc Picard
   author: Jean-Luc Picard
+00000000-0000-8212-97a2-a20e00d88697  Part
+00000000-0000-8e1e-b4a2-87d2ff9e26ea  Part
 00000000-0000-8909-ae68-923b6b55ace2  Garmin Device
 00000000-0000-8f72-b9b8-d48cd967b0a8  Garmin Metrics
   title: Sleep — Jean-Luc Picard

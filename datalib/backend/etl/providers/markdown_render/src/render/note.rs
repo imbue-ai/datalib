@@ -77,6 +77,9 @@ pub fn folder_nodes(source_id: &str, note_paths: &[String]) -> Vec<DataNodeRow> 
 /// images the links name, by their BLAKE3.
 #[derive(Default)]
 struct Body {
+    /// What the note says above its first heading: the note's own.
+    before: Vec<Block>,
+    /// Each heading's part.
     sections: Vec<Section>,
     headings: Vec<DatalibNode>,
     images: BTreeSet<String>,
@@ -171,7 +174,10 @@ fn cut_body(
         let line = match (&heading, headings::written(line), headings::title(line)) {
             (None, ..) => line.to_string(),
             (Some(h), ..)
-                if h.level == 1 && out.sections.is_empty() && h.key == headings::key(title) =>
+                if h.level == 1
+                    && out.before.is_empty()
+                    && out.sections.is_empty()
+                    && h.key == headings::key(title) =>
             {
                 String::new()
             }
@@ -190,7 +196,14 @@ fn cut_body(
         says.extend(date.map(|date| Block::Para(vec![date])));
         says.extend(drawn(after));
         let section = match nodes.starting_at(i) {
-            None => Section::says(None, says),
+            None => {
+                assert_eq!(
+                    i, 0,
+                    "only the text above the first heading is in no heading"
+                );
+                out.before = says;
+                continue;
+            }
             Some(node) => {
                 let index = out.headings.len() + 1;
                 let place = place_of(marked.place, source_id, note, &node.uuid, problems);
@@ -295,11 +308,8 @@ pub fn render_note(
     };
     // Each piece is drawn alone, so nothing the note's own markup leaves
     // open reaches past it.
-    let mut sections = vec![Section::says(None, vec![head.block()])];
-    let properties = blocks::code("yaml", properties.unwrap_or(""));
-    if !properties.is_empty() {
-        sections.push(Section::says(None, properties));
-    }
+    let mut own = vec![head.block()];
+    own.extend(blocks::code("yaml", properties.unwrap_or("")));
     let mut problems: Vec<ProblemRow> = Vec::new();
     if let (Some(given), NoteKey::Path(_)) = (&ids.note, key) {
         let holder = vault.holder_of(given).unwrap_or_default();
@@ -325,6 +335,8 @@ pub fn render_note(
         vault,
         &mut problems,
     );
+    own.extend(body.before);
+    let mut sections = vec![Section::says(Some(&id.uuid), own)];
     sections.extend(body.sections);
     let images = body
         .images
@@ -430,6 +442,8 @@ mod tests {
         assert!(page.ends_with("Antimatter at 98%.\n\n"), "{page}");
         assert!(!page.contains("file://"), "{page}");
         assert_eq!(md.rows.len(), 1);
+        assert_eq!(md.sections.len(), 1, "{:?}", md.sections);
+        assert_eq!(md.sections[0].uuid.as_ref(), Some(&md.document_uuid));
         let row = &md.rows[0];
         assert!(row.is_document);
         assert_eq!(row.uuid, md.document_uuid);
@@ -554,8 +568,8 @@ mod tests {
             None,
             &vault,
         );
-        let keyed: Vec<&str> = core
-            .sections
+        // The first is the note's own.
+        let keyed: Vec<&str> = core.sections[1..]
             .iter()
             .filter_map(|s| s.uuid.as_deref())
             .collect();
@@ -594,13 +608,13 @@ mod tests {
             None,
             &vault,
         );
-        let keyed: Vec<&str> = core
-            .sections
+        let keyed: Vec<&str> = core.sections[1..]
             .iter()
             .filter_map(|s| s.uuid.as_deref())
             .collect();
         let headings: Vec<_> = core.rows[1..]
             .iter()
+            .filter(|r| r.kind == "Heading")
             .map(|r| {
                 (
                     r.uuid.as_str(),
@@ -656,6 +670,7 @@ mod tests {
         );
         let tree: Vec<_> = log.rows[1..]
             .iter()
+            .filter(|r| r.kind == "Heading")
             .map(|r| {
                 let parent = log
                     .rows
@@ -765,7 +780,10 @@ mod tests {
         assert!(page.contains("## Later"), "{page}");
         assert_eq!(log.rows[1].name.as_deref(), Some("Log"));
         assert_eq!(log.rows[2].parent_uuid, Some(log.rows[1].uuid.clone()));
-        let keyed = log.sections.iter().filter(|s| s.uuid.is_some()).count();
+        let keyed = log.sections[1..]
+            .iter()
+            .filter(|s| s.uuid.is_some())
+            .count();
         assert_eq!(keyed, 2, "the title's heading still has its anchor");
         for (path, text, kept) in [
             ("Log.md", "## Log\n", "## Log"),

@@ -118,7 +118,7 @@ pub fn build(source_id: &str, rows: &[(String, Value)]) -> Option<SkillsDoc> {
         .named(Some(TITLE.to_string()))
         .upstream(doc_id.entity_kind, doc_id.natural_key.clone(), None);
     let in_doc = Lineage::top().below(&node);
-    let mut sections = vec![Section::says(None, head(&doc_id))];
+    let mut sections = vec![Section::says(Some(&doc_id.uuid), head(&doc_id))];
     let mut rows_out: Vec<DatalibNode> = Vec::new();
     for (index, (row_id, name)) in skills.iter().enumerate() {
         let id = ids::skill(source_id, row_id);
@@ -239,7 +239,10 @@ mod tests {
             .iter()
             .filter_map(|s| s.uuid.as_deref())
             .collect();
-        assert_eq!(keyed, [&doc.rows[1].uuid, &doc.rows[2].uuid]);
+        assert_eq!(
+            keyed,
+            [&doc.rows[0].uuid, &doc.rows[1].uuid, &doc.rows[2].uuid]
+        );
         let diplomacy = &datalib_etl_render::section::join(&doc.sections[1..2]);
         let uuid = &doc.rows[1].uuid;
         assert!(

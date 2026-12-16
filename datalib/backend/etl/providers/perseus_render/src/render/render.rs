@@ -157,7 +157,7 @@ fn render_book(
         render_version: RENDER_VERSION,
         rows,
         front,
-        sections: vec![DocSection::says(None, says)],
+        sections: vec![DocSection::says(Some(&m_uuid), says)],
         edges,
         contact: None,
         filings: Vec::new(),
@@ -297,7 +297,8 @@ fn render_chapter_sections(
         .text("name", &title)
         .text("language", &edition.lang);
     let head = Block::Heading(1, vec![plain(title)]);
-    let mut sections = vec![DocSection::says(None, vec![head])];
+    let chapter_uuid = ids::chapter(source_id, &chapter.book_n, &chapter.n, &edition.id).uuid;
+    let mut sections = vec![DocSection::says(Some(&chapter_uuid), vec![head])];
     let aligned = alignments.is_aligned(&edition.id);
     for sec in &chapter.sections {
         let text = sec.text(&edition.id);
