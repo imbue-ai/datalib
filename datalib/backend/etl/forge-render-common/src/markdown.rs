@@ -472,7 +472,7 @@ pub(crate) mod tests {
         let mut nodes: Vec<&str> = parts.nodes.iter().map(|n| n.uuid.as_str()).collect();
         nodes.extend(["c", "r1"]);
         assert_eq!(
-            datalib_etl_render::section::not_node_bodies(&sections, &nodes),
+            datalib_etl_render::section::not_node_bodies(&cr.uuid, &sections, &nodes),
             Vec::<String>::new()
         );
         let name_of = |uuid: &str| {

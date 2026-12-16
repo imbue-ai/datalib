@@ -377,7 +377,7 @@ async fn put_sections(write_lock: &WriteLock, page: &[&RenderedDocument]) -> Res
     let mut sections = Vec::new();
     for md in &kept {
         let nodes: Vec<&str> = md.rows.iter().map(|r| r.uuid.as_str()).collect();
-        let strays = crate::section::not_node_bodies(&md.sections, &nodes);
+        let strays = crate::section::not_node_bodies(&md.document_uuid, &md.sections, &nodes);
         anyhow::ensure!(
             strays.is_empty(),
             "NOT-NODE-BODIES {} (provider {}): {}",

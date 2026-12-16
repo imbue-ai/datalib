@@ -220,11 +220,23 @@ pub fn order_keys(document_uuid: &str, sections: &[Section]) -> anyhow::Result<V
 }
 
 /// What in `sections` is not the body of one of the document's nodes,
-/// `nodes` being their uuids: a piece names a node of its document, and
-/// no node has two pieces.
-pub fn not_node_bodies(sections: &[Section], nodes: &[&str]) -> Vec<String> {
+/// `nodes` being their uuids: a piece names a node of its document, no
+/// node has two pieces, and a piece names the document itself only where
+/// it is the document's one piece.
+pub fn not_node_bodies(document_uuid: &str, sections: &[Section], nodes: &[&str]) -> Vec<String> {
     let mut seen: HashMap<&str, usize> = HashMap::new();
     let mut out = Vec::new();
+    if sections.len() > 1 {
+        if let Some(i) = sections
+            .iter()
+            .position(|s| s.uuid.as_deref() == Some(document_uuid))
+        {
+            out.push(format!(
+                "the piece at {i} names the document, which has {} pieces",
+                sections.len()
+            ));
+        }
+    }
     for (i, s) in sections.iter().enumerate() {
         let what = match (&s.fold, &s.uuid) {
             (Some(Fold::Open { .. }), _) => "a fold's opening",
