@@ -2317,18 +2317,18 @@ fields
 handles
     handle
     contact_id
-    decided_how
-    linked_at_utc
-    tz_offset
     stopped_working_by
-    agent
-    reason
-    reviewed_at_utc
-    confidence
-    run
     label
     copied_from_source
     copied_from_key
+    decided_how
+    agent
+    reason
+    confidence
+    run
+    decided_at_utc
+    reviewed_at_utc
+    tz_offset
 me
     contact_id
     marked_at_utc

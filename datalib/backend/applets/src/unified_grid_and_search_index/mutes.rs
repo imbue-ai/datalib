@@ -10,7 +10,7 @@ use datalib_annotations::read::AnnotationsReader;
 use datalib_annotations::schema::annotations::AnnotationRow;
 use datalib_annotations::Role;
 use datalib_columns::{Chip, ChipKind};
-use datalib_decided_how::DecidedHow;
+use datalib_decision::DecidedHow;
 use datalib_unified_grid_and_search_index::query::ParsedQuery;
 use datalib_unified_grid_and_search_index::search::SearchRow;
 
@@ -86,12 +86,12 @@ pub async fn among(root: &Path, uuids: &[&str]) -> Result<HashSet<String>, Strin
 
 /// A muted row's chip: who muted it and when, on hover.
 fn chip(mute: &AnnotationRow) -> Chip {
-    let who = match (mute.decided_how, mute.agent.as_deref()) {
+    let who = match (mute.decision.decided_how, mute.decision.agent.as_deref()) {
         (DecidedHow::Agent, Some(agent)) => format!("the agent {agent}, and you said Yes,"),
         (DecidedHow::Agent, None) => "an agent, and you said Yes,".to_string(),
         (DecidedHow::Manual, _) => "you".to_string(),
     };
-    let when = datalib_time::join_stamp(&mute.decided_at_utc, Some(&mute.tz_offset));
+    let when = datalib_time::join_stamp(&mute.decision.decided_at_utc, Some(&mute.tz_offset));
     Chip {
         kind: ChipKind::Metric,
         text: "MUTED".into(),

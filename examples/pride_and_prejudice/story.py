@@ -16,7 +16,17 @@ from typing import Any
 HERE = Path(__file__).parent
 
 # Every message, letter and walk is one of these.
-KINDS = ("email", "whatsapp", "imessage", "photo", "walk", "day", "event")
+KINDS = (
+    "email",
+    "whatsapp",
+    "imessage",
+    "photo",
+    "walk",
+    "day",
+    "event",
+    "review",
+    "starred",
+)
 
 # The library's source each kind lands in, by its id, and the kind of grid
 # row a beat becomes there.
@@ -28,6 +38,8 @@ SOURCE_OF_KIND = {
     "walk": ("walks", "Garmin Activity"),
     "day": ("walks", "Garmin Day"),
     "event": ("calendar", "Event"),
+    "review": ("places", "Google Maps Review"),
+    "starred": ("places", "Google Maps Saved Place"),
 }
 
 
@@ -93,6 +105,16 @@ class Place:
     name: str
     lat: float
     lon: float
+
+
+@dataclass
+class PlaceList:
+    """A list of places on Google Maps: each place's id and Elizabeth's
+    note on it. Google's export says nothing of when a place was added."""
+
+    name: str
+    about: str | None
+    places: list[tuple[str, str | None]]
 
 
 @dataclass
@@ -173,6 +195,7 @@ class Story:
     people: dict[str, Person]
     chats: dict[str, Chat]
     places: dict[str, Place]
+    place_lists: list[PlaceList]
     images: dict[str, Image]
     chapters: dict[int, Chapter] = field(default_factory=dict)
     chapter_spans: list[tuple[datetime, int]] = field(default_factory=list)
@@ -258,6 +281,14 @@ def load(root: Path = HERE) -> Story:
         p["id"]: Place(p["id"], p["name"], p["lat"], p["lon"])
         for p in cast.get("place", [])
     }
+    place_lists = [
+        PlaceList(
+            li["name"],
+            li.get("about"),
+            [(p["place"], p.get("note")) for p in li["entry"]],
+        )
+        for li in cast.get("place_list", [])
+    ]
     images_toml = tomllib.loads((root / "images.toml").read_text())
     images = {
         i["id"]: Image(
@@ -288,6 +319,7 @@ def load(root: Path = HERE) -> Story:
         people=people,
         chats=chats,
         places=places,
+        place_lists=place_lists,
         images=images,
     )
     gists: dict[int, str] = {}
@@ -352,6 +384,16 @@ def _check(story: Story) -> None:
         story.chapter_of(b)
         if b.at >= story.now:
             raise SystemExit(f"{b.where}: after the library's `now`")
+    known_on_maps = {b.get("place") for b in story.of_kind("review")} | {
+        b.get("place") for b in story.of_kind("starred")
+    }
+    for li in story.place_lists:
+        for place, _ in li.places:
+            if place not in known_on_maps:
+                raise SystemExit(
+                    f"cast.toml list `{li.name}`: `{place}` is neither reviewed nor "
+                    "starred, so nothing in the export says where it is"
+                )
     for img in story.images.values():
         for pid in img.people:
             story.person(pid, f"images.toml `{img.id}`")

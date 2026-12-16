@@ -16,7 +16,7 @@ pub use parse::parse_api_dir;
 
 /// Bump when what this crate writes for a document changes, so that the
 /// documents already stored are rendered again.
-pub const RENDER_VERSION: u32 = 19;
+pub const RENDER_VERSION: u32 = 20;
 
 pub const PROFILE: ForgeProfile = ForgeProfile {
     provider: Provider::Github,

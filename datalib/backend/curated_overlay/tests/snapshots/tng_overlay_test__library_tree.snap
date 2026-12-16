@@ -56,14 +56,14 @@ Data  [area]
         - Anyone up for poker tonight? :latinum:  (Slack Thread)
   github  [data]
     enterprise-d/replicator-firmware  [GitHub Repository]
-      - Add holodeck safety interlock for live phaser fire  (GitHub PR)
-      - Recalibrate replicator templates for Earl Grey, hot  (GitHub PR)
+      - Add holodeck safety interlock for live phaser fire (replicator-firmware#43)  (GitHub PR)
+      - Recalibrate replicator templates for Earl Grey, hot (replicator-firmware#42)  (GitHub PR)
     People  [People]
       - Jean-Luc Picard  (Contact)
   gitlab  [data]
     enterprise-d/holodeck  [GitLab Project]
-      - Add Earl Grey, hot to replicator menu  (GitLab MR)
-      - Holodeck safety interlock regression test  (GitLab MR)
+      - Add Earl Grey, hot to replicator menu (holodeck!17)  (GitLab MR)
+      - Holodeck safety interlock regression test (holodeck!18)  (GitLab MR)
     People  [People]
       - Jean-Luc Picard  (Contact)
   notion  [data]
@@ -170,9 +170,13 @@ Data  [area]
       - Jean-Luc Picard, William Riker  (Google Chat)
       Ten Forward regulars  [Google Chat Space] · document
     Google Maps  [Google Product]
-      - Google Maps  (Google Maps Activity)
       - Away team favourites  (Google Maps List)
       - Shore leave  (Google Maps List)
+      - Starred places  (Google Maps List)
+      - Photos and videos  (Google Maps Photos)
+      - Resort Lounge  (Google Maps Review)
+      - Ten Forward  (Google Maps Review)
+      - Unnamed place  (Google Maps Review)
     Google Voice  [Google Product]
       - +12025550147  (Google Voice Conversation)
       - +12025550190  (Google Voice Conversation)

@@ -49,8 +49,8 @@ impl SourceRender for GoogleTakeoutRender {
         };
         use datalib_etl_google_takeout::ingest::schema_raw::{
             ChatAttachmentRow, ChatMessageRow, GeminiActivityRow, GeminiAttachmentRow,
-            MapsPhotoRow, MapsReviewRow, MapsSavedPlaceRow, YoutubeSubscriptionRow,
-            YoutubeWatchRow,
+            MapsPhotoRow, MapsReviewRow, MapsSavedListRow, MapsSavedPlaceRow,
+            YoutubeSubscriptionRow, YoutubeWatchRow,
         };
         let named = match table {
             t if t == ChatMessageRow::TABLE => (KIND_MESSAGE, Some(id)),
@@ -69,6 +69,7 @@ impl SourceRender for GoogleTakeoutRender {
             t if t == YoutubeSubscriptionRow::TABLE => (KIND_YOUTUBE_SUBSCRIPTION, Some(id)),
             t if t == MapsReviewRow::TABLE => (KIND_MAPS_REVIEW, Some(id)),
             t if t == MapsSavedPlaceRow::TABLE => (KIND_MAPS_SAVED_PLACE, Some(id)),
+            t if t == MapsSavedListRow::TABLE => (KIND_SAVED_LIST_ITEM, Some(id)),
             t if t == MapsPhotoRow::TABLE => (KIND_MAPS_PHOTO, Some(id)),
             _ => return Vec::new(),
         };

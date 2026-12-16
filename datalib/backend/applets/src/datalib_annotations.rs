@@ -411,7 +411,9 @@ fn one_person<'a>(said: Vec<&'a Annotation>, survivor: &str) -> Vec<&'a Annotati
         }
     }
     out.extend(held.into_values());
-    out.sort_by(|a, b| (a.kind, &a.decided_at_utc).cmp(&(b.kind, &b.decided_at_utc)));
+    out.sort_by(|a, b| {
+        (a.kind, &a.decision.decided_at_utc).cmp(&(b.kind, &b.decision.decided_at_utc))
+    });
     out
 }
 

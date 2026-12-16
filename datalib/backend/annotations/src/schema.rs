@@ -2,7 +2,7 @@
 // table's schema, and its DDL and column list are derived from it
 // (`etl/macros/README.md` § "PortableTable").
 
-use datalib_decided_how::DecidedHow;
+use datalib_decision::Decision;
 use datalib_etl_macros::PortableTable;
 
 use crate::{AnnotationKind, Role};
@@ -68,20 +68,8 @@ pub mod annotations {
         pub value: Option<i64>,
         #[col(sql = "TEXT")]
         pub text: Option<String>,
-        #[col(sql = "TEXT", enum)]
-        pub decided_how: DecidedHow,
-        #[col(sql = "TEXT")]
-        pub agent: Option<String>,
-        #[col(sql = "TEXT")]
-        pub reason: Option<String>,
-        #[col(sql = "REAL")]
-        pub confidence: Option<f64>,
-        #[col(sql = "TEXT")]
-        pub run: Option<String>,
-        #[col(sql = "TEXT")]
-        pub decided_at_utc: String,
-        #[col(sql = "TEXT")]
-        pub reviewed_at_utc: Option<String>,
+        #[col(embed = datalib_decision::decision_columns)]
+        pub decision: Decision,
         #[col(sql = "TEXT")]
         pub edited_at_utc: Option<String>,
         #[col(sql = "TEXT")]

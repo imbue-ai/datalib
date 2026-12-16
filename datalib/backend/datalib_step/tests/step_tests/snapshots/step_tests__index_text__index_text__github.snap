@@ -20,7 +20,7 @@ Author: jlpicard
 Branch: picard/earl-grey-temp
 Into: main
 
-Recalibrate replicator templates for Earl Grey, hot (#42)
+Recalibrate replicator templates for Earl Grey, hot (replicator-firmware#42)
 
 *closed* — jlpicard — `picard/earl-grey-temp` → `main`
 
@@ -68,7 +68,7 @@ Author: jlpicard
 Branch: picard/holodeck-safety
 Into: main
 
-Add holodeck safety interlock for live phaser fire (#43)
+Add holodeck safety interlock for live phaser fire (replicator-firmware#43)
 
 *open* — jlpicard — `picard/holodeck-safety` → `main`
 

@@ -60,6 +60,24 @@ title: YouTube history | text: Me — Sat 6 Jun 2026 16:00
 Watched Sins of the Father · Brüder 1234
 
 
+=== google-takeout 00000000-0000-82b9-9b02-646a2242f97b Starred places
+--- chunk 0
+title: Starred places | text: Source: Google Maps
+In: Google Maps (Google Product)
+
+Starred places
+## Mount Seleya
+
+Starred Sun Jan 4th, 2026 at 08:00
+## Risa Beach Resort
+
+Location: Risa
+
+Starred Sat Feb 14th, 2026 at 08:00
+## Quark's Bar, Deep Space Nine
+
+Starred Sun Mar 1st, 2026 at 08:00
+
 === google-takeout 00000000-0000-834d-9821-4417ae4affd7 Group Conversation
 --- chunk 0
 title: Group Conversation | text: Wesley Crusher <+12025550142> — Fri 6 Mar 2364 17:00
@@ -100,66 +118,15 @@ title: The Art of Diplomacy | text: Me — Fri 21 Feb 2364 06:15
 > Chapter 7: The Cardassian Question
 
 
-=== google-takeout 00000000-0000-84b4-80af-50ab120b27f4 Google Maps
+=== google-takeout 00000000-0000-84b4-80af-50ab120b27f4 Photos and videos
 --- chunk 0
-title: Google Maps | text: Me — Sun 4 Jan 2026 08:00
-
-**Mount Seleya**
-
-
---- chunk 1
-title: Google Maps | text: Me — Sat 14 Feb 2026 08:00
-
-**Risa Beach Resort**
-
-Risa
-
-
---- chunk 2
-title: Google Maps | text: Me — Sun 1 Mar 2026 08:00
-
-**Quark's Bar, Deep Space Nine**
-
-
---- chunk 3
-title: Google Maps | text: Me — Sat 11 Apr 2026 10:00
-
-★★☆☆☆
-
-The station at Farpoint was not what it seemed.
-
-
---- chunk 4
-title: Google Maps | text: Me — Sat 2 May 2026 12:00
-
-**Resort Lounge** ★★★★☆
-
-Risa
-
-Lovely beaches. The horga'hn shop was crowded.
-
-
---- chunk 5
-title: Google Maps | text: Me — Wed 3 Jun 2026 19:30
-
-**Ten Forward** ★★★★★
-
-Deck 10, USS Enterprise-D
-
-Excellent place to relax after duty shift. Synthehol is acceptable; the view of warp transit is unmatched.
-
-- **Service:** ★★★★★
-- **Price per person:** Replicated, free
-- **Recommended dishes:** Tea, Earl Grey, hot; Gagh
-- **Anything else?:** Ask Guinan for the green drink.
-
-
---- chunk 6
-title: Google Maps | text: Me — Thu 4 Jun 2026 19:30
+title: Photos and videos | text: Me — Thu 4 Jun 2026 19:30
 
 View from Picard's usual table
 
 Ten Forward bar
+
+Location: 51.5, -0.1
 
 
 === google-takeout 00000000-0000-858d-8592-42d8db3d75d5 Lieutenant Commander Geordi La Forge, Chief Engineer
@@ -218,26 +185,19 @@ moriarty.png
 
 === google-takeout 00000000-0000-885c-86c6-d4a3cb9a45c2 Away team favourites
 --- chunk 0
-title: Away team favourites | text: Me
+title: Away team favourites | text: Source: Google Maps
+In: Google Maps (Google Product)
 
+Away team favourites
 Places the away team keeps going back to
-
-
---- chunk 1
-title: Away team favourites | text: Me
-
-**Mount Seleya**
+## Mount Seleya
 
 Bring water
+## Mount Seleya
 
-
---- chunk 2
-title: Away team favourites | text: Me
-
-**Mount Seleya**
+Approximate location: 35.34, 138.74
 
 Second climb
-
 
 === google-takeout 00000000-0000-886c-849f-4206f438cee1 Tales of the Picard Maneuver
 --- chunk 0
@@ -319,9 +279,9 @@ Labels: Shore leave
 Horga'hn optional.
 Bring sunscreen.
 
-📍 37.7749295, -122.4194155
-
 🖼 https://memory-alpha.example/risa.jpg
+
+Location: 37.7749295, -122.4194155
 
 
 --- chunk 2
@@ -331,7 +291,7 @@ Labels: Shore leave
 
 **Ten Forward**
 
-📍 51.5, -0.1
+Location: 51.5, -0.1
 
 
 --- chunk 3
@@ -372,27 +332,26 @@ Placed call — +12025550147
 
 === google-takeout 00000000-0000-8c4c-ac1c-6428fa2456b3 Shore leave
 --- chunk 0
-title: Shore leave | text: Me
+title: Shore leave | text: Source: Google Maps
+In: Google Maps (Google Product)
 
-**Ten Forward**
+Shore leave
+## Ten Forward
+
+Location: Deck 10, USS Enterprise-D
 
 Guinan's bar, Deck 10.
 Ask for the green drink.
 
+Reviewed ★★★★★ Wed Jun 3rd, 2026 at 19:30
+## Risa
 
---- chunk 1
-title: Shore leave | text: Me
+Location: Risa
 
-**Risa**
-
-
---- chunk 2
-title: Shore leave | text: Me
-
-**Holodeck 3**
+Starred Sat Feb 14th, 2026 at 08:00
+## Holodeck 3
 
 Reserved for Dixon Hill programs
-
 
 === google-takeout 00000000-0000-8cce-a52f-e56db2f9fc70 YouTube subscriptions
 --- chunk 0
@@ -482,3 +441,43 @@ title: Reginald E Barclay | text: Reginald E Barclay <+12025550148> — Sat 7 Ma
 The transporter logs, sir.
 
 Reginald E Barclay - Text - 2364-03-07T12_00_00Z-1.jpg
+
+
+=== google-takeout 019d7bfb-e900-8c1a-ac59-68c305cf0bb0 Unnamed place
+--- chunk 0
+title: Unnamed place | text: Source: Google Maps
+In: Google Maps (Google Product)
+
+Unnamed place
+★★☆☆☆ · Reviewed Sat Apr 11th, 2026 at 10:00
+
+The station at Farpoint was not what it seemed.
+
+=== google-takeout 019de88f-5200-8217-b99b-9bb64b57e86e Resort Lounge
+--- chunk 0
+title: Resort Lounge | text: Source: Google Maps
+In: Google Maps (Google Product)
+
+Resort Lounge
+Approximate location: Risa
+
+★★★★☆ · Reviewed Sat May 2nd, 2026 at 12:00
+
+Lovely beaches. The horga'hn shop was crowded.
+
+=== google-takeout 019e8ef6-cec0-865d-8c5e-ee0ba8fe30da Ten Forward
+--- chunk 0
+title: Ten Forward | text: Source: Google Maps
+In: Google Maps (Google Product)
+
+Ten Forward
+Location: Deck 10, USS Enterprise-D
+
+★★★★★ · Reviewed Wed Jun 3rd, 2026 at 19:30
+
+Excellent place to relax after duty shift. Synthehol is acceptable; the view of warp transit is unmatched.
+
+- **Service:** ★★★★★
+- **Price per person:** Replicated, free
+- **Recommended dishes:** Tea, Earl Grey, hot; Gagh
+- **Anything else?:** Ask Guinan for the green drink.

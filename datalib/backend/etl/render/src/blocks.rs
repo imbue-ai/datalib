@@ -302,11 +302,21 @@ pub fn labelled(label: &str, mut blocks: Vec<Block>) -> Vec<Block> {
 /// where nothing else names it, with the coordinates as its title
 /// (`docs/user/rendered_documents.md` § "A place").
 pub fn place(name: Option<&str>, lat: f64, lon: f64) -> Inline {
+    place_at(name, lat, lon, "")
+}
+
+/// A place known only to within so many metres, which is the `u`
+/// parameter of its URI.
+pub fn place_within(name: Option<&str>, lat: f64, lon: f64, metres: u32) -> Inline {
+    place_at(name, lat, lon, &format!(";u={metres}"))
+}
+
+fn place_at(name: Option<&str>, lat: f64, lon: f64, parameters: &str) -> Inline {
     let title = format!("{lat}, {lon}");
     let name = name.map(str::trim).filter(|n| !n.is_empty());
     Inline::Entity {
         text: name.unwrap_or(&title).to_string(),
-        href: format!("geo:{lat},{lon}"),
+        href: format!("geo:{lat},{lon}{parameters}"),
         title,
     }
 }
