@@ -102,11 +102,11 @@ pub(crate) fn not_signed_in(group: &str, owed: usize, threshold: u64, detail: &s
 /// rest wait their turn there.
 pub(crate) const DEFAULT_SANDBOXES: usize = 100;
 /// What one prompt is expected to cost a T4 Sandbox: 40 ms, and 18.4 µs
-/// for each byte of its chunk. Fitted to every slice of a real library's
-/// upgrade to v0.60.0, ten sources averaging 289 to 2,515 bytes a prompt,
-/// from placement to the answer read back (docs/dev/embed_on_modal.md
-/// § "Through the step, at scale"). The title and lead in front of a
-/// chunk, about the same for every prompt, are in the 40 ms.
+/// for each byte of its chunk, fitted on EmbeddingGemma 2 to 501 slices
+/// of a real library's re-embed, from placement to the answer read back
+/// (docs/dev/audits/2026-12-16_modal_embedding_measurements.md). The
+/// title and lead in front of a chunk, about the same for every prompt,
+/// are in the 40 ms.
 pub(crate) fn expected_work(chunk_bytes: usize) -> Duration {
     Duration::from_micros(40_000 + chunk_bytes as u64 * 184 / 10)
 }
