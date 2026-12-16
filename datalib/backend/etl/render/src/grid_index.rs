@@ -12,7 +12,8 @@
 //! file in WAL mode, not a doltlite store: nothing reads its history, and
 //! a reader's transaction already reads one state of it. Each transaction
 //! that changes what a reader sees raises its generation
-//! (`datalib_pin::generation`).
+//! (`datalib_pin::generation`). The file's parts and each part's cursor:
+//! `datalib/backend/search_index/README.md` §"Two files, two writers".
 
 use std::collections::{HashMap, HashSet};
 use std::fs;
