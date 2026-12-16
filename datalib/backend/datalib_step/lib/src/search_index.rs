@@ -16,7 +16,9 @@ use anyhow::{anyhow, bail, Context, Result};
 use datalib_embedder::{Device, Embedder};
 use datalib_etl::progress::{Progress, RunBar};
 use datalib_etl::stop::StopFlag;
-use datalib_etl_render::indexed_markdown::{self, IndexKeys, IndexedMarkdownStore};
+use datalib_etl_render::indexed_markdown::{
+    self, ChangedPieces, IndexChanges, IndexedMarkdownStore,
+};
 use datalib_runtime::layout;
 #[cfg(test)]
 use datalib_search_index::text::{self, Piece, INDEX_TEXT_VERSION};
@@ -221,6 +223,21 @@ fn read_at(store: Option<&IndexedMarkdownStore>) -> Result<Option<ReadAt>> {
     }))
 }
 
+/// A document filed node by node is drawn whole instead past this many
+/// changed pieces and rows: by then drawing it whole reads less.
+const BY_NODE_AT_MOST: usize = 64;
+
+/// What a keyword pass owes: documents to draw whole, documents to draw
+/// around what changed in them, and documents to remove.
+#[derive(Debug, Default)]
+struct KeywordsOwed {
+    whole: Vec<String>,
+    by_node: Vec<(String, String, ChangedPieces)>,
+    remove: Vec<String>,
+    /// Documents the store holds with no text kept.
+    no_text: usize,
+}
+
 async fn keyword_pass(
     index: &Index,
     group: &str,
@@ -245,15 +262,12 @@ async fn keyword_pass(
     // From the commit the last finished pass read, when it drew the text
     // as this build does: only the documents the diff since names.
     let since = last.filter(|at| at.text_version == datalib_search_index::text::INDEX_TEXT_VERSION);
-    let IndexKeys { named, keys } = match &store {
-        None => IndexKeys {
-            named: None,
-            keys: BTreeMap::new(),
-        },
+    let changes = match &store {
+        None => IndexChanges::default(),
         Some(store) => {
             let store = Arc::clone(store);
             tokio::task::spawn_blocking(move || {
-                store.index_keys_since(
+                store.index_changes_since(
                     since
                         .as_ref()
                         .map(|at| (at.commit.as_str(), at.tree.as_deref())),
@@ -266,41 +280,44 @@ async fn keyword_pass(
     // The commit the last pass read is cleared first, so a pass cut short
     // is never taken for a finished one.
     index.set_read_at(group, None).await?;
-    let indexed = match &named {
-        None => index.indexed(group).await?,
-        Some(named) => {
-            let named: Vec<String> = named.iter().cloned().collect();
-            index.indexed_in(group, &named).await?
-        }
-    };
-    let mut current: BTreeMap<String, IndexKey> = BTreeMap::new();
-    for (uuid, key) in keys {
-        match key {
-            Some(key) => {
-                current.insert(uuid, key);
-            }
-            None => done.left_for_next_pass += 1,
-        }
-    }
-    let owed = datalib_search_index::owed(&current, &indexed);
+    let owed = keywords_owed(index, group, store.as_ref(), changes).await?;
+    done.left_for_next_pass += owed.no_text;
     progress.set_message(&format!("search index: keywords for {group}"));
-    progress.set_length(Some(owed.put.len() as u64));
+    progress.set_length(Some((owed.whole.len() + owed.by_node.len()) as u64));
     let mut cut_short = false;
-    for batch in owed.put.chunks(DOCUMENT_BATCH) {
-        if stop.requested() {
-            cut_short = true;
-            break;
+    if let Some(store) = &store {
+        for batch in owed.whole.chunks(DOCUMENT_BATCH) {
+            if stop.requested() {
+                cut_short = true;
+                break;
+            }
+            let store = Arc::clone(store);
+            let (source, uuids) = (group.to_string(), batch.to_vec());
+            let docs = tokio::task::spawn_blocking(move || store.index_docs(&source, &uuids))
+                .await
+                .context("render store read panicked")??;
+            done.left_for_next_pass += batch.len() - docs.len();
+            done.put += index.put(&docs).await?;
+            progress.inc(batch.len() as u64);
         }
-        let Some(store) = &store else { break };
-        let store = Arc::clone(store);
-        let (source, uuids) = (group.to_string(), batch.to_vec());
-        let docs = tokio::task::spawn_blocking(move || store.index_docs(&source, &uuids))
+        for batch in owed.by_node.chunks(DOCUMENT_BATCH) {
+            if cut_short || stop.requested() {
+                cut_short = true;
+                break;
+            }
+            let store = Arc::clone(store);
+            let (source, batch) = (group.to_string(), batch.to_vec());
+            let parts = tokio::task::spawn_blocking(move || {
+                batch
+                    .iter()
+                    .map(|(doc, title, changed)| store.index_nodes(&source, doc, title, changed))
+                    .collect::<Result<Vec<_>>>()
+            })
             .await
             .context("render store read panicked")??;
-        done.left_for_next_pass += batch.len() - docs.len();
-        index.put(&docs).await?;
-        done.put += docs.len();
-        progress.inc(batch.len() as u64);
+            done.put += index.put_nodes(&parts).await?;
+            progress.inc(parts.len() as u64);
+        }
     }
     index.remove(&owed.remove).await?;
     done.removed = owed.remove.len();
@@ -308,6 +325,80 @@ async fn keyword_pass(
         index.set_read_at(group, reading.as_ref()).await?;
     }
     Ok(done)
+}
+
+/// What a keyword pass owes for `changes`. With no diff, every document
+/// the store holds is drawn whole, and `put` leaves those it already holds
+/// as they are. A document named is drawn around what changed in it where
+/// its frame is the one the index holds and it is filed node by node, and
+/// drawn whole otherwise; with a place moved, so is every document whose
+/// frame moved.
+async fn keywords_owed(
+    index: &Index,
+    group: &str,
+    store: Option<&Arc<IndexedMarkdownStore>>,
+    changes: IndexChanges,
+) -> Result<KeywordsOwed> {
+    let mut owed = KeywordsOwed::default();
+    let Some(store) = store else {
+        owed.remove = index.indexed(group).await?.into_keys().collect();
+        return Ok(owed);
+    };
+    let frames_of = |uuids: Option<Vec<String>>| {
+        let store = Arc::clone(store);
+        async move {
+            tokio::task::spawn_blocking(move || store.index_frames(uuids.as_deref()))
+                .await
+                .context("render store read panicked")?
+        }
+    };
+    let Some(named) = changes.named else {
+        let held = index.indexed(group).await?;
+        let frames = frames_of(None).await?;
+        owed.remove = held
+            .into_keys()
+            .filter(|uuid| !frames.contains_key(uuid))
+            .collect();
+        owed.whole = frames.into_keys().collect();
+        return Ok(owed);
+    };
+    let uuids: Vec<String> = named.keys().cloned().collect();
+    let frames = frames_of(Some(uuids.clone())).await?;
+    let filed = index.filed_in(group, &uuids).await?;
+    for (doc, changed) in &named {
+        match frames.get(doc) {
+            None if filed.contains_key(doc) => owed.remove.push(doc.clone()),
+            None => {}
+            Some(None) => owed.no_text += 1,
+            Some(Some(frame)) => {
+                let same_frame = filed.get(doc).is_some_and(|f| {
+                    f.frame == frame.frame
+                        && f.key.text_version == datalib_search_index::text::INDEX_TEXT_VERSION
+                });
+                let few = changed.keys.len() + changed.uuids.len() <= BY_NODE_AT_MOST;
+                if same_frame && frame.by_node && few {
+                    owed.by_node
+                        .push((doc.clone(), frame.title.clone(), changed.clone()));
+                } else {
+                    owed.whole.push(doc.clone());
+                }
+            }
+        }
+    }
+    if changes.places_moved {
+        let held = index.frames(group).await?;
+        for (doc, frame) in frames_of(None).await? {
+            if named.contains_key(&doc) {
+                continue;
+            }
+            match frame {
+                None => owed.no_text += 1,
+                Some(frame) if held.get(&doc) != Some(&frame.frame) => owed.whole.push(doc),
+                Some(_) => {}
+            }
+        }
+    }
+    Ok(owed)
 }
 
 /// What the embed pass asks of a model: each prompt's vector, cut to fit
@@ -976,7 +1067,7 @@ mod tests {
     use super::*;
     use datalib_etl_render::blocks;
     use datalib_etl_render::grid_index::RenderedDocument;
-    use datalib_etl_render::section::{join, Section};
+    use datalib_etl_render::section::Section;
     use datalib_schema::datalib_nodes::DatalibNode;
     use datalib_schema::providers::Provider;
     use datalib_search_index::chunk::four_bytes_a_token;
@@ -1529,14 +1620,13 @@ mod tests {
             }
         );
         let held = indexed(root).await;
-        let text = join(&tea.sections);
-        assert_eq!(
-            held["d-tea"],
-            IndexKey {
-                text_hash_blake3: blake3::hash(text.as_bytes()).to_hex().to_string(),
-                text_version: INDEX_TEXT_VERSION,
-            }
-        );
+        let store = IndexedMarkdownStore::open_for_reading(&render_root(root), None)
+            .unwrap()
+            .unwrap();
+        let drawn = store.index_docs(GROUP, &["d-tea".to_string()]).unwrap();
+        store.close();
+        assert_eq!(held["d-tea"], drawn[0].key);
+        assert_eq!(held["d-tea"].text_version, INDEX_TEXT_VERSION);
 
         assert_eq!(update(root).await, Done::default(), "nothing changed");
 
@@ -1582,14 +1672,14 @@ mod tests {
             .unwrap()
             .unwrap();
         let since = store
-            .index_keys_since(Some((last.commit.as_str(), last.tree.as_deref())))
+            .index_changes_since(Some((last.commit.as_str(), last.tree.as_deref())))
             .unwrap();
+        let named: Vec<String> = since.named.unwrap().into_keys().collect();
+        let frames = store.index_frames(Some(&named)).unwrap();
         store.close();
-        assert_eq!(
-            since.named,
-            Some(HashSet::from(["d7".to_string(), "d3".to_string()]))
-        );
-        assert_eq!(since.keys.keys().collect::<Vec<_>>(), ["d7"], "d3 is gone");
+        assert_eq!(named, ["d3", "d7"]);
+        assert!(!since.places_moved);
+        assert_eq!(frames.keys().collect::<Vec<_>>(), ["d7"], "d3 is gone");
         assert_eq!(
             update(root).await,
             Done {

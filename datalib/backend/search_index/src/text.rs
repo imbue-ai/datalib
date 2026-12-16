@@ -147,7 +147,7 @@ pub fn head(pieces: &[Piece], facts: &Facts) -> Option<String> {
 
 /// A document's pieces as the sections the index takes.
 pub fn draw(pieces: &[Piece], facts: &Facts) -> Vec<IndexSection> {
-    let mut drawn: Vec<IndexSection> = pieces.iter().map(draw_one).collect();
+    let mut drawn: Vec<IndexSection> = pieces.iter().map(draw_piece).collect();
     if let Some(line) = head(pieces, facts) {
         // On the first piece with words, so the facts share its chunk.
         let at = drawn.iter().position(|s| !s.text.is_empty()).unwrap_or(0);
@@ -207,7 +207,9 @@ fn facts_line(facts: &Facts) -> String {
         .join("\n")
 }
 
-fn draw_one(piece: &Piece) -> IndexSection {
+/// One piece as [`draw`] draws it, the head aside: a piece is drawn
+/// the same whatever is beside it.
+pub fn draw_piece(piece: &Piece) -> IndexSection {
     if piece.framed {
         let text = match piece.words.trim_end() {
             "" => String::new(),

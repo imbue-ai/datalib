@@ -217,8 +217,9 @@ impl Index {
     /// so the file's other writers wait seconds, not the whole batch. A
     /// document already held with the same key is left alone; in a changed
     /// one, each node whose hash moved has its sections replaced, and the
-    /// rest are left as they are, in one transaction.
-    pub async fn put(&self, docs: &[IndexDoc]) -> Result<()> {
+    /// rest are left as they are, in one transaction. How many it wrote.
+    pub async fn put(&self, docs: &[IndexDoc]) -> Result<usize> {
+        let mut wrote = 0;
         let mut rest = docs;
         while !rest.is_empty() {
             let mut bytes = 0;
@@ -232,16 +233,17 @@ impl Index {
                 .count();
             let (now, later) = rest.split_at(take);
             let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
-            if put_batch(&mut tx, now)
+            let written = put_batch(&mut tx, now)
                 .await
-                .context("index a batch of documents")?
-            {
+                .context("index a batch of documents")?;
+            if written > 0 {
                 moved(&mut tx).await?;
             }
             tx.commit().await.context("commit the indexed documents")?;
+            wrote += written;
             rest = later;
         }
-        Ok(())
+        Ok(wrote)
     }
 
     /// Files `parts`, each some nodes of a document the index holds drawn
@@ -249,7 +251,9 @@ impl Index {
     /// their text. A node whose hash did not move is left as it is; a gone
     /// one is deleted; the document's digest moves by the nodes that did.
     /// Fails on a document the index does not hold, which is put whole.
-    pub async fn put_nodes(&self, parts: &[IndexNodes]) -> Result<()> {
+    /// How many documents it wrote.
+    pub async fn put_nodes(&self, parts: &[IndexNodes]) -> Result<usize> {
+        let mut written = 0;
         let mut rest = parts;
         while !rest.is_empty() {
             let mut bytes = 0;
@@ -268,19 +272,21 @@ impl Index {
                 .count();
             let (now, later) = rest.split_at(take);
             let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
-            let mut wrote = false;
+            let mut wrote = 0;
             for part in now {
-                wrote |= put_part(&mut tx, part).await.with_context(|| {
+                let put = put_part(&mut tx, part).await.with_context(|| {
                     format!("index some nodes of document {}", part.document_uuid)
                 })?;
+                wrote += usize::from(put);
             }
-            if wrote {
+            if wrote > 0 {
                 moved(&mut tx).await?;
             }
             tx.commit().await.context("commit the indexed nodes")?;
+            written += wrote;
             rest = later;
         }
-        Ok(())
+        Ok(written)
     }
 
     pub async fn remove(&self, document_uuids: &[String]) -> Result<()> {
@@ -459,8 +465,8 @@ pub struct Filed {
 /// Indexes `docs` in a few statements: those already held with the same
 /// source, key and frame are left alone; a changed one keeps the id it had
 /// and the nodes whose hash did not move, and has the others replaced; a
-/// new one gets an id. `false` when nothing was written.
-async fn put_batch(conn: &mut SqliteConnection, docs: &[IndexDoc]) -> Result<bool> {
+/// new one gets an id. How many documents it wrote.
+async fn put_batch(conn: &mut SqliteConnection, docs: &[IndexDoc]) -> Result<usize> {
     let held: BTreeMap<String, (i64, String, Filed)> = sql!(
         "search_index.store.find_documents_of_batch",
         "SELECT document_uuid, doc_id, source_id, digest, text_version, frame \
@@ -500,7 +506,7 @@ async fn put_batch(conn: &mut SqliteConnection, docs: &[IndexDoc]) -> Result<boo
         })
         .collect();
     if owed.is_empty() {
-        return Ok(false);
+        return Ok(0);
     }
     let ids: BTreeMap<String, i64> = datalib_sql::values::fetch(
         conn,
@@ -561,8 +567,8 @@ async fn put_batch(conn: &mut SqliteConnection, docs: &[IndexDoc]) -> Result<boo
         gone.extend(held.into_values().map(|(node_id, _)| node_id));
     }
     clear_nodes(conn, &gone).await?;
-    let inserted = insert_nodes(conn, &nodes).await?;
-    Ok(inserted || !gone.is_empty())
+    insert_nodes(conn, &nodes).await?;
+    Ok(owed.len())
 }
 
 /// Files some nodes of a document the index holds ([`Index::put_nodes`]).
@@ -642,11 +648,10 @@ async fn put_part(conn: &mut SqliteConnection, part: &IndexNodes) -> Result<bool
     Ok(true)
 }
 
-/// Inserts `nodes`, their sections and their words. `false` when there
-/// were none.
-async fn insert_nodes(conn: &mut SqliteConnection, nodes: &[Drawn<'_>]) -> Result<bool> {
+/// Inserts `nodes`, their sections and their words.
+async fn insert_nodes(conn: &mut SqliteConnection, nodes: &[Drawn<'_>]) -> Result<()> {
     if nodes.is_empty() {
-        return Ok(false);
+        return Ok(());
     }
     let node_ids: BTreeMap<(i64, String), i64> = datalib_sql::values::fetch(
         conn,
@@ -713,7 +718,7 @@ async fn insert_nodes(conn: &mut SqliteConnection, nodes: &[Drawn<'_>]) -> Resul
         |q, (id, s)| q.bind(*id).bind(s.title).bind(s.text),
     )
     .await?;
-    Ok(true)
+    Ok(())
 }
 
 /// A node of a document to index, its hash and its document's id.

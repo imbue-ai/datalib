@@ -238,35 +238,13 @@ struct DocumentToIndex {
     provider: String,
 }
 
-/// What the search index files a document under: its render's hash, where
-/// it sits and the drawing's version, so a change to any draws it again.
-/// `None` for a document its renderer handed without sections, which has no
-/// text kept.
-fn index_key(
-    row: &StoredDocument,
-    places: &[datalib_search_index::text::Place],
-) -> Option<datalib_search_index::IndexKey> {
-    row.text_hash_blake3
-        .as_deref()
-        .map(|hash| datalib_search_index::IndexKey::drawn_now_at(hash, places))
-}
-
-/// What a keyword pass reads of a render store ([`IndexedMarkdownStore::index_keys_since`]).
-pub struct IndexKeys {
-    /// The documents whose key may have moved: those still in the store
-    /// are in `keys`, and one that is not has gone. `None` when `keys`
-    /// holds every document's.
-    pub named: Option<HashSet<String>>,
-    pub keys: BTreeMap<String, Option<datalib_search_index::IndexKey>>,
-}
-
-/// The documents whose search key may have moved between two commits: a
+/// The documents whose search text may have moved between two commits: a
 /// document whose row, rows, filings, layout or pieces changed. A place
 /// renamed or moved that documents sit under (a row in no document, or a
-/// document's own row) moves every key below it, and the render store
-/// keeps no index to find them by, so it reads every key. A place added
-/// or removed moves none by itself: a document that sits under it moved,
-/// and is named.
+/// document's own row) may move the frame of every document below it, and
+/// the render store keeps no index to find them by, so the fan-out says
+/// to compare every frame. A place added or removed moves none by itself:
+/// a document that sits under it moved, and is named.
 const SEARCH_DIFF: datalib_etl::doltlite_raw::DiffScanSpec<'static> =
     datalib_etl::doltlite_raw::DiffScanSpec {
         fanout_query: Some(
@@ -810,6 +788,9 @@ fn lookup_indexes() -> impl Iterator<Item = &'static str> {
              ON datalib_nodes (upstream_entity_kind, upstream_id)",
             // A document's banner asks which raw records its rows are.
             "CREATE INDEX IF NOT EXISTS entity_items_by_item ON entity_items (item_uuid)",
+            // The keyword pass finds the pieces that show a changed row.
+            "CREATE INDEX IF NOT EXISTS sections_by_uuid \
+             ON sections (document_uuid, uuid, order_key)",
         ])
 }
 
@@ -1812,79 +1793,6 @@ impl IndexedMarkdownStore {
         })
     }
 
-    /// The key the search index files each document under, by its uuid:
-    /// `None` for one with no text kept (`index_key`).
-    pub fn index_keys(&self) -> Result<BTreeMap<String, Option<datalib_search_index::IndexKey>>> {
-        self.keys_of(self.document_rows()?)
-    }
-
-    /// [`Self::index_keys`] of the documents whose key may have moved since
-    /// the keyword pass read `since` (its commit and tree): those the
-    /// diff to this reader's commit names. Every document's, with no
-    /// commit, or when a place documents sit under was renamed or moved,
-    /// which moves the `In:` line of every document below it.
-    pub fn index_keys_since(&self, since: Option<(&str, Option<&str>)>) -> Result<IndexKeys> {
-        let pin = self
-            .pin()
-            .context("the keyword pass reads a pinned reader")?
-            .clone();
-        let from = match since {
-            Some((commit, tree)) => self
-                .resolve_commit(commit, tree)?
-                // Neither is there: the diff below fails on it and says so.
-                .or_else(|| Some(commit.to_string())),
-            None => None,
-        };
-        let scan = blocking(datalib_etl::doltlite_raw::scan_render_units(
-            &self.pool,
-            from.as_deref(),
-            &pin,
-            &SEARCH_DIFF,
-        ))?;
-        let Some(named) = scan.render else {
-            return Ok(IndexKeys {
-                named: None,
-                keys: self.index_keys()?,
-            });
-        };
-        let uuids: Vec<String> = named.iter().cloned().collect();
-        let rows = blocking(async {
-            sql!(
-                "etl.render.store.list_documents_rows_in_set",
-                stored_document!(
-                    "",
-                    "json_each(?) CROSS JOIN node_renders r ON r.uuid = json_each.value",
-                    "ORDER BY r.uuid"
-                )
-            )
-            .query_as()
-            .bind(serde_json::to_string(&uuids)?)
-            .fetch_all(&self.pool)
-            .await
-            .context("read documents")
-        })?;
-        Ok(IndexKeys {
-            named: Some(named),
-            keys: self.keys_of(rows)?,
-        })
-    }
-
-    fn keys_of(
-        &self,
-        rows: Vec<StoredDocument>,
-    ) -> Result<BTreeMap<String, Option<datalib_search_index::IndexKey>>> {
-        let uuids: Vec<String> = rows.iter().map(|r| r.document_uuid.clone()).collect();
-        let mut places = self.places_of(&uuids)?;
-        Ok(rows
-            .into_iter()
-            .map(|row| {
-                let at = places.remove(&row.document_uuid).unwrap_or_default();
-                let key = index_key(&row, &at);
-                (row.document_uuid, key)
-            })
-            .collect())
-    }
-
     /// Where each of these documents sits, then each place it is filed
     /// under, as the containers above it in this store's tree.
     fn places_of(
@@ -2116,9 +2024,8 @@ impl IndexedMarkdownStore {
 
     /// These documents as the search index takes them, drawn from what
     /// the store keeps of them (`datalib_search_index::text`), all read at
-    /// the one commit this reader is at, so a document's key always names
-    /// the sections it was drawn from. A document with no [`index_key`] is
-    /// left out.
+    /// the one commit this reader is at. A document its renderer handed
+    /// without sections has no text kept, and is left out.
     pub fn index_docs(
         &self,
         source_id: &str,
@@ -2139,23 +2046,22 @@ impl IndexedMarkdownStore {
         {
             let mut facts = index_facts(&row, &provider);
             facts.places = places.remove(&row.document_uuid).unwrap_or_default();
-            let Some(key) = index_key(&row, &facts.places) else {
+            if row.text_hash_blake3.is_none() {
                 continue;
-            };
+            }
             let pieces = kept
                 .remove(&row.document_uuid)
                 .unwrap_or_default()
                 .into_iter()
                 .map(KeptSection::piece)
                 .collect::<Result<Vec<_>>>()?;
-            docs.push(datalib_search_index::IndexDoc {
-                source_id: source_id.to_string(),
-                document_uuid: row.document_uuid,
-                key,
-                title: datalib_search_index::text::title(name, &facts),
-                head: datalib_search_index::text::head(&pieces, &facts),
-                sections: datalib_search_index::text::draw(&pieces, &facts),
-            });
+            docs.push(datalib_search_index::IndexDoc::drawn(
+                source_id.to_string(),
+                row.document_uuid,
+                datalib_search_index::text::title(name, &facts),
+                datalib_search_index::text::head(&pieces, &facts),
+                datalib_search_index::text::draw(&pieces, &facts),
+            ));
         }
         Ok(docs)
     }
@@ -3268,6 +3174,10 @@ impl IndexedMarkdownStore {
         blocking(self.pool.close());
     }
 }
+
+#[path = "indexed_markdown_search.rs"]
+mod search;
+pub use search::{ChangedPieces, IndexChanges, IndexFrame};
 
 #[cfg(test)]
 #[path = "indexed_markdown_cost_tests.rs"]

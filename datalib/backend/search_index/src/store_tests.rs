@@ -382,7 +382,7 @@ async fn held(
 ) {
     let docs = sql!(
         "search_index.test.list_documents_whole",
-        "SELECT doc_id, document_uuid, text_hash_blake3, conversation FROM search_documents \
+        "SELECT doc_id, document_uuid, digest, conversation FROM search_documents \
           ORDER BY doc_id"
     )
     .query_as()

@@ -250,6 +250,15 @@ impl IndexNode<'_> {
     }
 }
 
+/// Whether `section` may start a node of its document: an item with a
+/// uuid of its own and words to cut. The first that names a uuid does
+/// ([`IndexDoc::nodes`]).
+pub fn starts_node(section: &IndexSection, document_uuid: &str) -> bool {
+    section.lead.is_some()
+        && !section.text.trim().is_empty()
+        && section.uuid.as_deref().is_some_and(|u| u != document_uuid)
+}
+
 impl IndexDoc {
     /// The document drawn as `sections`, filed under the digest of its
     /// nodes.
@@ -305,11 +314,7 @@ impl IndexDoc {
         } else {
             &self.sections
         };
-        let starts_node = |s: &IndexSection| {
-            s.lead.is_some()
-                && !s.text.trim().is_empty()
-                && s.uuid.as_deref().is_some_and(|u| u != self.document_uuid)
-        };
+        let starts_node = |s: &IndexSection| starts_node(s, &self.document_uuid);
         let mut named: std::collections::HashSet<&str> = std::collections::HashSet::new();
         let mut starts: Vec<(usize, &str)> = Vec::new();
         for (i, s) in sections.iter().enumerate() {
