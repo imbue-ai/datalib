@@ -507,4 +507,43 @@ mod tests {
         assert!(open_reader(&db).await.is_err());
         assert!(!db.exists());
     }
+
+    /// A commit read of a store that is missing, empty or not a doltlite
+    /// file fails and leaves the directory as it was. Doltlite takes such a
+    /// path as a plain file name, so an open that may create one would
+    /// leave a stray `<store>@<hash>` beside it (#1494).
+    #[tokio::test]
+    async fn a_commit_read_of_a_store_that_is_not_there_leaves_no_file() {
+        let td = tempfile::tempdir().unwrap();
+        let db = td.path().join("t.doltlite_db");
+        let Some(w) = seeded(&db).await else { return };
+        let pin = head(&w).await.unwrap().unwrap();
+        w.close().await;
+        let kept = td.path().join("kept");
+        std::fs::rename(&db, &kept).unwrap();
+        let listing = || {
+            let mut names: Vec<_> = std::fs::read_dir(td.path())
+                .unwrap()
+                .map(|e| e.unwrap().file_name())
+                .collect();
+            names.sort();
+            names
+        };
+        for (state, bytes) in [
+            ("missing", None),
+            ("empty", Some(&b""[..])),
+            ("not a store", Some(&b"x"[..])),
+        ] {
+            if let Some(bytes) = bytes {
+                std::fs::write(&db, bytes).unwrap();
+            }
+            let before = listing();
+            assert!(
+                open_at(&db, &pin).await.is_err(),
+                "{state}: the open succeeded"
+            );
+            assert_eq!(listing(), before, "{state}: the open left a file behind");
+            let _ = std::fs::remove_file(&db);
+        }
+    }
 }
