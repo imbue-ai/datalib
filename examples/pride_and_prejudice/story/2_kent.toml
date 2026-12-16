@@ -556,6 +556,10 @@ caption = """Saved from Lydia's message to the family. Mr. Wickham is still
 with the regiment, and Lydia is still with Mr. Wickham."""
 people = ["lydia", "wickham"]
 album = "Lydia's"
+place = "brighton"
+spot = "The camp above Brighton"
+lat = 50.8285
+lon = -0.1135
 
 [[beat]]
 kind = "whatsapp"

@@ -111,13 +111,11 @@ pub trait IndexRepo: Send + Sync {
         within: &[Within],
     ) -> Result<Listing, RepoError>;
 
-    /// How many of the rows [`ordered_uuids`](Self::ordered_uuids) lists
-    /// for `query` and `within` are stamped after `utc` in `column`: the
-    /// head of an order newest first by it that is still to come.
+    /// How many of `listed`, rows in an order newest first by `column`, are
+    /// stamped after `utc`: the head of it that is still to come.
     async fn count_after(
         &self,
-        query: &ParsedQuery,
-        within: &[Within],
+        listed: &[&str],
         column: DatalibNodeColumn,
         utc: &str,
     ) -> Result<usize, RepoError>;

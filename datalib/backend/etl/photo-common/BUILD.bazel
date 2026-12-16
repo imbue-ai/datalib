@@ -29,4 +29,5 @@ rust_test(
     size = "small",
     crate = ":datalib_etl_photo_common",
     edition = "2021",
+    deps = ["//datalib/backend/handle:datalib_handle"],
 )

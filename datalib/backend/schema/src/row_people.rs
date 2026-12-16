@@ -42,6 +42,10 @@ pub enum PersonRole {
     /// row's `Participant` terms, which its render rolls up from the
     /// messages.
     Subject,
+    /// Invited to an event, whatever they answered.
+    Guest,
+    /// Shown in a photo: tagged on their face, or by a person keyword.
+    Pictured,
     /// Reacted to it, with the name shown beside the reaction.
     Reacted,
     /// On a document's own row: a handle the account that holds the
@@ -68,6 +72,8 @@ impl PersonRole {
             PersonRole::Bcc => Some(SearchTermKind::Bcc),
             PersonRole::Mentioned => Some(SearchTermKind::Mention),
             PersonRole::Subject => Some(SearchTermKind::Subject),
+            PersonRole::Guest => Some(SearchTermKind::Participant),
+            PersonRole::Pictured => Some(SearchTermKind::Pictured),
             PersonRole::Reacted | PersonRole::Account => None,
         }
     }
@@ -99,15 +105,18 @@ impl RowPerson {
         })
     }
 
-    /// The term this person gives the row: their handle; for a subject
-    /// with none, the name shown, which is what the Subject cell draws.
+    /// The term this person gives the row: their handle; for a subject,
+    /// a guest or someone in a photo with none, the name shown, which is
+    /// what the page draws.
     /// A recipient or a mention with no handle has nothing to match
     /// exactly, and gives none; a reactor and the account give none.
     pub fn term(&self) -> Option<SearchTerm> {
         let kind = self.role.term_kind()?;
         let value = match (&self.handle, self.role) {
             (Some(handle), _) => handle.clone(),
-            (None, PersonRole::Subject) => self.name.clone()?,
+            (None, PersonRole::Subject | PersonRole::Guest | PersonRole::Pictured) => {
+                self.name.clone()?
+            }
             (None, _) => return None,
         };
         Some(SearchTerm::new(kind, value))

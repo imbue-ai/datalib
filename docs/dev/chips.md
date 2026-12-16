@@ -282,6 +282,21 @@ A card that uses it lists it, `ChipMenu` and `chip.css` in its
 puts their styles in the document (`documentStyles.ts::adoptStyles`) and
 imports `chip.css`.
 
+## In an applet's card
+
+A component an applet contributes has none of the app's code, so the app
+mounts its card through `appletChips.ts::withChips`, which draws two
+things the card writes as the chips a document has, with the same clicks,
+drag and menu:
+
+- **a date**, `<time datetime="…">`, which then follows the clock, as the
+  photo card's Taken does. A `datetime` the chip cannot read stays as
+  written;
+- **a person**, a link whose href names a handle
+  (`<a href="datalib:handle/lightroom/<uuid>">Deanna Troi</a>`), which
+  then follows your contacts. The photo card writes one for each person
+  tagged in a photo, in its People row and under the box on their face.
+
 ## In the Library tree and the breadcrumbs
 
 The breadcrumbs over a tab's view are where the view lives in the
@@ -454,12 +469,6 @@ distance.
 plain words (`datalib_etl_render::blocks::words`), which hold each instant
 as its stamp, and `dates.ts::datesInText` shows it as a chip's text would.
 A day keeps the render's words: it reads the same in every zone.
-
-**An applet's card writes a date as `<time datetime="…">`.** A
-component has none of the app's code, so the app mounts its card
-through `appletDates.ts::withDateChips`, which draws each `<time>` as
-this chip, as the photo card's Taken is; that is how its dates follow
-the clock. A `datetime` the chip cannot read stays as written.
 
 **A date in the search field is one too.** A value of a key that takes
 dates (`after:`, `before:`) that reads as a day or an instant is drawn

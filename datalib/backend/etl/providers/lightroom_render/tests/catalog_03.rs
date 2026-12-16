@@ -105,6 +105,19 @@ fn terms(b: &Built, kind: SearchTermKind) -> Vec<String> {
     out
 }
 
+/// The terms the people on the row give it.
+fn pictured(b: &Built) -> Vec<String> {
+    let people = b.row.as_ref().expect("a row").people().unwrap();
+    let mut out: Vec<String> = people
+        .iter()
+        .filter_map(|p| p.term())
+        .filter(|t| t.kind == SearchTermKind::Pictured)
+        .map(|t| t.value)
+        .collect();
+    out.sort();
+    out
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn every_photo_becomes_a_document_row() {
     let photos = photos(None).await;
@@ -218,9 +231,11 @@ async fn faces_keyword_trees_and_albums() {
     assert_eq!(band.offset_from, Some(OffsetFrom::CreateDate));
     assert_eq!(band.albums, ["Helden", "Quick Collection"]);
     let band_row = &photos["1_Live_Krone_2013_dth_1.jpg"];
-    assert_eq!(
-        terms(band_row, SearchTermKind::Pictured),
-        names.iter().map(|n| n.to_string()).collect::<Vec<_>>()
+    let found_by = pictured(band_row);
+    assert_eq!(found_by.len(), names.len(), "each their own: {found_by:?}");
+    assert!(
+        found_by.iter().all(|h| h.starts_with("lightroom:")),
+        "by the uuid of their keyword: {found_by:?}"
     );
     assert_eq!(
         terms(band_row, SearchTermKind::Collection),
