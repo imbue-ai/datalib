@@ -58,6 +58,7 @@ pub fn build_friends(friends: &[(String, Value)], owner: &Owner) -> Vec<ContactD
                 .map(|s| vec![Detail::new("Friends since", s)])
                 .unwrap_or_default();
             ContactDoc {
+                differs_in: Vec::new(),
                 contact: person,
                 doc_uuid: id.uuid,
                 group_label: GROUP_LABEL.to_string(),

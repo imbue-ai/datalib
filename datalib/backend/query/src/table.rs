@@ -33,7 +33,6 @@ pub trait SearchTable: 'static {
     const RANGE: Option<Self::Column>;
     /// `is:<word>` keeps the rows where the column is true.
     const FLAGS: &'static [(&'static str, Self::Column)];
-    const FREE_TEXT: FreeText<Self::Column>;
     /// The column a column sorts and groups by: itself, or a twin whose
     /// text order is the order a person means (`created_at`, as the
     /// source wrote it, by `created_at_utc`).
@@ -62,16 +61,6 @@ impl<C> PartialEq for SearchKey<C> {
 }
 
 impl<C> Eq for SearchKey<C> {}
-
-/// What text outside any `key:` matches.
-#[derive(Debug, PartialEq, Eq)]
-pub enum FreeText<C: 'static> {
-    /// The words go to the search index, which ranks the rows; SQL never
-    /// sees them.
-    Ranked,
-    /// A case-insensitive substring of any of these columns.
-    Like(&'static [C]),
-}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Direction {

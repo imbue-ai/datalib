@@ -103,7 +103,7 @@ impl Listing {
                     kinds.join(", ")
                 ),
             )
-            .severity(Severity::Info),
+            .severity(Severity::Warning),
             Some(render_version),
         ))
     }

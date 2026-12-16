@@ -23,7 +23,7 @@ use super::parse::{DocRenderUnit, ParsedBeeper};
 
 /// Bump when what this crate writes for a document changes, so that the
 /// documents already stored are rendered again.
-pub const RENDER_VERSION: u32 = 15;
+pub const RENDER_VERSION: u32 = 16;
 
 #[derive(Debug, Default, Clone)]
 pub struct RenderSummary {

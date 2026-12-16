@@ -14,7 +14,7 @@ use datalib_etl_render::grid_index::RenderedDocument;
 use datalib_etl_render::inputs::{keys_reading, RawRange, RenderUnit, RenderUnits};
 use datalib_handle::Handle;
 use datalib_schema::data_nodes::{DataNodeRow, Lineage};
-use datalib_schema::problems::{Problem, Reason, Severity};
+use datalib_schema::problems::{Problem, Reason};
 
 use datalib_etl_contacts::ingest::schema_raw::member_uid;
 
@@ -24,7 +24,7 @@ use datalib_schema::providers::Provider;
 
 /// Bump when what this crate writes for a document changes, so that the
 /// documents already stored are rendered again.
-pub const RENDER_VERSION: u32 = 25;
+pub const RENDER_VERSION: u32 = 26;
 
 /// Every card by `(address book, UID)`, for a group to name its members:
 /// a group's `MEMBER` names a card in the group's own book.
@@ -170,17 +170,7 @@ fn one_per_card(cards: Vec<(bool, ContactDoc)>) -> Vec<(bool, ContactDoc)> {
             ..c.clone()
         };
         if says(&copy.contact) != says(&card.contact) {
-            card.problems.push(
-                Problem::lossy_explained(
-                    "one card per UID",
-                    None,
-                    &format!(
-                        "{} holds this card too, and its copy says something else; that copy is not shown",
-                        copy.group_label
-                    ),
-                )
-                .severity(Severity::Info),
-            );
+            card.differs_in.push(copy.group_label);
         }
     }
     out
@@ -361,6 +351,7 @@ fn normalize(
         (None, None) => None,
     };
     ContactDoc {
+        differs_in: Vec::new(),
         contact: person,
         doc_uuid: id.uuid,
         group_label: contact.addressbook.clone(),
@@ -869,25 +860,13 @@ mod tests {
             vec![ids::addressbook("tng_contacts", "acct!/books/ready-room/").uuid]
         );
         assert_eq!(card.inputs.len(), 4, "both copies' rows: {:?}", card.inputs);
-        assert!(card.problems.is_empty());
+        assert!(card.differs_in.is_empty());
 
         let other = ParsedContact {
             title: Some("Admiral".to_string()),
             ..ready_room
         };
         let one = one_per_card(vec![doc(&bridge), doc(&other)]);
-        let notes: Vec<(&str, Option<Severity>)> = one[0]
-            .1
-            .problems
-            .iter()
-            .map(|p| (p.sample.as_str(), p.severity))
-            .collect();
-        assert_eq!(
-            notes,
-            vec![(
-                "Ready room holds this card too, and its copy says something else; that copy is not shown",
-                Some(Severity::Info)
-            )]
-        );
+        assert_eq!(one[0].1.differs_in, ["Ready room"]);
     }
 }

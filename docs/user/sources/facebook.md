@@ -280,7 +280,8 @@ problem. The newest `sync_runs` row says how the last read ended.
    (`<data_root>/<source id>/render_markdown/indexed_markdown.doltlite_db`):
 
    ```sql
-   SELECT severity, field, sample, count(*) FROM problems
+   SELECT p.severity, p.code, n.name, count(*)
+     FROM problem_nodes p JOIN datalib_nodes n ON n.uuid = p.uuid
     GROUP BY 1, 2, 3 ORDER BY 4 DESC
    ```
 

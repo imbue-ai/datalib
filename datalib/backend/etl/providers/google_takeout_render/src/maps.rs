@@ -5,7 +5,7 @@
 use std::collections::HashMap;
 
 use datalib_etl::bulk::BulkUpsertable;
-use datalib_etl_chat_common::findings::{noted, shape_of, unread_keys};
+use datalib_etl_chat_common::findings::{shape_of, unread_keys};
 use datalib_etl_doc_common::{drawn, Block, Inline, Marks};
 use datalib_etl_google_takeout::ingest::schema_raw::{
     MapsReviewRow, MapsSavedListRow, MapsSavedPlaceRow,
@@ -134,7 +134,7 @@ fn review(source_id: &str, row: &Row, inputs: &Inputs) -> Node {
     let props = &row.payload["properties"];
     let mut problems = feature_findings(&row.payload, REVIEW_KEYS);
     let (id, reviewed) = dated(source_id, ids::KIND_MAPS_REVIEW, row, &mut problems);
-    let comment = comment(props, &mut problems);
+    let comment = comment(props);
 
     let mut line: Vec<Inline> = rating(props)
         .map(|s| Inline::plain(&s))
@@ -198,7 +198,7 @@ fn starred_place(source_id: &str, row: &Row, inputs: &Inputs) -> Node {
     let place = Place::of(&row.payload);
     let mut problems = feature_findings(&row.payload, SAVED_KEYS);
     let (id, starred) = dated(source_id, ids::KIND_MAPS_SAVED_PLACE, row, &mut problems);
-    let comment = comment(&row.payload["properties"], &mut problems);
+    let comment = comment(&row.payload["properties"]);
     let mut says = place.location();
     says.extend(starred.as_deref().map(starred_line));
     says.extend(comment);
@@ -278,12 +278,6 @@ fn list_entry(source_id: &str, nth: usize, row: &Row, known: &Known<'_>, inputs:
     }
     if let Some(tags) = str_at(cells, "/Tags") {
         says.push(para(format!("Tags: {tags}")));
-    }
-    if place.name.is_none() && says.is_empty() {
-        problems.push(noted(
-            "row",
-            &format!("a list entry with nothing to show: {}", shape_of(cells)),
-        ));
     }
     says.extend(same_place.iter().filter_map(|p| p.line(source_id)));
     Node {
@@ -646,19 +640,8 @@ fn feature_findings(feature: &Value, read: &[&str]) -> Vec<Problem> {
 /// `Comment` is the sentence Google writes where it has no location for
 /// the place: a note on the record, not text. Anything else there would
 /// be something written about the place, and is drawn.
-fn comment(props: &Value, problems: &mut Vec<Problem>) -> Vec<Block> {
-    let Some(c) = str_at(props, "/Comment") else {
-        return Vec::new();
-    };
-    if NO_LOCATION.contains(&c) {
-        problems.push(noted("Comment", "Google has no location for this place"));
-        return Vec::new();
-    }
-    problems.push(noted(
-        "Comment",
-        "a Comment that is not Google's no-location sentence",
-    ));
-    words(Some(c))
+fn comment(props: &Value) -> Vec<Block> {
+    words(str_at(props, "/Comment").filter(|c| !NO_LOCATION.contains(c)))
 }
 
 /// The questions Maps asked after the review, each with what was
@@ -855,7 +838,7 @@ mod tests {
         let said = body(document);
         assert!(said.starts_with("★★☆☆☆ · Reviewed"), "{said}");
         assert!(!said.contains("No location"), "{said}");
-        assert_eq!(document.problems.len(), 1, "{:?}", document.problems);
+        assert!(document.problems.is_empty(), "{:?}", document.problems);
     }
 
     #[test]

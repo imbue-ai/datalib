@@ -40,6 +40,7 @@ fn avatar(initials: &str) -> Photo {
 
 fn doc(n: u8, contact: NormalizedContact, group_label: &str) -> ContactDoc {
     ContactDoc {
+        differs_in: Vec::new(),
         contact,
         doc_uuid: format!("00000000-0000-4000-8000-0000000000{n:02}"),
         group_label: group_label.to_string(),

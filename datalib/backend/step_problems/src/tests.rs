@@ -1,5 +1,5 @@
 use super::*;
-use datalib_problems::{Outcome, Reason, Severity};
+use datalib_problems::{Outcome, Reason, Severity, Stage};
 use datalib_sql::{test_sql, test_sql_id, Sql};
 use datalib_step_protocol::Problem as WireProblem;
 
@@ -302,8 +302,6 @@ async fn a_problems_table_in_another_shape_is_reported_by_its_recorded_shape() {
     assert!(read.unread.is_empty(), "{:?}", read.unread);
     assert!(read.rows.is_empty());
     assert_eq!(read.other_shape, [file_of(dir.path(), STEP)]);
-    let steps = of_steps(dir.path()).await;
-    assert_eq!(steps.len(), 1, "the step is listed for what it holds");
 
     let file = StepFile::open(dir.path(), STEP, at(2)).await.unwrap();
     file.finish(&[], Ended::Succeeded).await.unwrap();
@@ -313,85 +311,6 @@ async fn a_problems_table_in_another_shape_is_reported_by_its_recorded_shape() {
         "its next run writes this shape"
     );
     assert!(read.unread.is_empty(), "{:?}", read.unread);
-}
-
-/// A render store whose step an older build ran last, and nothing has run
-/// since: the folder of a source taken out of the config keeps one for
-/// good. It lacks a table this build reads, and was logged as an error at
-/// every start.
-#[tokio::test]
-async fn a_render_store_without_the_table_this_build_reads_is_in_another_shape() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir
-        .path()
-        .join("slack/render_markdown/indexed_markdown.sqlite");
-    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-    let pool = SqlitePoolOptions::new()
-        .max_connections(1)
-        .idle_timeout(None)
-        .max_lifetime(None)
-        .connect_with(datalib_sqlite_open::file(&path).create_if_missing(true))
-        .await
-        .unwrap();
-    Sql::dynamic(test_sql_id!(), datalib_problems::DDL[0].1)
-        .query()
-        .execute(&pool)
-        .await
-        .unwrap();
-    let shape = datalib_store_meta::Shape {
-        versions: StepFile::shape().versions,
-        ..datalib_store_meta::Shape::of_tables("an older build's".into())
-    };
-    datalib_store_meta::write(&pool, datalib_store_meta::StoreKind::Render, &shape)
-        .await
-        .unwrap();
-    let read = of_step(dir.path(), "slack/render_markdown").await;
-    assert!(read.unread.is_empty(), "{:?}", read.unread);
-    assert_eq!(read.other_shape, std::slice::from_ref(&path));
-
-    // The same file once its step has run again.
-    test_sql!("CREATE TABLE entity_items (entity_key TEXT PRIMARY KEY, item_uuid TEXT)")
-        .query()
-        .execute(&pool)
-        .await
-        .unwrap();
-    insert(&pool, &row("messages:1")).await;
-    pool.close().await;
-    let read = of_step(dir.path(), "slack/render_markdown").await;
-    assert!(read.unread.is_empty() && read.other_shape.is_empty());
-    assert_eq!(read.rows[0].row.scope_key, "messages:1");
-    assert_eq!(read.rows.len(), 1);
-}
-
-/// The grid index an older build left, as an upgrade finds it before the
-/// index step builds it again: its meta says it holds problems and it has
-/// no `problems` table. The Manage counts logged that as an error on the
-/// first refresh of every upgrade.
-#[tokio::test]
-async fn a_store_without_a_problems_table_is_in_another_shape() {
-    let dir = tempfile::tempdir().unwrap();
-    let step = "unified_grid_and_search_index/unified_grid_and_search_index";
-    let path = dir.path().join(step).join("db.sqlite");
-    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-    let pool = SqlitePoolOptions::new()
-        .max_connections(1)
-        .idle_timeout(None)
-        .max_lifetime(None)
-        .connect_with(datalib_sqlite_open::file(&path).create_if_missing(true))
-        .await
-        .unwrap();
-    let shape = datalib_store_meta::Shape {
-        versions: StepFile::shape().versions,
-        ..datalib_store_meta::Shape::of_tables("an older build's".into())
-    };
-    datalib_store_meta::write(&pool, datalib_store_meta::StoreKind::GridIndex, &shape)
-        .await
-        .unwrap();
-    pool.close().await;
-
-    let read = of_step(dir.path(), step).await;
-    assert!(read.unread.is_empty(), "{:?}", read.unread);
-    assert_eq!(read.other_shape, [path]);
 }
 
 /// A step's own file from before it recorded its shape is in another

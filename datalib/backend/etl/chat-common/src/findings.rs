@@ -1,7 +1,7 @@
 //! What a render reports about a record it read from someone else's
-//! export: the keys it left unread, by shape, and findings that cost the
-//! record nothing. A sample is the value's shape, never its content, so a
-//! person can read the problems table of a private export.
+//! export: the keys it left unread, by shape. A sample is the value's
+//! shape, never its content, so a person can read the problems of a
+//! private export.
 
 use datalib_schema::problems::{Problem, Reason, Severity};
 use serde_json::Value;
@@ -48,12 +48,6 @@ pub fn shape_of(v: &Value) -> String {
             format!("object{{{}}}", keys.join(","))
         }
     }
-}
-
-/// A finding about a record that cost it nothing, worth counting on a
-/// real export.
-pub fn noted(field: &str, explanation: &str) -> Problem {
-    Problem::explained(Reason::Noted, Some(field.to_string()), explanation).severity(Severity::Info)
 }
 
 #[cfg(test)]
