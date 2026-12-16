@@ -16,6 +16,7 @@ pub const KIND_USER: &str = "user";
 pub const KIND_PEOPLE: &str = "people";
 pub const KIND_HEADING: &str = "heading";
 pub const KIND_SLIDE: &str = "slide";
+pub const KIND_PART: &str = "part";
 
 const IDS: Minter = Minter::new(ID_NAMESPACE, RecordStampPrecision::Millis);
 
@@ -71,6 +72,16 @@ pub fn slide(source_id: &str, file_id: &str, object_id: &str) -> Identity {
     )
 }
 
+/// A part of the file `file_id`'s document Datalib composes, by what it
+/// is: `["opening"]`, `["unplaced"]`, or `["after", comment_id]` for the
+/// text that goes on after a comment thread. No stamp: a part has no
+/// time of its own.
+pub fn part(source_id: &str, file_id: &str, what: &[&str]) -> Identity {
+    let mut key = vec![file_id];
+    key.extend_from_slice(what);
+    IDS.mint(source_id, KIND_PART, composite_key(&key), None)
+}
+
 /// `comment_key` is the raw store's, `{file}#{comment}`.
 pub fn comment(source_id: &str, comment_key: &str, created_time: Option<&str>) -> Identity {
     IDS.mint(
@@ -107,6 +118,7 @@ mod tests {
             people("src"),
             comment("src", "1Log#AAA", at),
             reply("src", "1Log#AAA#BBB", at),
+            part("src", "1Log", &["after", "AAA"]),
         ] {
             assert_eq!(
                 got.uuid,

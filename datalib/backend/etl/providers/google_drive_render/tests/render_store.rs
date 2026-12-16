@@ -393,6 +393,7 @@ async fn a_doc_in_the_store_renders_with_its_image_and_its_thread() {
         vec![
             ("Google Doc", Some("email:picard@enterprise.test")),
             ("Heading", None),
+            ("Opening", None),
             ("Google Doc Comment", Some("google:name/Geordi La Forge")),
         ]
     );
@@ -507,9 +508,24 @@ fn a_doc_sits_in_its_folder_and_its_threads_inside_it() {
     .unwrap();
     // kind, name, is a place, parent
     type Role<'a> = (&'a str, Option<&'a str>, bool, Option<&'a str>);
-    // The Doc's heading is a row of its own; this thread quotes nothing,
-    // so it sits in the Doc rather than in the heading.
-    let rows: Vec<_> = md.rows.iter().filter(|r| r.kind != "Heading").collect();
+    // The Doc's heading and its opening are rows of their own; this
+    // thread quotes nothing, so it sits in the group of threads tied to
+    // no text rather than in the heading.
+    let rows: Vec<_> = md
+        .rows
+        .iter()
+        .filter(|r| !["Heading", "Opening", "Part"].contains(&r.kind.as_str()))
+        .collect();
+    let unplaced = md
+        .rows
+        .iter()
+        .find(|r| r.name.as_deref() == Some("Comments not tied to the text"))
+        .expect("the group of threads tied to no text");
+    assert_eq!(
+        unplaced.parent_uuid.as_deref(),
+        Some(md.document_uuid.as_str())
+    );
+    let unplaced = Some(unplaced.uuid.as_str());
     let nodes: Vec<_> = rows.iter().take(2).collect();
     let roles: Vec<Role> = nodes
         .iter()
@@ -534,7 +550,7 @@ fn a_doc_sits_in_its_folder_and_its_threads_inside_it() {
                 false,
                 Some(folder.as_str())
             ),
-            ("Google Doc Comment", Some("Warp core?"), false, Some(file)),
+            ("Google Doc Comment", Some("Warp core?"), false, unplaced),
         ]
     );
     assert_eq!(nodes[1].uuid, thread);
@@ -553,7 +569,7 @@ fn a_doc_sits_in_its_folder_and_its_threads_inside_it() {
         at,
         vec![
             (folder, Some(file), folder),
-            (Some(file), Some(file), folder),
+            (unplaced, Some(file), folder),
             (Some(thread), Some(file), folder),
         ]
     );

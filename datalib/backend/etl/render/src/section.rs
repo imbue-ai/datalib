@@ -222,7 +222,8 @@ pub fn order_keys(document_uuid: &str, sections: &[Section]) -> anyhow::Result<V
 /// What in `sections` is not the body of one of the document's nodes,
 /// `nodes` being their uuids: a piece names a node of its document, no
 /// node has two pieces, and a piece names the document itself only where
-/// it is the document's one piece.
+/// it is the document's one piece. A fold's opening or close that says
+/// nothing and names no node is a mark of where the fold is, not a piece.
 pub fn not_node_bodies(document_uuid: &str, sections: &[Section], nodes: &[&str]) -> Vec<String> {
     let mut seen: HashMap<&str, usize> = HashMap::new();
     let mut out = Vec::new();
@@ -238,6 +239,9 @@ pub fn not_node_bodies(document_uuid: &str, sections: &[Section], nodes: &[&str]
         }
     }
     for (i, s) in sections.iter().enumerate() {
+        if s.fold.is_some() && s.uuid.is_none() && s.says.is_empty() {
+            continue;
+        }
         let what = match (&s.fold, &s.uuid) {
             (Some(Fold::Open { .. }), _) => "a fold's opening",
             (Some(Fold::Close), _) => "a fold's close",

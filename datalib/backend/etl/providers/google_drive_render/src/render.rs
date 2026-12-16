@@ -16,6 +16,7 @@ use datalib_etl_render::front_matter::Front;
 use datalib_etl_render::grid_index::RenderedDocument;
 use datalib_etl_render::inputs::Inputs;
 use datalib_etl_render::kinds::HEADING;
+use datalib_etl_render::parts;
 use datalib_etl_render::section::{msg_class, Section, PAGE_PART};
 use datalib_etl_render::title::{first_line_name, Title};
 use datalib_handle::Handle;
@@ -37,7 +38,7 @@ use crate::{doc, sheet, slide};
 
 /// Bump when what this crate writes for a document changes, so that the
 /// documents already stored are rendered again.
-pub const RENDER_VERSION: u32 = 21;
+pub const RENDER_VERSION: u32 = 22;
 
 pub const SOURCE_LABEL: &str = "Google Drive";
 
@@ -116,8 +117,14 @@ pub fn render_file(
     };
 
     let front = file.front();
-    let mut sections = vec![Section::says(None, vec![file.head()])];
-    sections.extend(interleave(&body.blocks, &threads, &placed, &headings));
+    let laid = interleave(
+        &file,
+        &body.blocks,
+        &threads,
+        &placed,
+        &headings,
+        &tree.inside,
+    );
 
     let mut problems: Vec<ProblemRow> = Vec::new();
     let mut rows: Vec<DatalibNode> = Vec::new();
@@ -125,11 +132,17 @@ pub fn render_file(
     for (node, part) in headings.parts(body.blocks.len()) {
         rows.extend(file.heading_row(node, &text_of(&body.blocks[part]), &mut problems));
     }
+    for (node, text) in &laid.composed {
+        rows.extend(file.heading_row(node, text, &mut problems));
+    }
     let firsts = first_comment_indexes(&threads, &placed);
     for ((t, first), at) in threads.iter().zip(firsts).zip(&placed) {
         let in_part = match at {
             Some(at) => headings.holding(*at, &tree.inside),
-            None => &tree.inside,
+            None => laid
+                .unplaced
+                .as_ref()
+                .expect("an unplaced thread is in its group"),
         };
         let thread = file.thread_node(t, in_part);
         rows.extend(comment_rows_of(
@@ -194,7 +207,7 @@ pub fn render_file(
         render_version: RENDER_VERSION,
         rows,
         front,
-        sections,
+        sections: laid.sections,
         edges: Vec::new(),
         contact: None,
         filings: tree.filings,
@@ -276,16 +289,31 @@ fn text_of(blocks: &[Block]) -> String {
         .join("\n")
 }
 
+/// The document's pieces, and the nodes Datalib composes for them.
+struct Laid {
+    sections: Vec<Section>,
+    /// The opening, each run of text that goes on after a comment thread,
+    /// and the group of threads tied to no text, with their search words.
+    composed: Vec<(DataNodeRow, String)>,
+    /// Where the threads tied to no text sit, when there are any.
+    unplaced: Option<Lineage>,
+}
+
 /// The body with each thread after the block it was made on; threads
-/// placed nowhere go at the end, under a heading of their own. A
-/// heading's part is boxed under its node, so a link to the heading
-/// opens the Doc there, up to the next heading or the first thread in it.
+/// placed nowhere go at the end, in a group of their own. Every piece is
+/// one node's body: the title and the text above the first heading are
+/// the opening's, a heading's part up to the first thread in it is the
+/// heading's, boxed so a link to it opens the Doc there, and the text
+/// that goes on after a thread is a part named for that thread.
 fn interleave(
+    file: &FileFacts,
     blocks: &[Block],
     threads: &[Thread],
     placed: &[Option<usize>],
     headings: &HeadingNodes,
-) -> Vec<Section> {
+    in_file: &Lineage,
+) -> Laid {
+    let (source_id, file_id) = (file.source_id.as_str(), file.file_id.as_str());
     let mut after: BTreeMap<usize, Vec<&Thread>> = BTreeMap::new();
     let mut unplaced: Vec<&Thread> = Vec::new();
     for (t, at) in threads.iter().zip(placed) {
@@ -295,43 +323,89 @@ fn interleave(
         }
     }
     let class = msg_class(Provider::GoogleDrive, &[PAGE_PART]);
-    let piece = |part: Range<usize>| {
-        let node = headings.starting_at(part.start);
-        let says = drawn(&blocks[part]);
-        match node {
-            Some(node) => Section::in_box(&node.uuid, class.clone(), says),
-            None => Section::says(None, says),
-        }
+    let mut laid = Laid {
+        sections: Vec::new(),
+        composed: Vec::new(),
+        unplaced: None,
     };
-    let mut out = Vec::new();
+    let opening = parts::opening(
+        ids::part(source_id, file_id, &["opening"]),
+        source_id,
+        in_file,
+    );
+    let open = |laid: &mut Laid, part: Range<usize>| {
+        let mut says = vec![file.head()];
+        says.extend(drawn(&blocks[part.clone()]));
+        let text = [file.title.as_str(), &text_of(&blocks[part])].join("\n");
+        laid.sections.push(Section::says(Some(&opening.uuid), says));
+        laid.composed.push((opening.clone(), text));
+    };
+    let piece = |laid: &mut Laid, part: Range<usize>, follows: Option<&Thread>| {
+        if let Some(node) = headings.starting_at(part.start) {
+            let says = drawn(&blocks[part]);
+            laid.sections
+                .push(Section::in_box(&node.uuid, class.clone(), says));
+            return;
+        }
+        let Some(t) = follows else {
+            return open(laid, part);
+        };
+        let text = text_of(&blocks[part.clone()]);
+        let id = ids::part(source_id, file_id, &["after", &t.comment_id]);
+        let holding = headings.outline.iter().rposition(|h| h.at <= part.start);
+        let sort_key = format!("{:010}.{:010}", holding.map_or(0, |i| i + 1), part.start);
+        let name = first_line_name(&text).unwrap_or_else(|| "Text".to_string());
+        let node = parts::named(
+            id,
+            source_id,
+            headings.holding(part.start, in_file),
+            &name,
+            &sort_key,
+        );
+        laid.sections
+            .push(Section::says(Some(&node.uuid), drawn(&blocks[part])));
+        laid.composed.push((node, text));
+    };
+    if headings.starting_at(0).is_some() || blocks.is_empty() {
+        open(&mut laid, 0..0);
+    }
     let mut pending: Vec<&Thread> = Vec::new();
+    let mut follows: Option<&Thread> = None;
     let mut start = 0;
     for i in 0..blocks.len() {
         if i > start && headings.starting_at(i).is_some() {
-            out.push(piece(start..i));
+            piece(&mut laid, start..i, follows);
             start = i;
         }
         pending.extend(after.remove(&i).unwrap_or_default());
         if pending.is_empty() {
             continue;
         }
-        out.push(piece(start..i + 1));
+        piece(&mut laid, start..i + 1, follows);
         for t in pending.drain(..) {
-            out.extend(comments::sections(t));
+            laid.sections.extend(comments::sections(t));
+            follows = Some(t);
         }
         start = i + 1;
     }
     if start < blocks.len() {
-        out.push(piece(start..blocks.len()));
+        piece(&mut laid, start..blocks.len(), follows);
     }
     if !unplaced.is_empty() {
-        let title = blocks::heading(2, "Comments not tied to the text");
-        out.push(Section::says(None, vec![title]));
+        let name = "Comments not tied to the text";
+        let id = ids::part(source_id, file_id, &["unplaced"]);
+        let group = parts::named(id, source_id, in_file, name, "9 unplaced");
+        laid.sections.push(Section::says(
+            Some(&group.uuid),
+            vec![blocks::heading(2, name)],
+        ));
+        laid.unplaced = Some(in_file.below(&group));
+        laid.composed.push((group, name.to_string()));
         for t in unplaced {
-            out.extend(comments::sections(t));
+            laid.sections.extend(comments::sections(t));
         }
     }
-    out
+    laid
 }
 
 /// What a file that renders is: a Doc, a Sheet or a deck.
@@ -610,7 +684,7 @@ fn comment_rows_of(
 mod tests {
     use super::*;
     use datalib_etl_doc_common::Inline;
-    use datalib_etl_render::section::join;
+    use datalib_etl_render::section::{join, not_node_bodies};
     use datalib_id::composite_key;
     use serde_json::json;
 
@@ -634,6 +708,16 @@ mod tests {
 
     fn headings_of(blocks: &[Block]) -> HeadingNodes {
         doc_headings("src", "f", blocks, &Lineage::top())
+    }
+
+    fn file() -> FileFacts {
+        let entry = json!({"name": "Log", "mimeType": "application/vnd.google-apps.document"});
+        FileFacts::of("src", "f", &entry, &Value::Null).unwrap()
+    }
+
+    fn laid(b: &[Block], t: &[Thread], headings: &HeadingNodes) -> Laid {
+        let placed = comments::place(t, b);
+        interleave(&file(), b, t, &placed, headings, &Lineage::top())
     }
 
     fn thread(source: &str, key: &str, quote: &str) -> Thread {
@@ -662,8 +746,7 @@ mod tests {
             para("Energize."),
         ];
         let t = vec![thread("src", "f#1", "Riker")];
-        let placed = comments::place(&t, &b);
-        let md = join(&interleave(&b, &t, &placed, &no_headings()));
+        let md = join(&laid(&b, &t, &no_headings()).sections);
         let list = md.find("- Riker\n- Worf\n\n<details").expect(&md);
         assert!(md[list..].contains("</details>\n\nEnergize.\n"), "{md}");
     }
@@ -679,7 +762,7 @@ mod tests {
         ];
         let placed = comments::place(&t, &b);
         assert_eq!(first_comment_indexes(&t, &placed), [2, 1, 0]);
-        let md = join(&interleave(&b, &t, &placed, &no_headings()));
+        let md = join(&laid(&b, &t, &no_headings()).sections);
         let at = |k: usize| md.find(&t[k].messages[0].id.uuid).expect(&md);
         assert!(at(2) < at(1) && at(1) < at(0), "{md}");
     }
@@ -688,10 +771,9 @@ mod tests {
     fn a_thread_placed_nowhere_goes_at_the_end() {
         let b = vec![para("Captain's log.")];
         let t = vec![thread("src", "f#1", "not in the text")];
-        let placed = comments::place(&t, &b);
-        let md = join(&interleave(&b, &t, &placed, &no_headings()));
+        let md = join(&laid(&b, &t, &no_headings()).sections);
         assert!(
-            md.starts_with("Captain's log.\n\n## Comments not tied to the text\n\n<details"),
+            md.contains("Captain's log.\n\n## Comments not tied to the text\n\n<details"),
             "{md}"
         );
     }
@@ -724,9 +806,8 @@ mod tests {
             para("Engage."),
         ];
         let t = vec![thread("src", "f#1", "Phaser on stun.")];
-        let placed = comments::place(&t, &b);
         let headings = headings_of(&b);
-        let sections = interleave(&b, &t, &placed, &headings);
+        let sections = laid(&b, &t, &headings).sections;
         let uuid = |name: &str| {
             let at = headings
                 .outline
@@ -739,7 +820,11 @@ mod tests {
             let uuid = uuid(name);
             sections.iter().find(|s| s.uuid == uuid).map(|s| s.md())
         };
-        assert_eq!(sections[0].md(), "Captain's log.\n\n");
+        assert!(
+            sections[0].md().ends_with("\n\nCaptain's log.\n\n"),
+            "{:?}",
+            sections[0].md()
+        );
         assert_eq!(
             part("Away team"),
             Some("# Away team\n\nPhaser on stun.\n\n".to_string())
@@ -752,6 +837,53 @@ mod tests {
             headings.nodes[1].parent_uuid,
             uuid("Away team"),
             "Bridge sits under Away team"
+        );
+    }
+
+    /// Every piece is one node's body: the title and the text above the
+    /// first heading are the opening's, the text that goes on after a
+    /// thread is a part in the heading it is in, and the threads tied to
+    /// no text sit in a group of their own.
+    #[test]
+    fn every_piece_is_one_nodes_body() {
+        let b = vec![
+            para("Captain's log."),
+            heading(1, "Away team"),
+            para("Phaser on stun."),
+            para("Beam down."),
+        ];
+        let t = vec![
+            thread("src", "f#1", "Phaser on stun."),
+            thread("src", "f#2", "not in the text"),
+        ];
+        let headings = headings_of(&b);
+        let laid = laid(&b, &t, &headings);
+        let mut nodes: Vec<&str> = headings.nodes.iter().map(|n| n.uuid.as_str()).collect();
+        nodes.extend(laid.composed.iter().map(|(n, _)| n.uuid.as_str()));
+        nodes.extend(
+            t.iter()
+                .flat_map(|t| &t.messages)
+                .map(|m| m.id.uuid.as_str()),
+        );
+        let strays = not_node_bodies(&file().id.uuid, &laid.sections, &nodes);
+        assert!(strays.is_empty(), "{strays:?}");
+        let named = |name: &str| {
+            laid.composed
+                .iter()
+                .map(|(n, _)| n)
+                .find(|n| n.name.as_deref() == Some(name))
+                .unwrap_or_else(|| panic!("no part {name}: {:?}", laid.composed))
+        };
+        assert_eq!(named("Opening").parent_uuid, None);
+        assert_eq!(
+            named("Beam down.").parent_uuid.as_deref(),
+            Some(headings.nodes[0].uuid.as_str()),
+            "the text after the thread is in Away team"
+        );
+        let group = named("Comments not tied to the text");
+        assert_eq!(
+            laid.unplaced.and_then(|l| l.parent_uuid).as_deref(),
+            Some(group.uuid.as_str())
         );
     }
 }
