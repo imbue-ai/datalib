@@ -21,6 +21,7 @@ use datalib_etl_render::grid_index::RenderedDocument;
 use datalib_etl_render::inputs::{Lookup, RenderUnit, RenderUnits};
 use datalib_etl_render::kinds::HEADING;
 use datalib_etl_render::message::MessageHeader;
+use datalib_etl_render::opening;
 use datalib_etl_render::section::{msg_class, Section, PAGE_PART};
 use datalib_etl_render::title::Title;
 use datalib_handle::Handle;
@@ -28,18 +29,19 @@ use datalib_schema::providers::Provider;
 use serde_json::Value;
 
 use super::datalib_nodes::{
-    comment_author_handle, gather_documents, heading_row, unmirrored_page_row, PageDocument,
+    comment_author_handle, gather_documents, part_row, unmirrored_page_row, PageDocument,
     ThreadDocument,
 };
 use super::enhanced;
 use super::parse::{in_trash, ParsedNotion};
 use super::tree;
 use datalib_etl_notion::ingest::db::TreeRow;
+use datalib_etl_notion::ingest::ids as notion_ids;
 use datalib_etl_notion::ingest::schema_raw::{remote_urls, TreeKind};
 
 /// Bump when what this crate writes for a document changes, so that the
 /// documents already stored are rendered again.
-pub const RENDER_VERSION: u32 = 31;
+pub const RENDER_VERSION: u32 = 32;
 pub fn notion_url(page_id: &str) -> String {
     format!("https://www.notion.so/{}", page_id.replace('-', ""))
 }
@@ -327,11 +329,12 @@ fn names_of(v: Option<&Value>) -> String {
         .unwrap_or_default()
 }
 
-/// A thread's front matter, and its sections: the head, then one per
-/// comment.
+/// A thread's front matter, and its sections: the head, the body of
+/// the node `opening` where there is any, then one per comment.
 fn thread_sections(
     stanza: &str,
     name: &str,
+    opening: &str,
     members: &[&Value],
     anchor: Option<&str>,
     author_of: &dyn Fn(&Value) -> Option<Handle>,
@@ -354,7 +357,10 @@ fn thread_sections(
             "The commented-on content has been deleted upstream.",
         ));
     }
-    let mut sections = vec![Section::says(None, drawn(&head))];
+    let mut sections = Vec::new();
+    if !head.is_empty() {
+        sections.push(Section::says(Some(opening), drawn(&head)));
+    }
     for c in members {
         let uuid = datalib_etl_notion::ingest::ids::comment(
             stanza,
@@ -380,6 +386,16 @@ fn thread_sections(
         sections.push(Section::in_box(&uuid, "msg msg--notion".to_string(), says));
     }
     (front, sections)
+}
+
+/// What `blocks` say, a line a block, for a node's search words.
+fn plain_text(blocks: &[Block]) -> String {
+    blocks
+        .iter()
+        .map(Block::text)
+        .filter(|t| !t.is_empty())
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 pub const NOT_MIRRORED: &str =
@@ -511,30 +527,39 @@ pub fn render_notion(
         top.extend(drawn(&blocks[..first_heading]));
         let mut rows = doc.rows.clone();
         let mut problems = doc.problems.clone();
-        // The page's text above its first heading is one block, its
-        // row's: a hit there lands on the page, and its front matter is
-        // layout around it. Each heading's part is a block of its own.
-        let page_row = rows
-            .iter()
-            .find(|r| r.is_document)
-            .map_or(document_uuid.clone(), |r| r.uuid.clone());
-        let mut sections = vec![Section::says(Some(&page_row), top)];
+        // The page's title and its text above its first heading are the
+        // opening's body, a node of its own; each heading's part is the
+        // heading's. Every page has one, so its id holds still when the
+        // first heading comes or goes.
+        let opening = opening::node(
+            notion_ids::opening(stanza, notion_ids::KIND_PAGE, page_uuid),
+            stanza,
+            inside,
+        );
+        let opening_text = std::iter::once(page_title.clone())
+            .chain(std::iter::once(plain_text(&blocks[..first_heading])))
+            .filter(|t| !t.is_empty())
+            .collect::<Vec<_>>()
+            .join("\n");
+        let mut sections = vec![Section::says(Some(&opening.uuid), top)];
+        rows.extend(part_row(
+            stanza,
+            page_uuid,
+            document_uuid,
+            &opening,
+            opening_text,
+            &mut problems,
+        ));
         let class = msg_class(Provider::Notion, &[PAGE_PART]);
         for (node, part) in headings.parts(blocks.len()) {
             let part = &blocks[part];
             sections.push(Section::in_box(&node.uuid, class.clone(), drawn(part)));
-            let text = part
-                .iter()
-                .map(Block::text)
-                .filter(|t| !t.is_empty())
-                .collect::<Vec<_>>()
-                .join("\n");
-            rows.extend(heading_row(
+            rows.extend(part_row(
                 stanza,
                 page_uuid,
                 document_uuid,
                 node,
-                text,
+                plain_text(part),
                 &mut problems,
             ));
         }
@@ -591,8 +616,28 @@ pub fn render_notion(
             .map(String::as_str);
         let emails = inputs.lookup("users", &parsed.user_emails);
         let author_of = |c: &Value| comment_author_handle(c, emails);
-        let (front, sections) = thread_sections(stanza, name, members, anchor, &author_of);
-        let rows = doc.rows.clone();
+        let opening = opening::node(
+            notion_ids::opening(stanza, notion_ids::KIND_DISCUSSION, discussion_uuid),
+            stanza,
+            &doc.inside,
+        );
+        let (front, sections) =
+            thread_sections(stanza, name, &opening.uuid, members, anchor, &author_of);
+        let mut rows = doc.rows.clone();
+        let mut problems = doc.problems.clone();
+        if sections
+            .iter()
+            .any(|s| s.uuid.as_deref() == Some(opening.uuid.as_str()))
+        {
+            rows.extend(part_row(
+                stanza,
+                discussion_uuid,
+                document_uuid,
+                &opening,
+                anchor.unwrap_or_default().to_string(),
+                &mut problems,
+            ));
+        }
         on_doc_complete(RenderedDocument {
             heading: None,
             text_hash_blake3: None,
@@ -608,7 +653,7 @@ pub fn render_notion(
             filings: Vec::new(),
             photos: Vec::new(),
             images: Vec::new(),
-            problems: doc.problems.clone(),
+            problems,
         })?;
         summary.render_units.push(RenderUnit {
             key: discussion_uuid.clone(),
@@ -663,7 +708,7 @@ mod tests {
         anchor: Option<&str>,
         author_of: &dyn Fn(&Value) -> Option<Handle>,
     ) -> String {
-        join(&thread_sections(stanza, name, members, anchor, author_of).1)
+        join(&thread_sections(stanza, name, "opening", members, anchor, author_of).1)
     }
 
     /// A page links an upload by its key, and the key resolves to the bytes
@@ -906,10 +951,10 @@ mod tests {
         (emitted, summary)
     }
 
-    /// A page's text is one block, keyed by the page's own row, so a hit on
-    /// the page lands on it.
+    /// A page's title and text are the body of its opening, a node of
+    /// its own under the page's, even with no heading after them.
     #[test]
-    fn a_page_is_one_block_keyed_by_its_row() {
+    fn a_pages_text_is_its_openings_body() {
         let parsed = ParsedNotion {
             pages: vec![top_page("Bridge")],
             tree: [top_row("Bridge")].into_iter().collect(),
@@ -919,9 +964,16 @@ mod tests {
         let [page] = &emitted[..] else {
             panic!("the page alone: {emitted:?}")
         };
-        let row = page.rows.iter().find(|r| r.is_document).expect("its row");
+        let own = page.rows.iter().find(|r| r.is_document).expect("its row");
+        let opening = page
+            .rows
+            .iter()
+            .find(|r| r.kind == "Opening")
+            .expect("its opening");
+        assert_eq!(opening.parent_uuid, Some(own.uuid.clone()));
+        assert_eq!(opening.document_uuid, Some(page.document_uuid.clone()));
         let shape: Vec<Option<&str>> = page.sections.iter().map(|s| s.uuid.as_deref()).collect();
-        assert_eq!(shape, [Some(row.uuid.as_str())]);
+        assert_eq!(shape, [Some(opening.uuid.as_str())]);
         assert!(
             page.sections[0].md().contains("Bridge"),
             "the title and text"
@@ -930,7 +982,7 @@ mod tests {
 
     /// A heading is a row under the heading above it, and its part of the
     /// page, up to the next heading, is a block boxed under that row; the
-    /// text above the first heading stays the page's.
+    /// text above the first heading is the opening's.
     #[test]
     fn a_heading_is_a_row_and_its_part_a_block_of_its_own() {
         let body = "Intro\n# Mission\nOrders\n## Day 1\nArrival\n# Crew\nWorf";
@@ -961,7 +1013,8 @@ mod tests {
             .iter()
             .map(|s| (s.uuid.as_deref(), s.md().trim_end().to_string()))
             .collect();
-        assert_eq!(shape[0].0, Some(own.uuid.as_str()));
+        let opening = page.rows.iter().find(|r| r.kind == "Opening");
+        assert_eq!(shape[0].0, opening.map(|r| r.uuid.as_str()));
         assert!(shape[0].1.ends_with("Intro"), "{shape:?}");
         assert_eq!(
             shape[1..],
@@ -1109,6 +1162,72 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// What a thread shows above its first comment is the body of its
+    /// opening, a node under the thread's; a thread with nothing there
+    /// has no opening, and each comment is its own node's body.
+    #[test]
+    fn a_threads_head_is_its_openings_body() {
+        let page = "b1d6e000-1701-4d00-8000-000000000001";
+        let comment = |disc: &str, deleted: bool| {
+            json!({
+                "id": format!("c-{disc}"),
+                "page_id": page,
+                "discussion_id": disc,
+                "created_time": "2369-04-15T01:00:00.000Z",
+                "original_content_deleted": deleted,
+                "display_name": {"resolved_name": "Data"},
+                "rich_text": [{"plain_text": "hi"}],
+            })
+        };
+        let parsed = ParsedNotion {
+            pages: vec![json!({
+                "id": page,
+                "object": "page",
+                "properties": {"title": {"type": "title", "title": [{"plain_text": "Handbook"}]}},
+            })],
+            comments: vec![comment("d-gone", true), comment("d-plain", false)],
+            ..Default::default()
+        };
+        let (emitted, _) = render(&parsed);
+        let thread = |disc: &str| {
+            emitted
+                .iter()
+                .find(|md| md.render_unit_key.as_deref() == Some(disc))
+                .unwrap_or_else(|| panic!("no thread {disc}"))
+        };
+        let shape = |md: &RenderedDocument| -> Vec<(String, Option<String>)> {
+            md.sections
+                .iter()
+                .map(|s| {
+                    let row = md
+                        .rows
+                        .iter()
+                        .find(|r| Some(r.uuid.as_str()) == s.uuid.as_deref())
+                        .unwrap_or_else(|| panic!("{:?} has no row", s.uuid));
+                    (row.kind.to_string(), row.parent_uuid.clone())
+                })
+                .collect()
+        };
+        let gone = thread("d-gone");
+        let own = gone.rows[0].uuid.clone();
+        assert_eq!(
+            shape(gone),
+            [
+                ("Opening".to_string(), Some(own.clone())),
+                ("Notion Comment".to_string(), Some(own)),
+            ]
+        );
+        assert!(gone.sections[0].md().contains("deleted upstream"));
+        let plain = thread("d-plain");
+        assert_eq!(
+            shape(plain),
+            [(
+                "Notion Comment".to_string(),
+                Some(plain.rows[0].uuid.clone())
+            )]
+        );
     }
 
     /// The quoted block leads the thread file, so a reader sees what

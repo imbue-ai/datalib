@@ -175,11 +175,12 @@ fn page_row(
         .build_or_record(stanza, &pid, RENDER_VERSION, problems)
 }
 
-/// A heading's row in the page `document_uuid`: its node, and the text
-/// of its part.
-pub(super) fn heading_row(
+/// The row of a part of the document `document_uuid`, a heading's or
+/// the opening's: its node, and the text of its part. `record_id` is
+/// the page or discussion a problem is filed against.
+pub(super) fn part_row(
     stanza: &str,
-    page_id: &str,
+    record_id: &str,
     document_uuid: &str,
     node: &DataNodeRow,
     text: String,
@@ -191,7 +192,7 @@ pub(super) fn heading_row(
         .source_label("Notion")
         .words(text)
         .document_uuid(Some(document_uuid.to_string()))
-        .build_or_record(stanza, page_id, RENDER_VERSION, problems)
+        .build_or_record(stanza, record_id, RENDER_VERSION, problems)
 }
 
 /// The row of a page this source does not mirror: what `tree` says of
@@ -365,6 +366,8 @@ pub struct ThreadDocument {
     pub inputs: Inputs,
     /// Its first row is the thread's node.
     pub rows: Vec<DatalibNode>,
+    /// Where the rows inside the thread sit.
+    pub inside: Lineage,
     /// See [`PageDocument::problems`].
     pub problems: Vec<ProblemRow>,
 }
@@ -513,6 +516,7 @@ pub fn gather_documents(parsed: &ParsedNotion, stanza: &str) -> Result<DocumentR
             &mut problems,
         );
         threads.push(ThreadDocument {
+            inside: at.inside.below(&thread_node),
             document_uuid,
             discussion_uuid: disc_id.clone(),
             page_uuid: page_id,

@@ -24,3 +24,7 @@ pub const COMPARISON: Kind = Kind::new("Comparison");
 pub const INDEX: Kind = Kind::new("Index");
 pub const STEP: Kind = Kind::new("Step");
 pub const SOURCE_DATA: Kind = Kind::new("Source Data");
+
+/// What a document shows above its first part, as a node of its own
+/// (`crate::opening`).
+pub const OPENING: Kind = Kind::new("Opening");
