@@ -12,7 +12,7 @@ repo="$(dirname "$here")"
 page="$here/index.html"
 
 mkdir -p "$out/icons"
-cp "$page" "$here/style.css" "$here"/images/* "$repo"/docs/assets/mission-{light,dark}.png "$out/"
+cp "$page" "$here/style.css" "$here"/images/* "$repo"/docs/assets/mission-light.png "$out/"
 
 for icon in $(grep -oE 'icons/[a-z_]+\.(svg|png)' "$page" | sort -u); do
   cp "$repo/datalib/ui/src/assets/${icon#icons/}" "$out/icons/"

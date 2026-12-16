@@ -16,9 +16,13 @@ fails when the page links to a file in this repo that is gone.
 - **The README is the source for what Datalib does.** The page says less of
   it, in shorter words, and links there. When a claim in the README's "What
   it's for" or "Get started" changes, change it here too.
+- **It looks like [Studio's page](https://imbue.com/product/studio)**: that
+  page's colours, rounded cards, melting header and Imbue wordmark. Imbue's
+  typefaces are licensed to imbue.com and this repo is public, so the font
+  stacks in `style.css` are the fallbacks that page names. Like that page,
+  it has no dark theme.
 - **No scripts, and nothing loaded from another site.** The page says so in
-  its footer, and its `Content-Security-Policy` holds it to that. The
-  headline is drawn as SVG paths, so there is no font to load either.
+  its footer, and its `Content-Security-Policy` holds it to that.
 - **Every claim has a source.** A statement about an outage links to the
   provider's own report, and says no more about the cause than it does. A
   prediction names who made it.
