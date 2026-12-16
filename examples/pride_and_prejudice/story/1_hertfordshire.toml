@@ -221,6 +221,16 @@ from = "jane"
 text = "Dear Lizzy! 🙈"
 
 [[beat]]
+kind = "review"
+at = 1811-10-16T11:20:00+00:00
+place = "meryton"
+stars = 3
+text = """A good floor, tolerable punch and three fiddles that keep time. Gentlemen
+are scarce: I sat out two dances for want of a partner, and was pronounced
+tolerable myself by one who would not ask me. Go for the fiddles."""
+answers = [["Atmosphere", 4], ["Wait time", "Two dances"]]
+
+[[beat]]
 kind = "email"
 id = "jane-dines-at-netherfield"
 at = 1811-11-12T09:10:00+00:00

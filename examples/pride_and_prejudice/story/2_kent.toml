@@ -447,6 +447,33 @@ from = "jane"
 text = "I am in the next room, Lizzy. I am coming now."
 
 [[beat]]
+kind = "review"
+at = 1812-04-16T15:10:00+00:00
+place = "hunsford"
+stars = 4
+text = """Everything here is neat and well contrived, and the owner will show you the
+whole of it, with the number of trees in the most distant clump. Note the
+shelves in the closet; they were Lady Catherine's own idea. It is at its best
+when he is in the garden, and he is encouraged to be in the garden a great deal."""
+answers = [["Service", 5]]
+
+[[beat]]
+kind = "review"
+at = 1812-04-16T15:32:00+00:00
+place = "rosings"
+stars = 2
+text = """Excellent dinners and a very fine staircase. You will be told what the
+chimney-piece cost, and the glazing of the windows, and how you should bring up
+your sisters. Walk in the grove instead: there is a sheltered path nobody else
+seems to value."""
+answers = [["Food", 5], ["Service", 4], ["Atmosphere", 1]]
+
+[[beat]]
+kind = "starred"
+at = 1812-04-22T19:20:00+00:00
+place = "windermere"
+
+[[beat]]
 kind = "photo"
 at = 1812-05-14T13:20:00+00:00
 image = "lydia_bonnet"
