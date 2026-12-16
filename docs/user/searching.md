@@ -342,7 +342,7 @@ The value can be:
 |---|---|
 | `place:` | where a photo was taken: a city or a landmark; or, given an [H3](https://h3geo.org) cell at any resolution (`place:86283082fffffff`), every row whose location falls in it |
 | `near:` | given an H3 cell, every row in it or in one of its six neighbours: what the photo card's "photos in this area" writes. `place:` with a cell can miss a row just inside the cell's edge, because H3's coarse cells do not exactly hold their finer ones; `near:` never does, and also finds some rows just outside |
-| `bbox:` | a box of longitude and latitude, `bbox:west,south,east,north` in degrees as GeoJSON orders it (`bbox:-122.52,37.70,-122.35,37.83`): every row located in it, and a few just outside, since the box is covered by H3 cells. A west greater than its east crosses the antimeridian. The places map's "Search this area" writes one |
+| `bbox:` | a box of longitude and latitude, `bbox:west,south,east,north` in degrees as GeoJSON orders it (`bbox:-122.52,37.70,-122.35,37.83`): every row located in it, and some outside it by up to about a quarter of its width, since the box is covered by H3 cells. A west greater than its east crosses the antimeridian. The places map's "Search this area" writes one |
 
 What has a location is a photo whose camera recorded one, a message that
 shares one, and a note's section that names one. Everything else has
