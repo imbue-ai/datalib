@@ -319,6 +319,7 @@ fn chat_common() -> Result<Vec<Document>> {
             items: vec![said, system, files],
             orphan_reactions: vec![OrphanReactions {
                 target_native_id: f.hostile("orphan target id"),
+                target_uuid: "00000000-0000-8000-8000-0000000000e1".into(),
                 reactions: vec![reaction(
                     "r2",
                     f.hostile("orphan reaction emoji"),
@@ -551,6 +552,7 @@ fn forge() -> Result<Vec<Document>> {
         hosts: GITHUB.hosts,
         attachments: GITHUB.attachments,
         remote_media: GITHUB.remote_media,
+        part_id: GITHUB.part_id,
         render_version: 1,
     };
     let cr = ChangeRequest {

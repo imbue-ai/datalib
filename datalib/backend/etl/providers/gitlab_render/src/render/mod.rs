@@ -35,7 +35,6 @@ pub const PROFILE: ForgeProfile = ForgeProfile {
     hosts: &datalib_etl_gitlab::ingest::uploads::HOSTS,
     attachments: datalib_etl_gitlab::ingest::schema_raw::ATTACHMENTS,
     remote_media: datalib_etl_gitlab::ingest::schema_raw::REMOTE_MEDIA,
-    part_kind: crate::kinds::GITLAB_MR_PART,
     part_id: ids::part,
     render_version: RENDER_VERSION,
 };

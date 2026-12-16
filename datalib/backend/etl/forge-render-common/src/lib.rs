@@ -58,11 +58,10 @@ pub struct ForgeProfile {
     pub hosts: &'static Hosts,
     pub attachments: &'static str,
     pub remote_media: &'static str,
-    /// `datalib_nodes.kind` of a part of the document Datalib composes:
-    /// its opening, its description, a list, a thread of inline comments.
-    pub part_kind: Kind,
-    /// The id of such a part, from the change request's own `id` and what
-    /// the part is (the provider's `ids::part`).
+    /// The id of a part of the document Datalib composes (its opening,
+    /// its description, a list, a thread of inline comments), from the
+    /// change request's own `id` and what the part is (the provider's
+    /// `ids::part`).
     pub part_id: fn(&str, i64, &[&str]) -> datalib_id::Identity,
     pub render_version: u32,
 }
@@ -500,7 +499,6 @@ mod tests {
             hosts: &markdown::tests::HOSTS,
             attachments: "test_attachments",
             remote_media: "test_remote_media",
-            part_kind: datalib_schema::kinds::Kind::new("GitHub PR Part"),
             part_id: markdown::tests::test_part_id,
             render_version: 1,
         };
@@ -568,7 +566,7 @@ mod tests {
         let called = |uuid: &str| {
             doc.rows
                 .iter()
-                .find(|r| r.uuid == uuid && r.kind == "GitHub PR Part")
+                .find(|r| r.uuid == uuid && matches!(r.kind.as_str(), "Part" | "Opening"))
                 .and_then(|r| r.name.clone())
                 .unwrap_or_else(|| uuid.to_string())
         };

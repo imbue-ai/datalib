@@ -11,6 +11,7 @@ use datalib_etl::remote_media::{self, Text};
 use datalib_etl_render::blocks::{self, chip, markdown, name, text, Block, Inline};
 use datalib_etl_render::front_matter::Front;
 use datalib_etl_render::message::MessageHeader;
+use datalib_etl_render::parts;
 use datalib_etl_render::section::{msg_class, Section};
 use datalib_etl_render::title::Title;
 use datalib_handle::Handle;
@@ -95,7 +96,7 @@ pub(crate) fn render(
         heading("Description"),
     ];
     opening.extend(body.is_empty().then(|| none("description")));
-    page.part(inside, &[OPENING], "Opening", OPENING, opening);
+    page.opening(inside, opening);
     if !body.is_empty() {
         let header = header_of(
             cr.author.as_deref(),
@@ -153,6 +154,7 @@ pub(crate) fn render(
 
 /// What each part of a change request's document is called in its id,
 /// and how it sorts among its siblings: in the order the page shows them.
+/// The opening sorts by [`parts::OPENING_SORT_KEY`], first of all.
 const OPENING: &str = "0 opening";
 const DESCRIPTION: &str = "1 description";
 const REVIEWS: &str = "2 reviews";
@@ -181,10 +183,7 @@ struct Page<'a> {
 impl Page<'_> {
     fn part_node(&self, at: &Lineage, key: &[&str], name: &str, sort: &str) -> DataNodeRow {
         let id = (self.profile.part_id)(self.stanza, self.cr.id, key);
-        DataNodeRow::new(id.uuid, self.stanza, self.profile.part_kind)
-            .named(Some(name.to_string()))
-            .sort_key(Some(sort.to_string()))
-            .under(at)
+        parts::named(id, self.stanza, at, name, sort)
     }
 
     /// A part whose body is `says`, as plain text in no box; where its
@@ -198,6 +197,16 @@ impl Page<'_> {
         says: Vec<Block>,
     ) -> Lineage {
         let node = self.part_node(at, key, name, sort);
+        self.body(at, node, says)
+    }
+
+    fn opening(&mut self, at: &Lineage, says: Vec<Block>) {
+        let id = (self.profile.part_id)(self.stanza, self.cr.id, &[OPENING]);
+        let node = parts::opening(id, self.stanza, at);
+        self.body(at, node, says);
+    }
+
+    fn body(&mut self, at: &Lineage, node: DataNodeRow, says: Vec<Block>) -> Lineage {
         self.sections.push(Section::says(Some(&node.uuid), says));
         let inside = at.below(&node);
         self.parts.nodes.push(node);
@@ -328,7 +337,6 @@ pub(crate) mod tests {
             hosts: &HOSTS,
             attachments: "test_attachments",
             remote_media: "test_remote_media",
-            part_kind: datalib_schema::kinds::Kind::new("GitHub PR Part"),
             part_id: test_part_id,
             render_version: 1,
         }

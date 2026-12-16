@@ -298,6 +298,7 @@ fn forge(text: &str) -> Result<Read> {
         reviews: true,
         hosts: GITHUB.hosts,
         attachments: GITHUB.attachments,
+        part_id: GITHUB.part_id,
         remote_media: GITHUB.remote_media,
         render_version: 1,
     };
