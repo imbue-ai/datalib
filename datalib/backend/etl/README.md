@@ -103,9 +103,9 @@ per-file tables (`datalib_etl_files::export_files`).
 
 **A person sees a problem as a node** (its kind is `Problem`), filed
 under what it is about: the document, the source's data, or the step that
-found it. A severity is `error` or `warning`; a finding that lost nothing
-is no problem, and what a page leaves out of itself it says on the page
-(`blocks::note`).
+found it. A severity is `error` or `warning`. What lost nothing is no
+problem: a page says what it leaves out of itself (`blocks::note`), and a
+download logs what it skipped on purpose.
 
 Who writes the node depends on who found the problem:
 
@@ -149,9 +149,8 @@ table needs a reason"). A download's problem names only its raw entity
 upstream record (`upstream_entity_kind`, `upstream_id`,
 `upstream_account`).
 
-Two steps keep problems under a stage no other step writes:
-`render_time_series` (`time_series`) and `render_occurrences`
-(`occurrences`). Each finds every one of them again on each run, so its
+`render_time_series` and `render_occurrences` each find every one of
+their problems again on each run, so their
 rows replace the store's whole (`datalib_step_problems::replace`),
 keeping the stamps of the unchanged.
 
@@ -168,7 +167,7 @@ What its key is about (`download_problems::Subject`) says where:
   silent** are about a run, and go under the download's step.
 - **An entry skipped for having no identity** goes under the source's data.
 
-An `info` row of a raw store makes no node. Only what differs from the
+Only what differs from the
 last filing is written.
 
 The `unified_grid_and_search_index` step files a node for each problem no
@@ -695,13 +694,15 @@ since a store may not hold the table; a new store is created at the
 top. Its first rung renamed `problems.last_seen_at_utc` to
 `changed_at_utc`; its sixth gave `read_marks` the CHECK that a mark is
 `read_through` or `read`, by copying the table
-(`copy_into_declared`). The test is the owner ladder's shape, once per kind
+(`copy_into_declared`); its seventh dropped the columns of `problems`
+nothing read (`stage`, `outcome`, `render_version`) and its `info` rows,
+in every store but a render store, whose owner takes the table out. The test is the owner ladder's shape, once per kind
 of store (`the_shared_ladder_carries_problems_across_its_rename`).
 
 **A rung that moves a record** to another table or key moves its
 `problems` rows with it: each is keyed `<table>:<id>`, and
-`ProblemRow::rekeyed` mints its id again from the new key
-(`account::carry_into_account` and `account::rekey_me`).
+`doltlite_raw::rekey_problems_of` mints its id again from the new key
+(`rename_record_table`, `account::rekey_me`).
 
 A rung that adds a table the download fills from upstream creates the
 table itself and fills it from what the store already holds (contacts'

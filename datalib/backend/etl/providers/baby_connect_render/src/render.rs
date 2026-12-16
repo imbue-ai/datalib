@@ -18,7 +18,7 @@ use datalib_handle::Handle;
 use datalib_id::Identity;
 use datalib_schema::data_nodes::{DataNodeRow, Lineage};
 use datalib_schema::datalib_nodes::DatalibNode;
-use datalib_schema::problems::{Outcome, Problem, ProblemRow, Scope, Severity, Stage};
+use datalib_schema::problems::{Problem, ProblemRow, Scope, Severity, Stage};
 use datalib_schema::providers::Provider;
 use datalib_time::{IsoOffsetTimestamp, NamedZone};
 use jiff::civil::{Date, DateTime, Time};
@@ -184,7 +184,7 @@ pub fn build(
         .modified_at(modified)
         .words(title.clone())
         .document_uuid(Some(id.uuid.clone()))
-        .build_or_record(source_id, &id.natural_key, RENDER_VERSION, &mut problems);
+        .build_or_record(source_id, &id.natural_key, &mut problems);
     rows.splice(0..0, doc_row);
     RenderedDocument {
         heading: None,
@@ -237,15 +237,13 @@ fn assumed_utc(source_id: &str, uuid: &str) -> ProblemRow {
         Stage::Render,
         Scope::Markdown(uuid),
         Some(uuid),
-        Outcome::Nulled,
+        Severity::Warning,
         Problem::lossy_explained(
             "entry_time_assumed_utc",
             Some("created_at".to_string()),
             "Baby Connect keeps an entry's time with no zone and the source names none \
              (`time_zone`), so its times are read as UTC",
-        )
-        .severity(Severity::Warning),
-        Some(RENDER_VERSION),
+        ),
     )
 }
 
@@ -308,7 +306,7 @@ impl Out<'_> {
             .upstream_entity_kind(Some(id.entity_kind.to_string()))
             .document_uuid(Some(self.doc.uuid.clone()))
             .lineage(&self.in_kid)
-            .build_or_record(self.source_id, entry_id, RENDER_VERSION, &mut self.problems);
+            .build_or_record(self.source_id, entry_id, &mut self.problems);
         self.rows.extend(built);
     }
 }

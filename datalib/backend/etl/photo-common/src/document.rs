@@ -63,7 +63,6 @@ pub fn build(source: &PhotoSource, mut doc: PhotoDoc) -> Built {
             &doc.photo.source_id,
             &doc.photo.uuid,
             source.no_time_zone,
-            source.render_version,
         ));
     }
     let front = front(source, &doc);
@@ -162,12 +161,7 @@ fn datalib_node(
         .upstream_entity_kind(Some(source.entity_kind.to_string()))
         .image(Some(datalib_uri::Name::photo(&photo.uuid).write()))
         .geo(photo.geo.map(|g| (g.latitude, g.longitude)))
-        .build_or_record(
-            &photo.source_id,
-            &photo.uuid,
-            source.render_version,
-            problems,
-        )?;
+        .build_or_record(&photo.source_id, &photo.uuid, problems)?;
     row.set_supplied_terms(terms(doc));
     Some(row)
 }

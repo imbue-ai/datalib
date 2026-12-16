@@ -17,7 +17,7 @@ use datalib_etl_render::grid_index::RenderedDocument;
 use datalib_etl_render::inputs::{Input, RawRange, RenderUnit, RenderUnits};
 use datalib_etl_render::section::{msg_class, Section, PAGE_PART};
 use datalib_etl_render::words::of_markdown;
-use datalib_schema::problems::{Outcome, Problem, ProblemRow, Reason, Scope, Stage};
+use datalib_schema::problems::{Problem, ProblemRow, Reason, Scope, Severity, Stage};
 
 pub use convert::RENDER_VERSION;
 use datalib_etl_pdf::ingest::{RawDb, RenderTarget};
@@ -275,13 +275,12 @@ fn render_one(
                     Stage::Render,
                     Scope::Markdown(doc_uuid),
                     Some(doc_uuid),
-                    Outcome::Nulled,
+                    Severity::Warning,
                     Problem::explained(
                         Reason::DeliberateLoss,
                         None,
                         &format!("{}: {said}", t.rel_path),
                     ),
-                    Some(RENDER_VERSION),
                 )
             });
             (page_rows, problems.into_iter().collect())
@@ -294,12 +293,11 @@ fn render_one(
                 Stage::Render,
                 Scope::Markdown(doc_uuid),
                 Some(doc_uuid),
-                Outcome::Nulled,
+                Severity::Warning,
                 Problem::record(
                     Reason::RenderFailed,
                     &format!("{}: {FILE_CHANGED}", t.rel_path),
                 ),
-                Some(RENDER_VERSION),
             );
             (Vec::new(), vec![problem])
         }

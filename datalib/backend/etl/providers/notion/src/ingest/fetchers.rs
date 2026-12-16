@@ -337,7 +337,6 @@ impl Bodies<'_> {
                 .fetch_add(1, Ordering::Relaxed);
             return Ok(Outcome::Unusable(
                 fetched,
-                datalib_problems::Outcome::Nulled,
                 vec![datalib_problems::Problem::explained(
                     datalib_problems::Reason::DeliberateLoss,
                     None,
@@ -351,7 +350,6 @@ impl Bodies<'_> {
         Ok(match body.what_is_lost() {
             Some(said) => Outcome::Unusable(
                 fetched,
-                datalib_problems::Outcome::Nulled,
                 vec![datalib_problems::Problem::explained(
                     datalib_problems::Reason::DeliberateLoss,
                     None,

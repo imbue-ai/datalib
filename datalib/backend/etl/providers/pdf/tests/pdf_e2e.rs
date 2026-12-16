@@ -668,15 +668,14 @@ async fn problem_keys(h: &Harness) -> Result<Vec<String>> {
         .collect())
 }
 
-/// The severity, reason, outcome and sample of the row on this key.
-async fn problem_row(h: &Harness, key: &str) -> Result<Option<(String, String, String, String)>> {
+/// The severity, reason and sample of the row on this key.
+async fn problem_row(h: &Harness, key: &str) -> Result<Option<(String, String, String)>> {
     let db = h.db().await;
-    let row =
-        test_sql!("SELECT severity, reason, outcome, sample FROM problems WHERE scope_key = ?")
-            .query_as()
-            .bind(key)
-            .fetch_optional(db.pool())
-            .await?;
+    let row = test_sql!("SELECT severity, reason, sample FROM problems WHERE scope_key = ?")
+        .query_as()
+        .bind(key)
+        .fetch_optional(db.pool())
+        .await?;
     db.close().await;
     Ok(row)
 }
@@ -824,7 +823,7 @@ async fn a_file_over_max_bytes_says_so_until_it_is_read() -> Result<()> {
         (row.0.as_str(), row.1.as_str()),
         ("warning", "over_size_limit")
     );
-    assert!(row.3.contains("max_bytes"), "{}", row.3);
+    assert!(row.2.contains("max_bytes"), "{}", row.2);
 
     let before = h.head().await?;
     h.scan_with(NOW, Some(1900)).await?;

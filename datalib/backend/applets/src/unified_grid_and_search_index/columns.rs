@@ -916,7 +916,7 @@ mod tests {
             value_source::<DatalibNode>("nope"),
             ValueSource::Nothing
         ));
-        let held: Vec<String> = words_holding(&["error", "warning", "info"], "R")
+        let held: Vec<String> = words_holding(&["error", "warning"], "R")
             .into_iter()
             .map(|v| v.value)
             .collect();

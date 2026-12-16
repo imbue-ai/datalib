@@ -5,7 +5,7 @@
 
 use datalib_time::validate_iso_offset;
 
-use crate::problems::{Outcome, Problem, ProblemRow, Reason, Scope, Stage};
+use crate::problems::{Problem, ProblemRow, Reason, Scope, Severity, Stage};
 use crate::providers::Provider;
 use crate::search_terms::SearchTerm;
 
@@ -346,7 +346,6 @@ impl DatalibNodeBuilder {
         mut self,
         source_id: &str,
         scope_key: &str,
-        render_version: u32,
         problems: &mut Vec<ProblemRow>,
     ) -> Option<DatalibNode> {
         // Keep the identity before `build` consumes the builder, so a
@@ -372,9 +371,8 @@ impl DatalibNodeBuilder {
                     Stage::DatalibNode,
                     scope,
                     item_uuid,
-                    Outcome::Nulled,
+                    Severity::Warning,
                     Problem::field(field, Reason::CoercionFailed, &ts),
-                    Some(render_version),
                 ));
             }
         }
@@ -391,9 +389,8 @@ impl DatalibNodeBuilder {
                     Stage::DatalibNode,
                     scope,
                     item_uuid,
-                    Outcome::Dropped,
+                    Severity::Error,
                     Problem::field(field, Reason::NoIdentity, ""),
-                    Some(render_version),
                 ));
                 // Deliberately no `warn!` here: the problem row above is
                 // what a person sees, and a log line alone reaches nobody
@@ -528,7 +525,7 @@ mod builder_tests {
         let row = ok_builder()
             .created_at("2024-01-01T09:00:00+00:00".to_string())
             .touched_at("yesterday".to_string())
-            .build_or_record("s", "k", 1, &mut problems)
+            .build_or_record("s", "k", &mut problems)
             .unwrap();
         assert_eq!(row.touched_at.as_deref(), Some("2024-01-01T09:00:00+00:00"));
         assert_eq!(problems.len(), 1);
@@ -624,13 +621,13 @@ mod builder_tests {
         let mut problems = Vec::new();
         let row = ok_builder()
             .created_at(Some("16 Jun 2026".to_string()))
-            .build_or_record("src", "doc-1", 3, &mut problems)
+            .build_or_record("src", "doc-1", &mut problems)
             .expect("the row survives");
         assert!(row.created_at.is_none());
         assert_eq!(problems.len(), 1);
         assert_eq!(problems[0].item_uuid.as_deref(), Some("u-1"));
         assert_eq!(problems[0].scope_key, "doc-1");
-        assert_eq!(problems[0].outcome, Outcome::Nulled);
+        assert_eq!(problems[0].severity, Severity::Warning);
         assert_eq!(problems[0].field.as_deref(), Some("created_at"));
         assert_eq!(problems[0].sample, "16 Jun 2026");
     }
@@ -645,7 +642,7 @@ mod builder_tests {
         let row = ok_builder()
             .created_at(Some("16 Jun 2026".to_string()))
             .modified_at(Some("yesterday".to_string()))
-            .build_or_record("src", "doc-1", 3, &mut problems)
+            .build_or_record("src", "doc-1", &mut problems)
             .expect("the row survives");
         assert!(row.created_at.is_none() && row.modified_at.is_none());
         assert_eq!(problems.len(), 2);
@@ -654,7 +651,7 @@ mod builder_tests {
         ok_builder()
             .created_at(Some("16 Jun 2026".to_string()))
             .modified_at(Some("yesterday".to_string()))
-            .build_or_record("src", "doc-1", 3, &mut again);
+            .build_or_record("src", "doc-1", &mut again);
         assert_eq!(
             problems.iter().map(|p| &p.problem_uuid).collect::<Vec<_>>(),
             again.iter().map(|p| &p.problem_uuid).collect::<Vec<_>>(),
@@ -670,7 +667,7 @@ mod builder_tests {
         let row = ok_builder()
             .created_at(Some("2026-06-16T00:00:00+00:00".to_string()))
             .modified_at(Some("yesterday".to_string()))
-            .build_or_record("src", "doc-1", 3, &mut problems)
+            .build_or_record("src", "doc-1", &mut problems)
             .expect("the row survives");
         assert_eq!(row.created_at.as_deref(), Some("2026-06-16T00:00:00+00:00"));
         assert!(row.modified_at.is_none());
@@ -703,11 +700,11 @@ mod builder_tests {
         let mut problems = Vec::new();
         let row = ok_builder()
             .uuid("")
-            .build_or_record("src", "doc-1", 3, &mut problems);
+            .build_or_record("src", "doc-1", &mut problems);
         assert!(row.is_none());
         assert_eq!(problems.len(), 1);
         assert!(problems[0].item_uuid.is_none());
-        assert_eq!(problems[0].outcome, Outcome::Dropped);
+        assert_eq!(problems[0].severity, Severity::Error);
         assert_eq!(problems[0].reason, Reason::NoIdentity);
         assert_eq!(problems[0].field.as_deref(), Some("uuid"));
     }

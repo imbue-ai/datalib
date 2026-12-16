@@ -193,23 +193,21 @@ async fn wanted(
         .collect();
     found
         .iter()
-        .filter_map(|f| {
+        .map(|f| {
             let row = &f.kept.row;
             let source = row.source_id.as_str();
             let named: Vec<&HeldNode> = names(row, &by_upstream)
                 .filter_map(|uuid| held.get(uuid))
                 .collect();
             let filing = filing_of_step(row, &f.step_id, &named, held.get(&data[source]));
-            let node = node_of(row, &f.step_id, filing)?;
+            let node = node_of(row, &f.step_id, filing);
             let provider = provider_of
                 .get(source)
                 .copied()
                 .unwrap_or(Provider::Datalib);
-            Some(
-                node.rows(provider, provider.label())
-                    .map(|rows| (rows.own.uuid.clone(), rows))
-                    .with_context(|| format!("make a node of {source}'s problem {}", node.uuid)),
-            )
+            node.rows(provider, provider.label())
+                .map(|rows| (rows.own.uuid.clone(), rows))
+                .with_context(|| format!("make a node of {source}'s problem {}", node.uuid))
         })
         .collect()
 }
@@ -436,7 +434,7 @@ mod tests {
     use std::path::Path;
 
     use datalib_etl::stop::StopFlag;
-    use datalib_schema::problems::{Outcome, Problem, Reason, Scope, Stage};
+    use datalib_schema::problems::{Problem, Reason, Scope, Severity, Stage};
     use datalib_sql::{test_sql, test_sql_id};
     use datalib_step_problems::{Ended, StepFile};
     use datalib_step_protocol::{ConfigGroup, Covered};
@@ -477,9 +475,8 @@ mod tests {
             stage,
             scope,
             None,
-            Outcome::Dropped,
+            Severity::Error,
             Problem::record(Reason::FetchFailed, "404"),
-            None,
         )
         .stamped(None, "2364-02-11T08:00:00.000000+00:00", Some("+01:00"))
     }
@@ -572,7 +569,7 @@ mod tests {
         log.rows[0].upstream_entity_kind = Some("message".into());
         log.rows[0].upstream_id = Some("C01/17".into());
         render(root, "enterprise", &[log]);
-        let step = |scope| problem("enterprise", Stage::Embed, scope);
+        let step = |scope| problem("enterprise", Stage::Run, scope);
         record(
             root,
             EMBED,
@@ -639,8 +636,8 @@ mod tests {
         let pool = index_pool(root).await;
         render(root, "enterprise", &[doc("enterprise", "log-1", "Engage.")]);
         let found = [
-            problem("enterprise", Stage::Embed, Scope::Markdown("log-1")),
-            problem("enterprise", Stage::Embed, Scope::Entity("photos:9")),
+            problem("enterprise", Stage::Run, Scope::Markdown("log-1")),
+            problem("enterprise", Stage::Run, Scope::Entity("photos:9")),
         ];
         record(root, EMBED, &found).await;
         pass(&pool, root, &all()).await;

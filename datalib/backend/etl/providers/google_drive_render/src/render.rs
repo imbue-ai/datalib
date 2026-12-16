@@ -23,7 +23,7 @@ use datalib_schema::data_nodes::{DataNodeRow, Lineage};
 use datalib_schema::datalib_nodes::DatalibNode;
 use datalib_schema::kinds::Kind;
 use datalib_schema::node_filings::FilingRow;
-use datalib_schema::problems::{Outcome, Problem, ProblemRow, Reason, Scope, Stage};
+use datalib_schema::problems::{Problem, ProblemRow, Reason, Scope, Severity, Stage};
 use datalib_schema::providers::Provider;
 use serde_json::Value;
 
@@ -142,22 +142,25 @@ pub fn render_file(
         ));
     }
 
-    let problem_row = |item: Option<&str>, outcome, problem| {
+    let problem_row = |item: Option<&str>, severity, problem| {
         ProblemRow::new(
             source_id,
             Stage::Render,
             Scope::Markdown(&file.id.uuid),
             item,
-            outcome,
+            severity,
             problem,
-            Some(RENDER_VERSION),
         )
     };
     for p in unsupported::problems(&body.unsupported) {
-        problems.push(problem_row(Some(&file.id.uuid), Outcome::Ok, p));
+        problems.push(problem_row(Some(&file.id.uuid), Severity::Warning, p));
     }
     if let Err(p) = native {
-        problems.push(problem_row(Some(&file.id.uuid), Outcome::Nulled, p.clone()));
+        problems.push(problem_row(
+            Some(&file.id.uuid),
+            Severity::Warning,
+            p.clone(),
+        ));
     }
     if let Some(first) = body.headings_unkeyed.first() {
         let n = body.headings_unkeyed.len();
@@ -171,7 +174,7 @@ pub fn render_file(
             &format!("{n} {what}(s) have no {id}, so none of them is a row of its own"),
         )
         .at(first.clone());
-        problems.push(problem_row(Some(&file.id.uuid), Outcome::Nulled, p));
+        problems.push(problem_row(Some(&file.id.uuid), Severity::Warning, p));
     }
     for image in &body.images_missing {
         let mut p =
@@ -182,7 +185,7 @@ pub fn render_file(
         let slide = image.slide.as_deref();
         let on = slide.map(|s| ids::slide(source_id, file_id, s).uuid);
         let on = on.as_deref().unwrap_or(&file.id.uuid);
-        problems.push(problem_row(Some(on), Outcome::Nulled, p));
+        problems.push(problem_row(Some(on), Severity::Warning, p));
     }
 
     let doc = RenderedDocument {
@@ -485,7 +488,7 @@ impl FileFacts {
             .source_label(SOURCE_LABEL)
             .words(text.to_string())
             .document_uuid(Some(self.id.uuid.clone()))
-            .build_or_record(&self.source_id, &self.file_id, RENDER_VERSION, problems)
+            .build_or_record(&self.source_id, &self.file_id, problems)
     }
 
     /// A comment thread inside the file. It is its first comment, and its
@@ -552,7 +555,7 @@ impl FileFacts {
             .words(format!("{}\n{text}", self.title))
             .source_url(self.url.clone())
             .document_uuid(Some(self.id.uuid.clone()))
-            .build_or_record(&self.source_id, &self.file_id, RENDER_VERSION, problems)
+            .build_or_record(&self.source_id, &self.file_id, problems)
     }
 }
 
@@ -601,7 +604,7 @@ fn comment_rows_of(
                 .words(body)
                 .source_url(url.clone())
                 .document_uuid(Some(file.id.uuid.clone()))
-                .build_or_record(&file.source_id, &t.key, RENDER_VERSION, problems)
+                .build_or_record(&file.source_id, &t.key, problems)
         })
         .collect()
 }

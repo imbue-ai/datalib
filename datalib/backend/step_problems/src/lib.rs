@@ -9,7 +9,7 @@ use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
-use datalib_problems::{Problem, ProblemRow, Scope, ScopeKind};
+use datalib_problems::{Problem, ProblemRow, Scope, ScopeKind, Stage};
 use datalib_sql::{sql, sql_id, Sql};
 use datalib_step_protocol::Covered;
 use datalib_store_meta::StoreKind;
@@ -28,8 +28,10 @@ pub fn file_of(data_root: &Path, step_id: &str) -> PathBuf {
     data_root.join(step_id).join(FILE_NAME)
 }
 
-/// The row a `problem` line describes, in the source `source_id`.
-pub fn row_of(found: datalib_step_protocol::Problem, source_id: &str) -> ProblemRow {
+/// The row a `problem` line of `step_id` describes. The step is part of
+/// its id: two steps of one group may each say the same of one record.
+pub fn row_of(found: datalib_step_protocol::Problem, step_id: &str) -> ProblemRow {
+    let source_id = step_id.rsplit_once('/').map_or(step_id, |(group, _)| group);
     let scope = match found.scope_kind {
         ScopeKind::Markdown => Scope::Markdown(&found.scope_key),
         ScopeKind::Entity => Scope::Entity(&found.scope_key),
@@ -40,8 +42,7 @@ pub fn row_of(found: datalib_step_protocol::Problem, source_id: &str) -> Problem
         path: found.path.clone(),
         rule: found.rule.clone(),
         sample: found.sample.clone(),
-        severity: found.severity,
-        thing: None,
+        thing: Some(step_id.to_string()),
     };
     ProblemRow {
         upstream_entity_kind: found.upstream_entity_kind.clone(),
@@ -49,12 +50,11 @@ pub fn row_of(found: datalib_step_protocol::Problem, source_id: &str) -> Problem
         upstream_account: found.upstream_account.clone(),
         ..ProblemRow::new(
             source_id,
-            found.stage,
+            Stage::Run,
             scope,
             found.item_uuid.as_deref(),
-            found.outcome,
+            found.severity,
             problem,
-            None,
         )
     }
 }

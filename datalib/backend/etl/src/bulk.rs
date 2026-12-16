@@ -113,12 +113,11 @@ async fn clear_fetch_problems(
     sql!(
         "etl.bulk.delete_fetch_problems_of_ids",
         "DELETE FROM problems INDEXED BY problems_by_scope \
-         WHERE scope_kind = ? AND stage = ? \
+         WHERE scope_kind = ? \
            AND scope_key IN (SELECT value FROM json_each(?))"
     )
     .query()
     .bind(datalib_problems::ScopeKind::Entity.as_str())
-    .bind(datalib_problems::Stage::Fetch.as_str())
     .bind(serde_json::to_string(&keys)?)
     .execute(&mut **tx)
     .await

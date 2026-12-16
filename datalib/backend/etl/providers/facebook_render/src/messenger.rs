@@ -16,7 +16,7 @@ use datalib_handle::Handle;
 use datalib_schema::data_nodes::DataNodeRow;
 use serde_json::Value;
 
-use datalib_schema::problems::{Problem, Reason, Severity};
+use datalib_schema::problems::{Problem, Reason};
 
 use crate::common::{chat_item, media_attachment, profile, shape_of, str_field, unread_keys};
 use crate::ids;
@@ -213,8 +213,7 @@ fn conversation_findings(thread: &Value) -> Vec<Problem> {
     {
         out.push(
             Problem::field("magic_words", Reason::UncoveredType, &shape_of(words))
-                .at("/thread/magic_words")
-                .severity(Severity::Warning),
+                .at("/thread/magic_words"),
         );
     }
     out
@@ -338,14 +337,11 @@ fn message(
         "is_unsent_image_by_messenger_kid_parent",
     ] {
         if m.get(flag).and_then(Value::as_bool) == Some(true) {
-            problems.push(
-                Problem::explained(
-                    Reason::NotFound,
-                    Some("content".to_string()),
-                    &format!("the export withholds it (`{flag}`)"),
-                )
-                .severity(Severity::Warning),
-            );
+            problems.push(Problem::explained(
+                Reason::NotFound,
+                Some("content".to_string()),
+                &format!("the export withholds it (`{flag}`)"),
+            ));
         }
     }
     let author = people.who(m.get("sender_name").and_then(Value::as_str).unwrap_or(""));

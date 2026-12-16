@@ -19,8 +19,6 @@ pub(crate) fn rows_for(
     tree: &Tree,
     problems: &mut Vec<ProblemRow>,
 ) -> Vec<DatalibNode> {
-    let version = profile.render_version;
-
     let comments: Vec<&Comment> = ordered(comments).flat().collect();
     let mut rows: Vec<DatalibNode> = Vec::new();
     let (full, short) = (cr.reference(profile), cr.short_reference(profile));
@@ -50,7 +48,7 @@ pub(crate) fn rows_for(
             )
             .source_url(cr.url.clone())
             .document_uuid(Some(cr.uuid.clone()))
-            .build_or_record(stanza, &cr.uuid, version, problems)
+            .build_or_record(stanza, &cr.uuid, problems)
             .map(|mut row| {
                 row.set_supplied_terms(called);
                 row
@@ -83,7 +81,7 @@ pub(crate) fn rows_for(
                 .upstream_entity_kind(Some(c.entity_kind.to_string()))
                 .document_uuid(Some(cr.uuid.clone()))
                 .lineage(&tree.inside)
-                .build_or_record(stanza, &cr.uuid, version, problems),
+                .build_or_record(stanza, &cr.uuid, problems),
         );
     }
     rows

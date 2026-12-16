@@ -13,7 +13,7 @@ use datalib_etl::download_problems::SkippedRecord;
 use datalib_etl::progress::Progress;
 use datalib_etl::run_problems::RunProblems;
 use datalib_etl_files::file_checkpoint;
-use datalib_problems::{Problem, Reason};
+use datalib_problems::{Problem, Reason, Severity};
 use datalib_time::IsoOffsetTimestamp;
 use serde_json::json;
 use url::Url;
@@ -78,6 +78,7 @@ pub async fn ingest(
         let Some(cell) = parse_cell(raw) else {
             skipped.push(SkippedRecord {
                 entry: raw.to_string(),
+                severity: Severity::Error,
                 problem: Problem::record(
                     Reason::FetchFailed,
                     &format!(

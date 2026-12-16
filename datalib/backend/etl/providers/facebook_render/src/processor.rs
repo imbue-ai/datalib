@@ -507,10 +507,9 @@ impl SourceRender for FacebookRender {
         // the rendered ones, with what they read — in that order, so a
         // render unit no feed rendered ends declared with nothing and its
         // documents go.
-        let not_read: Vec<_> =
-            tables_not_read_row(ctx.name, &outcome.not_read, crate::common::RENDER_VERSION)
-                .into_iter()
-                .collect();
+        let not_read: Vec<_> = tables_not_read_row(ctx.name, &outcome.not_read)
+            .into_iter()
+            .collect();
         ctx.report_entity_problems(&ReadScope::Whole(vec![not_read::SCOPE]), &not_read)?;
         ctx.finish(&outcome.render_units, outcome.new_head.as_deref())?;
         Ok("rendered".into())

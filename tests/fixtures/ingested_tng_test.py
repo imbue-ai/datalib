@@ -127,7 +127,7 @@ MAX_STAMP_MS = (1 << 48) - 1
 # (`EXPECTED_DOWNLOAD_FILINGS`).
 CLAUDE_ATTACHMENT_WITHOUT_BYTES = (
     "7e0bd203-7160-5b88-9b5a-40f601984129"
-    "|error|fetch|entity"
+    "|error|ingest|entity"
     "|claude_attachments:c0000004-1701-4d00-8000-00000000c004"
     "#f0000001-1701-4d00-8000-0000000f0001"
     "|||fetch_failed|no recorded response: GET https://claude.ai/api/organizations"
@@ -135,7 +135,7 @@ CLAUDE_ATTACHMENT_WITHOUT_BYTES = (
 )
 FACEBOOK_VIDEO_NOT_IN_EXPORT = (
     "1c9f7753-ba2d-5a9e-8fbb-b9b6a0d5ad13"
-    "|warning|fetch|entity"
+    "|warning|ingest|entity"
     "|media_blobs:459de207-00ca-5ade-a05e-095a6835da4d"
     "#your_facebook_activity/posts/media/videos/600000000000001.mp4"
     "|||not_found|media file not in the export"
@@ -144,30 +144,30 @@ FACEBOOK_VIDEO_NOT_IN_EXPORT = (
 # leaves its time series out and keeps a warning in its own store, which
 # `unified_grid_and_search_index` copies into the index under the step's own stage.
 GARMIN_RIDE_WITH_NO_FIT = (
-    "5692ad7c-fce5-54e6-96af-eb91974cbf89|warning|time_series|entity|17010414002"
+    "5692ad7c-fce5-54e6-96af-eb91974cbf89|warning|render_time_series|entity|17010414002"
     "|0b75b6c5-de60-825f-9377-d4c871ea50f0||render_failed|no .FIT signature"
 )
 PDFS_WITH_NO_TEXT = (
-    "367437b3-10b1-5533-b0b8-4e053e6b1f50|warning|fetch|entity|"
+    "367437b3-10b1-5533-b0b8-4e053e6b1f50|warning|ingest|entity|"
     "skipped:documents_without_text:d87ed6ee29c701a9|||deliberate_loss|"
     "2 PDFs are not searchable, with no text we can read (no OCR yet, or fonts "
     "that do not decode). One is holodeck/scanned_blueprint.pdf"
 )
 PDF_THAT_WILL_NOT_IDENTIFY = (
     "e34ff8cb-e1ee-5d43-830a-1c652ae990a2"
-    "|error|fetch|entity"
+    "|error|ingest|entity"
     "|pdf_paths:holodeck/corrupt.pdf"
     "|||fetch_failed|classify: Invalid PDF structure"
 )
 TAKEOUT_POST_NOT_A_VIDEO = (
     "50d82e65-dc5d-522f-afdd-0ded04b3d8f0"
-    "|warning|fetch|entity"
+    "|warning|ingest|entity"
     "|skipped:youtube_watch_history:e81888464c90ec04"
     "||videoUrl|deliberate_loss|www.youtube.com/post"
 )
 TAKEOUT_CHAT_ATTACHMENT_NOT_IN_EXPORT = (
     "4cb0e56c-1c2a-5434-99d0-ae3c9838b39e"
-    "|warning|fetch|entity"
+    "|warning|ingest|entity"
     "|chat_attachments:TNG-BRIDGE/T2/T2#TNG-BRIDGE/T2/T2/risa-shore-leave.png"
     "|||not_found|<name>.png is not in the export"
 )
@@ -175,56 +175,38 @@ TAKEOUT_CHAT_ATTACHMENT_NOT_IN_EXPORT = (
 # numbered files; which one it is is not guessed.
 TAKEOUT_CHAT_ATTACHMENT_AMBIGUOUS = (
     "b970298b-1c51-5e25-85cb-0c8e22d9dffc"
-    "|warning|fetch|entity"
+    "|warning|ingest|entity"
     "|chat_attachments:TNG-BRIDGE/T3/T3#TNG-BRIDGE/T3/T3/File-tricorder-scan"
     "|||not_found|<name> could be any of 2 files in the export"
 )
 # Every kind of file no feed reads is a row, named by the shape of its
-# path: a warning where nothing reads it, a note where it is left out on
-# purpose.
+# path. One left out on purpose (a book's PDF, the browser history) is
+# only said in the log.
 TAKEOUT_UNREAD_FILES = [
     (
-        "0b9b217a-c9c3-5247-971c-58196290fc61|info|fetch|entity"
-        "|skipped:unread_files:0d2eec9b183d1d83||file|noted"
-        "|archive_browser.html: 1 file (757 bytes) left out on purpose:"
-        " Takeout's own index of the export"
-    ),
-    (
-        "3c9428df-aa3d-591f-a4a8-8a568bc14ace|info|fetch|entity"
-        "|skipped:unread_files:2fbca57a07910868||file|noted"
-        "|Chrome/History.json: 1 file (27 bytes) left out on purpose:"
-        " browser history, bookmarks, settings and autofill"
-    ),
-    (
-        "4d7311bb-8751-593b-a3e2-80c298e0ae3b|warning|fetch|entity"
+        "4d7311bb-8751-593b-a3e2-80c298e0ae3b|warning|ingest|entity"
         "|skipped:unread_files:cdda41ed1b897705||file|uncovered_type"
         "|Tasks/Tasks.json: 1 file (716 bytes) that no feed reads"
     ),
     (
-        "e348beb8-1f24-5da7-b962-193299a74a22|warning|fetch|entity"
+        "e348beb8-1f24-5da7-b962-193299a74a22|warning|ingest|entity"
         "|skipped:unread_files:0bf544a34be30f8f||file|uncovered_type"
         "|Gemini/gemini_scheduled_actions_data.html: 1 file (14 bytes) that no feed reads"
     ),
     (
-        "e9c2e034-ddb1-5a2a-871d-79455adc1169|warning|fetch|entity"
+        "e9c2e034-ddb1-5a2a-871d-79455adc1169|warning|ingest|entity"
         "|skipped:unread_files:b46675de73f27a2b||file|uncovered_type"
         "|Keep/<name>.json: 1 file (419 bytes) that no feed reads"
     ),
     (
-        "f67c52ab-bc75-5d8f-a41e-99c4a4f0b8b6|info|fetch|entity"
-        "|skipped:unread_files:36e7e4c1c5fd7e8a||file|noted"
-        "|Google Play Books/<name>/<name>.pdf: 1 file (18 bytes) left out"
-        " on purpose: the books themselves"
-    ),
-    (
-        "eb0f0733-b37b-504e-80a5-d90d38997842|warning|fetch|entity"
+        "eb0f0733-b37b-504e-80a5-d90d38997842|warning|ingest|entity"
         "|skipped:unread_files:e7e2c6623c092428||file|uncovered_type"
         "|Gemini/gemini_gems_data.html: 1 file (14 bytes) that no feed reads"
     ),
 ]
 TAKEOUT_SAVED_PLACE_WITHOUT_KEY = (
     "5e4f794e-967e-5d6e-ac01-3e5031ebe907"
-    "|error|fetch|entity"
+    "|error|ingest|entity"
     "|skipped:maps_saved_places:17f4280e0ea1d5c3"
     "||date|no_identity|"
 )
@@ -232,25 +214,25 @@ TAKEOUT_SAVED_PLACE_WITHOUT_KEY = (
 # server the config names and the account is not in.
 DISCORD_FILE_GONE = (
     "3ebf1167-47eb-5e00-a32a-0cbec4cd3e45"
-    "|error|fetch|entity|discord_attachments"
+    "|error|ingest|entity|discord_attachments"
     ":1224633672007681701#01235186960302081702#1235186960302081701"
     "|||fetch_failed|HTTP 404"
 )
 DISCORD_FILE_TOO_LARGE = (
     "e2bcbf56-056b-5eea-9842-2bc44dc59d7e"
-    "|warning|fetch|entity|discord_attachments"
+    "|warning|ingest|entity|discord_attachments"
     ":1224633672007681701#01235186456985601702#1235186456985601701"
     "|||over_size_limit|size 48000000 > limit 1000000"
 )
 DISCORD_NOT_IN_SERVER = (
     "c5746f44-4125-50f8-bcc1-b776bb1cb088"
-    "|warning|fetch|entity|config:servers:Deep Space Nine"
+    "|warning|ingest|entity|config:servers:Deep Space Nine"
     "||servers|not_found|the account is in no such server; it is in: "
     "USS Enterprise, Starfleet Academy, Ferengi Commerce Authority"
 )
 NOTE_NOT_UTF8 = (
     "5f31f72e-81b3-586c-8d7c-83ba9aa903d9"
-    "|warning|fetch|entity|ingested_files:markdown/files:Sickbay/Medical log.md"
+    "|warning|ingest|entity|ingested_files:markdown/files:Sickbay/Medical log.md"
     "||text|coercion_failed"
     "|not UTF-8 from byte 132: each byte that is not is stored as U+FFFD"
 )
@@ -259,7 +241,7 @@ NOTE_NOT_UTF8 = (
 # one row for the two, and the deck lacks both.
 DRIVE_IMAGES_LEFT_OUT = (
     "411dd45a-21a1-57c8-b325-e2cff6a35f85"
-    "|warning|fetch|entity|files:1RikerAwayTeamBriefing"
+    "|warning|ingest|entity|files:1RikerAwayTeamBriefing"
     "|||deliberate_loss|2 times: "
     "https://holodeck.example/p2_bandi.png; https://holodeck.example/p2_tunnels.png"
 )
@@ -1213,7 +1195,7 @@ class IngestedTngPipelineTest(unittest.TestCase):
     def _problems(self) -> dict[str, list[str]]:
         """Per-source `problems` rows, as `source -> [summary…]`.
 
-        A render's are nodes (`_render_problems`). Each entry names the id, the severity, the stage, the scope, the
+        A render's are nodes (`_render_problems`). Each entry names the id, the severity, the step, the scope, the
         item, the field, the reason and the sample, so a failure message
         says what was dropped rather than only how many — and so the id
         can be pinned across runs.
@@ -1229,7 +1211,8 @@ class IngestedTngPipelineTest(unittest.TestCase):
         for store in sorted(stores):
             rows = self._query(
                 store,
-                "SELECT problem_uuid, severity, stage, scope_kind, scope_key, "
+                f"SELECT problem_uuid, severity, '{store.parent.name}', "
+                "scope_kind, scope_key, "
                 "item_uuid, field, reason, sample "
                 "FROM problems ORDER BY problem_uuid;",
             )
@@ -1279,7 +1262,7 @@ class IngestedTngPipelineTest(unittest.TestCase):
         from its store's nodes, which the index must hold each of."""
         rows = (
             "SELECT step_id, scope_key, severity, COALESCE(rule, reason) AS code, "
-            "count(*) AS n FROM step_problems WHERE severity <> 'info' "
+            "count(*) AS n FROM step_problems "
             "GROUP BY 1, 2, 3, 4"
         )
         nodes = (
@@ -2382,15 +2365,14 @@ class IngestedTngPipelineTest(unittest.TestCase):
         # Each of a download's problems is a node of the index: under the
         # record it names, else under what would hold it (a PDF nobody
         # could read is in its folder), and what is about the run rather
-        # than a record under the download's own step. One that says
-        # nothing was lost (`info`) is none.
+        # than a record under the download's own step.
         filed = self._problem_nodes("ingest")
         self.assertEqual(
             {s: len(nodes) for s, nodes in filed.items()},
             {
                 s: n
                 for s, problems in EXPECTED_PROBLEMS.items()
-                if (n := sum("|fetch|" in p and "|info|" not in p for p in problems))
+                if (n := sum("|ingest|" in p for p in problems))
             },
             "a download's problem is in the index or it is not",
         )
@@ -3036,8 +3018,7 @@ class IngestedTngPipelineTest(unittest.TestCase):
         )
 
     def _assert_problems_reach_the_log(self) -> None:
-        """Every problem a step stores reaches its log at the row's level
-        (an `info` finding at debug).
+        """Every problem a step stores reaches its log at the row's level.
 
         Once, most writers stored a row and logged nothing, and the rest
         logged every row as a `warn!`. Each step now logs one
@@ -3071,10 +3052,7 @@ class IngestedTngPipelineTest(unittest.TestCase):
         for expected in (EXPECTED_PROBLEMS, EXPECTED_RENDER_PROBLEMS):
             for source, rows in expected.items():
                 for row in rows:
-                    # An `info` row is a finding, logged at debug.
-                    level = {"error": "error", "warning": "warn", "info": "debug"}[
-                        row.split("|")[1]
-                    ]
+                    level = {"error": "error", "warning": "warn"}[row.split("|")[1]]
                     stored[(source, level)] = stored.get((source, level), 0) + 1
         self.assertEqual(
             logged,

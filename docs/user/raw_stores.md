@@ -255,9 +255,7 @@ document.
 |---|---|
 | `problem_uuid` | a stable id for this problem, the same each time it recurs |
 | `source_id` | the source's id, its group |
-| `stage` | which stage found it: `fetch` in a raw store |
-| `severity` | `error`, `warning` or `info` |
-| `outcome` | what became of the record: `dropped` (not in the mirror), `nulled` (in it, missing something), `ok` (in it as an earlier fetch left it, or nothing was lost). A record a download did not get is `dropped` unless an earlier fetch of it is held, whatever the reason |
+| `severity` | `error`: the record, or a part of it, is not in the mirror. `warning`: an earlier copy may be stale, or a part was left out by a limit or a rule |
 | `reason` | why: `fetch_failed`, `over_size_limit`, `not_found`, `forbidden`, … |
 | `scope_kind` | `entity` in a raw store |
 | `scope_key` | what it is about: `<table>:<id>` for a record (`emails:018f…`); `ingested_files:<scope>:<path>` for a file read with a problem; `<scan>:<path>` for a file a scan found and could not read (`files:Bridge.md`); `listing:…` for a listing, `phase:…` for a part of the run, `config:<setting>:<value>` for a configured entry. Each source's section says which of its rows mean something is missing |
@@ -269,7 +267,6 @@ document.
 | `first_seen_at_utc` | when it was first recorded, in UTC |
 | `changed_at_utc` | when it last changed, in UTC |
 | `tz_offset` | the offset for the two stamps |
-| `render_version` | empty in a raw store |
 | `upstream_entity_kind` | the kind of upstream record the problem is about, as a node names it, where the download said; empty otherwise |
 | `upstream_id` | that record's upstream id, likewise |
 | `upstream_account` | the upstream account it is in, likewise |

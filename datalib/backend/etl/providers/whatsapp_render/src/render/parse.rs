@@ -39,6 +39,7 @@ pub const READ_WHOLE: &[&str] = &["chat", "message", "message_add_on"];
 pub struct Dropped {
     pub table: &'static str,
     pub rowid: i64,
+    pub severity: Severity,
     pub problem: Problem,
 }
 
@@ -47,6 +48,7 @@ impl Dropped {
         Dropped {
             table,
             rowid,
+            severity: Severity::Error,
             problem: Problem::explained(Reason::NoIdentity, None, why),
         }
     }
@@ -58,14 +60,14 @@ impl Dropped {
         Dropped {
             table: "message",
             rowid,
+            severity: Severity::Warning,
             problem: Problem::lossy_explained(
                 "system_notice_without_chat",
                 None,
                 &format!(
                     "a system notice in chat_row_id {chat_row_id}, which the backup no longer has"
                 ),
-            )
-            .severity(Severity::Warning),
+            ),
         }
     }
 

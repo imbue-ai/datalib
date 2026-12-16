@@ -358,7 +358,7 @@ fn render_family(
                 .document_uuid(Some(m_uuid.clone()))
                 .upstream_id(Some(family.slug().to_string()))
                 .upstream_entity_kind(Some(KIND_METRIC_PAGE.to_string()))
-                .build_or_record(source_id, &m_uuid, RENDER_VERSION, problems)
+                .build_or_record(source_id, &m_uuid, problems)
                 .into_iter()
                 .collect()
         },
@@ -419,7 +419,7 @@ fn render_daily_log(out: &mut Out<'_>, parsed: &ParsedGarmin, who: &str) -> Resu
             .document_uuid(Some(m_uuid.clone()))
             .upstream_id(Some(source_id.to_string()))
             .upstream_entity_kind(Some(KIND_DAILY_LOG.to_string()))
-            .build_or_record(source_id, &m_uuid, RENDER_VERSION, problems)
+            .build_or_record(source_id, &m_uuid, problems)
             .into_iter()
             .collect();
         for (idx, (date, by_family)) in lines.iter().enumerate() {
@@ -440,7 +440,7 @@ fn render_daily_log(out: &mut Out<'_>, parsed: &ParsedGarmin, who: &str) -> Resu
                     .upstream_id(Some((*date).clone()))
                     .upstream_entity_kind(Some(KIND_DAY.to_string()))
                     .document_uuid(Some(m_uuid.clone()))
-                    .build_or_record(source_id, &m_uuid, RENDER_VERSION, problems),
+                    .build_or_record(source_id, &m_uuid, problems),
             );
         }
         rows
@@ -487,7 +487,7 @@ fn render_activity(
                 .document_uuid(Some(m_uuid.clone()))
                 .upstream_id(Some(a.id.clone()))
                 .upstream_entity_kind(Some(KIND_ACTIVITY.to_string()))
-                .build_or_record(source_id, &m_uuid, RENDER_VERSION, problems)
+                .build_or_record(source_id, &m_uuid, problems)
                 .into_iter()
                 .collect()
         },
@@ -545,7 +545,7 @@ fn render_listings(out: &mut Out<'_>, parsed: &ParsedGarmin, who: &str) -> Resul
             .document_uuid(Some(m_uuid.clone()))
             .upstream_id(Some(source_id.to_string()))
             .upstream_entity_kind(Some(KIND_LISTINGS.to_string()))
-            .build_or_record(source_id, &m_uuid, RENDER_VERSION, problems)
+            .build_or_record(source_id, &m_uuid, problems)
             .into_iter()
             .collect();
         for (idx, (item, row_kind, name, said)) in lines.iter().enumerate() {
@@ -562,7 +562,7 @@ fn render_listings(out: &mut Out<'_>, parsed: &ParsedGarmin, who: &str) -> Resul
                     .upstream_id(Some(item.id.clone()))
                     .upstream_entity_kind(Some(KIND_ITEM.to_string()))
                     .document_uuid(Some(m_uuid.clone()))
-                    .build_or_record(source_id, &m_uuid, RENDER_VERSION, problems),
+                    .build_or_record(source_id, &m_uuid, problems),
             );
         }
         rows
@@ -708,7 +708,7 @@ fn build_datalib_nodes(
         .document_uuid(Some(m_uuid.to_string()))
         .upstream_id(Some(source_id.to_string()))
         .upstream_entity_kind(Some(KIND_PAGE.to_string()))
-        .build_or_record(source_id, m_uuid, RENDER_VERSION, problems)
+        .build_or_record(source_id, m_uuid, problems)
         .into_iter()
         .collect();
     for (idx, d) in parsed.devices.iter().enumerate() {
@@ -724,7 +724,7 @@ fn build_datalib_nodes(
                 .upstream_id(Some(d.id.clone()))
                 .upstream_entity_kind(Some(KIND_DEVICE.to_string()))
                 .document_uuid(Some(m_uuid.to_string()))
-                .build_or_record(source_id, m_uuid, RENDER_VERSION, problems),
+                .build_or_record(source_id, m_uuid, problems),
         );
     }
     rows

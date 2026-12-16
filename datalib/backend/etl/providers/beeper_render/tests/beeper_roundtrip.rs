@@ -287,7 +287,7 @@ async fn chats_on_an_unlisted_account_are_on_record() -> Result<()> {
     assert!(parsed.unlisted_chats.get("matrix").is_some_and(|n| *n > 0));
     assert!(!parsed.unlisted_chats.contains_key("matrix_ba_picard"));
 
-    let rows = unlisted_chat_rows(&parsed.unlisted_chats, "tng", 1);
+    let rows = unlisted_chat_rows(&parsed.unlisted_chats, "tng");
     let got: Vec<(&str, &str)> = rows
         .iter()
         .map(|r| (r.scope_key.as_str(), r.severity.as_str()))

@@ -403,17 +403,17 @@ keeps its rows in `problems.sqlite` there, and either writes that file
 itself or sends two kinds of line and lets the runner write it:
 
 ```json
-{"event":"problem","stage":"fetch","scope_kind":"entity","scope_key":"messages:C01/1712345678.000100","outcome":"dropped","reason":"fetch_failed","severity":"warning","sample":"HTTP 404","upstream_entity_kind":"message","upstream_id":"C01/1712345678.000100"}
+{"event":"problem","scope_kind":"entity","scope_key":"messages:C01/1712345678.000100","reason":"fetch_failed","severity":"warning","sample":"HTTP 404","upstream_entity_kind":"message","upstream_id":"C01/1712345678.000100"}
 {"event":"covered","kind":"records","table":"messages","all_but":["C01/1712345999.000200"]}
 ```
 
 - **A `problem` line** is a row without the columns the writer fills:
-  its id, its source (the step's group) and its stamps. `stage`,
-  `scope_kind` (`entity` or `markdown`), `outcome`, `reason` and
-  `severity` are Datalib's own closed sets; `sample` says what happened;
-  `severity`, `item_uuid`, `field`, `path` and `rule` are optional. Send
-  `error` or `warning`: a row at `info` becomes no node, so nobody is
-  shown it.
+  its id, its source (the step's group) and its stamps. `scope_kind`
+  (`entity` or `markdown`), `reason` and `severity` (`error` or
+  `warning`) are Datalib's own closed sets; `sample` says what happened;
+  `item_uuid`, `field`, `path` and `rule` are optional. What your step
+  left out on purpose and nobody can mend is no problem: say it in the
+  log.
 - **`scope_key`** is what the problem is about within your step:
   `<table>:<id>` for a record, `file:<path>` for a file, or
   `listing:<name>` or `phase:<name>` for a part of your run. It is what

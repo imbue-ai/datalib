@@ -9,7 +9,7 @@ use datalib_etl_render::processor::{
     plan_source_render, Containers, ReadScope, RenderCtx, RenderProcessor, SourceRender,
 };
 use datalib_etl_signal_config::SignalRenderConfig;
-use datalib_schema::problems::{Outcome, Problem, ProblemRow, Reason, Scope, Stage};
+use datalib_schema::problems::{Problem, ProblemRow, Reason, Scope, Severity, Stage};
 use std::path::Path;
 
 use crate::render::people::{directory, PEOPLE_READ};
@@ -58,9 +58,8 @@ impl SourceRender for SignalRender {
                     Stage::Parse,
                     Scope::Entity(&format!("recipients:{id}")),
                     None,
-                    Outcome::Nulled,
+                    Severity::Warning,
                     Problem::field("aci", Reason::CoercionFailed, sample),
-                    Some(self.render_version()),
                 )
             })
             .collect();
@@ -74,7 +73,7 @@ impl SourceRender for SignalRender {
                     Stage::Parse,
                     Scope::Entity(&format!("chats:{chat_id}")),
                     None,
-                    Outcome::Dropped,
+                    Severity::Error,
                     Problem::explained(
                         Reason::NoIdentity,
                         None,
@@ -82,7 +81,6 @@ impl SourceRender for SignalRender {
                             "{messages} messages name this chat, which the backup does not hold"
                         ),
                     ),
-                    Some(self.render_version()),
                 )
             })
             .collect();
@@ -111,7 +109,7 @@ impl SourceRender for SignalRender {
         )
         .context("signal render_all")?;
         for u in &summary.unrendered {
-            ctx.report_document_failed(&u.document_uuid, &u.why, Some(self.render_version()))?;
+            ctx.report_document_failed(&u.document_uuid, &u.why)?;
         }
         // A chat this run looked at that came back with no items builds
         // no chat at all, so chat-common never sees it: declared with

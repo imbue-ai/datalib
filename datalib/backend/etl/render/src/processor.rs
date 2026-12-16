@@ -18,7 +18,7 @@ use async_trait::async_trait;
 
 use datalib_etl::processor::PlanContext;
 use datalib_etl::progress::Progress;
-use datalib_schema::problems::{Outcome, Problem, ProblemRow, Reason, Scope, Stage};
+use datalib_schema::problems::{Problem, ProblemRow, Reason, Scope, Severity, Stage};
 
 use crate::grid_index::{RenderedDocument, RenderedNode};
 pub use crate::indexed_markdown::Input;
@@ -272,20 +272,14 @@ impl Unparsed {
 /// again: [`RenderCtx::report_document_failed`]'s row, and the one the
 /// driver writes on each document of a failed render unit. One recipe, so the
 /// two are one row when both are written.
-pub fn document_failed(
-    source_id: &str,
-    document_uuid: &str,
-    error: &str,
-    render_version: Option<u32>,
-) -> ProblemRow {
+pub fn document_failed(source_id: &str, document_uuid: &str, error: &str) -> ProblemRow {
     ProblemRow::new(
         source_id,
         Stage::Render,
         Scope::Markdown(document_uuid),
         Some(document_uuid),
-        Outcome::Dropped,
+        Severity::Error,
         Problem::record(Reason::RenderFailed, error),
-        render_version,
     )
 }
 
@@ -530,12 +524,7 @@ impl<'a> RenderCtx<'a> {
     /// deserialize, each dropped whole. A provider's parse collects
     /// them as [`Unparsed`] instead of `continue`ing past them, and its
     /// processor hands them here with the scope it read them under.
-    pub fn report_unparsed(
-        &self,
-        scope: &ReadScope,
-        unparsed: &[Unparsed],
-        render_version: Option<u32>,
-    ) -> Result<()> {
+    pub fn report_unparsed(&self, scope: &ReadScope, unparsed: &[Unparsed]) -> Result<()> {
         let rows: Vec<ProblemRow> = unparsed
             .iter()
             .map(|u| {
@@ -544,9 +533,8 @@ impl<'a> RenderCtx<'a> {
                     Stage::Parse,
                     Scope::Entity(&u.entity_id()),
                     None,
-                    Outcome::Dropped,
+                    Severity::Error,
                     Problem::record(Reason::Undeserializable, &u.sample),
-                    render_version,
                 )
             })
             .collect();
@@ -557,13 +545,8 @@ impl<'a> RenderCtx<'a> {
     /// converter failed, the renderer gave up. Recorded on the
     /// document's own scope, so the run that produces it sweeps the
     /// row like any other. `sample` is the error.
-    pub fn report_document_failed(
-        &self,
-        document_uuid: &str,
-        error: &str,
-        render_version: Option<u32>,
-    ) -> Result<()> {
-        let row = document_failed(self.name, document_uuid, error, render_version);
+    pub fn report_document_failed(&self, document_uuid: &str, error: &str) -> Result<()> {
+        let row = document_failed(self.name, document_uuid, error);
         self.report_entity_problems(&ReadScope::Document(document_uuid.to_string()), &[row])
     }
 

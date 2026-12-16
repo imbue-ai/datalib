@@ -3,7 +3,7 @@
 use datalib_etl::download_problems::SkippedRecord;
 use datalib_etl::run_problems::RunProblems;
 use datalib_etl_files::file_changes_scan;
-use datalib_problems::{Problem, Reason};
+use datalib_problems::{Problem, Reason, Severity};
 
 use anyhow::{Context, Result};
 use datalib_etl::progress::Progress;
@@ -37,6 +37,7 @@ pub async fn ingest(
                 let Some(props) = f.get("properties") else {
                     skipped.push(SkippedRecord {
                         entry: f.to_string(),
+                        severity: Severity::Error,
                         problem: Problem::field("properties", Reason::NoIdentity, ""),
                     });
                     continue;
@@ -55,6 +56,7 @@ pub async fn ingest(
                     };
                     skipped.push(SkippedRecord {
                         entry: f.to_string(),
+                        severity: Severity::Error,
                         problem: Problem::field(
                             field,
                             Reason::NoIdentity,
