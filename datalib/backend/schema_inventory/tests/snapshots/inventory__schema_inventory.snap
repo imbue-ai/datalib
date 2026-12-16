@@ -46,6 +46,9 @@ sync_scope_state
     tz_offset
 
 == beeper/raw ==
+beeper_history_starts
+    room_id
+    oldest_message_at
 beeper_media_files
     id
     owner_id

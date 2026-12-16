@@ -56,10 +56,11 @@
     ]
   },
   "beeper": {
-    "schema_hash": "375e12026ae346ab5036e6e2a01487786f6d502031b4f1f98893921b596a7c95",
+    "schema_hash": "b8d0a16bebcb1d341e3711abfb876ad8b8afd75cc8c47fd688170c0538ec8fac",
     "schema_version": 2,
     "shared_schema_version": 6,
     "sql": [
+      "CREATE TABLE beeper_history_starts( room_id TEXT PRIMARY KEY NOT NULL, oldest_message_at TEXT)",
       "CREATE TABLE beeper_media_files( id TEXT PRIMARY KEY, owner_id TEXT NOT NULL, name TEXT NOT NULL, blake3 TEXT NULL, CHECK(blake3 IS NULL OR length(blake3) = 64))",
       "CREATE INDEX beeper_media_files_by_name ON beeper_media_files(name, blake3)",
       "CREATE INDEX beeper_media_files_by_owner_id ON beeper_media_files(owner_id)",
