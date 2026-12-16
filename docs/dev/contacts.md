@@ -50,15 +50,9 @@ number. What that costs:
 - **The handle does not say which app.** The node it is on does
   (`source_id`, `provider`).
 - **A number's state is one state across apps. This is the cost to
-  watch.** `stopped_working_by` is on the link, one person's use of the
-  handle, so a person who keeps WhatsApp on a number their carrier has
-  since given away cannot be marked "stopped for texts, still works on
-  WhatsApp": marking it stopped marks it stopped everywhere. A number
-  reassigned to someone else is attributed to its first owner everywhere
-  (§"The contacts app"), and sharing one namespace spreads that mistake
-  across every app. If either matters, the fix goes on the link (a stop
-  scoped to some sources, or a validity range), not into a `tel:` per app,
-  which would undo the one link that covers them all.
+  watch.** A number marked stopped, or reassigned, is so in every app
+  that writes it; §"The contacts app" says what that costs and where a
+  fix goes.
 - **It depends on every source spelling numbers alike.** Only numbers
   written in international form get a `tel:` handle at all (below).
   WhatsApp writes a linked id (`…@lid`) as a number only where the
@@ -327,18 +321,12 @@ a changed photo needs a new URL to show without a reload.
 written only by the `datalib_contacts` applet (the store is
 `datalib/backend/contacts`, the routes
 `datalib/backend/applets/src/datalib_contacts.rs`). It is a person's
-work, and nothing can rebuild it:
-
-- **Every write is a commit** on `datalib_writer`, sealed onto `main`,
-  so its commit log is an audit trail.
-- **Nothing resets it.** A reset or removal of a source or the index
-  never touches `datalib_curated/`. Every shape change is a rung on
-  `LADDER`, never a rebuild (`doltlite_raw::open_curated` refuses a
-  shape it cannot reach additively).
-- **It is optional.** Take its `[[applets]]` entry out of the config
-  and every source, the index and search keep working; chips offer
-  nothing to link (the gateway's 502 "no applet" is what
-  `contacts.ts::isAbsent` reads).
+work, which nothing can rebuild: like every curated store, each write
+is a commit and no reset touches it
+([`app_stores.md`](app_stores.md#the-curated-stores)). **It is
+optional.** Take its `[[applets]]` entry out of the config and every
+source, the index and search keep working; chips offer nothing to link
+(the gateway's 502 "no applet" is what `contacts.ts::isAbsent` reads).
 
 | table | key | holds |
 |---|---|---|
@@ -367,9 +355,13 @@ nothing better is known, and the person narrows it if they remember. It
 is a partial date (`2019`, `2019-06`, `2019-06-14`) a person remembers,
 not an instant anything measured, so it is not an `_at_utc` stamp. A
 stop is one person's: an address one of two people stopped using may
-still be the other's. A number *reassigned* to someone else is not
-covered: a link has no dates, so a handle's owners are its owners for
-all time.
+still be the other's. A link has no dates, so a number *reassigned* to
+someone else stays its first owner's for all time. Both hold in every
+app that writes the handle (§"Handles"): a number someone keeps on
+WhatsApp after their carrier gave it away cannot be "stopped for texts,
+still works on WhatsApp". If either matters, the fix goes on the link
+(a stop scoped to some sources, or a validity range), not into a `tel:`
+per app, which would undo the one link that covers them all.
 
 The routes, each behind the gateway's secret. `GET /` answers this list
 as JSON, with each one's body, answer and `kind`, and `datalib-applet
@@ -414,15 +406,15 @@ The card edits a contact's name, note and fields through a **draft**
 `draft/<contact_id>` where each autosave is an uncommitted write, which
 no reader sees. A save publishes it as one commit, the draft winning
 only the cells it changed, so a link or a rename made meanwhile
-survives. The save names the published commit the card last showed; if
-this contact's name, note or fields have moved since, nothing is saved
-and the card gets the new state to show. In the same commit, after the
-merge, each email and number among the fields becomes a handle of the
-contact, keeping the field's label and card, and stops being a field
-(`draft::Finish`). One another contact has needs the person to say
-whether both have it or it moves here: the save without that answer
-saves nothing and names who has it. Links, a handle's label and photos
-change at once, never through a draft, and Discard does not undo them.
+survives; if the contact's name, note or fields have moved since the
+published commit the card last showed, nothing is saved and the card
+gets the new state. In the same commit each email and number among the
+fields becomes a handle of the contact, keeping the field's label and
+card (`draft::Finish`); one another contact has needs the person to say
+whether both have it or it moves here, and without that answer nothing
+is saved and the answer names who has it. Links, a handle's label and
+photos change at once, never through a draft, and Discard does not undo
+them.
 
 In the card (`ContactEditor.ce.vue`, its rules in `contactEdit.ts` and
 `contactFields.ts`):
@@ -445,19 +437,25 @@ In the card (`ContactEditor.ce.vue`, its rules in `contactEdit.ts` and
 
 ### Agents propose, a person decides
 
-An agent may curate the contacts app too: group handles into contacts.
-Nothing it says is final, and the store writes down where a person
-agreed or did not, so a later agent can learn from it
-(`contacts/src/review.rs`). Labelling people and senders is the
-Annotations app's, under the same rules for every kind of annotation
-(`datalib/backend/annotations/src/rules.rs`).
+The contacts app and the Annotations app take an agent's word the same
+way, each in its own code (`contacts/src/review.rs`,
+`annotations/src/rules.rs`):
+
+- **A person's word is final** (`decided_how` `manual`). An agent's
+  waits for a person (no `reviewed_at_utc`) and counts for nothing until
+  they say Yes.
+- **An agent writes over nothing, or over its own word no person has
+  looked at.** A person's word stands, a No included, and the store
+  keeps the No, so a later agent can learn from it.
+
+Here an agent groups handles into contacts; labelling people and
+senders is the Annotations app's. What that means for links:
 
 - **Who said so is on every row.** A link and a contact each
   name the `agent` that made them, its `reason`, how sure it was
   (`confidence`, 0 to 1) and which of its runs it was (`run`); a
   person's own say is `manual` and names none. `reviewed_at_utc` is when
-  a person looked: an agent's link without one waits for
-  review.
+  a person looked.
 - **Until a person says Yes, an agent's link is a suggestion and
   nobody's.** A link counts when it is `manual` or has a
   `reviewed_at_utc`; one that does not is left out of everything that
@@ -482,12 +480,11 @@ Annotations app's, under the same rules for every kind of annotation
   (*Not theirs*, on the person card) is written down the same way,
   whoever put it there, so no agent puts it back; the person linking it
   again deletes that `not_linked` row.
-- **A person's word stands.** An agent's batch skips, and names in its
-  answer, a handle someone else holds or a pair in `not_linked`; an
-  agent may re-propose over its own rows nobody has reviewed yet. A
+- **A batch skips what a person settled**, and names it in its
+  answer: a handle someone else holds, a pair in `not_linked`, and a
   new contact repeating every handle of an agent's contact the person
-  rejected whole is skipped too (`contact_rejected`); fewer of them is
-  a different claim and may be made.
+  rejected whole (`contact_rejected`); fewer of them is a different
+  claim and may be made.
 - **Merges and deletes carry them.** A merge moves the merged-away
   contact's turn-downs to the survivor; a delete keeps its turn-downs,
   which name it as it was called. What was said of a merged-away

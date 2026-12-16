@@ -32,8 +32,8 @@ problems, right-click, and pick **Mute**; **Unmute** undoes it.
   problem that changes into another (a different reason, another field)
   is a new id, and comes back unmuted.
 - **It outlives the data.** A reset, "clear and redownload" or deleting
-  a source rebuilds the problems, not the mutes: the store is under
-  `datalib_curated/`, which nothing rebuilds (`docs/dev/app_stores.md`).
+  a source rebuilds the problems, not the mutes, which are a curated
+  store ([`app_stores.md`](../../../docs/dev/app_stores.md#the-curated-stores)).
   A problem found again after a redownload has the same id and is still
   muted.
 

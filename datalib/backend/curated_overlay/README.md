@@ -1,6 +1,7 @@
 # A curated overlay: a person's own stores over synced data
 
-`datalib_curated/` holds what a person made and nothing can rebuild:
+`datalib_curated/` holds what a person made, which nothing can rebuild
+([`app_stores.md`](../../../docs/dev/app_stores.md#the-curated-stores)):
 their contacts (`datalib_contacts/contacts.doltlite_db`), their labels
 and what they said about things
 (`datalib_annotations/annotations.doltlite_db`), the problems they

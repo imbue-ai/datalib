@@ -19,12 +19,13 @@
 // Sandbox only once Modal has placed it.
 //
 // A slice goes in and its vectors come out as files in the Sandbox, never
-// through the Sandbox's stdin and stdout: on a GPU Sandbox, stdout lost most
-// of a large answer and still ended cleanly (docs/dev/embed_on_modal.md
-// § "How the step drives Modal"). So the Sandbox idles, the slice is written to it,
-// `embed-prompts` runs with its stdin and stdout on files, and the answer is
-// read once it has exited. Whatever comes back is checked line by line
-// against what was sent, and what is missing is sent again once.
+// through the Sandbox's stdin and stdout: on a GPU Sandbox, a 32 MB answer
+// written to stdout arrived as 702 of its 4,096 lines and still ended
+// cleanly, where the same bytes read as a file arrived whole. So the
+// Sandbox idles, the slice is written to it, `embed-prompts` runs with its
+// stdin and stdout on files, and the answer is read once it has exited.
+// Whatever comes back is checked line by line against what was sent, and
+// what is missing is sent again once.
 //
 // A Sandbox that does not answer is not a Sandbox that died: one still
 // starting, and a laptop with no network, look the same to the SDK. So a
@@ -164,6 +165,8 @@ async function place(n) {
     try {
       const sb = await client.sandboxes.create(app, image, {
         gpu: options.gpu,
+        // Idles for its whole life: a slice not done by then is lost, and
+        // the second Sandbox does it again.
         command: ["sleep", String(Math.ceil(options.timeoutMs / 1000))],
         timeoutMs: options.timeoutMs,
         tags: TAGS,
@@ -236,8 +239,10 @@ async function reach(n, box, call, { sameHandle = false } = {}) {
       if (said) say(`slice ${n}: ${sandboxId} answered after ${((Date.now() - first) / 1000).toFixed(1)} s`);
       return answer;
     } catch (e) {
-      // The SDK's file calls throw one NotFoundError for every transient
-      // code, whether the Sandbox is gone or only not there yet.
+      // The SDK retries a call for about ten seconds (ten tries from 10 ms,
+      // doubling), then throws the same error for a Sandbox that is gone
+      // and one only not answering yet; its file calls throw one
+      // NotFoundError for every transient code. So `poll` asks Modal which.
       if (!transient(e) && e?.name !== "NotFoundError") throw e;
       const [known, ended] = await withinLife(box, box.sb.poll()).then(
         (code) => [true, code],
