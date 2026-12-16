@@ -215,6 +215,11 @@ published from a local machine — the tag is the trigger.
     If it refuses the release, say so rather than editing the pins by
     hand. Open a PR with what it changed, and land it like any other.
 
+    If the tag's `devcontainer.yml` failed and a re-run fails the same
+    way, there is no image for this version and never will be. Fix the
+    Dockerfile on `main`, run `gh workflow run devcontainer.yml --ref main`,
+    and pass the tag it prints: `--devcontainer-tag sha-<commit>`.
+
     It needs to read the image on ghcr.io. If the image check fails with
     "the provided token was denied access", it is a credentials problem,
     not a missing attestation. `gh attestation verify oci://…` signs in to
