@@ -29,6 +29,7 @@ rust_library(
         "//docs/user:docker.md",
         "//docs/user:first_time_user.md",
         "//docs/user:getting_your_data.md",
+        "//docs/user:keeping_your_library_private.md",
         "//docs/user:raw_stores.md",
         "//docs/user:rendered_documents.md",
         "//docs/user:sample_library.md",

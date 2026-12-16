@@ -637,6 +637,52 @@ async fn every_wire_field_survives_the_round_trip() {
     drop(repo);
 }
 
+/// Rows of one document share the walk up the tree from it, and each has
+/// the path once, however many of them are on the page.
+#[tokio::test]
+async fn a_page_of_one_documents_rows_gives_each_its_path_once() {
+    let db_path = unique_db_path();
+    let root = Arc::new(db_path.parent().unwrap().to_path_buf());
+    let repo = DoltRepo::open(root.clone()).await.unwrap();
+    let writer = writer(&root).await;
+    let messages = ["m-1", "m-2", "m-3"].map(|uuid| {
+        DatalibNode::builder()
+            .uuid(uuid)
+            .provider(Provider::Claude)
+            .kind(datalib_schema::kinds::Kind::new("User Input"))
+            .source_label("Claude")
+            .document_uuid(Some("c-1".to_string()))
+            .build()
+            .unwrap()
+    });
+    let org = DatalibNode::builder()
+        .uuid("org-1701")
+        .provider(Provider::Claude)
+        .kind(datalib_schema::kinds::Kind::new("Claude Organization"))
+        .source_label("Claude")
+        .name(Some("Starfleet".to_string()))
+        .build()
+        .unwrap();
+    insert_rows(&writer, &[org, chat_row("c-1", "chats")]).await;
+    insert_rows(&writer, &messages).await;
+    test_sql!("UPDATE datalib_nodes SET parent_uuid = 'org-1701' WHERE uuid = 'c-1'")
+        .query()
+        .execute(&writer)
+        .await
+        .expect("put the chat under the organization");
+    commit(&writer, "rows").await;
+
+    let rows = repo
+        .search(&parse_query("-is:document kind:\"User Input\""), 10)
+        .await
+        .unwrap();
+    assert_eq!(rows.len(), 3);
+    for row in rows {
+        let above: Vec<&str> = row.above.iter().map(|n| n.uuid.as_str()).collect();
+        assert_eq!(above, ["org-1701", "c-1"], "{}", row.uuid);
+    }
+}
+
 /// The keys the search has no index for: the planner reads the whole table
 /// and sorts what matches. Over 74,000 synthetic rows that took 3-6 ms,
 /// where walking the newest-first index and testing each row took 32-35
@@ -765,25 +811,47 @@ async fn every_filter_key_is_served_by_an_index() {
             }
         }
     }
-    // A cell is a range of the location column, at any resolution: it
-    // searches that column's index. Its rows come out in location order,
-    // so they are sorted after; a cell holds few enough for that.
+    // A cell is a range of the location column, at any resolution: its
+    // rows are a set read off that column's index and the search starts
+    // from them, however many ranges cover the place and whatever time or
+    // flag is beside them. Half a globe, written as one `OR` a range, was
+    // priced above a walk of every row by date, and took 38 s.
     let cell = "86283082fffffff";
     for q in [
         format!("place:{cell}"),
         format!("near:{cell}"),
         "bbox:-122.6,37.7,-122.3,37.9".to_string(),
+        "bbox:120,-50,-120,70".to_string(),
+        "bbox:120,-50,-120,70 after:1900".to_string(),
+        "bbox:120,-50,-120,70 bbox:120,-50,179,70 after:1900".to_string(),
+        "is:document bbox:-170,5,-50,75 after:1900".to_string(),
     ] {
         let plan = plan_of(&writer, &q).await;
-        let by_location = plan
-            .iter()
-            .filter(|d| d.starts_with("SEARCH datalib_nodes"))
-            .all(|d| d.contains("INDEX nodes_by_h3 "));
-        match searched_index(&plan) {
-            Some(index) if by_location => {
-                used.insert(index.to_string());
-            }
-            _ => unserved.push(format!("{q:?} (not served by its location): {plan:?}")),
+        let has = |wanted: &str| plan.iter().any(|d| d.starts_with(wanted));
+        if has("SEARCH located USING COVERING INDEX nodes_by_h3 ")
+            && has("SEARCH datalib_nodes USING INTEGER PRIMARY KEY (rowid=?)")
+        {
+            used.insert("nodes_by_h3".to_string());
+        } else {
+            unserved.push(format!("{q:?} (not served by its location): {plan:?}"));
+        }
+    }
+    // What is left out of a walk of every row by date is tested by row id,
+    // so the walk reads its index and no row of the table: one read of the
+    // table for each row of a large library takes most of a minute.
+    for q in [
+        "-under:00000000-0000-4000-8000-000000000001",
+        "-channel:x after:2025",
+        "-bbox:-170,5,-50,75",
+        "-bbox:-170,5,-50,75 -under:00000000-0000-4000-8000-000000000001 before:2025",
+    ] {
+        let plan = plan_of(&writer, q).await;
+        let walk = |d: &String| {
+            d.split_once("datalib_nodes USING COVERING INDEX nodes_by_touched")
+                .is_some_and(|(how, _)| how == "SCAN " || how == "SEARCH ")
+        };
+        if !plan.iter().any(walk) {
+            unserved.push(format!("{q:?} (reads the table as it walks): {plan:?}"));
         }
     }
     // A key that keeps the rows under a node finds its nodes by name among
