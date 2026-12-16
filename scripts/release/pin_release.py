@@ -48,6 +48,7 @@ IMAGE_PINS_IN_DOCKER_DOC = 2
 PINNED_DEVCONTAINER = re.compile(
     r"(ghcr\.io/imbue-ai/datalib_devcontainer[^\n]*@)sha256:[0-9a-f]{64}"
 )
+DEVCONTAINER_COMMIT_TAG = re.compile(r"sha-[0-9a-f]{12}")
 DEVCONTAINER_PINS = {
     ".github/workflows/cargo-update.yml": 1,
     ".github/workflows/test.yml": 4,
@@ -87,9 +88,16 @@ def pin_devcontainer(text: str, image_digest: str, wanted: int) -> str:
     )
 
 
-def devcontainer_digest(versions: list[dict[str, Any]], version: str) -> str:
-    """The digest of the devcontainer image `devcontainer.yml` tagged for `version`."""
-    tag = version.removeprefix("v")
+def devcontainer_tag(version: str, named: str | None) -> str:
+    """The tag of the image CI moves to: the release's own, or the build of one commit."""
+    if named is None:
+        return version.removeprefix("v")
+    if not DEVCONTAINER_COMMIT_TAG.fullmatch(named):
+        raise ValueError(f"{named!r} is not a devcontainer build's sha-<12 hex> tag")
+    return named
+
+
+def devcontainer_digest(versions: list[dict[str, Any]], tag: str) -> str:
     found = [
         entry["name"]
         for entry in versions
@@ -98,7 +106,7 @@ def devcontainer_digest(versions: list[dict[str, Any]], version: str) -> str:
     if len(found) != 1 or not IMAGE_DIGEST_SHAPE.fullmatch(found[0]):
         raise ValueError(
             f"datalib_devcontainer:{tag}: wanted one image, found {found}. "
-            "Has this tag's devcontainer.yml run finished?"
+            "Has its devcontainer.yml run finished?"
         )
     return found[0]
 
@@ -207,10 +215,17 @@ def gh_bytes(*args: str) -> bytes:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("version")
+    parser.add_argument(
+        "--devcontainer-tag",
+        metavar="sha-COMMIT",
+        help="move CI to this build of the devcontainer image, for a release "
+        "whose own devcontainer.yml run pushed none",
+    )
     args = parser.parse_args()
     if not VERSION_SHAPE.fullmatch(args.version):
         print(f"ERROR: {args.version!r} is not vX.Y.Z", file=sys.stderr)
         return 1
+    ci_image_tag = devcontainer_tag(args.version, args.devcontainer_tag)
     release = json.loads(gh_bytes("api", f"repos/{REPO}/releases/tags/{args.version}"))
     problems = release_problems(release)
     commit = json.loads(gh_bytes("api", f"repos/{REPO}/commits/tags/{args.version}"))[
@@ -263,7 +278,7 @@ def main() -> int:
             print(f"  {problem}", file=sys.stderr)
         return 1
     ci_image = devcontainer_digest(
-        json.loads(gh_bytes("api", DEVCONTAINER_VERSIONS)), args.version
+        json.loads(gh_bytes("api", DEVCONTAINER_VERSIONS)), ci_image_tag
     )
 
     install = ROOT / INSTALL
@@ -273,7 +288,8 @@ def main() -> int:
     for rel, wanted in DEVCONTAINER_PINS.items():
         workflow = ROOT / rel
         workflow.write_text(pin_devcontainer(workflow.read_text(), ci_image, wanted))
-    print(f"Pinned {INSTALL}, {DOCKER_DOC} and CI's image to {args.version}")
+    print(f"Pinned {INSTALL} and {DOCKER_DOC} to {args.version}")
+    print(f"Pinned CI's image to datalib_devcontainer:{ci_image_tag}")
     return 0
 
 
