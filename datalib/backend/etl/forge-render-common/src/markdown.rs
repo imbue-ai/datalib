@@ -422,7 +422,7 @@ pub(crate) mod tests {
     fn a_long_title_keeps_its_number_in_the_heading() {
         let (mut cr, _) = sample();
         cr.title = "Recalibrate the deflector ".repeat(6);
-        let md = join(&render(&profile(), &cr, &[], "gh/ingest"));
+        let md = join(&drawn(&cr, &[]));
         assert!(md.contains("… (repo#7)</h1>"), "{md}");
     }
 
