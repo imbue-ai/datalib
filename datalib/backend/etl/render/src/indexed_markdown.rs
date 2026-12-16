@@ -683,7 +683,12 @@ fn store_ddl_at(version: u32) -> Vec<&'static str> {
                     .iter()
                     .all(|&(rung, gone)| gone != *table || rung > version)
         })
-        .map(|(_table, ddl)| ddl)
+        .map(|(table, ddl)| {
+            RESHAPED
+                .iter()
+                .find(|&&(rung, reshaped, _)| reshaped == table && version < rung)
+                .map_or(ddl, |&(_, _, before)| before)
+        })
         .chain(std::iter::once(RENDER_INPUTS_INDEX))
         .collect()
 }
@@ -704,6 +709,17 @@ const LADDERED: &[(u32, &str)] = &[
 /// The tables [`LADDER`] retires, each with the rung that does. The
 /// owner's open drops them ([`IndexedMarkdownStore::open`]).
 const RETIRED: &[(u32, &str)] = &[(4, "problems"), (4, "entity_items")];
+
+/// The tables [`LADDER`] makes again in a new shape, each with the rung
+/// that does and its DDL below that rung.
+const RESHAPED: &[(u32, &str, &str)] = &[
+    (5, "sections", SECTIONS_KEYED_BY_POSITION),
+    (5, "folds", FOLDS_KEYED_BY_POSITION),
+];
+
+const SECTIONS_KEYED_BY_POSITION: &str = "CREATE TABLE IF NOT EXISTS sections (\n    document_uuid TEXT NOT NULL,\n    seq INTEGER NOT NULL,\n    uuid TEXT,\n    text TEXT NOT NULL,\n    text_form TEXT NOT NULL,\n    form TEXT,\n    heading TEXT,\n    link TEXT,\n    reactions TEXT,\n    replies INTEGER,\n    replies_held INTEGER,\n    aside INTEGER NOT NULL,\n    branch TEXT,\n    unread INTEGER NOT NULL,\n    author_named INTEGER NOT NULL,\n    addressed TEXT,\n    labels TEXT,\n    class TEXT,\n    PRIMARY KEY (document_uuid, seq)\n)";
+
+const FOLDS_KEYED_BY_POSITION: &str = "CREATE TABLE IF NOT EXISTS folds (\n    document_uuid TEXT NOT NULL,\n    seq INTEGER NOT NULL,\n    class TEXT,\n    summary TEXT,\n    PRIMARY KEY (document_uuid, seq)\n)";
 
 /// The render store's migration ladder (`etl/README.md` § "The migration
 /// ladder"). Every other change to its tables renders the source again.
@@ -781,6 +797,62 @@ pub const LADDER: &[datalib_store_meta::Migration] = &[
         // The owner's open drops `problems` and `entity_items`, after it
         // has filed what a store from below rung 2 holds in the first.
         apply: |_conn| Box::pin(async { Ok(()) }),
+    },
+    datalib_store_meta::Migration {
+        version: 5,
+        name: "a piece is keyed by its order key, not its position",
+        // A piece at position `seq` takes `OrderKey::position(seq)`: `i`,
+        // then `seq` with its sign bit flipped, in 16 hex digits.
+        apply: |conn| {
+            Box::pin(async move {
+                let steps = [
+                    sql!(
+                        "etl.render.store.move_sections_keyed_by_position_aside",
+                        "ALTER TABLE sections RENAME TO sections__keyed_by_position"
+                    ),
+                    Sql::ddl(
+                        sql_id!("etl.render.store.create_sections_keyed_by_order_key"),
+                        datalib_schema::sections::DDL[0].1,
+                    ),
+                    sql!(
+                        "etl.render.store.key_sections_by_order_key",
+                        "INSERT INTO sections (document_uuid, order_key, uuid, text, text_form, \
+                             form, heading, link, reactions, replies, replies_held, aside, \
+                             branch, unread, author_named, addressed, labels, class) \
+                         SELECT document_uuid, 'i8' || printf('%015x', seq), uuid, text, \
+                             text_form, form, heading, link, reactions, replies, replies_held, \
+                             aside, branch, unread, author_named, addressed, labels, class \
+                         FROM sections__keyed_by_position"
+                    ),
+                    sql!(
+                        "etl.render.store.drop_sections_keyed_by_position",
+                        "DROP TABLE sections__keyed_by_position"
+                    ),
+                    sql!(
+                        "etl.render.store.move_folds_keyed_by_position_aside",
+                        "ALTER TABLE folds RENAME TO folds__keyed_by_position"
+                    ),
+                    Sql::ddl(
+                        sql_id!("etl.render.store.create_folds_keyed_by_order_key"),
+                        datalib_schema::folds::DDL[0].1,
+                    ),
+                    sql!(
+                        "etl.render.store.key_folds_by_order_key",
+                        "INSERT INTO folds (document_uuid, order_key, class, summary) \
+                         SELECT document_uuid, 'i8' || printf('%015x', seq), class, summary \
+                         FROM folds__keyed_by_position"
+                    ),
+                    sql!(
+                        "etl.render.store.drop_folds_keyed_by_position",
+                        "DROP TABLE folds__keyed_by_position"
+                    ),
+                ];
+                for step in steps {
+                    step.query().execute(&mut *conn).await?;
+                }
+                Ok(())
+            })
+        },
     },
 ];
 
@@ -4083,12 +4155,12 @@ mod tests {
             for (id, at, text) in [("a", 0, "abc"), ("a", 1, "dé"), ("b", 0, "xy")] {
                 test_sql!(
                     "INSERT INTO sections \
-                     (document_uuid, order_key, text, text_form, aside, unread, author_named) \
+                     (document_uuid, seq, text, text_form, aside, unread, author_named) \
                      VALUES (?, ?, ?, 'plain', 0, 0, 0)"
                 )
                 .query()
                 .bind(id)
-                .bind(OrderKey::position(at).into_string())
+                .bind(at)
                 .bind(text)
                 .execute(&pool)
                 .await
@@ -4108,6 +4180,81 @@ mod tests {
             .expect("the climbed store is in this build's shape");
         assert_eq!(rd.text_bytes(Some(&["a".to_string()])).unwrap(), 3 + 3);
         assert_eq!(rd.text_bytes(None).unwrap(), 3 + 3 + 2);
+        rd.close();
+    }
+
+    /// A store of 0.63.0 kept each piece at its position. It climbs in
+    /// place, each piece and fold taking the key of its position, so its
+    /// documents stay readable while its sources render again.
+    #[test]
+    fn a_store_keyed_by_position_climbs_to_order_keys() {
+        let td = tempfile::tempdir().unwrap();
+        let path = path_for(td.path());
+        let indexes: Vec<&str> = lookup_indexes().collect();
+        blocking(async {
+            let pool = datalib_etl::doltlite_raw::open_derived_indexed(
+                &path,
+                &store_ddl_at(4),
+                &indexes,
+                datalib_etl::doltlite_raw::StoreKind::Render,
+            )
+            .await
+            .unwrap();
+            for (id, seq) in [("a", 0), ("a", 1), ("a", 17), ("b", 0)] {
+                test_sql!(
+                    "INSERT INTO sections \
+                     (document_uuid, seq, text, text_form, aside, unread, author_named) \
+                     VALUES (?, ?, 'Engage.', 'plain', 0, 0, 0)"
+                )
+                .query()
+                .bind(id)
+                .bind(seq)
+                .execute(&pool)
+                .await
+                .unwrap();
+            }
+            test_sql!(
+                "INSERT INTO folds (document_uuid, seq, class, summary) \
+                 VALUES ('a', 1, 'log', 'Captain''s log')"
+            )
+            .query()
+            .execute(&pool)
+            .await
+            .unwrap();
+            datalib_store_meta::write(
+                &pool,
+                datalib_etl::doltlite_raw::StoreKind::Render,
+                &shape_at(4),
+            )
+            .await
+            .unwrap();
+            datalib_etl::doltlite_raw::commit_run(&pool, "as 0.63.0 wrote it")
+                .await
+                .unwrap();
+            pool.close().await;
+        });
+
+        store(td.path()).close();
+        let rd = IndexedMarkdownStore::open_for_reading(td.path(), None)
+            .unwrap()
+            .expect("the climbed store is in this build's shape");
+        let keys = |table: &str| -> Vec<(String, String)> {
+            blocking(
+                Sql::dynamic(
+                    test_sql_id!(),
+                    format!("SELECT document_uuid, order_key FROM {table} ORDER BY 1, 2"),
+                )
+                .query_as()
+                .fetch_all(&rd.pool),
+            )
+            .unwrap()
+        };
+        let at = |id: &str, n: usize| (id.to_string(), OrderKey::position(n).into_string());
+        assert_eq!(
+            keys("sections"),
+            [at("a", 0), at("a", 1), at("a", 17), at("b", 0)]
+        );
+        assert_eq!(keys("folds"), [at("a", 1)]);
         rd.close();
     }
 
@@ -4131,8 +4278,8 @@ mod tests {
             .unwrap();
             test_sql!(
                 "INSERT INTO sections \
-                 (document_uuid, order_key, text, text_form, aside, unread, author_named) \
-                 VALUES ('a', 'i8000000000000000', 'abc', 'plain', 0, 0, 0)"
+                 (document_uuid, seq, text, text_form, aside, unread, author_named) \
+                 VALUES ('a', 0, 'abc', 'plain', 0, 0, 0)"
             )
             .query()
             .execute(&pool)
@@ -4202,7 +4349,19 @@ mod tests {
                 )"
             )
         );
-        assert_eq!(datalib_store_meta::ladder::top(LADDER), 4);
+        assert_eq!(
+            datalib_schema::sections::DDL[0].1,
+            SECTIONS_KEYED_BY_POSITION
+                .replace("seq INTEGER", "order_key TEXT")
+                .replace("(document_uuid, seq)", "(document_uuid, order_key)")
+        );
+        assert_eq!(
+            datalib_schema::folds::DDL[0].1,
+            FOLDS_KEYED_BY_POSITION
+                .replace("seq INTEGER", "order_key TEXT")
+                .replace("(document_uuid, seq)", "(document_uuid, order_key)")
+        );
+        assert_eq!(datalib_store_meta::ladder::top(LADDER), 5);
         assert_ne!(schema_hash(), shape().tables);
     }
 
@@ -5107,6 +5266,40 @@ mod tests {
         });
     }
 
+    /// Puts `sections` and `folds` back in the shape the builds below
+    /// [`LADDER`]'s fifth rung wrote, each piece at its place in order.
+    fn key_by_position(pool: &sqlx::SqlitePool) {
+        blocking(async {
+            for (table, before, columns) in [
+                (
+                    "sections",
+                    SECTIONS_KEYED_BY_POSITION,
+                    "uuid, text, text_form, form, heading, link, reactions, replies, \
+                     replies_held, aside, branch, unread, author_named, addressed, labels, class",
+                ),
+                ("folds", FOLDS_KEYED_BY_POSITION, "class, summary"),
+            ] {
+                for text in [
+                    format!("ALTER TABLE {table} RENAME TO {table}__keyed"),
+                    before.to_string(),
+                    format!(
+                        "INSERT INTO {table} (document_uuid, seq, {columns}) \
+                         SELECT document_uuid, \
+                             ROW_NUMBER() OVER (PARTITION BY document_uuid ORDER BY order_key) - 1, \
+                             {columns} FROM {table}__keyed"
+                    ),
+                    format!("DROP TABLE {table}__keyed"),
+                ] {
+                    Sql::dynamic(test_sql_id!(), text)
+                        .query()
+                        .execute(pool)
+                        .await
+                        .unwrap();
+                }
+            }
+        });
+    }
+
     fn retired_tables(s: &IndexedMarkdownStore) -> i64 {
         blocking(
             test_sql!(
@@ -5132,6 +5325,7 @@ mod tests {
         s.file_download_problems("src/ingest", &[missed("things:1")], |_, _| Vec::new())
             .unwrap();
         keep_them_in_a_table(&s, &[problem("p", "md-1")]);
+        key_by_position(&s.pool);
         blocking(async {
             datalib_store_meta::write(
                 &s.pool,
@@ -5180,6 +5374,7 @@ mod tests {
             &s,
             &[problem("p", "md-2"), failed("md-1"), missed("things:1")],
         );
+        key_by_position(&s.pool);
         blocking(async {
             for undo in [
                 test_sql!(
