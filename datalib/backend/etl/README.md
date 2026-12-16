@@ -620,8 +620,10 @@ generated — not on its column names.
   render, index, CAS) always rebuild, since every row is a function of
   another store. The render store also keeps a ladder
   (`open_derived_laddered`, `indexed_markdown::LADDER`) for a table it
-  can fill from what it already holds, or no longer wants, which a store
-  then climbs to in its step's `--prepare` rather than rendering again.
+  can fill from what it already holds, no longer wants, or copies into a
+  new shape (`RESHAPED`: `sections` and `folds` keyed by order key, not
+  position), which a store then climbs to in its step's `--prepare`
+  rather than rendering again.
   A rung is found by the tables and versions a store records; its indexes
   are made and dropped on the way.
 

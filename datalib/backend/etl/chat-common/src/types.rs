@@ -403,6 +403,10 @@ impl UpstreamRef {
 /// dropping a real event with nothing to say it happened.
 #[derive(Debug, Clone, Serialize)]
 pub struct OrphanReactions {
+    /// The node that stands for the message being reacted to, minted by
+    /// the provider: its body says it is not here, and its reactions sit
+    /// under it.
+    pub target_uuid: String,
     /// The upstream's id for the message being reacted to. Shown as-is:
     /// there is nothing to link it to.
     pub target_native_id: String,

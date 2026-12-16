@@ -2209,18 +2209,19 @@ class IngestedTngPipelineTest(unittest.TestCase):
             "the diffs' containers",
         )
 
-        # PDFs specifically: 4 renderable documents, 5 pages between
-        # them (the scanned blueprints are recorded but not rendered,
-        # and the corrupt file is skipped). The mixed hull survey is one
-        # of the four and contributes one page, not two — its image-only
-        # second page becomes a note in the markdown rather than a row.
+        # PDFs specifically: 4 renderable documents, and 6 pages between
+        # them (the scanned blueprints are recorded but not rendered, and
+        # the corrupt file is skipped).
+        # The mixed hull survey is one of the four and contributes two
+        # pages: its image-only second page is a node whose body is a
+        # note that the page has no text.
         # The five folders are each one a PDF is in, at any depth:
         # engineering/, archive/ and the two below it, where a copy of the
         # log sits, and holodeck/, whose PDFs never render. The problems are
         # the corrupt file's, and the one counting the PDFs with no text.
         self.assertEqual(
             self._pdf_shape(),
-            {"Folder": 5, "PDF Document": 4, "PDF Page": 5, "Problem": 2},
+            {"Folder": 5, "PDF Document": 4, "PDF Page": 6, "Problem": 2},
             "pdf datalib_nodes shape",
         )
         # Cross-provider: every row is filed under its document's source.

@@ -6,10 +6,11 @@ use datalib_schema::folds::FoldRow;
 use datalib_schema::providers::Provider;
 use datalib_schema::sections::SectionRow;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use crate::blocks::Block;
 use crate::item::{Item, RowFacts};
+use crate::order_key::OrderKey;
 
 /// One section of a rendered document, in document order. `uuid` is the
 /// section's `data-section-uuid` — a message, a contact — so a row of the
@@ -35,6 +36,9 @@ pub struct Section {
     pub fold: Option<Fold>,
     /// What a chat's reader lays it out by, where it is a chat's message.
     pub chat: ChatFacts,
+    /// Where it sits among its document's pieces ([`Section::at`]); `None`
+    /// for a piece kept at its position.
+    pub order_key: Option<OrderKey>,
 }
 
 /// What a chat's layout reads of one of its messages
@@ -89,6 +93,7 @@ impl Section {
             class: None,
             fold: None,
             chat: ChatFacts::default(),
+            order_key: None,
         }
     }
 
@@ -168,6 +173,15 @@ impl Section {
         }
     }
 
+    /// The section kept at `key` among its document's pieces rather than at
+    /// its position, so it keeps its key when a piece is put before it.
+    pub fn at(self, key: OrderKey) -> Self {
+        Self {
+            order_key: Some(key),
+            ..self
+        }
+    }
+
     /// The section saying `more` after what it says: inside its box, or
     /// after a fold's summary as the fold's first piece.
     pub fn then(mut self, more: Vec<Block>) -> Self {
@@ -176,26 +190,104 @@ impl Section {
     }
 }
 
-/// The rows the render store keeps of a document's sections, each at its
-/// place among all of them.
-pub fn stored(document_uuid: &str, sections: &[Section]) -> Vec<SectionRow> {
-    sections
+/// The key each of `sections` is kept at: the ones the renderer named, in
+/// the order it handed them, or each one's position where it named none.
+/// Fails where it named some but not all, or names them out of order.
+pub fn order_keys(document_uuid: &str, sections: &[Section]) -> anyhow::Result<Vec<String>> {
+    let named = sections.iter().filter(|s| s.order_key.is_some()).count();
+    if named == 0 {
+        return Ok((0..sections.len())
+            .map(|i| OrderKey::position(i).into_string())
+            .collect());
+    }
+    anyhow::ensure!(
+        named == sections.len(),
+        "{named} of the {} pieces of {document_uuid} name an order key; a document's pieces name all or none",
+        sections.len()
+    );
+    let keys: Vec<String> = sections
+        .iter()
+        .filter_map(|s| s.order_key.clone().map(OrderKey::into_string))
+        .collect();
+    if let Some(w) = keys.windows(2).find(|w| w[0] >= w[1]) {
+        anyhow::bail!(
+            "a piece of {document_uuid} keyed {} is handed after one keyed {}; pieces are handed in their keys' order",
+            w[1],
+            w[0]
+        );
+    }
+    Ok(keys)
+}
+
+/// What in `sections` is not the body of one of the document's nodes,
+/// `nodes` being their uuids: a piece names a node of its document, no
+/// node has two pieces, and a piece names the document itself only where
+/// it is the document's first piece, its own text above its parts. A
+/// fold's opening or close that says nothing and names no node is a mark
+/// of where the fold is, not a piece.
+pub fn not_node_bodies(document_uuid: &str, sections: &[Section], nodes: &[&str]) -> Vec<String> {
+    let nodes: HashSet<&str> = nodes.iter().copied().collect();
+    let is_mark = |s: &Section| s.fold.is_some() && s.uuid.is_none() && s.says.is_empty();
+    let mut seen: HashMap<&str, usize> = HashMap::new();
+    let mut out = Vec::new();
+    if let Some(i) = sections
         .iter()
         .enumerate()
-        .map(|(seq, s)| {
+        .filter(|(_, s)| !is_mark(s))
+        .skip(1)
+        .find(|(_, s)| s.uuid.as_deref() == Some(document_uuid))
+        .map(|(i, _)| i)
+    {
+        out.push(format!(
+            "the piece at {i} names the document, which only its first piece may"
+        ));
+    }
+    for (i, s) in sections.iter().enumerate() {
+        if is_mark(s) {
+            continue;
+        }
+        let what = match (&s.fold, &s.uuid) {
+            (Some(Fold::Open { .. }), _) => "a fold's opening",
+            (Some(Fold::Close), _) => "a fold's close",
+            _ => "a piece",
+        };
+        match s.uuid.as_deref() {
+            None => out.push(format!("{what} at {i} names no node: {:?}", s.md())),
+            Some(uuid) if !nodes.contains(uuid) => out.push(format!(
+                "{what} at {i} names {uuid}, no node of the document"
+            )),
+            Some(uuid) => {
+                if let Some(first) = seen.insert(uuid, i) {
+                    out.push(format!(
+                        "{what} at {i} names {uuid}, as the piece at {first} does"
+                    ));
+                }
+            }
+        }
+    }
+    out
+}
+
+/// The rows the render store keeps of a document's sections, each at its
+/// key in `keys` ([`order_keys`]).
+pub fn stored(document_uuid: &str, sections: &[Section], keys: &[String]) -> Vec<SectionRow> {
+    sections
+        .iter()
+        .zip(keys)
+        .map(|(s, key)| {
             let row = match &s.kept {
                 Kept::Whole => {
                     let (form, text) = crate::blocks::stored(&s.says);
                     SectionRow {
                         document_uuid: document_uuid.to_string(),
-                        seq: seq as i64,
+                        order_key: key.clone(),
                         uuid: s.uuid.clone(),
                         text,
                         text_form: form.to_string(),
                         ..SectionRow::default()
                     }
                 }
-                Kept::Item(item) => item.row(document_uuid, seq as i64, s.uuid.clone()),
+                Kept::Item(item) => item.row(document_uuid, key.clone(), s.uuid.clone()),
             };
             SectionRow {
                 class: s.class.clone(),
@@ -210,20 +302,20 @@ pub fn stored(document_uuid: &str, sections: &[Section]) -> Vec<SectionRow> {
         .collect()
 }
 
-/// The folds the store keeps of a document's sections, each at its place
-/// among all of them.
-pub fn folds(document_uuid: &str, sections: &[Section]) -> Vec<FoldRow> {
+/// The folds the store keeps of a document's sections, each at the key in
+/// `keys` of the piece it marks.
+pub fn folds(document_uuid: &str, sections: &[Section], keys: &[String]) -> Vec<FoldRow> {
     sections
         .iter()
-        .enumerate()
-        .filter_map(|(seq, s)| {
+        .zip(keys)
+        .filter_map(|(s, key)| {
             let (class, summary) = match s.fold.as_ref()? {
                 Fold::Open { class, summary } => (Some(class.clone()), Some(summary.clone())),
                 Fold::Close => (None, None),
             };
             Some(FoldRow {
                 document_uuid: document_uuid.to_string(),
-                seq: seq as i64,
+                order_key: key.clone(),
                 class,
                 summary,
             })
@@ -242,14 +334,25 @@ pub fn join(sections: &[Section]) -> String {
 
 /// blake3 of what a renderer handed of a document, as hex:
 /// `node_renders.text_hash_blake3`. The heading its reader draws, where it
-/// has one, then each section drawn.
+/// has one, then each section: the node it is the body of, and what it
+/// draws. The search index puts a document again only when this changes,
+/// and it keeps each piece's node beside its text, so a piece handed to
+/// another node with the same text must change it.
 pub fn text_hash_blake3(heading: Option<&str>, sections: &[Section]) -> String {
     let mut hasher = blake3::Hasher::new();
     if let Some(heading) = heading {
         hasher.update(heading.as_bytes());
         hasher.update(b"\0");
     }
-    hasher.update(join(sections).as_bytes());
+    let mut drawn = String::new();
+    for s in sections {
+        drawn.clear();
+        s.draw(&mut drawn);
+        hasher.update(s.uuid.as_deref().unwrap_or("").as_bytes());
+        hasher.update(b"\0");
+        hasher.update(&(drawn.len() as u64).to_le_bytes());
+        hasher.update(drawn.as_bytes());
+    }
     hasher.finalize().to_hex().to_string()
 }
 
@@ -320,8 +423,71 @@ pub(crate) fn rows_of(sections: &[Section]) -> HashMap<String, RowFacts> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn stored_here(document_uuid: &str, sections: &[Section]) -> Vec<SectionRow> {
+        stored(
+            document_uuid,
+            sections,
+            &order_keys(document_uuid, sections).unwrap(),
+        )
+    }
+
+    fn folds_here(document_uuid: &str, sections: &[Section]) -> Vec<FoldRow> {
+        folds(
+            document_uuid,
+            sections,
+            &order_keys(document_uuid, sections).unwrap(),
+        )
+    }
     use crate::blocks::markdown;
     use crate::layout::Node;
+
+    #[test]
+    fn each_piece_is_one_node_of_its_documents_body() {
+        let says = |u: Option<&str>, t: &str| Section::says(u, markdown(t));
+        let nodes = ["d", "m1", "m2"];
+        let check = |sections: &[Section]| not_node_bodies("d", sections, &nodes);
+
+        assert!(check(&[says(Some("d"), "the whole page\n")]).is_empty());
+        assert!(check(&[
+            says(Some("d"), "# Ten Forward\n"),
+            Section::fold_open("tool-group", "2 steps"),
+            Section::in_box("m1", "msg".into(), markdown("Tea\n")),
+            Section::fold_close(),
+            Section::in_box("m2", "msg".into(), markdown("Earl Grey\n")),
+        ])
+        .is_empty());
+        // Fold marks are not pieces: the document's first piece may name it.
+        assert!(check(&[
+            Section::fold_open("tool-group", "1 step"),
+            says(Some("d"), "the whole page\n"),
+            Section::fold_close(),
+        ])
+        .is_empty());
+
+        let refused = |sections: &[Section], why: &str| {
+            let got = check(sections);
+            assert!(got.iter().any(|g| g.contains(why)), "{why}: {got:?}");
+        };
+        refused(&[says(None, "stray\n")], "names no node");
+        refused(&[says(Some("m9"), "x\n")], "m9, no node of the document");
+        refused(
+            &[says(Some("m1"), "a\n"), says(Some("m1"), "b\n")],
+            "as the piece at 0 does",
+        );
+        refused(
+            &[says(Some("m1"), "a\n"), says(Some("d"), "b\n")],
+            "the piece at 1 names the document",
+        );
+        refused(
+            &[says(Some("d"), "a\n"), says(Some("d"), "b\n")],
+            "the piece at 1 names the document",
+        );
+        refused(
+            &[Section::fold_open("tool-group", "2 steps").then(markdown("more\n"))],
+            "a fold's opening at 0 names no node",
+        );
+    }
 
     /// What the store keeps of a page spells it back byte for byte: an
     /// item drawn from its facts, a whole piece from its text.
@@ -342,7 +508,7 @@ mod tests {
             ),
             Section::says(Some("p"), markdown("A page's own words.\n")),
         ];
-        assert_eq!(stored("doc", &sections)[0].text, "Engage.");
+        assert_eq!(stored_here("doc", &sections)[0].text, "Engage.");
         let nodes = kept(&sections);
         assert_eq!(crate::layout::joined(&nodes), join(&sections));
         let uuids: Vec<Option<&str>> = nodes
@@ -386,25 +552,44 @@ mod tests {
             Section::says(Some("b"), markdown("<div>Data: yes</div>\n")),
             Section::says(None, markdown("Page 2 text\n")),
         ];
-        let whole = |seq: i64, uuid: Option<&str>, text: &str| SectionRow {
+        let at = |i: usize| OrderKey::position(i).into_string();
+        let whole = |i: usize, uuid: Option<&str>, text: &str| SectionRow {
             document_uuid: "doc".into(),
-            seq,
+            order_key: at(i),
             uuid: uuid.map(String::from),
             text: text.into(),
             text_form: "markdown".into(),
             ..SectionRow::default()
         };
+        let keys = order_keys("doc", &sections).unwrap();
         assert_eq!(
-            stored("doc", &sections),
+            stored("doc", &sections, &keys),
             vec![
                 SectionRow {
                     class: Some("msg".into()),
-                    ..item.row("doc", 0, Some("a".into()))
+                    ..item.row("doc", at(0), Some("a".into()))
                 },
                 whole(1, Some("b"), "<div>Data: yes</div>\n"),
                 whole(2, None, "Page 2 text\n"),
             ]
         );
+    }
+
+    #[test]
+    fn a_piece_keeps_the_key_its_renderer_named() {
+        let key = |n: i64| OrderKey::default().number(n);
+        let keyed = vec![
+            Section::says(Some("a"), markdown("a")).at(key(10)),
+            Section::says(Some("b"), markdown("b")).at(key(20)),
+        ];
+        assert_eq!(
+            order_keys("doc", &keyed).unwrap(),
+            [key(10).into_string(), key(20).into_string()]
+        );
+        let backwards = vec![keyed[1].clone(), keyed[0].clone()];
+        assert!(order_keys("doc", &backwards).is_err());
+        let some = vec![keyed[0].clone(), Section::says(Some("c"), markdown("c"))];
+        assert!(order_keys("doc", &some).is_err());
     }
 
     #[test]
@@ -430,7 +615,7 @@ mod tests {
         let inside = "## Riker\n\n<div>Engage.</div>\n\n";
         let s = Section::in_box("m1", msg_class(Provider::Slack, &[]), markdown(inside));
         assert_eq!(s.md(), inside);
-        assert_eq!(stored("doc", std::slice::from_ref(&s))[0].text, inside);
+        assert_eq!(stored_here("doc", std::slice::from_ref(&s))[0].text, inside);
         assert_eq!(
             join(&[s]),
             "<div id=\"m-m1\" data-section-uuid=\"m1\" class=\"msg msg--slack\">\n\n\
@@ -451,7 +636,7 @@ mod tests {
             ),
             Section::in_box("b", "msg".into(), markdown("yes\n")),
         ];
-        let rows = stored("doc", &sections);
+        let rows = stored_here("doc", &sections);
         assert_eq!(
             rows.iter().map(|r| r.class.as_deref()).collect::<Vec<_>>(),
             [None, Some("msg"), Some("msg")]
@@ -480,10 +665,10 @@ mod tests {
             Section::in_box("a", "msg".into(), markdown("Noted.\n")),
             Section::fold_close(),
         ];
-        let rows = stored("doc", &sections);
+        let rows = stored_here("doc", &sections);
         let texts: Vec<&str> = rows.iter().map(|r| r.text.as_str()).collect();
         assert_eq!(texts, ["> Captain&#39;s log\n\n", "Noted.\n", ""]);
-        assert_eq!(folds("doc", &sections).len(), 2);
+        assert_eq!(folds_here("doc", &sections).len(), 2);
     }
 
     /// A page of `sections` as its reader lays it out from what the store

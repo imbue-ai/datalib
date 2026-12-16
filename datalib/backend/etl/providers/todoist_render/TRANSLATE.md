@@ -13,8 +13,10 @@ all costs less than working out which to read.
 
 - **The project**: its name as the title, linking to
   `https://app.todoist.com/app/project/<id>`, then its description and
-  whether it is archived. Its comments (`project_notes`) come next,
-  under "Comments on the project".
+  whether it is archived, all the project's own body.
+  Its comments (`project_notes`) come next, in a `Part` "Comments on
+  the project" whose body is that heading, made only when there are
+  any.
 - **Sections**, in `section_order`, each a `##` heading. Tasks in no
   section come first, under no heading; so do tasks whose section was
   deleted.
@@ -94,7 +96,9 @@ deleted it, or the store holds no row of it) is emitted on its own,
 under the render unit `projects above a project`. A section is a node in
 its project's document, of kind `Todoist Section`, keyed by its id. A task sits in its parent
 task where Todoist names one in the project, else in its section, else
-in the project; a comment sits in its task, or in the project. Sections
+in the project; a comment sits in its task, or in "Comments on the
+project". That part is keyed by the project's id and what it is
+(`ids::part`). Sections
 and tasks sort among their siblings by Todoist's own order
 (`section_order`, `child_order`), not by time.
 

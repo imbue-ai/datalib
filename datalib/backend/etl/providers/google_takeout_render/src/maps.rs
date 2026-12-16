@@ -509,10 +509,10 @@ fn rendered(source_id: &str, key: &str, document: Document) -> RenderedDocument 
         document_uuid: Some(&uuid),
         source_url: itself.url.as_deref(),
     };
-    let mut sections = vec![
-        Section::says(None, vec![title.block()]),
-        Section::says(None, says.clone()),
-    ];
+    let head: Vec<blocks::Block> = std::iter::once(title.block())
+        .chain(says.iter().cloned())
+        .collect();
+    let mut sections = vec![Section::says(Some(&uuid), head)];
     let mut problems: Vec<ProblemRow> = Vec::new();
     let row = |n: &Node, node: &DataNodeRow, words: String| {
         DatalibNode::builder()
@@ -737,8 +737,12 @@ mod tests {
     }
 
     /// The document's body, less its title.
+    /// What the document says under its title.
     fn body(document: &RenderedDocument) -> String {
-        join(&document.sections[1..]).trim().to_string()
+        let all = join(&document.sections);
+        let (title, said) = all.split_once("\n\n").expect("a title");
+        assert!(title.starts_with("<h1"), "{title}");
+        said.trim().to_string()
     }
 
     fn unread(document: &RenderedDocument) -> Vec<(Option<&str>, &str)> {
@@ -947,6 +951,16 @@ mod tests {
             panic!("{:?}", document.rows)
         };
         assert_eq!(list.name.as_deref(), Some("Shore leave"));
+        let nodes: Vec<&str> = document.rows.iter().map(|r| r.uuid.as_str()).collect();
+        let strays = datalib_etl_render::section::not_node_bodies(
+            &document.document_uuid,
+            &document.sections,
+            &nodes,
+        );
+        assert!(
+            strays.is_empty(),
+            "every piece is one node's body: {strays:?}"
+        );
         assert_eq!(ten_forward.name.as_deref(), Some("Ten Forward"));
         assert!(ten_forward.sort_key < risa.sort_key);
         assert_eq!(

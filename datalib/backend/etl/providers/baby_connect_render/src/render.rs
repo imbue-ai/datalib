@@ -12,6 +12,7 @@ use datalib_etl_render::blocks::{
 use datalib_etl_render::front_matter::Front;
 use datalib_etl_render::grid_index::RenderedDocument;
 use datalib_etl_render::inputs::Inputs;
+use datalib_etl_render::parts;
 use datalib_etl_render::section::{msg_class, Section};
 use datalib_etl_render::title::Title;
 use datalib_handle::Handle;
@@ -31,7 +32,7 @@ use crate::store::{id_of, str_of, Store};
 
 /// Bump when what this crate writes for a document changes, so that the
 /// documents already stored are rendered again.
-pub const RENDER_VERSION: u32 = 3;
+pub const RENDER_VERSION: u32 = 4;
 
 const SOURCE_LABEL: &str = "Baby Connect";
 
@@ -134,8 +135,9 @@ pub fn build(
     let mut out = Out {
         source_id,
         doc: &id,
-        in_kid,
-        sections: vec![Section::says(None, head(&id, &title, zone))],
+        at: in_kid.clone(),
+        sections: vec![Section::says(Some(&id.uuid), head(&id, &title, zone))],
+        composed: Vec::new(),
         rows: Vec::new(),
         problems: Vec::new(),
         stamps: Vec::new(),
@@ -152,12 +154,26 @@ pub fn build(
             .push((eid, e));
     }
     for (day, list) in by_day {
-        let heading = match day {
-            Some(d) => Inline::Time(d.to_string()),
-            None => plain("Undated"),
+        let (heading, key, name, sort_key) = match day {
+            Some(d) => {
+                let d = d.to_string();
+                (Inline::Time(d.clone()), d.clone(), d.clone(), d)
+            }
+            None => (
+                plain("Undated"),
+                "undated".to_string(),
+                "Undated".to_string(),
+                "0 undated".to_string(),
+            ),
         };
-        let heading = Block::Heading(2, vec![heading]);
-        out.sections.push(Section::says(None, vec![heading]));
+        let day_id = ids::part(source_id, kid, &["day", &key]);
+        let node = parts::named(day_id, source_id, &in_kid, &name, &sort_key);
+        out.at = in_kid.below(&node);
+        out.sections.push(Section::says(
+            Some(&node.uuid),
+            vec![Block::Heading(2, vec![heading])],
+        ));
+        out.composed.push((node, name));
         for (eid, e) in list {
             let who = person(store, inputs, id_of(e, "By"));
             out.entry(eid, e, who, zone);
@@ -167,11 +183,23 @@ pub fn build(
     let Out {
         sections,
         mut rows,
+        composed,
         mut problems,
         stamps,
         ..
     } = out;
     let items = rows.len() as i64;
+    for (node, words) in composed {
+        rows.extend(
+            DatalibNode::builder()
+                .node(&node)
+                .provider(Provider::BabyConnect)
+                .source_label(SOURCE_LABEL)
+                .words(words)
+                .document_uuid(Some(id.uuid.clone()))
+                .build_or_record(source_id, &id.natural_key, &mut problems),
+        );
+    }
     let created = stamps.iter().min().cloned();
     let modified = stamps.iter().max().cloned();
     let doc_row = DatalibNode::builder()
@@ -250,8 +278,13 @@ fn assumed_utc(source_id: &str, uuid: &str) -> ProblemRow {
 struct Out<'a> {
     source_id: &'a str,
     doc: &'a Identity,
-    in_kid: Lineage,
+    /// Where the next entry sits: in its day.
+    at: Lineage,
     sections: Vec<Section>,
+    /// The nodes Datalib composes, one for each day, with their
+    /// search words.
+    composed: Vec<(DataNodeRow, String)>,
+    /// The entries'.
     rows: Vec<DatalibNode>,
     problems: Vec<ProblemRow>,
     /// Every entry's stamp, for the document row's span.
@@ -305,7 +338,7 @@ impl Out<'_> {
             .upstream_id(Some(id.natural_key.clone()))
             .upstream_entity_kind(Some(id.entity_kind.to_string()))
             .document_uuid(Some(self.doc.uuid.clone()))
-            .lineage(&self.in_kid)
+            .lineage(&self.at)
             .build_or_record(self.source_id, entry_id, &mut self.problems);
         self.rows.extend(built);
     }
@@ -394,8 +427,8 @@ mod tests {
     }
 
     /// A child is one document holding all their entries, across months,
-    /// in time order; the child is its one container, both place and read
-    /// together, and the month is no container at all.
+    /// in time order; the child is its one place, read together, and each
+    /// day is a node in it holding that day's entries.
     #[test]
     fn a_child_holds_their_entries_in_time_order_with_their_notes() {
         let mut s = store();
@@ -415,11 +448,22 @@ mod tests {
         assert!(node.is_place, "{node:?}");
         assert_eq!(node.uuid, doc.document_uuid);
         assert_eq!(doc.render_unit_key.as_deref(), Some("11"));
+        let composed = |r: &&DatalibNode| r.kind == "Part";
+        let days: Vec<&DatalibNode> = doc.rows.iter().filter(|r| r.kind == "Part").collect();
+        let days_named: Vec<Option<&str>> = days.iter().map(|d| d.name.as_deref()).collect();
+        assert_eq!(
+            days_named,
+            [Some("2048-10-12"), Some("2048-10-13"), Some("2048-11-04")]
+        );
+        assert!(days
+            .iter()
+            .all(|d| d.parent_uuid.as_deref() == Some(doc.document_uuid.as_str())));
+        let in_day = |r: &DatalibNode| days.iter().any(|d| r.parent_uuid.as_ref() == Some(&d.uuid));
         assert!(doc
             .rows
             .iter()
-            .filter(|r| !r.is_document)
-            .all(|r| r.parent_uuid.as_deref() == Some(doc.document_uuid.as_str())));
+            .filter(|r| !r.is_document && !composed(r))
+            .all(in_day));
         let nursed = md.find("nursed").unwrap();
         let diary = md.find("grabbed").unwrap();
         assert!(nursed < diary, "{md}");
@@ -431,7 +475,11 @@ mod tests {
         assert!(md.contains("2048-10-12T02:10:00-07:00"), "{md}");
 
         assert_eq!(doc.rows.iter().filter(|r| r.is_document).count(), 1);
-        let entry_rows: Vec<&DatalibNode> = doc.rows.iter().filter(|r| !r.is_document).collect();
+        let entry_rows: Vec<&DatalibNode> = doc
+            .rows
+            .iter()
+            .filter(|r| !r.is_document && !composed(r))
+            .collect();
         assert_eq!(entry_rows.len(), 3);
         assert_eq!(entry_rows[0].kind, "Nursing");
         assert_eq!(entry_rows[1].kind, "Diary");

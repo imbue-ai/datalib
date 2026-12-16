@@ -409,7 +409,7 @@ fn to_rendered(id: &str, doc: &Doc, version: u32) -> RenderedDocument {
         render_version: version,
         rows,
         sections: vec![datalib_etl_render::section::Section::says(
-            None,
+            Some(id),
             datalib_etl_render::blocks::markdown(&doc.content),
         )],
         front: Default::default(),

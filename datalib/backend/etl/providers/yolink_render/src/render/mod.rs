@@ -13,4 +13,4 @@ pub mod units;
 
 /// Bump when what this crate writes for a document changes, so that the
 /// documents already stored are rendered again.
-pub const RENDER_VERSION: u32 = 12;
+pub const RENDER_VERSION: u32 = 13;

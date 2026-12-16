@@ -61,7 +61,9 @@ like, which are not bridges). A thread with no messages is not reported.
 
 A document is one room's events, under the room's own uuid. A reaction
 is drawn under the message it targets; one whose target is not in the
-store at all is an orphan reaction. A reply (`inReplyToID`) is drawn as
+store at all is an orphan reaction. The orphan reactions to one target
+are drawn at the end of the room, and sit under a `Part` named "A
+message not in this mirror" that stands for the target. A reply (`inReplyToID`) is drawn as
 a quoted "in reply to" line naming the upstream id it points at, and is
 a reply edge to that message when the store holds it. A `HIDDEN` event
 gets a one-line system note, so a room made only of those is a document
@@ -77,4 +79,6 @@ person's `participant_identifiers` reaches every room they are in.
 Rooms and events are keyed by their Matrix ids. Every rendered id is
 `src/render/ids.rs` over that Matrix id under the configured source; an
 event's carries its timestamp in its leading bits
-(`docs/dev/entity_ids.md`).
+(`docs/dev/entity_ids.md`). The node standing for a target the store
+does not hold is `ids::absent_event` over the target's id, with no
+stamp, since nothing says when it was sent.
