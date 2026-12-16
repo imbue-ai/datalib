@@ -498,24 +498,26 @@ enum ShownAs {
     Each(Vec<Option<String>>),
 }
 
+/// The name of each of `n` targets; none given is none.
+fn names_of(shown_as: &Option<ShownAs>, n: usize) -> Result<Vec<Option<&str>>, ApiError> {
+    match shown_as {
+        None => Ok(Vec::new()),
+        Some(ShownAs::All(name)) => Ok(vec![Some(name); n]),
+        Some(ShownAs::Each(names)) if names.len() == n => {
+            Ok(names.iter().map(Option::as_deref).collect())
+        }
+        Some(ShownAs::Each(names)) => Err(refused(Refused(format!(
+            "`shown_as` lists {} names for {n} targets",
+            names.len()
+        )))),
+    }
+}
+
 async fn file(
     State(app): AppState,
     Json(body): Json<FileBody>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
-    let n = body.targets.len();
-    let shown_as: Vec<Option<&str>> = match &body.shown_as {
-        None => Vec::new(),
-        Some(ShownAs::All(name)) => vec![Some(name); n],
-        Some(ShownAs::Each(names)) if names.len() == n => {
-            names.iter().map(Option::as_deref).collect()
-        }
-        Some(ShownAs::Each(names)) => {
-            return Err(refused(Refused(format!(
-                "`shown_as` lists {} names for {n} targets",
-                names.len()
-            ))))
-        }
-    };
+    let shown_as = names_of(&body.shown_as, body.targets.len())?;
     let changed = answer(
         app.store
             .file(&body.targets, &body.label, body.applies, &shown_as)
@@ -529,18 +531,15 @@ struct RateBody {
     targets: Vec<String>,
     stars: Option<i64>,
     #[serde(default)]
-    shown_as: Option<String>,
+    shown_as: Option<ShownAs>,
 }
 
 async fn rate(
     State(app): AppState,
     Json(body): Json<RateBody>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
-    let changed = answer(
-        app.store
-            .rate(&body.targets, body.stars, body.shown_as.as_deref())
-            .await,
-    )?;
+    let shown_as = names_of(&body.shown_as, body.targets.len())?;
+    let changed = answer(app.store.rate(&body.targets, body.stars, &shown_as).await)?;
     Ok(Json(json!({ "changed": changed })))
 }
 
@@ -549,18 +548,15 @@ struct PickBody {
     targets: Vec<String>,
     pick: Option<i64>,
     #[serde(default)]
-    shown_as: Option<String>,
+    shown_as: Option<ShownAs>,
 }
 
 async fn pick(
     State(app): AppState,
     Json(body): Json<PickBody>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
-    let changed = answer(
-        app.store
-            .pick(&body.targets, body.pick, body.shown_as.as_deref())
-            .await,
-    )?;
+    let shown_as = names_of(&body.shown_as, body.targets.len())?;
+    let changed = answer(app.store.pick(&body.targets, body.pick, &shown_as).await)?;
     Ok(Json(json!({ "changed": changed })))
 }
 

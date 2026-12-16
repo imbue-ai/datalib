@@ -263,7 +263,7 @@ test("a Notion page is a place in the tree, and shows its own text beside it", a
   await treeRow(page, "Shift Roster").click();
   // It holds nothing below it, so its own text is what the tab reads.
   await expect(docTitle(page)).toContainText("Shift Roster");
-  await expect(listColumn(page).getByRole("list", { name: "Results" })).toBeHidden();
+  await expect(listColumn(page).getByRole("listbox", { name: "Results" })).toBeHidden();
 
   // A page with a page in it: both are listed, its own text read first.
   await treeRow(page, "Bridge Operations Handbook").click();
@@ -466,7 +466,7 @@ test("Home keeps the folders and links a person makes", async ({ page }) => {
 
   await rowAt(page, 1, "Home").click({ button: "right" });
   await menuEntry("New folder…").click();
-  await page.locator(".lib-ask input").fill(name);
+  await page.locator(".name-ask input").fill(name);
   await page.keyboard.press("Enter");
   const folder = rowAt(page, 2, name);
   await expect(folder, "the folder it was made in opens").toBeVisible();
@@ -493,7 +493,7 @@ test("Home keeps the folders and links a person makes", async ({ page }) => {
 
   await folder.click({ button: "right" });
   await menuEntry("Rename…").click();
-  await page.locator(".lib-ask input").fill(`${name} (renamed)`);
+  await page.locator(".name-ask input").fill(`${name} (renamed)`);
   await page.keyboard.press("Enter");
   const renamed = rowAt(page, 2, `${name} (renamed)`);
   await expect(renamed).toBeVisible();

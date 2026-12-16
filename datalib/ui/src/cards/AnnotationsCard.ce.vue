@@ -38,6 +38,10 @@ import {
   type Label,
   type SourceSaid,
 } from "./annotations";
+import { fileUnder } from "./annotating";
+import { carriesNames, droppedNames } from "./nodeDrag";
+import NameDialog from "./NameDialog.ce.vue";
+import { useNameDialog } from "./nameDialog";
 import { chipElAt, chipOf, runChipAction } from "./chipActions";
 import { movesPeople } from "./contacts";
 import type { CardCtx } from "./types";
@@ -48,6 +52,7 @@ const props = defineProps<{
   target?: string | null;
   name?: string | null;
 }>();
+const { asking, askName } = useNameDialog();
 const target = props.target ?? null;
 const labelUuid = props.label ?? null;
 const shownAs = props.name ?? null;
@@ -198,10 +203,8 @@ function addLabel() {
 async function rename() {
   const l = theLabel.value;
   if (!l) return;
-  const name = window.prompt(`Rename the label “${l.name}”`, l.name);
-  if (name && name.trim() && name.trim() !== l.name) {
-    await act(() => renameLabel(l.label_uuid, name.trim()));
-  }
+  const name = await askName(`Rename the label “${l.name}”`, l.name);
+  if (name && name !== l.name) await act(() => renameLabel(l.label_uuid, name));
 }
 
 async function remove() {
@@ -221,6 +224,26 @@ function unfile(a: Annotation) {
 function answer(a: Annotation, yes: boolean) {
   void act(() => review([a.annotation_uuid], yes));
 }
+
+// ── Dropping things on a label ─────────────────────────────────────────
+
+const dropping = ref<string | null>(null);
+const dropsOn = (uuid: string) => ({
+  dragover: (e: DragEvent) => {
+    if (!carriesNames(e.dataTransfer)) return;
+    e.preventDefault();
+    e.dataTransfer!.dropEffect = "copy";
+    dropping.value = uuid;
+  },
+  dragleave: () => (dropping.value = null),
+  drop: (e: DragEvent) => {
+    dropping.value = null;
+    const names = droppedNames(e.dataTransfer);
+    if (names.length === 0) return;
+    e.preventDefault();
+    void fileUnder(uuid, names).then(load);
+  },
+});
 
 function depth(l: Label): string {
   return `${(l.path.length - 1) * 1.1}rem`;
@@ -446,7 +469,12 @@ onBeforeUnmount(() => stop?.());
         </form>
       </div>
       <p v-if="loaded && filed.length === 0" class="annotations-muted">Nothing is filed here.</p>
-      <ul class="annotations-list" aria-label="Filed here">
+      <ul
+        class="annotations-list annotations-filed"
+        :class="{ 'annotations-dropping': dropping === labelUuid }"
+        aria-label="Filed here"
+        v-on="dropsOn(labelUuid!)"
+      >
         <li v-for="a in filed" :key="a.annotation_uuid">
           <span :ref="(el) => chipInto(el, a)" class="annotation-chip" />
           <button
@@ -466,7 +494,13 @@ onBeforeUnmount(() => stop?.());
       <section class="annotations-section" aria-label="Labels">
         <h3>Labels</h3>
         <ul class="annotations-list">
-          <li v-for="l in all" :key="l.label_uuid" :style="{ paddingLeft: depth(l) }">
+          <li
+            v-for="l in all"
+            :key="l.label_uuid"
+            :class="{ 'annotations-dropping': dropping === l.label_uuid }"
+            :style="{ paddingLeft: depth(l) }"
+            v-on="dropsOn(l.label_uuid)"
+          >
             <button type="button" class="annotations-link" @click="openLabel(l)">
               {{ MARK }} {{ l.name }}
             </button>
@@ -519,6 +553,7 @@ onBeforeUnmount(() => stop?.());
         </ul>
       </section>
     </template>
+    <NameDialog v-if="asking" :asking="asking" />
   </div>
 </template>
 
@@ -640,6 +675,13 @@ onBeforeUnmount(() => stop?.());
   align-items: center;
   gap: 0.5rem;
   flex-wrap: wrap;
+}
+.annotations-filed {
+  min-height: 4rem;
+}
+.annotations-dropping {
+  outline: 2px solid var(--datalib-accent);
+  border-radius: var(--datalib-radius);
 }
 .annotation-text {
   white-space: pre-wrap;

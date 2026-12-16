@@ -13,10 +13,11 @@ import { computed, onBeforeUnmount, onMounted, ref, shallowRef } from "vue";
 import { copyToClipboard } from "@/clipboard";
 import { confirmAction } from "@/desktop";
 import { filterToken } from "@/grid/query";
-import type { MenuEntry } from "@/grid/menu";
+import type { MenuEntry, MenuMake } from "@/grid/menu";
 import { subscribeLive } from "@/live";
 import { CONTACT } from "@/search/queryText";
 import { pushToast } from "@/toasts";
+import { writeContact } from "@/uri";
 import type { ColumnSpec } from "@/api";
 import { contactSubject, personSource, searchSource } from "./cardSources";
 import {
@@ -45,6 +46,10 @@ import {
 import { loadSuggestions, type Suggestion } from "./suggestions";
 import SuggestionsList from "./SuggestionsList.ce.vue";
 import UnfiledList from "./UnfiledList.ce.vue";
+import { annotating, ensureAnnotations, knownAbout } from "./annotating";
+import type { Subject } from "./annotateMany";
+import NameDialog from "./NameDialog.ce.vue";
+import { useNameDialog } from "./nameDialog";
 import TableGrid from "./TableGrid.ce.vue";
 import type { TableGridApi } from "./tableGridApi";
 import type { CardCtx } from "./types";
@@ -198,7 +203,24 @@ async function remove(rows: ContactRow[]) {
   await load();
 }
 
-function menu(row: ContactRow, targets: ContactRow[]): MenuEntry[] {
+const { asking, askName } = useNameDialog();
+void ensureAnnotations();
+const subject = (r: ContactRow): Subject => ({
+  target: writeContact(r.key),
+  name: r.contact_ref.label,
+});
+
+/// Its own entries, and labels, stars and a thumb for every row aimed at.
+function menu(row: ContactRow, targets: ContactRow[]): MenuMake {
+  const subjects = targets.map(subject);
+  const own = entriesOn(row, targets);
+  return {
+    entries: () => [...own, { separator: true, name: "" }, ...annotating(subjects, askName)],
+    until: knownAbout(subjects),
+  };
+}
+
+function entriesOn(row: ContactRow, targets: ContactRow[]): MenuEntry[] {
   const name = row.contact_ref.label;
   const others = mergeInto(row, targets);
   return [
@@ -343,12 +365,14 @@ onBeforeUnmount(() => {
           :selectable="true"
           :chips="chips"
           :menu="(anchor, targets) => menu(anchor, targets)"
+          :subject="subject"
           @ready="(api) => (grid = api)"
           @cellDoubleClick="(row) => openPerson(row)"
           @openCard="(source) => props.ctx.host.open(source)"
         />
       </div>
     </template>
+    <NameDialog v-if="asking" :asking="asking" />
   </div>
 </template>
 

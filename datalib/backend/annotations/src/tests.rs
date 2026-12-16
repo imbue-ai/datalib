@@ -140,17 +140,14 @@ async fn a_person_files_rates_picks_and_comments() {
         "an out filing is in no listing"
     );
 
-    assert_eq!(store.rate(&[thread()], Some(4), None).await.unwrap(), Ok(1));
-    assert_eq!(store.rate(&[thread()], Some(5), None).await.unwrap(), Ok(1));
+    assert_eq!(store.rate(&[thread()], Some(4), &[]).await.unwrap(), Ok(1));
+    assert_eq!(store.rate(&[thread()], Some(5), &[]).await.unwrap(), Ok(1));
     assert!(store
-        .rate(&[thread()], Some(6), None)
+        .rate(&[thread()], Some(6), &[])
         .await
         .unwrap()
         .is_err());
-    assert_eq!(
-        store.pick(&[thread()], Some(-1), None).await.unwrap(),
-        Ok(1)
-    );
+    assert_eq!(store.pick(&[thread()], Some(-1), &[]).await.unwrap(), Ok(1));
     let first = store
         .comment(&thread(), "  Make it so ", None)
         .await
@@ -200,7 +197,7 @@ async fn a_person_files_rates_picks_and_comments() {
     assert_eq!(replies[0].text.as_deref(), Some("Aye, sir"));
     assert!(replies[0].edited_at_utc.is_some());
 
-    assert_eq!(store.rate(&[thread()], None, None).await.unwrap(), Ok(1));
+    assert_eq!(store.rate(&[thread()], None, &[]).await.unwrap(), Ok(1));
     assert_eq!(
         store
             .file(&[thread()], &by_uuid(&label.label_uuid), None, &[])
@@ -341,13 +338,9 @@ async fn what_a_person_said_reads_as_search_terms() {
         .await
         .unwrap()
         .unwrap();
+    store.rate(&[riker()], Some(5), &[]).await.unwrap().unwrap();
     store
-        .rate(&[riker()], Some(5), None)
-        .await
-        .unwrap()
-        .unwrap();
-    store
-        .pick(&[thread()], Some(1), None)
+        .pick(&[thread()], Some(1), &[])
         .await
         .unwrap()
         .unwrap();

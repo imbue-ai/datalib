@@ -120,6 +120,11 @@ export async function renameLabel(uuid: string, name: string): Promise<void> {
   await send("POST", `/label/${encodeURIComponent(uuid)}/rename`, { name });
 }
 
+/** Puts a label inside `parent`, or at the top for none. */
+export async function moveLabel(uuid: string, parent: string | null): Promise<void> {
+  await send("POST", `/label/${encodeURIComponent(uuid)}/move`, { parent_uuid: parent });
+}
+
 export async function removeLabel(uuid: string): Promise<void> {
   await call(`/label/${encodeURIComponent(uuid)}`, { method: "DELETE" });
 }
@@ -166,7 +171,7 @@ export async function muteProblems(
 export async function rate(
   targets: string[],
   stars: number | null,
-  shownAs: string | null = null,
+  shownAs: string | (string | null)[] | null = null,
 ): Promise<void> {
   await send("POST", "/rate", { targets, stars, shown_as: shownAs });
 }
@@ -174,7 +179,7 @@ export async function rate(
 export async function pick(
   targets: string[],
   value: 1 | -1 | null,
-  shownAs: string | null = null,
+  shownAs: string | (string | null)[] | null = null,
 ): Promise<void> {
   await send("POST", "/pick", { targets, pick: value, shown_as: shownAs });
 }

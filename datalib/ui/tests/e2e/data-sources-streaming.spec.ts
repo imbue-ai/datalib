@@ -415,7 +415,7 @@ ${sources.map(([id, type]) => source(id, type)).join("")}${applets()}`;
     await expect(lines.first()).toBeVisible({ timeout: 10_000 });
     const before = await logLineCount(log);
 
-    const menu = page.locator(".slick-context-menu");
+    const menu = page.locator(".chip-menu");
     await expect(async () => {
       await lines.first().locator(".slick-cell.l0").click({ button: "right", timeout: 1_000 });
       await expect(menu).toBeVisible({ timeout: 1_000 });

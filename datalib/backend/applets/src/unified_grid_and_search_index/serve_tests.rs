@@ -1933,12 +1933,12 @@ fn a_search_finds_what_a_person_said_beside_the_sources() {
             .unwrap()
             .unwrap();
         store
-            .rate(&[format!("datalib:node/{other}")], Some(5), None)
+            .rate(&[format!("datalib:node/{other}")], Some(5), &[])
             .await
             .unwrap()
             .unwrap();
         store
-            .pick(std::slice::from_ref(&doc), Some(1), None)
+            .pick(std::slice::from_ref(&doc), Some(1), &[])
             .await
             .unwrap()
             .unwrap();

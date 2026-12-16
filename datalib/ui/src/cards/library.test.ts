@@ -18,11 +18,12 @@ import { SOURCES_CARD } from "./sourcesAsk";
 import {
   CONTACTS_APPLET,
   HOME,
+  dropNames,
   dropOn,
+  labelName,
   leadOf,
   nodeCardName,
   isTreeName,
-  linkTargetOf,
   nameOf,
   nodeCardProps,
   nodeOpts,
@@ -347,15 +348,6 @@ describe("Home", () => {
     expect(nameOf(source)).toBe(GROUP);
     expect(nameOf(link)).toBe(node(PLACE));
     expect(nameOf(folder)).toBe(node(FOLDER));
-    expect(linkTargetOf(`# a comment\r\n${node(PLACE)}\r\n`)).toBe(node(PLACE));
-    expect(linkTargetOf("datalib:applet/datalib_contacts")).toBe("datalib:applet/datalib_contacts");
-    expect(linkTargetOf("datalib:group/slack"), "a retired name").toBeNull();
-    expect(linkTargetOf("https://example.com")).toBeNull();
-    expect(linkTargetOf(contact)).toBe(contact);
-    expect(
-      linkTargetOf("mailto:riker@enterprise.org"),
-      "a handle lives nowhere, but a link may name it",
-    ).toBe("mailto:riker@enterprise.org");
   });
 
   it("adds Home's entries to a row's menu", () => {
@@ -367,6 +359,39 @@ describe("Home", () => {
     expect(ids(step)).toEqual(["add-to-home"]);
     expect(ids(manage)).toEqual(["add-to-home"]);
     expect(treeActionOf("open")).toBeNull();
+  });
+});
+
+describe("a label", () => {
+  const labelAt = (uuid: string, name: string) =>
+    treeNode(child({ name: node(uuid), label: name, annotation_label: true }), annotations);
+  const crew = labelAt(FOLDER, "Bridge crew");
+  const alpha = labelAt(LINK, "Alpha shift");
+  const page = treeNode(child({ name: node(PLACE), label: "Warp core log" }));
+
+  /** A label took no drop at all. */
+  it("files what is dropped on it, by its name", () => {
+    expect(dropOn(crew, [page, link])).toEqual([
+      { op: "file", target: node(PLACE), name: "Warp core log", label: FOLDER },
+      { op: "file", target: node(PLACE), name: link.label, label: FOLDER },
+    ]);
+    const names = [{ target: "mailto:riker@enterprise.org", name: "Riker" }];
+    expect(dropNames(crew, names)).toEqual([{ op: "file", ...names[0], label: FOLDER }]);
+    expect(dropNames(annotations, names), "the app itself files nothing").toBeNull();
+  });
+
+  it("takes a label inside it, and the app takes one to the top", () => {
+    expect(dropOn(crew, [alpha])).toEqual([{ op: "nest", label: LINK, parent: FOLDER }]);
+    expect(dropOn(annotations, [alpha])).toEqual([{ op: "nest", label: LINK, parent: null }]);
+    expect(dropOn(crew, [crew])).toBeNull();
+    expect(dropOn(crew, [alpha, page]), "a label and a page").toBeNull();
+  });
+
+  it("is made, renamed and removed from the tree", () => {
+    const ids = (n: typeof crew) => treeMenu(n).map((e) => treeActionOf(e.id));
+    expect(ids(crew)).toEqual(["new-label", "rename-label", "remove-label", "add-to-home"]);
+    expect(ids(annotations)).toEqual(["new-label", "add-to-home"]);
+    expect(labelName(crew), "without its mark").toBe("Bridge crew");
   });
 });
 
