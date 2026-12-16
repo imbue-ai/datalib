@@ -11,10 +11,11 @@ crate reads the raw tables into it (`src/render/parse.rs`), mints the ids
 ## Markdown layout
 
 1. **Front matter** — `provider`, `repo`, `pr_number`, `name`, `title`
-   (the name and `owner/repo#number`, which search indexes it under),
+   (the name with the owner, which search indexes it under),
    `state`, `author`, `created_at`, `modified_at`, `merged_at`,
    `head_sha`, `base_sha`, `head_ref`, `base_ref`.
-2. **Title** — `{title} (#{num})` as the page title, with a ↗ link to
+2. **Name** — `{title} ({repo}#{num})`, the repository without its
+   owner, as the page title, with a ↗ link to
    the PR, then a one-line
    `*{state}* — @{author} — \`{head_ref}\` → \`{base_ref}\``.
 3. **Description** — the PR body as-is, or `*(no description)*`.

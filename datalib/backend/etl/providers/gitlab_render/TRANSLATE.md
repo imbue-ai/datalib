@@ -10,7 +10,7 @@ GitLab `ForgeProfile` (`src/render/mod.rs`). What differs:
 
 - **Front matter** names the MR `project` and `mr_iid`, and its refs
   `source_branch` and `target_branch`.
-- **Title** is `{title} (!{iid})`.
+- **Name** is `{title} ({project}!{iid})`, the project without its group.
 - **No Reviews section.** Each discussion is unrolled into its notes.
   A note with a diff position (`new_path`, else `old_path`) in a
   discussion that is not an `individual_note` goes under **Inline

@@ -20,7 +20,7 @@ Author: Jean-Luc Picard
 Branch: picard/earl-grey
 Into: main
 
-Add Earl Grey, hot to replicator menu (!17)
+Add Earl Grey, hot to replicator menu (holodeck!17)
 
 *merged* — Jean-Luc Picard — `picard/earl-grey` → `main`
 
@@ -35,9 +35,6 @@ Adopted. Make it so.
 ## Worf Tue Apr 15th, 2369 at 10:30
 
 I will set the standard temperature to be served warm in case of crisis. Klingon ambassadors will not accept tepid beverages.
-## Inline comments
-
-### `src/replicator/menu.rs:88`
 
 --- chunk 1
 title: Add Earl Grey, hot to replicator menu (enterprise-d/holodeck!17) | text: Source: GitLab
@@ -49,6 +46,9 @@ Author: Jean-Luc Picard
 Branch: picard/earl-grey
 Into: main
 
+## Inline comments
+
+### `src/replicator/menu.rs:88`
 ## William T. Riker Tue Apr 15th, 2369 at 10:00
 
 Use `enum Tea { EarlGrey, Chamomile, ... }` here rather than a string match — it'll catch typos at compile time.
@@ -64,7 +64,7 @@ Author: Jean-Luc Picard
 Branch: picard/safety-regression
 Into: main
 
-Holodeck safety interlock regression test (!18)
+Holodeck safety interlock regression test (holodeck!18)
 
 *opened* — Jean-Luc Picard — `picard/safety-regression` → `main`
 

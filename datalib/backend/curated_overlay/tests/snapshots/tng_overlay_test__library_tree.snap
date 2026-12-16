@@ -56,14 +56,14 @@ Data  [area]
         - Anyone up for poker tonight? :latinum:  (Slack Thread)
   github  [data]
     enterprise-d/replicator-firmware  [GitHub Repository]
-      - Add holodeck safety interlock for live phaser fire  (GitHub PR)
-      - Recalibrate replicator templates for Earl Grey, hot  (GitHub PR)
+      - Add holodeck safety interlock for live phaser fire (replicator-firmware#43)  (GitHub PR)
+      - Recalibrate replicator templates for Earl Grey, hot (replicator-firmware#42)  (GitHub PR)
     People  [People]
       - Jean-Luc Picard  (Contact)
   gitlab  [data]
     enterprise-d/holodeck  [GitLab Project]
-      - Add Earl Grey, hot to replicator menu  (GitLab MR)
-      - Holodeck safety interlock regression test  (GitLab MR)
+      - Add Earl Grey, hot to replicator menu (holodeck!17)  (GitLab MR)
+      - Holodeck safety interlock regression test (holodeck!18)  (GitLab MR)
     People  [People]
       - Jean-Luc Picard  (Contact)
   notion  [data]

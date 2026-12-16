@@ -23,10 +23,13 @@ pub(crate) fn rows_for(
 
     let comments: Vec<&Comment> = ordered(comments).flat().collect();
     let mut rows: Vec<DatalibNode> = Vec::new();
-    let reference = cr.reference(profile);
-    let short = reference.rsplit('/').next().unwrap_or(&reference);
-    let mut called = vec![SearchTerm::new(SearchTermKind::Reference, &reference)];
-    if short != reference {
+    let (full, short) = (cr.reference(profile), cr.short_reference(profile));
+    let mut called = vec![
+        // Its title alone, for `subject:`, which takes a whole name.
+        SearchTerm::new(SearchTermKind::Title, &cr.title),
+        SearchTerm::new(SearchTermKind::Reference, &full),
+    ];
+    if short != full {
         called.push(SearchTerm::new(SearchTermKind::Reference, short));
     }
     rows.extend(

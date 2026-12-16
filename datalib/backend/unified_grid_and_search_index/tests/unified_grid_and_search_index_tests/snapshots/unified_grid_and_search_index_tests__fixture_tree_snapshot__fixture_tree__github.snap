@@ -3,12 +3,12 @@ source: datalib/backend/unified_grid_and_search_index/tests/unified_grid_and_sea
 expression: text
 ---
 GitHub Repository "enterprise-d/replicator-firmware"  00000000-0000-889d-ab8c-e960fbf429ce [place]
-  GitHub PR "Recalibrate replicator templates for Earl Grey, hot"  0b75b9f9-4400-8626-ba5d-6e1ccc589fe2 [document]
+  GitHub PR "Recalibrate replicator templates for Earl Grey, hot (replicator-firmware#42)"  0b75b9f9-4400-8626-ba5d-6e1ccc589fe2 [document]
     GitHub PR Comment  0b75ba4b-a9c0-8db8-923a-37f6d1340777
     GitHub Review  0b75ba67-2100-8529-bfb2-1f76fc06af93
     GitHub Review Comment  0b75ba67-24e8-810e-ae1f-11d11fc457fc
     GitHub Review Comment  0b75ba6b-b4e0-8bbe-a39d-9d3fa8b537eb
-  GitHub PR "Add holodeck safety interlock for live phaser fire"  0b75bad4-fe00-853f-a230-2a0dcdf8413f [document]
+  GitHub PR "Add holodeck safety interlock for live phaser fire (replicator-firmware#43)"  0b75bad4-fe00-853f-a230-2a0dcdf8413f [document]
     GitHub Review  00000000-0000-864d-8bb4-9f653c5db5b9
     GitHub PR Comment  0b75bb27-63c0-8b91-8ef1-28589ea8aad9
     GitHub Review  0b75bb42-db00-86c8-9414-f1f6c6b6413f
