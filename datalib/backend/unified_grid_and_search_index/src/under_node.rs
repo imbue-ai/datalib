@@ -110,6 +110,19 @@ pub fn clause(under: Under, value: &str, negate: bool) -> (String, Vec<String>) 
     )
 }
 
+/// [`clause`] with a `-`, for a search that walks every row by date. The
+/// index it walks has none of the columns the clause reads, and fetching
+/// them from the table for each row of a large library takes most of a
+/// minute; a set of row ids it can test as it walks. Any other search reads
+/// few enough rows that gathering the set first is the slower way.
+pub fn left_out_of_a_walk(under: Under, value: &str) -> (String, Vec<String>) {
+    let (kept, bound) = clause(under, value, false);
+    (
+        format!("rowid NOT IN (SELECT rowid FROM datalib_nodes WHERE {kept})"),
+        bound,
+    )
+}
+
 /// The rows at or under the nodes `start` lists. What is not inside a
 /// document is read off `node_descendants`, which has every node and
 /// document under each node above it, filings and a source's top node

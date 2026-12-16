@@ -881,6 +881,27 @@ async fn an_excluded_word_keeps_out_a_document_that_says_it_everywhere() {
     );
 }
 
+/// The index files a document's title with its first message's text, and
+/// that message does not say the title: `"art of"` is in the name of the
+/// book `The Art of Diplomacy`, and in none of its notes.
+#[tokio::test]
+async fn a_title_is_the_documents_words_and_not_its_first_messages() {
+    const BOOK: &str = "00000000-0000-842f-b9a6-cc14dbeb0fbc";
+    let root = fixture_root();
+    let s = index_over(root.path()).await;
+    let kept = async |words: &str| -> Vec<String> {
+        let found = search(&s, &format!("under:{BOOK} {words}"), None, 50, None).await;
+        assert_eq!(search_error(&found), None);
+        found.rows.into_iter().map(|r| r.uuid).collect()
+    };
+    let everything = kept("").await;
+    assert!(everything.len() > 2, "the book has notes: {everything:?}");
+    assert_eq!(kept("\"art of\"").await, [BOOK]);
+    let without: BTreeSet<String> = kept("-\"art of\"").await.into_iter().collect();
+    let notes: BTreeSet<String> = everything.into_iter().filter(|u| u != BOOK).collect();
+    assert_eq!(without, notes);
+}
+
 /// A document is found by its picture: a picture whose vector is the
 /// query's own is the first the pictures' ranking finds, at the picture's
 /// row, and the whole search finds its document; `semantic:off` reads no

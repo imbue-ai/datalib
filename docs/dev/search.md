@@ -215,8 +215,20 @@ Two things statistics cannot say:
   25 rows, whatever it is, and read from the table. Beside a key an index
   starts with it is tested instead, with a `+` (`db::set_of`); alone, a
   search starts from it.
-- **A range** (`near:` is seven, ORed; `bbox:` a few, covering its box)
-  has no figure, so it carries a `likelihood`.
+- **A range** has no figure either, so a place is not asked for as ranges
+  (`near:` is seven, a large `bbox:` a hundred) but as the set of row ids
+  they hold, read off the location index. As one `OR` a range, SQLite
+  added up a price for them that walking every row by date beat: half the
+  globe beside `after:1900` took 38 s on a library of 1.4M rows, and 0.03
+  s as a set.
+
+Where no key narrows a search it walks `nodes_by_touched`, and what that
+costs turns on whether the walk leaves the index. Testing 1.4M rows by
+row id takes a second or three; fetching a column the index lacks from the
+table, for each of them, took most of a minute. So beside no such key,
+what `-under:` and its like leave out is a set of row ids too
+(`under_node::left_out_of_a_walk`). Beside one, building the set is the
+slower way, and the columns are tested.
 
 Dropping an index deletes its row of `sqlite_stat1`, so the code that
 makes the indexes again (`init_schema` and `create_search_indexes` in
@@ -306,6 +318,11 @@ beside the library it was made from.
 A slow search worth fixing is worth a case there: a target in the biggest
 source, beside a key that keeps much of it, and for a search with no
 words, one of its `orderings`.
+
+**And the filters**, with
+[`scripts/filter_eval.py`](../../scripts/filter_eval.py): which rows a
+search keeps, against an answer worked out without the index's derived
+tables, and its times with the same filters typed in every order.
 
 What each kind of search cost on one real library of 1.2M rows, listed
 and grouped by author, is in
