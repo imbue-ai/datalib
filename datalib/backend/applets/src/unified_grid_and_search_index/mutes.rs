@@ -1,102 +1,44 @@
-//! The mutes store's one writer (`problem_mutes/README.md`), `POST
-//! /problems/mute`, and what the search reads of it: which rows `muted:`
+//! What the search reads of the problems a person muted, which are what is
+//! filed in the Annotations app's label for them
+//! (`annotations/README.md` §"Muting a problem"): which rows `muted:`
 //! keeps, and which to mark.
 
 use std::collections::{HashMap, HashSet};
-use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::path::Path;
 
-use anyhow::{Context, Result};
-use axum::extract::State;
-use axum::http::StatusCode;
-use axum::Json;
+use datalib_annotations::read::AnnotationsReader;
+use datalib_annotations::schema::annotations::AnnotationRow;
+use datalib_annotations::Role;
 use datalib_columns::{Chip, ChipKind};
 use datalib_decided_how::DecidedHow;
-use datalib_problem_mutes::MuteRow;
 use datalib_unified_grid_and_search_index::query::ParsedQuery;
 use datalib_unified_grid_and_search_index::search::SearchRow;
-use serde::Deserialize;
-use sqlx::sqlite::SqlitePool;
 
-use super::Index;
-
-/// The store, opened when the applet starts if an earlier mute made it,
-/// else on the first mute, and held, with its writer lock, from then on.
-/// The open at start climbs `LADDER`, which a search's own read of it
-/// (`read_published`) needs: it takes no lock, as `datalib-applet search`
-/// beside a running app must not. A root
-/// nobody muted anything in never gets the file. Whether it is there is
-/// asked once, at startup: this applet is its one writer, so nothing else
-/// makes it later, and no request reaches the filesystem.
-#[derive(Clone)]
-pub struct Mutes {
-    path: Arc<PathBuf>,
-    present_at_start: bool,
-    pool: Arc<tokio::sync::Mutex<Option<SqlitePool>>>,
+/// The mutes, by the problem's node, as of one commit of the Annotations
+/// app's store: none, at no commit, where there is no store.
+#[derive(Default)]
+struct Muted {
+    commit: String,
+    by_node: HashMap<String, AnnotationRow>,
 }
 
-impl Mutes {
-    pub fn new(data_root: &Path) -> Self {
-        let path = datalib_problem_mutes::store_path(data_root);
-        Mutes {
-            present_at_start: path.exists(),
-            path: Arc::new(path),
-            pool: Arc::default(),
-        }
-    }
-
-    /// The pool, opening the store if `create` or if it is already
-    /// there; `None` when it is not and need not be.
-    async fn pool(&self, create: bool) -> Result<Option<SqlitePool>> {
-        let mut held = self.pool.lock().await;
-        if let Some(pool) = held.as_ref() {
-            return Ok(Some(pool.clone()));
-        }
-        if !create && !self.present_at_start {
-            return Ok(None);
-        }
-        let pool = datalib_etl::doltlite_raw::open_curated(
-            &self.path,
-            datalib_problem_mutes::DDL,
-            datalib_store_meta::StoreKind::ProblemMutes,
-            datalib_problem_mutes::LADDER,
-        )
-        .await
-        .with_context(|| format!("open {}", self.path.display()))?;
-        *held = Some(pool.clone());
-        Ok(Some(pool))
-    }
-
-    /// Opens, and so climbs to this build's shape, a store an earlier run
-    /// made. `serve` calls it before the applet says it is ready.
-    pub async fn open_at_start(&self) -> Result<()> {
-        self.pool(false).await.map(|_| ())
-    }
-
-    /// Mutes or unmutes `ids` in one commit, which publishes it.
-    pub async fn set(&self, ids: &[String], muted: bool, agent: Option<&str>) -> Result<()> {
-        let pool = self
-            .pool(true)
-            .await?
-            .context("the mutes store did not open")?;
-        let n = ids.len();
-        let s = if n == 1 { "" } else { "s" };
-        if muted {
-            let how = if agent.is_some() {
-                DecidedHow::Agent
-            } else {
-                DecidedHow::Manual
-            };
-            let now = datalib_time::IsoOffsetTimestamp::now_local().to_rfc3339();
-            datalib_problem_mutes::mute(&pool, ids, how, agent, &datalib_time::split_stamp(&now))
-                .await?;
-            datalib_etl::doltlite_raw::commit_run(&pool, &format!("mute {n} problem{s}")).await?;
-        } else {
-            datalib_problem_mutes::unmute(&pool, ids).await?;
-            datalib_etl::doltlite_raw::commit_run(&pool, &format!("unmute {n} problem{s}")).await?;
-        }
-        Ok(())
-    }
+async fn read(root: &Path) -> Result<Muted, String> {
+    let failed = |e: anyhow::Error| format!("could not read which problems are muted: {e:#}");
+    let Some(reader) = AnnotationsReader::open(root).await.map_err(failed)? else {
+        return Ok(Muted::default());
+    };
+    let commit = reader.commit().to_string();
+    let filed = reader.filed_in(Role::Muted).await;
+    reader.close().await;
+    let by_node = filed
+        .map_err(failed)?
+        .into_iter()
+        .filter_map(|row| match datalib_uri::Name::parse(&row.target) {
+            Some(datalib_uri::Name::Node { id }) => Some((id, row)),
+            _ => None,
+        })
+        .collect();
+    Ok(Muted { commit, by_node })
 }
 
 /// `parsed` with the muted problems its `muted:` terms read, and the key
@@ -109,16 +51,10 @@ pub async fn with_muted(
     if !parsed.asks_muted() {
         return Ok((parsed, q.to_string()));
     }
-    let mut muted: Vec<String> = read(root).await?.into_keys().collect();
-    muted.sort();
-    let key = format!("{q}\u{1f}muted={}", muted.join(","));
-    Ok((parsed.with_muted(&muted), key))
-}
-
-async fn read(root: &Path) -> Result<HashMap<String, MuteRow>, String> {
-    datalib_problem_mutes::read_published(root)
-        .await
-        .map_err(|e| format!("could not read which problems are muted: {e:#}"))
+    let muted = read(root).await?;
+    let key = format!("{q}\u{1f}muted={}", muted.commit);
+    let nodes: Vec<String> = muted.by_node.into_keys().collect();
+    Ok((parsed.with_muted(&nodes), key))
 }
 
 /// Says of each problem among `rows` whether a person muted it.
@@ -126,9 +62,9 @@ pub async fn mark(root: &Path, rows: &mut [SearchRow]) -> Result<(), String> {
     if rows.iter().all(|r| r.severity.is_none()) {
         return Ok(());
     }
-    let mutes = read(root).await?;
+    let muted = read(root).await?.by_node;
     for row in rows.iter_mut().filter(|r| r.severity.is_some()) {
-        let mute = mutes.get(&row.uuid);
+        let mute = muted.get(&row.uuid);
         row.muted = Some(mute.map_or("no", |_| "yes").to_string());
         row.muted_chip = mute.map(chip).into_iter().collect();
     }
@@ -140,22 +76,22 @@ pub async fn among(root: &Path, uuids: &[&str]) -> Result<HashSet<String>, Strin
     if uuids.is_empty() {
         return Ok(HashSet::new());
     }
-    let mutes = read(root).await?;
+    let muted = read(root).await?.by_node;
     Ok(uuids
         .iter()
-        .filter(|u| mutes.contains_key(**u))
+        .filter(|u| muted.contains_key(**u))
         .map(|u| u.to_string())
         .collect())
 }
 
 /// A muted row's chip: who muted it and when, on hover.
-fn chip(mute: &MuteRow) -> Chip {
+fn chip(mute: &AnnotationRow) -> Chip {
     let who = match (mute.decided_how, mute.agent.as_deref()) {
-        (DecidedHow::Agent, Some(agent)) => format!("the agent {agent}"),
-        (DecidedHow::Agent, None) => "an agent".to_string(),
+        (DecidedHow::Agent, Some(agent)) => format!("the agent {agent}, and you said Yes,"),
+        (DecidedHow::Agent, None) => "an agent, and you said Yes,".to_string(),
         (DecidedHow::Manual, _) => "you".to_string(),
     };
-    let when = datalib_time::join_stamp(&mute.muted_at_utc, mute.tz_offset.as_deref());
+    let when = datalib_time::join_stamp(&mute.decided_at_utc, Some(&mute.tz_offset));
     Chip {
         kind: ChipKind::Metric,
         text: "MUTED".into(),
@@ -165,127 +101,25 @@ fn chip(mute: &MuteRow) -> Chip {
     }
 }
 
-#[derive(Debug, Deserialize)]
-pub struct MuteBody {
-    /// The problems' nodes.
-    pub uuids: Vec<String>,
-    /// `false` unmutes.
-    pub muted: bool,
-    /// The agent muting on a person's behalf; absent for the person.
-    pub agent: Option<String>,
-}
-
-/// The most ids one request names: more than a grid selects, and short of
-/// a body that is a mistake.
-const MAX_IDS: usize = 100_000;
-
-/// `POST /problems/mute`: `{uuids, muted, agent?}`.
-pub async fn handler(
-    State(s): State<Index>,
-    Json(body): Json<MuteBody>,
-) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
-    if body.uuids.is_empty() {
-        return Err((
-            StatusCode::BAD_REQUEST,
-            "name at least one problem in `uuids`".into(),
-        ));
-    }
-    if body.uuids.len() > MAX_IDS {
-        return Err((
-            StatusCode::BAD_REQUEST,
-            format!("at most {MAX_IDS} problems at a time"),
-        ));
-    }
-    let agent = body
-        .agent
-        .as_deref()
-        .map(str::trim)
-        .filter(|a| !a.is_empty());
-    s.mutes
-        .set(&body.uuids, body.muted, agent)
-        .await
-        .map_err(|e| {
-            tracing::error!(error = %format!("{e:#}"), "could not change the mutes");
-            (
-                StatusCode::INTERNAL_SERVER_ERROR,
-                format!("could not change the mutes: {e:#}"),
-            )
-        })?;
-    Ok(Json(serde_json::json!({
-        "muted": body.muted,
-        "uuids": body.uuids,
-    })))
-}
-
 #[cfg(test)]
-pub(super) mod tests {
+mod tests {
     use super::super::tests::{groups, index_over, search};
+    use super::super::Index;
     use super::*;
+    use datalib_annotations::{LabelRef, Proposals, Store};
 
-    /// The shape a search's read requires is the one this applet's open
-    /// gives the store.
-    #[test]
-    fn the_readers_shape_is_the_one_the_writer_gives() {
-        assert_eq!(
-            datalib_problem_mutes::shape(),
-            datalib_etl::doltlite_raw::curated_shape(
-                datalib_problem_mutes::DDL,
-                datalib_problem_mutes::LADDER
-            )
-        );
-    }
-
-    /// A mutes store as a build before rung 1 left it, muting `ids`.
-    pub(in super::super) async fn store_before_rung_1(data_root: &Path, ids: &[&str]) {
-        let path = datalib_problem_mutes::store_path(data_root);
-        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-        let before = datalib_problem_mutes::DDL[0]
-            .replace("decided_how", "muted_how")
-            .replace("node_uuid", "problem_uuid");
-        let pool = datalib_etl::doltlite_raw::open_curated(
-            &path,
-            &[before.as_str()],
-            datalib_store_meta::StoreKind::ProblemMutes,
-            &[],
-        )
-        .await
-        .unwrap();
-        for id in ids {
-            datalib_sql::test_sql!(
-                "INSERT INTO mutes (problem_uuid, muted_how, muted_at_utc) \
-                 VALUES (?, 'manual', '2370-01-01T00:00:00Z')"
-            )
-            .query()
-            .bind(*id)
-            .execute(&pool)
-            .await
-            .unwrap();
-        }
-        datalib_etl::doltlite_raw::commit_run(&pool, "a store before rung 1")
-            .await
-            .unwrap();
-        pool.close().await;
-    }
-
-    /// A store from before rung 1 keeps its mutes, each naming its
-    /// problem's node, once this applet opens it; until then a search's
-    /// read refuses it.
-    #[tokio::test]
-    async fn a_store_from_before_rung_1_is_refused_then_climbed() {
-        let root = tempfile::tempdir().unwrap();
-        store_before_rung_1(root.path(), &["warp-core"]).await;
-        assert!(read(root.path()).await.is_err());
-
-        let mutes = Mutes::new(root.path());
-        mutes.open_at_start().await.unwrap();
-        let node = datalib_id::problem_node_id("warp-core");
-        let held = read(root.path()).await.unwrap();
-        assert_eq!(held.keys().collect::<Vec<_>>(), [&node]);
-        assert_eq!(held[&node].decided_how, DecidedHow::Manual);
-        let pool = mutes.pool.lock().await.take();
-        if let Some(pool) = pool {
-            pool.close().await;
-        }
+    /// Mutes, or unmutes, as the app does: through the Annotations app.
+    async fn mute(root: &Path, problem: &str, muted: bool) {
+        let store = Store::open(root).await.unwrap();
+        let label = LabelRef {
+            role: Some(Role::Muted),
+            ..Default::default()
+        };
+        let target = datalib_uri::Name::node(problem).write();
+        let applies = muted.then_some(true);
+        let changed = store.file(&[target], &label, applies, &[]).await;
+        assert_eq!(changed.unwrap().unwrap(), 1);
+        store.close().await;
     }
 
     /// Each group's count, by the values of the columns it is grouped by.
@@ -320,10 +154,7 @@ pub(super) mod tests {
             assert_eq!(above.len(), row.above.len(), "twice above: {row:?}");
         }
         let muted = listed.rows[0].clone();
-        s.mutes
-            .set(std::slice::from_ref(&muted.uuid), true, None)
-            .await
-            .unwrap();
+        mute(root.path(), &muted.uuid, true).await;
 
         for (by, key) in [
             ("source_ref,severity", "source"),
@@ -353,7 +184,7 @@ pub(super) mod tests {
         let root = tempfile::tempdir().unwrap();
         datalib_search_fixture::copy_grid_index(root.path());
         let s = index_over(root.path()).await;
-        let store = datalib_problem_mutes::store_path(root.path());
+        let store = datalib_annotations::store_path(root.path());
         let found = |q: &'static str| {
             let s = s.clone();
             async move { search(&s, q, None, 1_000, None).await }
@@ -364,12 +195,7 @@ pub(super) mod tests {
         assert!(!store.exists(), "reading made the store");
 
         let in_document = all.rows.iter().find(|r| r.document_uuid.is_some()).unwrap();
-        let body = |muted| MuteBody {
-            uuids: vec![in_document.uuid.clone()],
-            muted,
-            agent: None,
-        };
-        let _ = handler(State(s.clone()), Json(body(true))).await.unwrap();
+        mute(root.path(), &in_document.uuid, true).await;
         let marked = found("kind:Problem").await;
         assert_eq!(marked.total, all.total, "a muted problem is still listed");
         let only = found("muted:yes").await;
@@ -390,13 +216,42 @@ pub(super) mod tests {
         let muted = among(root.path(), &uuids).await.unwrap();
         assert_eq!(muted, HashSet::from([in_document.uuid.clone()]));
 
-        let _ = handler(State(s.clone()), Json(body(false))).await.unwrap();
+        mute(root.path(), &in_document.uuid, false).await;
         assert_eq!(found("muted:yes").await.total, 0);
-        let none = MuteBody {
-            uuids: Vec::new(),
-            ..body(true)
-        };
-        let refused = handler(State(s.clone()), Json(none)).await;
-        assert_eq!(refused.unwrap_err().0, StatusCode::BAD_REQUEST);
+    }
+
+    /// An agent's mute is a suggestion: it takes nothing off a count until
+    /// a person says Yes.
+    #[tokio::test]
+    async fn an_agents_mute_waits_for_a_person() {
+        let root = tempfile::tempdir().unwrap();
+        datalib_search_fixture::copy_grid_index(root.path());
+        let s = index_over(root.path()).await;
+        let all = search(&s, "kind:Problem", None, 1, None).await;
+        let problem = all.rows[0].uuid.clone();
+        let store = Store::open(root.path()).await.unwrap();
+        let batch: Proposals = serde_json::from_value(serde_json::json!({
+            "agent": "tng-curator",
+            "annotations": [{
+                "target": datalib_uri::Name::node(&problem).write(),
+                "kind": "filing",
+                "role": "muted",
+            }],
+        }))
+        .unwrap();
+        assert_eq!(store.propose(&batch).await.unwrap().unwrap().written, 1);
+        assert_eq!(search(&s, "muted:yes", None, 1, None).await.total, 0);
+
+        let waiting = store.suggestions().await.unwrap();
+        let uuids = [waiting[0].annotation_uuid.clone()];
+        assert_eq!(store.review(&uuids, true).await.unwrap().unwrap(), 1);
+        store.close().await;
+        let muted = search(&s, "muted:yes", None, 1, None).await;
+        assert_eq!(muted.rows[0].uuid, problem);
+        let title = &muted.rows[0].muted_chip[0].title;
+        assert!(
+            title.starts_with("Muted by the agent tng-curator, "),
+            "{title}"
+        );
     }
 }

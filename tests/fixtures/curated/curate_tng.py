@@ -14,7 +14,7 @@ import os
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from curate_tng_annotations import annotate
+from curate_tng_annotations import annotate, mute
 from curated_client import Applets, png
 
 
@@ -246,18 +246,7 @@ def curate(a):
     )
     annotate(a)
 
-    # Minor problems, muted: two by Picard, one by an agent.
-    print(
-        a.mute(
-            [
-                "00000000-0000-8ca5-8d66-23a72e8fac26",  # claude-api: a stardate is no date
-                "00000000-0000-84fa-98a1-d2ea00248fb5",  # facebook: a key of a photo, not read
-            ]
-        )
-    )
-    print(
-        a.mute(["00000000-0000-8e48-a139-88f6c66d8395"], agent="tng-curator")
-    )  # whatsapp: a missing photo
+    mute(a)
 
     # Home: a folder of links to places across sources, a folder in it with
     # nothing in it yet, and a link straight under Home.

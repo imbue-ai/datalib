@@ -29,7 +29,7 @@ fn names(labels: &[Label]) -> Vec<String> {
     labels.iter().map(|l| l.path.join(" › ")).collect()
 }
 
-/// The first open makes the label for `real` and *Bookmarks*, once:
+/// The first open makes the label of each role and *Bookmarks*, once:
 /// removed, *Bookmarks* stays gone. Labels nest, keep their
 /// names unique among siblings whatever the case, rename and move without
 /// changing their uuid, never go inside themselves, and a label with
@@ -38,7 +38,10 @@ fn names(labels: &[Label]) -> Vec<String> {
 async fn labels_nest_and_keep_their_uuid() {
     let root = tempfile::tempdir().unwrap();
     let store = Store::open(root.path()).await.unwrap();
-    assert_eq!(names(&store.labels().await.unwrap()), ["Bookmarks", "Real"]);
+    assert_eq!(
+        names(&store.labels().await.unwrap()),
+        ["Bookmarks", "Muted problems", "Real"]
+    );
     let work = store.make_label(" Work ", None).await.unwrap().unwrap();
     let clients = store
         .make_label("Clients", Some(&work))
@@ -54,7 +57,14 @@ async fn labels_nest_and_keep_their_uuid() {
     assert!(store.make_label("Clients", None).await.unwrap().is_ok());
     assert_eq!(
         names(&store.labels().await.unwrap()),
-        ["Bookmarks", "Clients", "Real", "Work", "Work › Clients"]
+        [
+            "Bookmarks",
+            "Clients",
+            "Muted problems",
+            "Real",
+            "Work",
+            "Work › Clients"
+        ]
     );
     assert!(store
         .move_label(&work, Some(&clients))
@@ -95,14 +105,14 @@ async fn a_person_files_rates_picks_and_comments() {
     let away = named("Away team");
     assert_eq!(
         store
-            .file(&[riker()], &away, Some(true), None)
+            .file(&[riker()], &away, Some(true), &[])
             .await
             .unwrap(),
         Ok(1)
     );
     assert_eq!(
         store
-            .file(&[riker()], &away, Some(true), None)
+            .file(&[riker()], &away, Some(true), &[])
             .await
             .unwrap(),
         Ok(0),
@@ -118,7 +128,7 @@ async fn a_person_files_rates_picks_and_comments() {
     assert_eq!(label.filed, 1);
     assert_eq!(
         store
-            .file(&[thread()], &by_uuid(&label.label_uuid), Some(false), None)
+            .file(&[thread()], &by_uuid(&label.label_uuid), Some(false), &[])
             .await
             .unwrap(),
         Ok(1)
@@ -193,7 +203,7 @@ async fn a_person_files_rates_picks_and_comments() {
     assert_eq!(store.rate(&[thread()], None, None).await.unwrap(), Ok(1));
     assert_eq!(
         store
-            .file(&[thread()], &by_uuid(&label.label_uuid), None, None)
+            .file(&[thread()], &by_uuid(&label.label_uuid), None, &[])
             .await
             .unwrap(),
         Ok(1)
@@ -322,12 +332,12 @@ async fn what_a_person_said_reads_as_search_terms() {
         .unwrap()
         .unwrap();
     store
-        .file(&[thread()], &by_uuid(&clients), Some(true), None)
+        .file(&[thread()], &by_uuid(&clients), Some(true), &[])
         .await
         .unwrap()
         .unwrap();
     store
-        .file(&[riker()], &by_uuid(&clients), Some(false), None)
+        .file(&[riker()], &by_uuid(&clients), Some(false), &[])
         .await
         .unwrap()
         .unwrap();
@@ -390,6 +400,55 @@ async fn what_a_person_said_reads_as_search_terms() {
             (t.clone(), AnnotationKind::Pick, "up".to_string()),
             (t.clone(), AnnotationKind::Comment, "Red alert".to_string()),
         ]
+    );
+}
+
+/// A library from before the role `muted` gets its label at the next
+/// open, under another name where a person's own label has that one, and
+/// what is in the person's label is not muted.
+#[tokio::test]
+async fn an_older_library_gets_the_label_of_a_new_role() {
+    let root = tempfile::tempdir().unwrap();
+    let store = Store::open(root.path()).await.unwrap();
+    datalib_sql::test_sql!("DELETE FROM labels WHERE role = 'muted'")
+        .query()
+        .execute(&store.pool)
+        .await
+        .unwrap();
+    let own = named("Muted problems");
+    let filed = store.file(&[thread()], &own, Some(true), &[]).await;
+    assert_eq!(filed.unwrap().unwrap(), 1);
+    store.close().await;
+
+    let store = Store::open(root.path()).await.unwrap();
+    let labels = store.labels().await.unwrap();
+    let muted = labels
+        .iter()
+        .find(|l| l.role == Some(Role::Muted))
+        .expect("the label was made again");
+    assert_eq!(muted.path, ["Muted problems 2"]);
+    let by = LabelRef {
+        role: Some(Role::Muted),
+        ..Default::default()
+    };
+    let called = [Some("a missing photo")];
+    let filed = store.file(&[riker()], &by, Some(true), &called).await;
+    assert_eq!(filed.unwrap().unwrap(), 1);
+    store.close().await;
+
+    let reader = read::AnnotationsReader::open(root.path())
+        .await
+        .unwrap()
+        .unwrap();
+    let held = reader.filed_in(Role::Muted).await.unwrap();
+    reader.close().await;
+    let held: Vec<_> = held
+        .iter()
+        .map(|a| (a.target.clone(), a.shown_as.as_deref()))
+        .collect();
+    assert_eq!(
+        held,
+        [(target_name(&riker()).unwrap(), Some("a missing photo"))]
     );
 }
 

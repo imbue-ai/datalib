@@ -171,20 +171,21 @@ under what it is about, and four keys are its alone: `severity:`
 of it is not or it was changed), `code:` (what went wrong in one word,
 `render_failed`), `step:` (the step that found it,
 `slack/ingest` for the download, `slack/render_markdown` for making it
-readable) and `muted:` (`no`, or `yes` for one you muted). The red and
-yellow numbers on a source or a step are searches like these: each is how
-many `kind:Problem source:slack muted:no` finds, and double-clicking it
-opens them. `kind:Problem under:<uuid>` lists what went wrong with a
-thing and with everything under it, and `-kind:Problem` leaves problems
-out of a search. What a download could not fetch is under the message,
-page or file it belongs to, or under the nearest thing that would hold
-it; what went wrong with the download as a whole, such as a channel your
-config names that is not there, is under its step. So is what any other
-step could not do: a picture that could not be embedded is under its
-message, and a program that tried to reach the network under the step
-that ran it. A download's problems show once the source's
-`render_markdown` has run after it; those of a source that is only
-downloaded (Linear, `media`, `file_inventory`) once the index has.
+readable) and `muted:` (`no`, or `yes` for one you muted: muting files it
+under *Muted problems* in the Annotations app). The red and yellow
+numbers on a source or a step are searches like these: each is how many
+`kind:Problem source:slack muted:no` finds, and double-clicking it opens
+them. `kind:Problem under:<uuid>` lists what went wrong with a thing and
+with everything under it, and `-kind:Problem` leaves problems out of a
+search. What a download could not fetch is under the message, page or
+file it belongs to, or under the nearest thing that would hold it; what
+went wrong with the download as a whole, such as a channel your config
+names that is not there, is under its step. So is what any other step
+could not do: a picture that could not be embedded is under its message,
+and a program that tried to reach the network under the step that ran
+it. A download's problems show once the source's `render_markdown` has
+run after it; those of a source that is only downloaded (Linear,
+`media`, `file_inventory`) once the index has.
 
 `under:` and `at:` also take a uuid at the end of a slug or a link,
 such as the one a chip copies. A link to a Notion page carries Notion's

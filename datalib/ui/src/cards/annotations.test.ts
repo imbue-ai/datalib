@@ -1,9 +1,11 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   annotationsSource,
   held,
   labelText,
   MARK,
+  muteProblems,
+  NO_APP,
   suggestionText,
   type Annotation,
 } from "./annotations";
@@ -32,6 +34,35 @@ function said(over: Partial<Annotation>): Annotation {
     ...over,
   };
 }
+
+describe("muting problems", () => {
+  afterEach(() => vi.unstubAllGlobals());
+  const answers = (status: number, body: unknown) => {
+    const fetched = vi.fn(async (_url: string, _init: RequestInit) => {
+      return new Response(JSON.stringify(body), { status });
+    });
+    vi.stubGlobal("fetch", fetched);
+    return fetched;
+  };
+  const PROBLEM = { uuid: "7d000000-0000-4000-8000-000000000001", name: "a missing photo" };
+
+  it("files each problem, by its name, in the label the app made for it", async () => {
+    const fetched = answers(200, { changed: 1 });
+    await muteProblems([PROBLEM], true);
+    await muteProblems([PROBLEM], false);
+    const sent = fetched.mock.calls.map(([, init]) => JSON.parse(init.body as string));
+    const filing = { targets: [THREAD], role: "muted", shown_as: ["a missing photo"] };
+    expect(sent).toEqual([
+      { ...filing, in: true },
+      { ...filing, in: null },
+    ]);
+  });
+
+  it("says how to turn the app on where a library has none", async () => {
+    answers(502, { error: 'no applet "datalib_annotations"' });
+    await expect(muteProblems([PROBLEM], true)).rejects.toThrow(NO_APP);
+  });
+});
 
 describe("what a thing holds", () => {
   /** A suggestion counts for nothing until Yes: it is only waiting. An out

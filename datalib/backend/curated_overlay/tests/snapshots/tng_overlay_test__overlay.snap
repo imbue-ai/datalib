@@ -19,6 +19,10 @@ expression: named.apply(&overlay)
       "github",
       "notion"
     ],
+    "Muted problems": {
+      "in": 3,
+      "out": 0
+    },
     "Real": {
       "in": 1,
       "out": 1

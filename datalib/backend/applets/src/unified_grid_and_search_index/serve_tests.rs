@@ -343,7 +343,7 @@ fn contacts_are_counted_as_from_finds_and_unfiled_is_everyone_else() {
             ..Default::default()
         };
         annotations
-            .file(&[quark.to_string()], &real, Some(false), None)
+            .file(&[quark.to_string()], &real, Some(false), &[])
             .await
             .unwrap()
             .unwrap();
@@ -735,7 +735,7 @@ command = "datalib-applet datalib_annotations"
             ..Default::default()
         };
         annotations
-            .file(&[format!("datalib:contact/{riker}")], &by, Some(true), None)
+            .file(&[format!("datalib:contact/{riker}")], &by, Some(true), &[])
             .await
             .unwrap()
             .unwrap();
@@ -750,7 +750,7 @@ command = "datalib-applet datalib_annotations"
         .iter()
         .map(|l| l["label"].as_str().unwrap())
         .collect();
-    assert_eq!(shown, ["Away team", "Bookmarks", "Real"]);
+    assert_eq!(shown, ["Away team", "Bookmarks", "Muted problems", "Real"]);
     assert_eq!(labels[0]["name"], away.as_str());
     assert_eq!(labels[0]["description"], "1");
     assert_eq!(labels[0]["annotation_label"], true);
@@ -1928,7 +1928,7 @@ fn a_search_finds_what_a_person_said_beside_the_sources() {
         };
         let doc = format!("datalib:node/{page}");
         store
-            .file(std::slice::from_ref(&doc), &by(&inner), Some(true), None)
+            .file(std::slice::from_ref(&doc), &by(&inner), Some(true), &[])
             .await
             .unwrap()
             .unwrap();
@@ -1956,7 +1956,7 @@ fn a_search_finds_what_a_person_said_beside_the_sources() {
                 &[format!("datalib:contact/{riker}")],
                 &officers,
                 Some(true),
-                None,
+                &[],
             )
             .await
             .unwrap()
@@ -2066,51 +2066,4 @@ fn what_the_sources_said_of_a_thing_is_read_off_its_terms() {
     );
     assert_eq!(said["said"][contact], serde_json::json!([]));
     child.kill().ok();
-}
-
-/// After an upgrade that moved the mutes store up its ladder, no search
-/// could read it until a mute made this applet open it. Started, it climbs
-/// the store before it says it is ready, and what was muted still is.
-#[test]
-fn a_mutes_store_in_the_previous_shape_is_climbed_when_the_applet_starts() {
-    let root = tempfile::tempdir().unwrap();
-    datalib_search_fixture::copy_grid_index(root.path());
-    let rt = tokio::runtime::Runtime::new().unwrap();
-    let problem: String = rt.block_on(async {
-        let path = datalib_runtime::layout::grid_index_db(root.path());
-        let pool = datalib_pin::open_reader(&path).await.unwrap();
-        let problem: String = datalib_sql::test_sql!(
-            "SELECT problem_uuid FROM step_problems WHERE severity = 'warning' \
-             ORDER BY problem_uuid LIMIT 1"
-        )
-        .query_scalar()
-        .fetch_one(&pool)
-        .await
-        .unwrap();
-        pool.close().await;
-        super::mutes::tests::store_before_rung_1(root.path(), &[&problem]).await;
-        problem
-    });
-
-    let socket = Socket::new();
-    let mut child = applet(&socket)
-        .env(super::DATA_ROOT_ENV, root.path())
-        .env("DATALIB_PARENT_PIPE", "0")
-        .current_dir(root.path())
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .spawn()
-        .expect("start the applet");
-    wait_until_ready(&mut child);
-    let (status, found) = get(&socket, "/search?q=muted:yes", Some(SECRET));
-    assert_eq!(status, 200, "{found}");
-    assert_eq!(found["errors"], serde_json::Value::Null, "{found}");
-    assert_eq!(found["total"], 1, "{found}");
-    assert_eq!(
-        found["rows"][0]["uuid"],
-        datalib_id::problem_node_id(&problem)
-    );
-
-    drop(child.stdin.take());
-    assert_eq!(exit_code_within_deadline(&mut child), Some(0));
 }

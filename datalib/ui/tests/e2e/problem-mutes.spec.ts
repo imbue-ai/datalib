@@ -3,8 +3,8 @@
 // exactly the rows the source's count counts, which leave out the muted
 // ones, so the rows leave the grid (still listed, marked, under
 // `muted:yes`), and the source's count, and so its line in "Needs you",
-// goes. Writes the mutes store and syncs, so it runs on a root of its own
-// (`config-mutating.ts`).
+// goes. Files in the Annotations app's store and syncs, so it runs on a
+// root of its own (`config-mutating.ts`).
 
 import { test, expect, type APIRequestContext, type Page } from "@playwright/test";
 import {
@@ -21,7 +21,11 @@ import {
   type Problem,
 } from "./grid-helpers";
 
-const MUTE = "/applet/unified_grid_and_search_index/problems/mute";
+/// Unmute as the app does: take the problems out of the label for them.
+const unmute = (request: APIRequestContext, uuids: string[]) =>
+  request.post("/applet/datalib_annotations/file", {
+    data: { targets: uuids.map((u) => `datalib:node/${u}`), role: "muted", in: null },
+  });
 
 type SyncRequest = { id: string; roots: string[]; state: string };
 
@@ -72,7 +76,7 @@ let muted: string[] = [];
 
 test.afterEach(async ({ request }) => {
   if (muted.length === 0) return;
-  await request.post(MUTE, { data: { uuids: muted, muted: false } });
+  await unmute(request, muted);
   muted = [];
 });
 
@@ -136,6 +140,9 @@ test("muting a source's problems in their table takes it off Needs you", async (
     );
   await expect.poll(async () => ids(await marked())).toEqual(ids(theirs));
   expect((await marked()).every((p) => p.muted === "yes")).toBe(true);
+  // Muted is filed: the label the app made for it finds them too.
+  const filed = await problems(request, `label:"Muted problems" source:${source}`);
+  expect(ids(filed)).toEqual(expect.arrayContaining(ids(theirs)));
   await expect
     .poll(
       async () =>
@@ -158,7 +165,7 @@ test("muting a source's problems in their table takes it off Needs you", async (
 
   // Unmuted through the gateway, it is back, on the page as it stands:
   // the mute is a commit the app hears, and the counts are read again.
-  await request.post(MUTE, { data: { uuids: muted, muted: false } });
+  await unmute(request, muted);
   muted = [];
   await expect(lineOf(page, source)).toHaveCount(1, { timeout: 15_000 });
 });

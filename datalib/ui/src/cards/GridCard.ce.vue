@@ -60,6 +60,7 @@ import {
 import { CONTACT, chipFor, keyNamed } from "@/search/queryText";
 import { keysOf } from "@/search/field";
 import { dateWallText, datesInText, parseStamp } from "./dates";
+import { muteProblems } from "./annotations";
 import {
   CHIP_SELECTOR,
   chipElAt,
@@ -159,7 +160,7 @@ import type { CardCtx } from "./types";
 import { TEXT_ONLY_GRID } from "@/grid/textOnly";
 
 const api = useApi();
-const { fetchIndexState, muteProblems } = api;
+const { fetchIndexState } = api;
 
 /// A search row, whose columns the applet declares by name.
 type Row = SearchRow & Record<string, unknown>;
@@ -1462,7 +1463,7 @@ onMounted(() => {
   unsubscribeLive = subscribeLive(
     {
       root: (e) => {
-        // A mute is in a store of its own, which says when it publishes.
+        // A mute is a filing in the Annotations app's store.
         if (e.kind === "index_changed" || changed(e, "curated")) refreshRows();
       },
     },
@@ -1772,7 +1773,6 @@ const scopeOf = (args: unknown) => scopes.read(args as MenuFromCellCallbackArgs)
 const plural = (m: MenuScope) => (m.targets.length === 1 ? "" : "s");
 const countSuffix = (n: number) => (n === 1 ? "" : ` (${n})`);
 
-/// The rows a right-click aims at that are muted, or that are not.
 /// The contacts' pages a right-click aims at: rows that are each one card
 /// of an address book.
 const cardsAmong = (m: MenuScope) =>
@@ -1788,6 +1788,7 @@ async function addCards(m: MenuScope) {
   }
 }
 
+/// The problems a right-click aims at that are muted, or that are not.
 const mutedAmong = (m: MenuScope, muted: boolean) =>
   m.targets.filter((r) => r.muted === (muted ? "yes" : "no"));
 
@@ -1795,9 +1796,8 @@ const mutedAmong = (m: MenuScope, muted: boolean) =>
 /// are. The table then reads again, since the store says so only once
 /// the gateway hears it.
 async function setMuted(m: MenuScope, mute: boolean) {
-  const ids = mutedAmong(m, !mute).map(rowKey);
   try {
-    await muteProblems(ids, mute);
+    await muteProblems(mutedAmong(m, !mute), mute);
   } catch (e) {
     pushToast((e as Error).message);
     return;
