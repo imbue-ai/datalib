@@ -674,6 +674,18 @@ export async function unlinkHandle(handle: string, contactId: string): Promise<v
   contactsById.revalidate();
 }
 
+/** Record that `handle` had stopped working for `contactId` by `by`, a
+ *  partial date, or, with `null`, that it works again. */
+export async function setStoppedWorking(
+  handle: string,
+  contactId: string,
+  by: string | null,
+): Promise<void> {
+  await post("/stopped_working", { handle, contact_id: contactId, by });
+  people.dropAnswers(withItsContacts(handle, holderIds(handle)));
+  contactsById.revalidate();
+}
+
 /** Give your contact another name, at once. */
 export async function renameContact(contactId: string, name: string): Promise<void> {
   await post("/rename", { contact_id: contactId, name });

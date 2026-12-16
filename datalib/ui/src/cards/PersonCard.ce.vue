@@ -43,6 +43,8 @@ import {
   renameContact,
   searchContacts,
   setMe,
+  setStoppedWorking,
+  todayPartialDate,
   unfiledPeople,
   unlinkHandle,
   type HandleFrom,
@@ -366,6 +368,10 @@ async function onMenuPick(id: string) {
     await removeHandle(handle);
     return;
   }
+  if (id === "handle-stopped" || id === "handle-works") {
+    await setStopped(handle, id === "handle-stopped" ? todayPartialDate() : null);
+    return;
+  }
   const held = { "handle-add": undefined, "handle-share": "share", "handle-move": "move" } as const;
   await act(() => linkHandle(handle, mine.key, held[id]));
 }
@@ -421,8 +427,15 @@ const addAlso = (h: AlsoTheirs) =>
     if (mine) await linkHandle(h.handle, mine.key, undefined, said);
   });
 
+/// `by` is the date the handle had stopped working by; `null`, it works.
+async function setStopped(handle: string, by: string | null) {
+  const mine = model.value.mine;
+  if (mine) await act(() => setStoppedWorking(handle, mine.key, by));
+}
+
 /// The handle just taken off this contact, for Undo.
-const removed = ref<{ handle: string; shown: string; label: string | null } | null>(null);
+type Removed = { handle: string; shown: string; label: string | null; stopped: string | null };
+const removed = ref<Removed | null>(null);
 
 async function removeHandle(handle: string) {
   const mine = model.value.mine;
@@ -433,7 +446,7 @@ async function removeHandle(handle: string) {
   written.value = contactSubject(mine.key);
   await act(async () => {
     await unlinkHandle(handle, mine.key);
-    removed.value = { handle, shown, label: was.label };
+    removed.value = { handle, shown, label: was.label, stopped: was.stopped_working_by };
   });
 }
 
@@ -441,7 +454,10 @@ async function undoRemove() {
   const mine = model.value.mine;
   const back = removed.value;
   if (!mine || !back) return;
-  await act(() => linkHandle(back.handle, mine.key, "share", { label: back.label }));
+  await act(async () => {
+    await linkHandle(back.handle, mine.key, "share", { label: back.label });
+    if (back.stopped) await setStoppedWorking(back.handle, mine.key, back.stopped);
+  });
 }
 
 /// Your contact's labels, in the Annotations app, and what else it holds.
@@ -926,9 +942,19 @@ const headPhoto = computed(() => {
           ></span>
           <span v-else>{{ h.value }}</span>
           <span v-if="h.label" class="person-muted">{{ h.label }}</span>
-          <span v-if="h.stopped_working_by" class="person-muted">
-            stopped working by {{ h.stopped_working_by }}
-          </span>
+          <label v-if="h.handle && h.stopped_working_by" class="person-muted">
+            stopped working by
+            <input
+              class="person-input person-date"
+              :disabled="busy"
+              :value="h.stopped_working_by"
+              size="10"
+              title="2019, 2019-06 or 2019-06-14; empty when it works again"
+              @change="
+                setStopped(h.handle, ($event.target as HTMLInputElement).value.trim() || null)
+              "
+            />
+          </label>
           <span v-if="othersNamed(h.handle)" class="person-muted">
             shared with {{ othersNamed(h.handle) }}
           </span>
@@ -942,6 +968,22 @@ const headPhoto = computed(() => {
             @click.stop="removeHandle(h.handle)"
           >
             Remove
+          </button>
+          <button
+            v-if="h.handle"
+            type="button"
+            class="person-link"
+            :class="{ 'person-on-point': !h.stopped_working_by }"
+            :aria-label="`${named(h.handle, shownValue(h))} ${h.stopped_working_by ? 'works again' : 'no longer works'}`"
+            :title="
+              h.stopped_working_by
+                ? 'Take the date off'
+                : 'An old address or number: still theirs in what it wrote, and marked as old'
+            "
+            :disabled="busy"
+            @click.stop="setStopped(h.handle, h.stopped_working_by ? null : todayPartialDate())"
+          >
+            {{ h.stopped_working_by ? "Works again" : "No longer works" }}
           </button>
         </li>
       </ul>
@@ -1314,6 +1356,16 @@ const headPhoto = computed(() => {
   display: flex;
   align-items: center;
   gap: 0.35rem;
+}
+/* A rare thing to say, once per handle: shown on the row you point at. */
+@media (hover: hover) {
+  .person-handles li:not(:hover, :focus-within) .person-on-point {
+    opacity: 0;
+  }
+}
+.person-date {
+  width: 6.5rem;
+  padding: 0 0.3rem;
 }
 .person-lines {
   display: grid;

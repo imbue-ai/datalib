@@ -680,6 +680,49 @@ test("a handle on another contact is moved to the one being made", async ({ page
   await deleteContacts(request, [holders[first]![0]!.id, emptied]);
 });
 
+/// An old address stays on its contact, marked with the date it had
+/// stopped working by: today until the person types another. Undoing a
+/// removal brings the date back too.
+test("a handle is marked as no longer working, dated, and as working again", async ({
+  page,
+  request,
+}) => {
+  const n = Date.now();
+  const old = `email:ro.${n}@bajor.test`;
+  const made = await request.post("/applet/datalib_contacts/contacts", {
+    data: { name: "Ro Laren", handles: [old] },
+  });
+  expect(made.ok(), await made.text()).toBeTruthy();
+  const { contact_id: id } = (await made.json()) as { contact_id: string };
+  const stoppedBy = async () => {
+    const r = await request.get(`/applet/datalib_contacts/contact/${id}`);
+    const { handles } = (await r.json()) as { handles: { stopped_working_by: string | null }[] };
+    return handles.map((h) => h.stopped_working_by);
+  };
+
+  await page.goto(`/${encodeURIComponent(`personView(${JSON.stringify(old)}, {})`)}`);
+  const card = page.locator(".person");
+  const address = `ro.${n}@bajor.test`;
+  await card.getByRole("button", { name: `${address} no longer works` }).click({ timeout: 15_000 });
+  const by = card.getByLabel("stopped working by");
+  await expect(by).toHaveValue(/^\d{4}-\d{2}-\d{2}$/);
+  await by.fill("2364");
+  await by.press("Enter");
+  await expect.poll(stoppedBy).toEqual(["2364"]);
+  const chip = card.locator(`.person-mine a.chip[data-handle="${old}"]`);
+  await expect(chip).toHaveClass(/handle-stale/);
+
+  await card.getByRole("button", { name: `Remove ${address} from Ro Laren` }).click();
+  await expect.poll(stoppedBy).toEqual([]);
+  await card.getByRole("button", { name: "Undo" }).click();
+  await expect.poll(stoppedBy).toEqual(["2364"]);
+
+  await card.getByRole("button", { name: `${address} works again` }).click();
+  await expect(by).toHaveCount(0);
+  await expect.poll(stoppedBy).toEqual([null]);
+  await deleteContacts(request, [id]);
+});
+
 type Held = { id: string; name: string; handles: (string | null)[] };
 
 /// Every contact each of `handles` is on, by handle, by name.

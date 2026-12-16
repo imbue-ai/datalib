@@ -509,13 +509,14 @@ In `datalib/ui/src/cards/`:
 - `PersonCard.ce.vue` (`personView`; its rules are `person.ts`) is about
   a handle, one of your contacts by its id, or whoever a card with no
   handle describes (`Subject`). **A contact there is a name and the
-  handles you put on it**, and four actions change it:
+  handles you put on it**, and these actions change it:
 
   | action | what it does |
   |---|---|
   | *Add to a contact…*, on the page of anyone in none | a search box (`PickBox.ce.vue`) lists your contacts, those of the same name first, and *New contact* last (`POST /link`, `POST /contacts`) |
   | *Add to Riker…*, on a contact's page | finds a handle on no contact, or another contact, whose handles all come here (`POST /link`, `POST /merge`) |
   | *Remove*, beside each handle | takes it off this contact, with *Undo* (`POST /unlink`) |
+  | *No longer works*, on the handle you point at | keeps it on the contact and dates it today; the date can be typed over, and *Works again* takes it off (`POST /stopped_working`) |
   | *Rename* | saves the name at once (`POST /rename`) |
 
   *This is me* and *Delete contact…* are in its ⋯ menu. Opening the page
@@ -627,9 +628,8 @@ opens the contacts stores releases left over the TNG library.
 ## Not built
 
 - editing what a contact holds besides its name and handles, anywhere in
-  the app: its note, fields, photo, a handle's label and the date it had
-  stopped working by. The store and the routes do it, and the person's
-  page shows what they hold;
+  the app: its note, fields, photo and a handle's label. The store and the
+  routes do it, and the person's page shows what they hold;
 - putting a handle no source has on a contact, in the app;
 - history and undo, and an export;
 - a person's labels on their chip;

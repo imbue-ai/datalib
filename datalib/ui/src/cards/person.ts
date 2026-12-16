@@ -10,6 +10,7 @@ import {
   nameOf,
   onlyMine,
   sharedName,
+  stoppedBy,
   suggestedName,
   type ContactEdit,
   type FieldKind,
@@ -388,7 +389,14 @@ export function othersWith(
   return (whoOf(handle)?.mine ?? []).filter((c) => c.key !== mine?.key);
 }
 
-const HANDLE_ACTIONS = ["handle-add", "handle-share", "handle-move", "handle-remove"] as const;
+const HANDLE_ACTIONS = [
+  "handle-add",
+  "handle-share",
+  "handle-move",
+  "handle-stopped",
+  "handle-works",
+  "handle-remove",
+] as const;
 export type HandleAction = (typeof HANDLE_ACTIONS)[number];
 
 export function isHandleAction(id: string): id is HandleAction {
@@ -396,7 +404,8 @@ export function isHandleAction(id: string): id is HandleAction {
 }
 
 /** What a handle's chip on the card offers beyond a chip anywhere: to go
- *  on the card's contact, or to come off it. One someone else has goes on
+ *  on the card's contact, or, on it, to be marked as no longer working or
+ *  come off it. One someone else has goes on
  *  it beside them, or moves here off them. Nothing with no contact to act
  *  on. */
 export function handleMenu(
@@ -409,7 +418,12 @@ export function handleMenu(
     case "none":
       return [{ id: "handle-add", label: `Add to ${model.title}`, separator: true }];
     case "this":
-      return [{ id: "handle-remove", label: `Remove from ${model.title}`, separator: true }];
+      return [
+        stoppedBy(model.mine, handle)
+          ? { id: "handle-works", label: "Works again", separator: true }
+          : { id: "handle-stopped", label: "No longer works", separator: true },
+        { id: "handle-remove", label: `Remove from ${model.title}` },
+      ];
     case "other": {
       const others = othersWith(handle, model.mine, whoOf).map(nameOf).join(" and ");
       return [

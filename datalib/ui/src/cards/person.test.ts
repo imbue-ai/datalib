@@ -528,6 +528,18 @@ describe("an address two contacts share", () => {
     expect([m.mine, m.sharedBy]).toEqual([marie, []]);
     expect(linkState(VINEYARD, marie, a.who)).toBe("this");
     expect(handleMenu(VINEYARD, m, a.who).map((e) => e.label)).toEqual([
+      "No longer works",
+      "Remove from Marie Picard",
+    ]);
+  });
+
+  it("marked as old on her contact, can be said to work again", () => {
+    const [vineyard, ...rest] = marie.handles;
+    const old = { ...marie, handles: [{ ...vineyard!, stopped_working_by: "2360" }, ...rest] };
+    const b = answers({ [vineyard!.handle!]: { mine: [old], sourceContacts: [book] } });
+    const m = personModel(by(vineyard!.handle!), null, b);
+    expect(handleMenu(vineyard!.handle!, m, b.who).map((e) => e.label)).toEqual([
+      "Works again",
       "Remove from Marie Picard",
     ]);
   });

@@ -19,6 +19,7 @@ import {
   addedSummary,
   rewriteChipsForCopy,
   suggestedName,
+  todayPartialDate,
   chipAnchors,
   searchQueryFor,
   movesPeople,
@@ -325,6 +326,12 @@ describe("suggestedName", () => {
     ).toBe("Riker, Will");
     expect(suggestedName("riker@enterprise.org", "email:riker@enterprise.org")).toBe("");
     expect(suggestedName("Lt. Cmdr. Data", "slack:T1/U2")).toBe("Lt. Cmdr. Data");
+  });
+});
+
+describe("todayPartialDate", () => {
+  it("is a full local date", () => {
+    expect(todayPartialDate(new Date(2026, 0, 5))).toBe("2026-01-05");
   });
 });
 
