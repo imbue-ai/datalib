@@ -53,7 +53,7 @@
       </div>
         <p class="free">Free and completely open source, under the <a href="https://github.com/imbue-ai/datalib/blob/main/LICENSE">MIT license</a>.</p>
       <figure class="shot">
-        <a href="search.webp"><picture><source media="(max-width: 640px)" srcset="search-phone.webp" width="960" height="1200"><img src="search.webp" width="2400" height="1548" alt="Datalib showing a search for “Darcy”. The results include a photo, two contacts, a chapter of a novel, a WhatsApp message, a text message and a Google Drive document."></picture></a>
+        <a href="search.webp"><picture><source media="(max-width: 640px) and (prefers-color-scheme: dark)" srcset="search-phone-dark.webp" width="960" height="1200"><source media="(max-width: 640px)" srcset="search-phone.webp" width="960" height="1200"><source media="(prefers-color-scheme: dark)" srcset="search-dark.webp"><img src="search.webp" width="2400" height="1548" alt="Datalib showing a search for “Darcy”. The results include a photo, two contacts, a chapter of a novel, a WhatsApp message, a text message and a Google Drive document."></picture></a>
         <figcaption class="note">One search across photos, contacts, notes, WhatsApp, texts and Drive. This is the <a href="https://github.com/imbue-ai/datalib/releases/latest/download/pride_and_prejudice_library.zip"><em>Pride and Prejudice</em> sample library</a>, as if Elizabeth Bennet had kept one.</figcaption>
       </figure>
     </div>
@@ -104,7 +104,10 @@
           <h2>Your data belongs with you</h2>
           <p class="lead">Your life is spread across a dozen companies’ servers, and each one decides how you may look at it. Datalib is about personal data sovereignty: it gives you a copy of your own, in open formats, to use without asking anyone’s permission.</p>
         </div>
-        <img class="mission" src="mission-light.png" alt="Organize the world’s (struck out) your own information and make it universally (struck out) accessible and useful to you, your way.">
+        <picture>
+          <source media="(prefers-color-scheme: dark)" srcset="mission-night.png">
+          <img class="mission" src="mission-light.png" alt="Organize the world’s (struck out) your own information and make it universally (struck out) accessible and useful to you, your way.">
+        </picture>
       </div>
       <ul class="cards five">
         <li><h3>It’s a folder</h3><p>Copy it to back it up. Move it to another computer and it opens there.</p></li>
