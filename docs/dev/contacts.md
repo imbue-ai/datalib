@@ -504,7 +504,8 @@ In `datalib/ui/src/cards/`:
 
 - `contacts.ts` holds the pure rules of a person's chip and its menu,
   and `people`, the resolver ([`chips.md`](chips.md) §"Resolving") over
-  `/people` and the contacts app's `/resolve`. An edit made in another
+  `/people` and the contacts app's `/resolve`. An edit asks only
+  `/resolve` again, since the index knows no contacts. One made in another
   window or by an agent reaches it as the live stream's `curated` frame:
   after every write it forwards to an applet, the gateway sends
   `datalib-http`'s watch a message on its channel (`watch::Nudge`), and
@@ -546,7 +547,8 @@ contacts store (`ContactsReader::filing`, a detached read):
   `from:contact:<id>` finds them (a merged-away contact's too). A
   contact whose handles wrote nothing is absent. The card fetches the
   list and the counts together, because the grid keeps the layout it
-  drew and puts a later column last.
+  drew and puts a later column last. Agents' suggestions are read beside
+  them, not after, so an answered one goes at once.
 - **`GET /people/unfiled`** answers everyone who wrote a node and is on
   no contact, the most first: not the library's own accounts
   (`account_handles`), `me` or a model, and no sender marked not real
