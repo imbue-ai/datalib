@@ -478,7 +478,13 @@ you marked as you.
 
 ## Sorting and grouping
 
-A search with words comes best match first, and one without newest first.
+A search with words comes best match first, and one without newest first,
+with the newest at the top in the List and the Table alike. Where some of it
+is still to come, a calendar's meetings ahead, the Table opens at now: scroll
+up for those, and **Now** brings you back. What arrives while a sync runs
+shows at the top if you are there, until it would push the row you picked out
+of sight; if you have scrolled on, the Table stays where you are reading.
+
 The app's **Sort** control and the table's column headers ask for another
 order; so do `--sort` and `sort=`:
 
