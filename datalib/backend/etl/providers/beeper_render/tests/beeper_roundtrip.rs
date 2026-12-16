@@ -349,10 +349,11 @@ async fn what_the_app_evicts_is_kept() -> Result<()> {
     Ok(())
 }
 
-/// The app numbers its messages with a local `id`, and a re-index
-/// numbers them again; a message is its Matrix event in its room.
+/// The app numbers its messages with a local `id`, which a message it
+/// deletes and fetches again does not keep; a message is its Matrix event
+/// in its room.
 #[tokio::test(flavor = "multi_thread")]
-async fn a_reindexed_cache_commits_only_its_run() -> Result<()> {
+async fn renumbered_messages_commit_only_the_run() -> Result<()> {
     let fx = Fixture::new();
     fx.ingest().await?;
     fx.edit_index(&["UPDATE mx_room_messages SET id = id + 1000"])
