@@ -67,6 +67,8 @@ h3 { font: 700 20px/1.25 var(--sans); }
 .mission { display: block; width: 100%; height: auto; }
 .facts { list-style: none; padding: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 28px clamp(24px, 3vw, 44px); margin-top: 48px; }
 .facts p { margin-top: 6px; }
+.facts.uses { grid-template-columns: repeat(auto-fit, minmax(270px, 1fr)); row-gap: 36px; }
+.more { margin-top: 44px; }
 
 /* Outages */
 .times { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 32px clamp(28px, 5vw, 72px); margin-block: 44px; }
@@ -75,7 +77,7 @@ h3 { font: 700 20px/1.25 var(--sans); }
 /* Get it */
 .get { background: var(--yellow); color: var(--black); }
 .get h2 svg { display: block; width: min(100%, 400px); height: auto; fill: var(--black); }
-.ways { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: clamp(24px, 3vw, 44px); margin-top: 40px; }
+.ways { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: clamp(32px, 4vw, 48px) clamp(24px, 4vw, 56px); margin-top: 40px; }
 .ways > div { border-top: 4px solid var(--black); padding-top: 18px; display: flex; flex-direction: column; gap: 12px; align-items: flex-start; }
 .ways code { display: block; width: 100%; background: var(--black); color: var(--white); padding: 14px 16px; font: 14px/1.5 var(--mono); overflow-wrap: anywhere; user-select: all; }
 .plan { background: #fffdf6; color: #141311; padding: clamp(22px, 3vw, 36px); margin-top: 48px; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.6fr); gap: 20px 40px; }

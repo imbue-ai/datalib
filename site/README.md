@@ -13,6 +13,9 @@ fails when the page links to a file in this repo that is gone.
 `.github/workflows/pages.yml` runs it on a PR and publishes the result from
 `main`.
 
+- **The README is the source for what Datalib does.** The page says less of
+  it, in shorter words, and links there. When a claim in the README's "What
+  it's for" or "Get started" changes, change it here too.
 - **No scripts, and nothing loaded from another site.** The page says so in
   its footer, and its `Content-Security-Policy` holds it to that. The
   headline is drawn as SVG paths, so there is no font to load either.
