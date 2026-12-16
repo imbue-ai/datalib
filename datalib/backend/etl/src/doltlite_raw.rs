@@ -2968,40 +2968,6 @@ async fn read_at_path(
     read
 }
 
-/// The raw store's whole-store problem counts by severity, read-only,
-/// for the step's report. Empty for a store that is not there yet.
-pub async fn problem_counts_at_path(
-    db_path: &Path,
-) -> Result<HashMap<datalib_problems::Severity, i64>> {
-    if !db_path.exists() {
-        return Ok(HashMap::new());
-    }
-    let pool = sqlx::sqlite::SqlitePoolOptions::new()
-        .max_connections(1)
-        .idle_timeout(None)
-        .max_lifetime(None)
-        .connect_with(datalib_sqlite_open::file(db_path).read_only(true))
-        .await
-        .with_context(|| format!("open read-only {}", db_path.display()))?;
-    let rows = sql!(
-        "etl.doltlite_raw.count_problems_by_severity_at_path",
-        "SELECT severity, COUNT(*) FROM problems GROUP BY severity"
-    )
-    .query()
-    .fetch_all(&pool)
-    .await;
-    pool.close().await;
-    let rows = rows.context("count the store's problems")?;
-    let mut out = HashMap::new();
-    for r in rows {
-        let word: String = r.try_get(0)?;
-        let severity = datalib_problems::Severity::parse(&word)
-            .with_context(|| format!("problems.severity: unknown spelling {word:?}"))?;
-        out.insert(severity, r.try_get::<i64, _>(1)?);
-    }
-    Ok(out)
-}
-
 // ── Reset ───────────────────────────────────────────────────────────
 
 /// Empty every table and commit, so the store reads as a source with

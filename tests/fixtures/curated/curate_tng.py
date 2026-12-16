@@ -246,17 +246,17 @@ def curate(a):
     )
     annotate(a)
 
-    # Minor problems, muted: two by Picard, one by an agent, and an info row.
+    # Minor problems, muted: two by Picard, one by an agent.
     print(
         a.mute(
             [
-                "6df47df9-b6ad-5372-942e-5db5e4d068bb",  # claude-api: a stardate is no date
-                "1860e56d-3cbf-504d-ab0b-df061b1bfe4a",  # slack: a call block, not shown
+                "00000000-0000-8ca5-8d66-23a72e8fac26",  # claude-api: a stardate is no date
+                "00000000-0000-84fa-98a1-d2ea00248fb5",  # facebook: a key of a photo, not read
             ]
         )
     )
     print(
-        a.mute(["4a7fcf9d-734b-5848-8e07-f0cd6bcd7491"], agent="tng-curator")
+        a.mute(["00000000-0000-8e48-a139-88f6c66d8395"], agent="tng-curator")
     )  # whatsapp: a missing photo
 
     # Home: a folder of links to places across sources, a folder in it with

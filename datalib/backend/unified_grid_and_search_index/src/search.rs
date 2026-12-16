@@ -176,6 +176,12 @@ pub struct SearchRow {
     pub severity: Option<String>,
     pub code: Option<String>,
     pub step_id: Option<String>,
+    /// On a problem's own row, `yes` or `no`: whether a person muted it,
+    /// and for one they did, a chip saying who and when. Filled by the
+    /// applet, which reads the mutes; `None` on any other row.
+    pub muted: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub muted_chip: Vec<datalib_columns::Chip>,
     /// Rank score for this row, when the search ranked its free text.
     /// `None` for a query of structured terms alone. Surfaced to the UI as
     /// a sortable "Score" column.

@@ -560,8 +560,8 @@ function onDblClick(e: SlickEventData, args: OnDblClickEventArgs) {
   // A chip opens what it names, as it does everywhere, and the cell's
   // in-place edit does not open under it.
   const chipEl = chipElAt(target);
-  const chip = chipEl ? chipOf(chipEl) : null;
-  if (chip && openChip(chip.ref, null, (source) => emit("openCard", source))) {
+  const chip = chipEl ? chipOf(chipEl, target) : null;
+  if (chip && openChip(chip, null, (source) => emit("openCard", source))) {
     e.preventDefault();
     return;
   }

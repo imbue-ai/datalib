@@ -75,7 +75,6 @@ test.describe("toolbar", () => {
     const card = cardOf(page, `sourceView({"group":"${group}"})`);
     await expect(card.locator(`.sd-section[data-step^="${group}/"]`).first()).toBeVisible();
     await expect(card.getByRole("tab")).toHaveCount(0);
-    await expect(card.getByTestId("grid-search-input")).toHaveCount(0);
   });
 
   // A source's chip's menu is its Sources row's: what syncs it, stops

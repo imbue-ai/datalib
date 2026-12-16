@@ -1,5 +1,5 @@
 import type { ViewLibs } from "../types";
-import { gridView, searchView } from "./gridView";
+import { searchView } from "./searchView";
 import { documentView } from "./documentView";
 import { documentPickerView } from "./documentPickerView";
 import { galleryView } from "./galleryView";
@@ -41,7 +41,6 @@ export const viewLibs: ViewLibs = {
   sourcesOverviewView,
   latestActivityView,
   searchView,
-  gridView,
   documentView,
   documentPickerView,
   galleryView,

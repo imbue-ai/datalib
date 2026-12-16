@@ -1105,16 +1105,6 @@ files = ["*/ingest/entities.doltlite_db"]
 why = "Reads every row by design: the statement has no WHERE."
 
 [[scan]]
-statement = "/* sql:etl.doltlite_raw.count_problems_by_severity_at_path */ SELECT severity, COUNT(*) FROM problems GROUP BY severity"
-files = ["*/ingest/entities.doltlite_db"]
-why = "Reads every row by design: the statement has no WHERE."
-
-[[scan]]
-statement = "/* sql:etl.raw_store.count_problems_by_severity */ SELECT severity, COUNT(*) FROM problems GROUP BY severity"
-files = ["*/ingest/entities.doltlite_db"]
-why = "Reads every row by design: the statement has no WHERE."
-
-[[scan]]
 statement = "/* sql:etl.render.store.count_problems_by_severity */ SELECT severity, COUNT(*) FROM problems WHERE stage <> ? GROUP BY severity"
 files = ["*/render_markdown/indexed_markdown.doltlite_db"]
 why = "Once per render pass: the render store's own problems by severity, a few rows beside the documents."
@@ -1498,11 +1488,6 @@ why = "Walks the index from its newest end and stops at the LIMIT, once per star
 statement = "/* sql:claude.list_project_docs_listing_ages */ SELECT id, fetched_at_utc FROM project_docs_listings_bookkeeping WHERE fetched_at_utc IS NOT NULL"
 files = ["*/ingest/entities.doltlite_db"]
 why = "The table stays small: one row per project, a handful per account."
-
-[[scan]]
-statement = "/* sql:etl.render.grid.count_unreadable_store_problems */ SELECT severity, COUNT(*) FROM problems WHERE scope_kind = ? AND scope_key = ? GROUP BY severity"
-files = ["*/unified_grid_and_search_index/db.sqlite"]
-why = "The table stays small: the grid index keeps only its own problems here, at most one per source (a render store it could not read). Copies an older build made are cleared by the first pass that reads each source. Once per source per pass."
 
 [[scan]]
 statement = "/* sql:dag.supervisor.list_turned_off */ SELECT step, turned_off_by FROM turned_off"

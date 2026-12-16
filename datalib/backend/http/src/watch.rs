@@ -568,9 +568,6 @@ async fn expand(
                 Ok(head) if head != seen.index_head => {
                     seen.index_head = head;
                     out.insert(RootEvent::IndexChanged);
-                    // A row's count leaves out the muted problems the
-                    // index holds, which this may have changed.
-                    out.insert(table(Table::ManageRows));
                 }
                 Ok(_) => {}
                 Err(e) => tracing::debug!("watch: the grid index's head is unreadable now: {e:#}"),

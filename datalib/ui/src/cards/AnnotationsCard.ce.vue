@@ -239,7 +239,7 @@ const chipHost = { openCard: (source: string) => void props.ctx.host.open(source
 
 function onDblClick(ev: MouseEvent) {
   const el = chipElAt(ev.target);
-  const chip = el ? chipOf(el) : null;
+  const chip = el ? chipOf(el, ev.target) : null;
   if (!chip) return;
   ev.preventDefault();
   void runChipAction("open", chip, chipHost);

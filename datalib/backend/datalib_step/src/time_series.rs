@@ -8,7 +8,6 @@ use std::path::Path;
 use anyhow::{Context, Result};
 use datalib_etl::doltlite_raw::{self, StoreKind};
 use datalib_etl_time_series::{index, store, Summary};
-use datalib_schema::problems::{metric_label, Severity, METRIC};
 use datalib_time_series_schema::{TimeSeries, Unreadable};
 
 use crate::events::{Emitter, OutputClaim};
@@ -64,13 +63,9 @@ pub async fn run_render(
     let raw = data_root.join(env.raw_store_rel()?);
     let (wanted, unreadable) = read(source_type, &raw, &env.group)?;
     // A file that could not be read costs its own time series and
-    // nothing else; it is a warning row in this step's own store, where
-    // the Manage row counts it (`datalib_step_problems::of_step`).
+    // nothing else; it is a warning row in this step's own store, which
+    // the index files a node for (`datalib_step_problems::of_step`).
     let problems = datalib_etl_time_series::unreadable_problems(&env.group, &unreadable);
-    let progress = emitter.progress();
-    for (severity, n) in [(Severity::Error, 0), (Severity::Warning, problems.len())] {
-        progress.metric(METRIC, &[metric_label(severity)], n as i64);
-    }
     let db = datalib_etl::layout::render_time_series_db(data_root, &env.group);
     let pool = store::open(&db, StoreKind::TimeSeries).await?;
     let written = async {

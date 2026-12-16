@@ -1204,8 +1204,8 @@ function createGrid(first: RunLogLine[]) {
   });
   b.slickGrid.onDblClick.subscribe((e) => {
     const el = entityAt(e);
-    const chip = el ? chipOf(el) : null;
-    if (!chip || !openChip(chip.ref, null, (source) => emit("open-card", source))) return;
+    const chip = el ? chipOf(el, e.getNativeEvent<MouseEvent>()?.target) : null;
+    if (!chip || !openChip(chip, null, (source) => emit("open-card", source))) return;
     e.stopImmediatePropagation();
   });
   const lineAt = (row: number): RunLogLine | null => {

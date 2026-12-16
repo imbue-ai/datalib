@@ -45,7 +45,7 @@ use status::{StatusView, StepEdges};
 
 pub use dashboard::get_dashboard;
 pub use items::{by_step as items_by_step, WINDOW as ITEMS_WINDOW};
-pub use problems::{counts_by_step, writing, IndexCounts, ProblemCounts};
+pub use problems::{failed_passes_by_step, FailedPasses};
 pub use queue::{owed_by_step, queue_drain, Owed, QueueDrain};
 pub use spend::by_step as spend_by_step;
 pub use status::dropped_detail;
@@ -120,7 +120,7 @@ impl Phase {
 pub fn columns() -> Vec<ColumnSpec> {
     vec![
         ColumnSpec::new("name", "Name", ColumnType::Identity)
-            .describe("What the config calls it, led by the mark of the service a source mirrors or the glyph of what a step does; its id — for a group, the folder under the data root — is on hover. After it, in red and yellow, the errors (records dropped) and warnings (records kept with something lost) in its problems list, leaving out the ones you muted; double-click them for exactly those rows. In grey, what only its log holds: each time in its last run that its process failed and was started again because what it reads changed, and what a step that keeps no problems list counted. On System, the yellow number is the config's warnings; double-click it for the config.")
+            .describe("What the config calls it, led by the mark of the service a source mirrors or the glyph of what a step does; its id — for a group, the folder under the data root — is on hover. After it, in red and yellow, its errors (something was lost) and warnings (something was kept with a part missing), leaving out the ones you muted: a source's are those in its data, a step's those it found; double-click them for the list of exactly those. In grey, what only its log holds: each time in its last run that its process failed and was started again because what it reads changed. On System, the yellow number is the config's warnings; double-click it for the config.")
             .editable()
             .badges("problems"),
         ColumnSpec::new("actions", "Actions", ColumnType::Actions)
@@ -196,13 +196,10 @@ pub struct ManageRow {
     /// ended: work it owes the next sync. A group shows its first step
     /// that owes.
     pub owed: Quantity,
-    /// The errors and warnings the step found, drawn after the name —
+    /// Drawn after the name, beside the errors and warnings the UI counts:
     /// see `manage::problems`. A group shows the sum of its steps'; the
     /// System row, the config's warnings.
     pub problems: Vec<Chip>,
-    /// The problems grid's query for exactly the rows the red and yellow
-    /// numbers count; `None` when they count none.
-    pub problems_query: Option<String>,
     /// The items its store holds, as of the run it last counted in,
     /// with the series behind the number — see `manage::items`. No
     /// value, drawn blank, for a row that has never counted, which is
@@ -833,7 +830,6 @@ impl Snapshot<'_> {
             eta: Quantity::default(),
             owed: Quantity::default(),
             problems: vec![],
-            problems_query: None,
             items: Timeseries::default(),
             spend: Timeseries::default(),
             last_synced: None,
@@ -951,7 +947,6 @@ fn applets_section_row() -> ManageRow {
         eta: Quantity::default(),
         owed: Quantity::default(),
         problems: vec![],
-        problems_query: None,
         items: Timeseries::default(),
         spend: Timeseries::default(),
         last_synced: None,
@@ -1071,14 +1066,6 @@ impl RowCtx<'_> {
 
     fn step(&self, id: &str) -> Option<&StepRow> {
         self.snap.record.steps.get(id)
-    }
-
-    fn step_problems(&self, id: &str) -> problems::StepProblems {
-        problems::StepProblems::of(
-            id,
-            self.snap.record.problems.get(id),
-            &self.snap.record.problem_rows,
-        )
     }
 
     fn step_status(&self, id: &str, dropped: Option<&Diagnostic>) -> StatusView {
@@ -1346,12 +1333,9 @@ impl RowCtx<'_> {
             Entry::Step(_) => queue::owed_cell(self.snap.record.owed.get(&id), activity),
             Entry::Applet(_) => queue::owed_cell(None, activity),
         };
-        let (problems, problems_query) = match e {
-            Entry::Step(_) => {
-                let p = self.step_problems(&id);
-                (problems::chips(&p), problems::query(&p))
-            }
-            Entry::Applet(_) => (vec![], None),
+        let problems = match e {
+            Entry::Step(_) => problems::chips(self.snap.record.failed_passes.get(&id)),
+            Entry::Applet(_) => vec![],
         };
         let items = match e {
             Entry::Step(_) => self.snap.record.items.get(&id).cloned(),
@@ -1451,7 +1435,6 @@ impl RowCtx<'_> {
             eta: cells.eta,
             owed,
             problems,
-            problems_query,
             items,
             spend,
             disk,
@@ -1715,10 +1698,9 @@ impl RowCtx<'_> {
                 .map(|r| (r.name.label.as_str(), &r.owed))
                 .collect::<Vec<_>>(),
         );
-        let step_problems: Vec<problems::StepProblems> =
-            steps.iter().map(|c| self.step_problems(c.id())).collect();
-        let problems = problems::group_chips(&step_problems);
-        let problems_query = problems::group_query(&step_problems);
+        let failed_passes = &self.snap.record.failed_passes;
+        let problems =
+            problems::group_chips(steps.iter().filter_map(|c| failed_passes.get(c.id())));
         // Only the render step counts items, so the group shows that one
         // child's cell rather than a sum over children that would double
         // it the day a second step reported one.
@@ -1777,7 +1759,6 @@ impl RowCtx<'_> {
             eta: cells.eta,
             owed,
             problems,
-            problems_query,
             items,
             spend,
             last_synced,
