@@ -13,6 +13,7 @@ import { drawChip, type ChipLook } from "./contacts";
 import { logSource, sourceSource } from "./cardSources";
 import { countOf, statusTone } from "./dashboard";
 import { Resolver } from "./resolver";
+import { throttled } from "./throttled";
 
 /** `datalib_http::manage::EntityView`, hand-kept: a group or a step as
  *  the config and the loop's store (`system/supervisor.sqlite`) say it
@@ -100,30 +101,6 @@ export function movesEntities(e: RootEvent): boolean {
 /// a sync those frames come about once a second, and each answer of
 /// `/api/entities` reads every step's problems.
 export const REVALIDATE_EVERY_MS = 5000;
-
-/** `run` now, then at most once per `everyMs` however often it is called,
- *  with one more call at the end of a window that was asked for, so the
- *  last change is never dropped. */
-export function throttled(run: () => void, everyMs: number): () => void {
-  let timer: ReturnType<typeof setTimeout> | null = null;
-  let owed = false;
-  const windowEnds = () => {
-    timer = null;
-    if (owed) {
-      owed = false;
-      run();
-      timer = setTimeout(windowEnds, everyMs);
-    }
-  };
-  return () => {
-    if (timer) {
-      owed = true;
-      return;
-    }
-    run();
-    timer = setTimeout(windowEnds, everyMs);
-  };
-}
 
 /// A status moves on its own while a sync runs, so the answers held are
 /// asked again on the frames that can have moved one: a config change at
