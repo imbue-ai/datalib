@@ -55,9 +55,10 @@ places, saved lists and photos, and My Maps maps; YouTube watch history
 and subscriptions; Play Books highlights, notes and bookmarks; and
 Gemini Apps activity, each prompt with Gemini's response and the files
 and images either one carried. Everything is rendered to markdown: a
-conversation, and each of Gemini, YouTube and Maps, as one page
-(subscriptions are one list), and each saved list, My Maps map and
-Play Books book as a page of its own. Voice bills and greetings
+conversation, and each of Gemini and YouTube, as one page
+(subscriptions are one list); each Maps review, each saved list, My
+Maps map and Play Books book as a page of its own; and the starred
+places as one list. Voice bills and greetings
 are kept in the raw store only.
 
 Self-service export at <https://takeout.google.com>. Deselect all, then
@@ -177,6 +178,18 @@ is also the way to notice what Google has deleted since the last one.
   one without either is a `skipped:maps_reviews:…` row. Saved places
   also accept a `cid=` or, for a dropped pin, the `q=` query. Cause:
   Datalib's implementation.
+- **A place in a saved list may be shown only roughly where it is, and
+  the list says no dates.** A list's file gives each place a name, a
+  note and a link, but no coordinates and not when it was added. Where
+  a review or a starred place is of the same place, the list shows where
+  that one says it is, and when you starred or reviewed it. Otherwise
+  the link still names a map square a few kilometres wide, and the
+  place is shown at its middle as `Approximate location`. Cause: the
+  export format.
+- **A Maps photo is not shown with the review it was added to.**
+  Takeout gives each photo a date and sometimes coordinates, but not
+  which review or place it belongs to, so the photos are one page.
+  Cause: the export format.
 - **Voice bills and voicemail greetings are kept but not rendered.**
   They are in `voice_bills` and `voice_greetings` only. Cause: Datalib's
   implementation.
@@ -184,10 +197,12 @@ is also the way to notice what Google has deleted since the last one.
 ### Reading the copy
 
 One rendered document per Google Chat space or DM, per Google Voice
-conversation, per Saved list, per My Maps map and per Play Books book,
-and one each for all of Gemini, all of YouTube watch history, all of
-YouTube subscriptions and all of Google Maps (reviews, saved places
-and photos together). Grid `kind` values, document first:
+conversation, per Maps review, per Saved list, per My Maps map and per
+Play Books book, and one each for all of Gemini, all of YouTube watch
+history, all of YouTube subscriptions, all starred places and all Maps
+photos. A review, a list's place, a starred place, a photo and a My
+Maps pin carry where they are, so `near:` and the places map find them.
+A review's date is when it was made. Grid `kind` values, document first:
 
 | document | its rows |
 |---|---|
@@ -196,8 +211,10 @@ and photos together). Grid `kind` values, document first:
 | `Gemini Activity` | `Gemini Prompt`, `Gemini Response` |
 | `YouTube History` | `YouTube Watch` |
 | `YouTube Subscriptions` | `YouTube Subscription` |
-| `Google Maps Activity` | `Google Maps Review`, `Google Maps Saved Place`, `Google Maps Photo` |
-| `Google Maps List` | `Google Maps Saved Item`, plus a `Note` or `Description` |
+| `Google Maps Review` | |
+| `Google Maps List` (`Starred places`) | `Google Maps Saved Place` |
+| `Google Maps List` (a saved list) | `Google Maps Saved Item` |
+| `Google Maps Photos` | `Google Maps Photo` |
 | `My Maps Map` | `My Maps Pin`, `My Maps Line`, `My Maps Shape`, `My Maps Placemark`, plus a `Note` or `Description` |
 | `Play Books Book` | `Play Books Note`, `Play Books Highlight`, `Play Books Bookmark`, `Play Books Listening Position`, `Play Books Entry`, plus a `Note` |
 

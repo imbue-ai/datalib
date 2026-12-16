@@ -15,6 +15,7 @@ import chipCss from "../chip.css?inline";
 import ChipMenu from "../ChipMenu.ce.vue";
 import EntityChip from "../EntityChip.ce.vue";
 import { BUILTIN_META } from "../catalog";
+import { ctxInside } from "../cardInside";
 import { vueCard } from "../vueCard";
 import type { CardRender } from "../types";
 
@@ -79,15 +80,7 @@ export function dashboardView(): CardRender {
       const host = document.createElement("div");
       host.dataset.natural = "";
       page.appendChild(host);
-      return make()(host.attachShadow({ mode: "open" }), {
-        ...ctx,
-        cardId: `${ctx.cardId}:${type}`,
-        cardType: type,
-        initialState: "",
-        setTitle: () => {},
-        setHelp: () => {},
-        host: { ...ctx.host, setState: () => {}, setSource: () => {} },
-      });
+      return make()(host.attachShadow({ mode: "open" }), ctxInside(ctx, type, type));
     });
     return () => teardowns.forEach((down) => down());
   };

@@ -49,6 +49,7 @@ import {
 } from "./documentMenu";
 import { severityWord, shownProblems } from "./problems";
 import { ensureFrontend } from "./frontendRegistry";
+import { ctxInside } from "./cardInside";
 import { compileCardSource } from "./cardSource";
 import { photoViewSource } from "./photos";
 import { parsePhoto, writeNode } from "@/uri";
@@ -739,15 +740,7 @@ watch(
       if (draw !== photoDraws) return;
       const root = el.shadowRoot ?? el.attachShadow({ mode: "open" });
       root.replaceChildren();
-      photoTeardown = render(root, {
-        cardId: `${props.ctx.cardId}:photo`,
-        cardType: "documentView",
-        initialState: "",
-        setTitle: () => {},
-        setHelp: () => {},
-        bus: props.ctx.bus,
-        host: { ...props.ctx.host, setState: () => {}, setSource: () => {}, close: () => {} },
-      });
+      photoTeardown = render(root, ctxInside(props.ctx, "photo", "documentView"));
       shown("shown");
     } catch (e) {
       if (draw !== photoDraws) return;
