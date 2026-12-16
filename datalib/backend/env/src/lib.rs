@@ -47,10 +47,11 @@ names! { LATCHKEY:
 pub const MALLOC_LARGE_CACHE: &str = "MallocLargeCache";
 
 /// The variables WhatsApp's and Signal's ingests read their backup secret
-/// from when their params name none. A step is handed them only when its
-/// params name them, as the wizard writes.
+/// from, and Beeper's its API token, when their params name none. A step
+/// is handed them only when its params name them, as the wizard writes.
 pub const WHATSAPP_BACKUP_DECRYPTION_KEY: &str = "WHATSAPP_BACKUP_DECRYPTION_KEY";
 pub const SIGNAL_BACKUP_PASSPHRASE: &str = "SIGNAL_BACKUP_PASSPHRASE";
+pub const BEEPER_API_TOKEN: &str = "BEEPER_API_TOKEN";
 
 /// Set by the desktop app on the server of a library in the protected
 /// folder, whose latchkey store a person's terminal cannot reach. Children
