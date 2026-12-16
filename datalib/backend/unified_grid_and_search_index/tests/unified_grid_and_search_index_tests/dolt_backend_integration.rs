@@ -11,7 +11,7 @@ use datalib_unified_grid_and_search_index::at_node::Arms;
 use datalib_unified_grid_and_search_index::db::{
     matching_sql, DOCUMENTS_INDEX, KEPT_DOCUMENTS, KEPT_ROWS,
 };
-use datalib_unified_grid_and_search_index::dolt_repo::{listing_sql, DoltRepo};
+use datalib_unified_grid_and_search_index::dolt_repo::{landing_rows_sql, listing_sql, DoltRepo};
 use datalib_unified_grid_and_search_index::grid_columns::GridColumn;
 use datalib_unified_grid_and_search_index::group::{group_sql, where_within, Within};
 use datalib_unified_grid_and_search_index::kind_columns::RowValue;
@@ -844,6 +844,8 @@ async fn every_filter_key_is_served_by_an_index() {
         "-channel:x after:2025",
         "-bbox:-170,5,-50,75",
         "-bbox:-170,5,-50,75 -under:00000000-0000-4000-8000-000000000001 before:2025",
+        "after:2025 -source:x",
+        "after:2025 -kind:x",
     ] {
         let plan = plan_of(&writer, q).await;
         let walk = |d: &String| {
@@ -1222,6 +1224,37 @@ async fn a_narrowing_to_documents_reads_their_index_alone() {
     ] {
         let (sql, _) = matching_sql("datalib_nodes", KEPT_ROWS, &parse_query(q));
         assert!(!sql.contains("INDEXED BY"), "{q:?}: {sql}");
+    }
+}
+
+/// A date range grouped by source or by kind, and the rows a page's hits
+/// may land on, come off an index alone. Read from the table, a row at a
+/// time, the groups of 1.2M rows took 17 s and a page of long chats 3.
+#[tokio::test]
+async fn groups_of_a_date_range_and_landings_read_no_row_of_the_table() {
+    let db_path = unique_db_path();
+    let root = Arc::new(db_path.parent().unwrap().to_path_buf());
+    let writer = writer(&root).await;
+    commit(&writer, "schema").await;
+    let (wide, _) = where_within(&parse_query("after:2024-01-01"), &[]);
+    let grouped = |by| group_sql("datalib_nodes", &wide, &[RowValue::Column(by)]);
+    for (sql, index) in [
+        (grouped(DatalibNodeColumn::SourceId), "nodes_by_touched"),
+        (grouped(DatalibNodeColumn::Kind), "nodes_by_touched"),
+        (landing_rows_sql("datalib_nodes"), "nodes_in_document"),
+    ] {
+        let plan: Vec<(i64, i64, i64, String)> =
+            Sql::dynamic(test_sql_id!(), format!("EXPLAIN QUERY PLAN {sql}"))
+                .query_as()
+                .bind("[]")
+                .fetch_all(&writer)
+                .await
+                .unwrap();
+        let covered = format!("SEARCH datalib_nodes USING COVERING INDEX {index} ");
+        assert!(
+            plan.iter().any(|(_, _, _, d)| d.starts_with(&covered)),
+            "{sql}: {plan:?}"
+        );
     }
 }
 

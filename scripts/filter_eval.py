@@ -3,10 +3,10 @@
 
 `search_eval.py` asks where one known target ranked. This asks the other
 question: for a search narrowed by keys (`under:`, `from:`, `after:`, …) and
-exact words (`"two words"`, `+word`, `-word`), is every row that should be in
-the answer there, is every row there one that should be, and how long did it
-take. Ranking and search by meaning are out of it: every query is asked with
-`semantic:off`.
+words (`warp core`, `"two words"`, `+word`, `-word`), is every row that should
+be in the answer there, is every row there one that should be, and how long
+did it take. Search by meaning is out of it: every query is asked with
+`semantic:off`. So is the order words rank documents in.
 
 **What a query should keep is worked out here, a second time, from
 `docs/user/searching.md`** (`Oracle`). It reads only what a render wrote about
@@ -38,7 +38,7 @@ set must give the same count and the same first page. The order is also what
 SQLite is given to plan from, so the report says where one order took over
 three times another's time. Filters that each keep a quarter to three
 quarters of what is left tell an order apart best, and the report gives each
-one's share.
+one's share, of the documents once there is a word and of the rows before.
 
 A view is an entry with a `query`: one search as the grid shows it. It is
 asked in each of `SORTS` and grouped each of `GROUPINGS`, and the whole order
@@ -50,7 +50,9 @@ smallest group. No `bbox:`, whose edge nobody but the search knows.
 A search with words to find answers one row a document, so there the
 documents are compared, each must land on a row the filters keep, and the
 rows themselves are checked through the negated step (`-"two words"` lists
-rows). The search ranks at most 1,000 documents.
+rows). A document's title is its own words, and no message's. The search ranks
+at most 1,000 documents: where more hold the words, the report says how many,
+and only that each one found holds them is checked.
 
 `--random N` adds N ladders built from the library itself: each step is drawn
 from a row the ladder still keeps, so a search is rarely empty. `--seed`
@@ -132,7 +134,8 @@ Ids = set[int]
 
 @dataclasses.dataclass(frozen=True)
 class Term:
-    """One filter: `key` is `text` for a quoted phrase or a `+word`."""
+    """One filter, whose `key` is `text` for a quoted phrase or a `+word`; or,
+    with `word`, a bare word, which filters no row and finds documents."""
 
     key: str
     value: str
@@ -141,6 +144,11 @@ class Term:
 
 
 TOKEN = re.compile(r'(?:"(?:[^"\\]|\\.)*"|[^\s"])+')
+# What is no word when typed bare: it filters by the rows that name it.
+ADDRESS = re.compile(r"^(?:[^\s@:]+@[^\s@]+|\+\d{7,15})$")
+UUID_AT_END = re.compile(
+    r"(?:^|[-/])[0-9a-fA-F]{8}(?:-?[0-9a-fA-F]{4}){3}-?[0-9a-fA-F]{12}$"
+)
 KEYED = re.compile(r"^([A-Za-z_]\w*):(.+)$", re.DOTALL)
 
 
@@ -160,17 +168,24 @@ def parse(query: str) -> list[Term]:
             terms.append(Term(keyed[1], value, negate, quoted))
             continue
         value, quoted = unquoted(body)
+        if not quoted and UUID_AT_END.search(value):
+            raise SystemExit(f"the oracle does not read an id as free text: {token}")
+        if not quoted and ADDRESS.match(value):
+            terms.append(Term("names", value, negate))
+            continue
         if not quoted and not negate and not body.startswith("+"):
-            raise SystemExit(
-                f"{query!r}: {body!r} is a word to rank by, which has no exact "
-                f'answer; write +{body} or "{body}"'
-            )
+            terms.append(Term("word", value))
+            continue
         terms.append(Term("text", value.removeprefix("+"), negate, True))
     return terms
 
 
 def spelled(term: Term) -> str:
     not_ = "-" if term.negate else ""
+    if term.key == "word":
+        return term.value
+    if term.key == "names":
+        return f"{not_}{term.value}"
     if term.key == "text":
         return f'{not_}"{term.value}"'
     bare = not term.quoted and not re.search(r'[\s"]', term.value)
@@ -311,6 +326,7 @@ class Facts:
             lambda: collections.defaultdict(list)
         )
         self.named: dict[str, list[int]] = collections.defaultdict(list)
+        self.titled: dict[str, list[int]] = collections.defaultdict(list)
         self.search_key: dict[int, str] = {}
         self.name: dict[int, str] = {}
         self.names: dict[str, set[str]] = collections.defaultdict(set)
@@ -332,6 +348,8 @@ class Facts:
             places += [(i, place)] if place else []
             if is_doc:
                 self.documents.add(i)
+            if name and doc in (None, uuid):
+                self.titled[name.casefold()].append(i)
             if name:
                 self.name[i] = name
                 self.named[name].append(i)
@@ -433,6 +451,7 @@ class Oracle:
         # The words of each piece of a document, by the row it is.
         self.drawn: dict[int, list[tuple[int, str]]] = {}
         self.drawn_whole: set[str] = set()
+        self.talks: Ids | None = None
         with open(root / "config.toml", "rb") as f:
             steps = tomllib.load(f).get("steps", [])
         self.not_searched = {
@@ -443,6 +462,7 @@ class Oracle:
         """The rows every one of `terms` keeps. Words are asked last, of the
         documents the rest leave, since their text has to be drawn."""
         out: Ids | None = None
+        terms = [t for t in terms if t.key != "word"]
         for term in sorted(terms, key=lambda t: t.key == "text"):
             if term.key == "text":
                 within = self.facts.all if out is None else out
@@ -494,6 +514,13 @@ class Oracle:
         if key in NAMED_NODE_KEYS:
             nodes = f.search_key if value == "*" else f.named.get(value, ())
             return f.under(i for i in nodes if f.search_key.get(i) == key)
+        if key == "names":
+            handle = f"email:{value}" if "@" in value else f"tel:{value}"
+            wanted = {value.casefold(), handle.casefold()}
+            wanted |= set() if "@" in value else dialled_at_home(handle)
+            titled = {i for v in wanted for i in f.titled.get(v, ())}
+            inside = {i for i, d in f.document.items() if d in titled}
+            return titled | inside | self.naming(list(f.said), wanted, by_name=False)
         if key in PERSON_KEYS:
             return self.naming(PERSON_KEYS[key], self.people(term), by_name=True)
         if key in LABEL_KEYS:
@@ -628,6 +655,49 @@ class Oracle:
                     out.update((row, d))
         return out & within
 
+    def found(self, terms: list[Term]) -> Ids:
+        """The documents a search with words answers: a conversation when one
+        message the filters keep holds every word, or its title does and its
+        own row is kept; a page when they are anywhere in what is kept of it.
+        Filters that keep no message of a document keep all of it."""
+        f, kept = self.facts, self.rows(terms)
+        words = [
+            f" {word} "
+            for t in terms
+            if t.key in ("text", "word") and not t.negate
+            for word in words_of(t.value).split()
+        ]
+        documents = {f.document[i] for i in kept if i in f.document}
+        in_part = {f.document[i] for i in kept - f.documents if i in f.document}
+        self.draw(documents)
+        conversations = self.conversations()
+        out: Ids = set()
+        for d in documents:
+            title, *pieces = self.drawn.get(d) or [(d, "")]
+            seen = [w for row, w in pieces if d not in in_part or row in kept]
+            if d in kept:
+                seen.append(title[1])
+            if pieces and (d not in in_part or pieces[0][0] in kept):
+                seen.append(title[1] + pieces[0][1])
+            if d not in conversations:
+                seen = ["".join(seen)]
+            if any(all(w in text for w in words) for text in seen):
+                out.add(d)
+        return out
+
+    def conversations(self) -> Ids:
+        """The one thing here the search worked out: which documents are
+        made of messages, each said on its own."""
+        if self.talks is None:
+            self.talks = {
+                self.facts.id[u]
+                for (u,) in self.grid.execute(
+                    "SELECT document_uuid FROM search_documents WHERE conversation"
+                )
+                if u in self.facts.id
+            }
+        return self.talks
+
     def draw(self, documents: Ids) -> None:
         f = self.facts
         wanted: dict[str, list[int]] = collections.defaultdict(list)
@@ -710,6 +780,9 @@ class Server:
     def start(self) -> None:
         self.applet = search_eval.Applet(*self.args)
         # What the first search after a launch loads is no search's own time.
+        if refused := said(Asker(self.applet.get, 0).page("is:document", limit=1)):
+            self.close()
+            raise SystemExit(f"the search cannot read {self.args[1]}: {refused}")
         Asker(self.applet.get, 0).timed("is:document")
 
     def get(self, path: str) -> Any:
@@ -793,7 +866,7 @@ def late(q: str, expected: int | None, e: TimeoutError) -> dict[str, Any]:
 
 
 def finds_words(terms: list[Term]) -> bool:
-    return any(t.key == "text" and not t.negate for t in terms)
+    return any(t.key in ("text", "word") and not t.negate for t in terms)
 
 
 class Checker:
@@ -825,7 +898,7 @@ class Checker:
         out: dict[str, Any] = {"q": q, "ms": ms, "groups_ms": groups_ms}
         out |= {"expected": len(want), "total": got.total, "wrong": [*got.says]}
         if finds_words(terms):
-            self.compare_documents(want, got, out)
+            self.compare_documents(q, terms, want, got, out)
         else:
             self.compare_rows(q, want, near or self.facts.all, got, out)
             for by, column in [
@@ -861,21 +934,26 @@ class Checker:
             out["sampled"] = True
         self.report(out, missing, extra)
 
-    def compare_documents(self, want: Ids, got: Answer, out: dict[str, Any]) -> None:
-        f = self.facts
-        documents = {f.document[i] for i in want if i in f.document}
+    def compare_documents(
+        self, q: str, terms: list[Term], want: Ids, got: Answer, out: dict[str, Any]
+    ) -> None:
+        f, wrong = self.facts, out["wrong"]
+        documents = self.oracle.found(terms)
         out["expected_documents"] = len(documents)
         landed = [f.id[u] for u in got.uuids]
         if stray := set(landed) - want - self.either:
-            out["wrong"].append(
+            wrong.append(
                 f"{len(stray)} documents opened on a row the filters drop: "
                 + self.described(stray)
             )
         found = {f.document[i] for i in landed}
+        if len(found) != len(landed):
+            wrong.append(f"{len(landed) - len(found)} documents given twice")
         missing = documents - found
         if len(documents) > RANK_DEPTH and len(found) == RANK_DEPTH:
-            missing = set()
-            out["sampled"] = True
+            out["cut"], missing = len(documents), set()
+        elif not self.either:
+            self.compare_groups(q, "source_ref", f.source, documents, out)
         self.report(out, missing, found - documents)
 
     def report(self, out: dict[str, Any], missing: Ids, extra: Ids) -> None:
@@ -1048,11 +1126,16 @@ def grow(checker: Checker, tree: dict[str, Any]) -> dict[str, Any]:
 def shares(oracle: Oracle, filters: list[list[Term]]) -> list[float]:
     """What part of the rows left each filter keeps, in the order given. A
     `bbox:` that comes first is of the rows that have a location."""
+    f = oracle.facts
     boxed = bool(filters) and filters[0][0].key == "bbox"
-    out, left = [], len(oracle.facts.located if boxed else oracle.facts.all)
+    out, left = [], f.located.keys() if boxed else f.all
     for n in range(len(filters)):
-        kept = len(oracle.rows([t for f in filters[: n + 1] for t in f]))
-        out.append(round(kept / left, 4) if left else 0.0)
+        terms = [t for part in filters[: n + 1] for t in part]
+        kept = oracle.rows(terms)
+        if finds_words(terms):
+            left = {f.document[i] for i in left if i in f.document}
+            kept = oracle.found(terms)
+        out.append(round(len(kept) / len(left), 4) if left else 0.0)
         left = kept
     return out
 
@@ -1223,6 +1306,8 @@ def look(checker: Checker, entry: dict[str, Any]) -> dict[str, Any]:
 
 STARTS = ["place", "filing", "document", "source", "person"]
 LONGEST = 300
+# Documents whose text a random search may have drawn to pick its words from.
+MOST_DRAWN = 1500
 
 
 class Drawer:
@@ -1258,8 +1343,9 @@ class Drawer:
             terms += added
             steps += [" ".join(map(spelled, added))] if added else []
             kept = self.oracle.rows(terms)
-        if words := self.words(kept):
-            steps.append(spelled(words))
+        ask = self.random.choice([self.words, self.free, self.free, self.address])
+        words = ask(kept)
+        steps += [" ".join(map(spelled, words))] if words else []
         return {"id": f"R{n:03}", "family": f"random {start}", "steps": steps}
 
     def start(self, start: str) -> Term:
@@ -1319,8 +1405,9 @@ class Drawer:
         ways = ["window", "kind", "person", "under", "document", "keyword"]
         self.random.shuffle(ways)
         filters: list[str] = []
+        wordy = n % 4 == 2
         for way in (["box"] if geo else []) + ways:
-            if len(filters) == 3:
+            if len(filters) == (2 if wordy else 3):
                 break
             for _ in range(12):
                 added = self.slice(way, kept)
@@ -1329,8 +1416,29 @@ class Drawer:
                     kept = left
                     filters.append(" ".join(map(spelled, added)))
                     break
+        if wordy and (word := self.common(kept)):
+            filters.append(word)
         of = "tree of located photos" if geo else "tree of everything"
         return {"id": f"T{n:03}", "family": f"random {of}", "filters": filters}
+
+    def common(self, kept: Ids) -> str | None:
+        """A word that a quarter to three quarters of some of the documents
+        kept say."""
+        f = self.facts
+        documents = sorted({f.document[i] for i in kept if i in f.document})
+        some = set(self.random.sample(documents, min(30, len(documents))))
+        self.oracle.draw(some)
+        said = collections.Counter(
+            w
+            for d in some
+            for w in {w for _, t in self.oracle.drawn.get(d, ()) for w in t.split()}
+        )
+        words = [
+            w
+            for w, n in sorted(said.items())
+            if 0.25 <= n / len(some) <= 0.75 and len(w) > 2 and not w.isdigit()
+        ]
+        return self.random.choice(words) if words else None
 
     def view(self, n: int) -> dict[str, Any]:
         """The filters of a ladder, as one search."""
@@ -1409,12 +1517,36 @@ class Drawer:
                 out[PEOPLE_ROLES[p["role"]]].append(p["handle"])
         return out
 
-    def words(self, kept: Ids) -> Term | None:
-        """Two words running of a row still kept, where few documents are."""
+    def words(self, kept: Ids) -> list[Term]:
+        """Two words running of a row still kept."""
+        if not (words := self.text(kept)):
+            return []
+        at = self.random.randrange(len(words) - 1)
+        phrase, negate = " ".join(words[at : at + 2]), self.random.random() < 0.5
+        return [Term("text", phrase, negate, True)]
+
+    def free(self, kept: Ids) -> list[Term]:
+        """A few words a person might remember of what is still kept: of one
+        row's text, anywhere in it, or of its document's title."""
+        words = [w for w in self.text(kept) if 2 < len(w) < 32 and not w.isdigit()]
+        most = min(len(words), self.random.choice([1, 2, 2, 3, 4]))
+        return [Term("word", w) for w in self.random.sample(words, most)]
+
+    def address(self, kept: Ids) -> list[Term]:
+        """Someone's address or number, typed or pasted bare."""
+        rows = self.random.sample(sorted(kept), min(20, len(kept)))
+        named = {v for row in rows for said in self.said_of(row).values() for v in said}
+        bare = [v.partition(":")[2] for v in named if v.startswith(("email:", "tel:"))]
+        bare = sorted(v for v in bare if ADDRESS.match(v))
+        return [Term("names", self.random.choice(bare))] if bare else []
+
+    def text(self, kept: Ids) -> list[str]:
+        """The words of a row's text or a document's title, where what is kept
+        is little enough to draw."""
         f = self.facts
         documents = {f.document[i] for i in kept if i in f.document}
-        if not 0 < len(documents) <= 40:
-            return None
+        if not 0 < len(documents) <= MOST_DRAWN:
+            return []
         self.oracle.draw(documents)
         texts = [
             t
@@ -1423,13 +1555,7 @@ class Drawer:
             if row in kept
         ]
         texts = sorted(t for t in texts if len(t.split()) > 3)
-        if not texts:
-            return None
-        words = self.random.choice(texts).split()
-        at = self.random.randrange(len(words) - 1)
-        return Term(
-            "text", " ".join(words[at : at + 2]), self.random.random() < 0.5, True
-        )
+        return self.random.choice(texts).split() if texts else []
 
 
 # ---- What the oracle trusts ----
@@ -1759,8 +1885,10 @@ def ladder_lines(out: dict[str, Any]) -> str:
         rows = q.get("expected_documents", q["expected"])
         mark = "WRONG" if q["wrong"] else ("ok ~ " if q.get("sampled") else "ok   ")
         shown = q["step"] if q["step"] is not None else f"    ({q['q']})"
+        if cut := q.get("cut"):
+            shown += f"  (found {RANK_DEPTH} of {cut})"
         lines.append(
-            f"  {mark} {rows:>8} rows {q['ms']:>6} ms {q['groups_ms']:>6} ms  {shown[:150]}"
+            f"  {mark} {rows:>8} rows {q['ms']:>6} ms {q['groups_ms']:>6} ms  {shown[:170]}"
         )
         lines += [f"          {w}" for w in q["wrong"]]
     for s in out["splits"]:

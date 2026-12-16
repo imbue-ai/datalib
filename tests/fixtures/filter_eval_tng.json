@@ -390,6 +390,125 @@
    "family": "sorted and grouped",
    "note": "nothing",
    "query": "kind:Photo kind:Email"
+  },
+  {
+   "id": "W1",
+   "family": "words",
+   "note": "a word, then where, when and who: the words first",
+   "steps": [
+    "captain",
+    "source:discord",
+    "-is:document",
+    "after:2024-04-20"
+   ]
+  },
+  {
+   "id": "W2",
+   "family": "words",
+   "note": "the same, the word last",
+   "steps": [
+    "source:discord",
+    "-is:document",
+    "after:2024-04-20",
+    "captain"
+   ]
+  },
+  {
+   "id": "W3",
+   "family": "words",
+   "note": "words of one message in either order",
+   "steps": [
+    "warp core",
+    "core warp"
+   ]
+  },
+  {
+   "id": "W4",
+   "family": "words",
+   "note": "words that no one message holds",
+   "steps": [
+    "source:facebook",
+    "jean wed apr picard"
+   ]
+  },
+  {
+   "id": "W5",
+   "family": "words",
+   "note": "a chat by its name, its messages dropped",
+   "steps": [
+    "under:00000000-0000-8411-8428-07abf21ffdd3",
+    "fly ship",
+    "-kind:\"Discord Message\""
+   ]
+  },
+  {
+   "id": "W6",
+   "family": "words",
+   "note": "the name of a book, which none of its notes say",
+   "steps": [
+    "under:00000000-0000-842f-b9a6-cc14dbeb0fbc",
+    "art diplomacy",
+    "-is:document"
+   ]
+  },
+  {
+   "id": "W7",
+   "family": "words",
+   "note": "apostrophes, capitals and marks",
+   "steps": [
+    "O'Brien",
+    "captain's"
+   ]
+  },
+  {
+   "id": "W8",
+   "family": "words",
+   "note": "a word wanted, a phrase, a word not wanted",
+   "steps": [
+    "+warp",
+    "\"warp core\"",
+    "-breach",
+    "captain"
+   ]
+  },
+  {
+   "id": "W9",
+   "family": "words",
+   "note": "an address typed bare names rows, and is no word",
+   "steps": [
+    "picard@enterprise.starfleet",
+    "-is:document",
+    "source:tng_email"
+   ]
+  },
+  {
+   "id": "W10",
+   "family": "words",
+   "note": "an address taken out",
+   "steps": [
+    "source:tng_email",
+    "-riker@enterprise.starfleet"
+   ]
+  },
+  {
+   "id": "W11",
+   "family": "words",
+   "note": "a word nothing says",
+   "steps": [
+    "zzyzx",
+    "source:discord"
+   ]
+  },
+  {
+   "id": "O5",
+   "family": "any order",
+   "note": "a word, a place, a time and a kind",
+   "filters": [
+    "captain",
+    "under:00000000-0000-8f80-929b-d915f7f9a260",
+    "after:2024-04-20",
+    "-is:document"
+   ]
   }
  ]
 }

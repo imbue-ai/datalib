@@ -263,7 +263,39 @@ class TheOracle(WithALibrary):
         with self.assertRaises(SystemExit):
             self.oracle.rows(parse("rating:5"))
         with self.assertRaises(SystemExit):
-            parse("tea")
+            parse("3f225d008b37e7f0ecb2e83a90d7a8d8")
+
+    def say(self, document: str, title: str, **messages: str) -> None:
+        i = self.facts.id
+        self.oracle.drawn[i[document]] = [
+            (i[document], words_of(title)),
+            *((i[m.replace("_", "-")], words_of(text)) for m, text in messages.items()),
+        ]
+
+    def found(self, query: str) -> set[str]:
+        return {self.facts.uuid[i] for i in self.oracle.found(parse(query))}
+
+    def test_words_are_said_in_one_message_or_by_the_title(self):
+        self.say("log", "Away team", log_1="Warp core", log_2="Core breach!")
+        self.say("poker", "Poker", poker_1="Deal me in")
+        self.oracle.drawn |= {self.facts.id[p]: [] for p in ("risa", "vulcan")}
+        self.oracle.talks = {self.facts.id["log"], self.facts.id["poker"]}
+        self.assertEqual(self.found("core WARP"), {"log"})
+        self.assertEqual(self.found("warp breach"), set(), "in two messages")
+        self.assertEqual(self.found("from:email:riker@e warp"), set())
+        self.assertEqual(self.found("from:email:riker@e breach"), {"log"})
+        # Its first message dropped, the chat's own row still has its name.
+        self.assertEqual(self.found("away team"), {"log"})
+        self.assertEqual(self.found("-from:email:picard@e away team"), {"log"})
+        self.assertEqual(self.found("from:email:riker@e away team"), set())
+        self.oracle.talks = set()
+        self.assertEqual(self.found("warp breach"), {"log"}, "a page says both")
+
+    def test_an_address_typed_bare_is_who_a_row_names(self):
+        self.assertEqual(self.kept("riker@e"), {"log-2", "poker-1"})
+        self.assertEqual(
+            self.kept("-is:document -riker@e under:log"), {"log-1", "log-3"}
+        )
 
 
 class TheChecks(WithALibrary):

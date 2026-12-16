@@ -5,7 +5,8 @@ use std::sync::Arc;
 
 use datalib_search_index::{
     chunk::{chunk_hash, four_bytes_a_token},
-    ChunkedDoc, FiledImage, Index, IndexDoc, IndexSection, InferenceCache, KeptRows, Reader,
+    ChunkedDoc, FiledImage, Index, IndexDoc, IndexSection, InferenceCache, Kept, KeptDocuments,
+    Reader, WordsQuery,
 };
 use datalib_sql::{test_sql_id, Sql};
 
@@ -130,9 +131,16 @@ fn half(v: &[f32]) -> Vec<u16> {
 }
 
 /// Every word, each whole, in one message.
-fn all_of(words: &[&str]) -> String {
+fn all_of(words: &[&str]) -> WordsQuery {
     let terms: Vec<String> = words.iter().map(|w| format!("\"{w}\"")).collect();
-    format!("{{title body}} : ({})", terms.join(" AND "))
+    asked(&terms.join(" AND "))
+}
+
+fn asked(words: &str) -> WordsQuery {
+    WordsQuery {
+        anywhere: format!("{{title body}} : ({words})"),
+        title: format!("{{title}} : ({words})"),
+    }
 }
 
 fn ids(hits: &[datalib_search_index::MessageHit]) -> Vec<&str> {
@@ -215,7 +223,7 @@ async fn a_document_answers_once_at_its_best_message() {
     assert_eq!(ids(&narrowed), ["other"]);
     let not_breach = f
         .reader
-        .words("{title body} : (\"breach\" NOT \"warp\")", None, None, 10)
+        .words(&asked("\"breach\" NOT \"warp\""), None, None, 10)
         .await
         .unwrap();
     assert!(not_breach.is_empty(), "the breach is said with warp");
@@ -654,12 +662,8 @@ async fn a_grid_index_no_keyword_pass_has_run_on_is_no_index_yet() {
     assert!(Reader::open(&grid, &cache).await.unwrap().is_some());
 }
 
-fn page_term(word: &str) -> String {
-    format!("{{title body}} : (\"{word}\")")
-}
-
-fn page_terms(words: &[&str]) -> Vec<String> {
-    words.iter().map(|w| page_term(w)).collect()
+fn page_terms(words: &[&str]) -> Vec<WordsQuery> {
+    words.iter().map(|w| all_of(&[w])).collect()
 }
 
 /// A page's heading and its rows: no one piece says every word.
@@ -736,42 +740,38 @@ async fn the_kept_rows_and_the_sources_narrow_the_pages() {
 #[tokio::test]
 async fn a_piece_that_is_no_rows_is_its_documents_row() {
     let f = fixture(&[page("page")], &[]).await;
-    let keep = |rows: Vec<&'static str>| KeptRows {
-        whole: Vec::new(),
-        messages: rows,
-    };
-    for (kept, found) in [
-        (keep(vec!["bedroom", "page"]), vec!["page"]),
-        (keep(vec!["bedroom"]), vec![]),
+    for (rows, found) in [
+        (vec!["bedroom", "page"], vec!["page"]),
+        (vec!["bedroom"], vec![]),
     ] {
+        let kept = only_rows("page", &rows);
         let heading = f
             .reader
             .words(&all_of(&["quality"]), None, Some(&kept), 10)
             .await
             .unwrap();
-        assert_eq!(ids(&heading), found, "words, keeping {:?}", kept.messages);
+        assert_eq!(ids(&heading), found, "words, keeping {rows:?}");
         let across = f
             .reader
             .page_words(&page_terms(&["bedroom", "quality"]), None, Some(&kept), 10)
             .await
             .unwrap();
-        assert_eq!(
-            ids(&across),
-            found,
-            "page words, keeping {:?}",
-            kept.messages
-        );
+        assert_eq!(ids(&across), found, "page words, keeping {rows:?}");
     }
     f.reader.close().await;
 }
 
 /// What a search keeps when its filters keep `document` whole and
 /// nothing else.
-fn only_document(document: &str) -> KeptRows<'_> {
-    KeptRows {
-        whole: vec![document],
-        messages: Vec::new(),
-    }
+fn only_document(document: &str) -> KeptDocuments {
+    [(document.to_string(), Kept::Whole)].into()
+}
+
+/// What a search keeps when its filters keep `rows` of `document` and
+/// nothing else.
+fn only_rows(document: &str, rows: &[&str]) -> KeptDocuments {
+    let rows = rows.iter().map(|r| r.to_string()).collect();
+    [(document.to_string(), Kept::Sections(rows))].into()
 }
 
 /// A document's place is the direction its chunks share, at unit
@@ -994,5 +994,38 @@ async fn held_images_are_each_picture_at_its_document() {
         .unwrap()
         .docs
         .is_empty());
+    f.reader.close().await;
+}
+
+/// A title is filed with its document's first message and is the
+/// document's own: a filter that keeps the document's row and drops that
+/// message finds it by its title, on its own row; one that drops the row
+/// too does not.
+#[tokio::test]
+async fn a_title_is_its_documents_own_whatever_message_is_dropped() {
+    let mut chat = doc(
+        "slack",
+        "chat",
+        &[(Some("first"), "Risa?\n"), (Some("last"), "Aye.\n")],
+    );
+    chat.title = "Shore leave".into();
+    for s in &mut chat.sections {
+        s.lead = Some("Data — Tue 3 Mar 2026 14:05".into());
+    }
+    let f = fixture(&[chat], &[]).await;
+    for (rows, found) in [
+        (vec!["chat", "last"], vec![None]),
+        (vec!["chat", "first", "last"], vec![Some("first")]),
+        (vec!["last"], vec![]),
+    ] {
+        let kept = only_rows("chat", &rows);
+        let hits = f
+            .reader
+            .words(&all_of(&["shore", "leave"]), None, Some(&kept), 10)
+            .await
+            .unwrap();
+        let at: Vec<Option<&str>> = hits.iter().map(|h| h.uuid.as_deref()).collect();
+        assert_eq!(at, found, "keeping {rows:?}");
+    }
     f.reader.close().await;
 }
