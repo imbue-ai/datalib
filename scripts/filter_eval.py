@@ -921,13 +921,7 @@ class Checker:
             if at := self.out_of_order(got):
                 wrong.append(at)
         else:
-            missing = self.sample(want)
-            missing -= {
-                f.id[u] for u in self.asker.among(q, [f.uuid[i] for i in missing])
-            }
-            outside = self.sample(near - want)
-            extra = {f.id[u] for u in self.asker.among(q, [f.uuid[i] for i in outside])}
-            out["sampled"] = True
+            missing, extra = self.sampled(q, want, near, out)
         self.report(out, missing, extra)
 
     def compare_documents(
@@ -936,6 +930,18 @@ class Checker:
         f, wrong = self.facts, out["wrong"]
         documents = self.oracle.found(terms)
         out["expected_documents"] = len(documents)
+        if (
+            not len(documents - self.either)
+            <= got.total
+            <= len(documents | self.either)
+        ):
+            wrong.append(f"total {got.total}, expected {len(documents)} documents")
+        if not self.either:
+            self.compare_groups(q, "source_ref", f.source, documents, out)
+        if not got.listed:
+            near = set(f.document.values())
+            self.report(out, *self.sampled(q, documents, near, out))
+            return
         landed = [f.id[u] for u in got.uuids]
         if stray := set(landed) - want - self.either:
             wrong.append(
@@ -945,10 +951,19 @@ class Checker:
         found = {f.document[i] for i in landed}
         if len(found) != len(landed):
             wrong.append(f"{len(landed) - len(found)} documents given twice")
-        missing = documents - found
-        if not self.either:
-            self.compare_groups(q, "source_ref", f.source, documents, out)
-        self.report(out, missing, found - documents)
+        self.report(out, documents - found, found - documents)
+
+    def sampled(
+        self, q: str, want: Ids, near: Ids, out: dict[str, Any]
+    ) -> tuple[Ids, Ids]:
+        """Of a list too long to read: some of the rows that should be there
+        and are not, and some that should not be and are."""
+        out["sampled"] = True
+        inside, outside = self.sample(want), self.sample(near - want)
+        f = self.facts
+        held = {f.id[u] for u in self.asker.among(q, [f.uuid[i] for i in inside])}
+        extra = {f.id[u] for u in self.asker.among(q, [f.uuid[i] for i in outside])}
+        return inside - held, extra
 
     def report(self, out: dict[str, Any], missing: Ids, extra: Ids) -> None:
         for what, rows in [
