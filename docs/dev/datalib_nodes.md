@@ -20,8 +20,8 @@ own nodes, and the grid index,
 `unified_grid_and_search_index/unified_grid_and_search_index/db.sqlite`,
 holds all of them. So adding a provider adds rows and no query.
 
-Beside the nodes, the grid index keeps a copy of every step's problems,
-and files the nodes of those no render store does:
+The grid index also files the nodes of the problems no render store
+does:
 `etl/README.md` §"Problems stay in the step that found them".
 
 ## Source of truth
@@ -173,7 +173,8 @@ no upstream record: `Opening`, named "Opening", for its title and what
 comes before its first part, and `Part`, for a group such as a day, a
 list of comments or a heading over the records under it
 (`datalib_etl_render::parts`). With them, every piece of a document's
-page is the body of one of its nodes.
+page is the body of one of its nodes. A search hit in an `Opening` lands
+on its document.
 
 `search_key` is the search key that finds nodes of this kind by name
 (`channel`, `project`, `org`, `account`, `calendar`), which its `Kind` says

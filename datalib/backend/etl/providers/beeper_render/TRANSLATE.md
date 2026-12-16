@@ -53,9 +53,9 @@ layout, is called once per network (`src/render/normalize.rs`).
 
 A room renders only on an account `network_for_account` knows. A chat holding
 messages on any other account is counted in a row per kind of account,
-`unlisted_bridges:<kind>`, with no login in it: `info` for Beeper's own
-(`hungryserv`, and `$space` and the like, which are not bridges), a warning for a
-bridge the list does not know. A thread with no messages is not reported.
+`unlisted_bridges:<kind>`, with no login in it: a warning, for a bridge the
+list does not know and for Beeper's own (`hungryserv`, and `$space` and the
+like, which are not bridges). A thread with no messages is not reported.
 
 ## A document is a room
 

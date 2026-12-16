@@ -35,7 +35,7 @@ use crate::store::{Channel, Conversation, Message, Shared, Store};
 
 /// Bump when what this crate writes for a document changes, so that the
 /// documents already stored are rendered again.
-pub const RENDER_VERSION: u32 = 5;
+pub const RENDER_VERSION: u32 = 6;
 
 /// Conversations read at once: a busy channel is a great many messages,
 /// so far fewer than the shared page of render units.
@@ -303,7 +303,7 @@ impl Building<'_> {
                         Some("type".to_string()),
                         &format!("a message of type {kind}, shown as its text alone"),
                     )
-                    .severity(Severity::Info),
+                    .severity(Severity::Warning),
                 );
                 None
             }
@@ -496,6 +496,7 @@ pub fn directory(source_id: &str, shared: &Shared) -> (Vec<DataNodeRow>, Vec<Con
                     .extend(my_address.clone().map(ContactHandle::of));
             }
             Some(ContactDoc {
+                differs_in: Vec::new(),
                 doc_uuid: ids::user(source_id, &contact.key).uuid,
                 contact,
                 group_label: "People".to_string(),

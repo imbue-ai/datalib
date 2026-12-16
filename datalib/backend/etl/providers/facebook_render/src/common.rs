@@ -4,7 +4,7 @@
 
 use datalib_etl::blob_cas::CasEdgeRow as _;
 use datalib_etl::bulk::BulkUpsertable as _;
-pub use datalib_etl_chat_common::findings::{noted, shape_of, unread_keys};
+pub use datalib_etl_chat_common::findings::{shape_of, unread_keys};
 use datalib_etl_chat_common::render::RenderProfile;
 use datalib_etl_chat_common::types::{
     AuthorKind, ItemKind, NormalizedAttachment, NormalizedChatItem, UpstreamRef,
@@ -20,7 +20,7 @@ use serde_json::Value;
 
 /// Bump when what this crate writes for a document changes, so that the
 /// documents already stored are rendered again.
-pub const RENDER_VERSION: u32 = 18;
+pub const RENDER_VERSION: u32 = 19;
 
 pub const SOURCE_LABEL: &str = "Facebook";
 

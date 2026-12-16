@@ -7,6 +7,7 @@
 use datalib_etl_render::words::of_markdown;
 use datalib_schema::datalib_nodes::DatalibNode;
 use datalib_schema::problems::ProblemRow;
+use datalib_schema::search_terms::{SearchTerm, SearchTermKind};
 
 use crate::markdown::Parts;
 use crate::tree::Tree;
@@ -25,6 +26,15 @@ pub(crate) fn rows_for(
 
     let comments: Vec<&Comment> = ordered(comments).flat().collect();
     let mut rows: Vec<DatalibNode> = Vec::new();
+    let (full, short) = (cr.reference(profile), cr.short_reference(profile));
+    let mut called = vec![
+        // Its title alone, for `subject:`, which takes a whole name.
+        SearchTerm::new(SearchTermKind::Title, &cr.title),
+        SearchTerm::new(SearchTermKind::Reference, &full),
+    ];
+    if short != full {
+        called.push(SearchTerm::new(SearchTermKind::Reference, short));
+    }
     rows.extend(
         DatalibNode::builder()
             .node(&tree.own)
@@ -43,7 +53,11 @@ pub(crate) fn rows_for(
             )
             .source_url(cr.url.clone())
             .document_uuid(Some(cr.uuid.clone()))
-            .build_or_record(stanza, &cr.uuid, version, problems),
+            .build_or_record(stanza, &cr.uuid, version, problems)
+            .map(|mut row| {
+                row.set_supplied_terms(called);
+                row
+            }),
     );
 
     for part in &parts.nodes {

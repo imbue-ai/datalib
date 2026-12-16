@@ -40,9 +40,23 @@ publishes.
 > `.doltlite_db` file. We lean toward keeping: history you have is easy
 > to delete, and history you lost is gone for good.
 >
-> **Terms of service.** The Claude.ai and ChatGPT sources use the same
-> undocumented web APIs your browser does, with your own session. Check
-> the terms of the services you use.
+> **Your sign-ins act as you.** Step 2 stores live session cookies and
+> tokens on your machine with `latchkey`. **Any process, script, or AI
+> agent that can run commands as your user can invoke `latchkey` (or
+> read its store) and thereby ACT AS YOU on these services**: read every
+> conversation, send messages, change settings, impersonate you to
+> coworkers. There is no password prompt, MFA challenge, or confirmation
+> between a shell command and your identity on these services, for as
+> long as the credentials remain valid. Only sign in on a machine you
+> trust.
+>
+> **Terms of service.** Discord's rules forbid automating a personal
+> account, which is what the [Discord](sources/discord.md#discord)
+> source does, and say it can get the account terminated. The Claude.ai,
+> ChatGPT, Garmin and Baby Connect sources sign in as you and make the
+> same undocumented requests those services' own apps make. It is your
+> data, but check the terms of the services you use, and know that
+> those requests can change without notice.
 
 ## 0. Prerequisites
 
@@ -115,9 +129,9 @@ Three optional knobs:
 > The install script supports macOS on Apple Silicon and Linux
 > (x86_64 / arm64; glibc 2.39 or newer, or any Linux through the static
 > musl build); it auto-detects your platform and
-> pulls the matching tarball. The rest of this guide is written
-> macOS-first (Homebrew, `pbpaste`) — on Linux, substitute your package
-> manager and clipboard tool.
+> pulls the matching tarball. The source pages read a secret from the
+> clipboard with macOS's `pbpaste`; on Linux, substitute your clipboard
+> tool.
 
 ### Checking who built what you downloaded
 
@@ -145,6 +159,21 @@ whose bytes differ by one bit, and on one built by any other workflow,
 tag or commit. Releases up to v0.54.1 carry no attestation. The check
 says where a file came from, not that the code in it is good.
 
+The Docker image is checked the same way, by its digest: set `IMG` to
+the image you run, as [Running Datalib in Docker](docker.md) does, and
+pass `"oci://$IMG"` in place of the file:
+
+```sh
+gh attestation verify "oci://$IMG" -R imbue-ai/datalib \
+  --signer-workflow imbue-ai/datalib/.github/workflows/release.yml \
+  --source-ref "refs/tags/$tag"
+```
+
+Check the digest you run, not a tag: given a tag, `gh` checks whatever
+image the tag points at when you ask. The attestation is also stored
+next to the image on ghcr.io, so adding `--bundle-from-oci` reads it
+from there rather than from GitHub.
+
 Next, make the data root — the folder everything gets written into —
 and work from there:
 
@@ -167,275 +196,36 @@ other source — Gmail over the API, Fastmail, ChatGPT, Notion, GitHub,
 Signal and WhatsApp backups off an Android phone, LinkedIn exports, and
 the rest — see [**getting your data**](getting_your_data.md).
 
-> 🛑 **READ BEFORE PROCEEDING** 🛑
->
-> The commands in this section store live session cookies and tokens on
-> your machine via `latchkey`. **Any process, script, or AI agent that
-> can run commands as your user can invoke `latchkey` (or read its
-> store) and thereby ACT AS YOU on these services** — read every
-> conversation, send messages, change settings, impersonate you to
-> coworkers. There is no password prompt, MFA challenge, or confirmation
-> gate between a shell command and your identity on these services.
->
-> Only run these steps on a machine you trust, and be aware that *every*
-> local agent inherits this authority for as long as the credentials
-> remain valid.
-
 You don't need to install `latchkey`: the installer put it on your
 `PATH` in step 1, and `datalib-step pull-runtime` fetched the Node
 runtime it runs on.
 
 ### Who can use your sign-ins, and why
 
-Every program you start on your computer runs *as you*, and macOS and
-Linux mostly treat all of them alike: what one of them can read, the
-others can too. That covers both halves of what Datalib keeps:
+Every program running as you can read your mirror and use your
+sign-ins, since it can run `latchkey` as well as Datalib can.
+[Keeping your library private](keeping_your_library_private.md) says
+why, what the desktop app's protected and encrypted libraries change on
+macOS, and what to do about it on any computer.
 
-- **Your mirror** is ordinary files in your data root. Any program
-  running as you can read everything Datalib has downloaded.
-- **Your sign-ins** are encrypted in `~/.latchkey`, but a program
-  doesn't need to break that encryption to use them: it can run
-  `latchkey curl …`, and latchkey adds your sign-in to the request for
-  it. That is handy when it's your own AI agent fetching something for
-  you, and dangerous when it's a program you didn't mean to trust.
+### The sample config's three sources
 
-macOS does have one way to give a secret to one program and not the
-others: the **keychain**. Each keychain entry carries a list of the
-programs allowed to read it. A program on the list is named by who
-signed it (a certificate Apple issues to the company that makes it)
-and by its name, not by where it sits on disk, so an app keeps its
-access when it updates. Any other program that asks gets the "wants
-to use your confidential information" prompt. That is how Chrome
-guards your cookies and how Mail guards your passwords.
+- **A Google Takeout export, with no sign-in.** Request **Mail** at
+  <https://takeout.google.com> and unpack it under `~/backups/`, so the
+  mbox is at
+  `~/backups/Takeout/Mail/All mail Including Spam and Trash.mbox`,
+  the path the sample config reads
+  ([Google Takeout](sources/google_takeout.md#google-takeout),
+  [mbox](sources/email.md#email-mbox-or-jmap)).
+- **Slack.** Run `latchkey auth browser slack`, which opens a browser
+  for you to sign in ([Slack](sources/slack.md#slack)).
+- **Claude.ai.** Register the service with latchkey, then store the
+  `sessionKey` cookie you copy from your browser's DevTools
+  ([Claude](sources/claude.md#claude)).
 
-The lock is only as strong as the program holding the key, because a
-program on the list has to **refuse orders from strangers**: anything
-running as you can start it too. Trusting a general-purpose tool, like
-`node`, which runs any script, or `latchkey curl`, which makes whatever
-request it's told, means trusting everyone who can run it. Even an app
-built for one job can be talked into misusing its access. Attackers
-used to start Chrome with its remote-debugging switch turned on and
-read your cookies through it, until Chrome stopped allowing that
-switch on your everyday profile.
-
-What that means for Datalib today:
-
-- **latchkey's encryption key is in your keychain**, and a Node you
-  have allowed can read it without asking. If macOS asks whether `node`
-  may use your confidential information stored in "latchkey", that is a
-  Node not on the list yet. Once one is on it, any program running as
-  you can use your sign-ins.
-- **The desktop app can keep a library in a protected folder
-  (experimental, macOS 15 or later).** Tick **Keep it in a protected
-  folder** when you make a new library. macOS then guards the folder for
-  the Datalib app, signed by Imbue, so the permission lasts through
-  upgrades: Terminal, an AI agent's shell, Finder or any other app that
-  reaches in makes macOS ask you first. The exception is an app with
-  Full Disk Access, which gets in with no prompt. The library starts
-  with no sign-ins, in a latchkey store of its own inside it, whose key
-  is the keychain item `Datalib Latchkey - <folder name>`. You sign in
-  to its sources in Datalib, and `latchkey curl` run anywhere else
-  cannot find them; what you signed in to in `~/.latchkey` stays as
-  reachable as it was. **Only the folder protects these sign-ins, not
-  the keychain:** any program running as you can get the key by running
-  the Node inside the Datalib app, so whatever reaches the library's
-  files gets the sign-ins too. **Allow** lets an app in for as long as
-  it keeps running, so say no unless you mean it. Deleting the library
-  is permanent: it skips the Trash and removes its keychain item.
-  CalDAV and CardDAV on a server of your own cannot sign in in a
-  protected library yet, because that sign-in is made in a terminal.
-  Not yet known: whether an agent could get in by running one of
-  Datalib's own programs directly, and whether the Datalib app itself
-  gets in without asking. It does not stop a program determined to
-  steal from you, which can try to steer Datalib itself.
-- **The desktop app can also keep a library encrypted (experimental,
-  macOS).** Tick **Encrypt it** when you make a new library. You can
-  tick it together with the protected folder, but it is not yet known
-  whether macOS then makes other apps ask before they read the library
-  while it is open. Its folder then
-  holds an encrypted disk image, and every copy of it, in a backup or a
-  cloud folder, is unreadable without its key. You are shown a recovery
-  key once; keep it, since it is what opens the library on another Mac
-  (in Finder, Control-click the library, choose **Show Package
-  Contents**, double-click `library.sparsebundle` and type it). On this
-  Mac, opening the library asks for your fingerprint or your login
-  password. **While it is open, it protects nothing:** the library is
-  then an ordinary folder to every program running as you. Closing
-  the library or quitting the app locks it again, unless a program
-  still has a file in it open, which the app then says.
-- **What you can do now:** run Datalib on a computer where you trust
-  every program you run. Sign in with read-only access where the
-  service offers it: a Google sign-in made in Datalib asks only to
-  read, and [Fastmail](sources/email.md#fastmail) offers read-only
-  access too. A Google sign-in stored by an earlier Datalib keeps the
-  access it was granted until you sign in to that service again. Sign
-  out of a service you stop syncing: `latchkey auth clear <service>`.
-
-Spotlight indexes an ordinary library, as it does the rest of your home
-folder, and not one in the protected folder. It indexes an encrypted
-library while it is open, and keeps that index inside the encrypted
-volume. To keep your libraries out of
-its results, add `~/Datalib` to the Search Privacy list in Spotlight's page
-of System Settings.
-
-#### When macOS asks to "access data from other apps"
-
-This dialog is what guards a protected folder, and it tells you very little.
-macOS writes it, not Datalib, so Datalib cannot make it clearer. It names the
-app asking, which is the app an agent or a command runs inside, such as Claude
-or Terminal. It does not name the folder, the file or the command.
-
-So the same dialog can come from something routine: an AI agent running `docker`
-inside Claude has brought it up. And saying **Allow** to it lets that app into
-your protected libraries too: one Allow, given when Terminal asked for Docker's
-data, let Terminal list Datalib's protected folder with no second dialog. The
-dialog gives no sign that it does this.
-
-- **If you did not expect it, say no** and see what breaks.
-- **If you said Allow, quit that app when you are done.** The permission is meant
-  to last until the app quits, and everything running inside the app shares it,
-  including every agent.
-- **Run what keeps asking from a different app.** Docker commands you run in
-  Terminal make Terminal the one asking, not the app your agent runs in. An
-  agent running inside that Terminal still shares its permission.
-
-#### Which apps have you let in? (macOS)
-
-A protected folder is only as closed as the permissions you've handed
-out. macOS makes it easy to leave a door unlocked and hard to remember
-that you did: most file permissions never expire, nothing shows when
-an app last used one, and the list is spread across several panes of
-System Settings → Privacy & Security (**Full Disk Access**, **Files &
-Folders**, **App Management**, **Automation**).
-
-To see them all in one place, run this in a terminal that has Full
-Disk Access, because the lists it reads are themselves protected. It
-prints the file permissions from both of the lists macOS keeps, one for
-your account and one for the whole computer, and changes nothing:
-
-```sh
-for db in "$HOME/Library/Application Support/com.apple.TCC/TCC.db" "/Library/Application Support/com.apple.TCC/TCC.db"; do
-  echo "== $db"
-  sqlite3 -readonly -header -column "$db" "
-    SELECT replace(service,'kTCCService','') AS service, client,
-           CASE auth_value WHEN 0 THEN 'denied' WHEN 2 THEN 'allowed' WHEN 3 THEN 'limited' ELSE auth_value END AS auth,
-           datetime(last_modified,'unixepoch','localtime') AS changed
-    FROM access
-    WHERE service LIKE 'kTCCServiceSystemPolicy%' OR service LIKE 'kTCCServiceFileProvider%'
-    ORDER BY service, client;"
-done
-```
-
-Reading the result:
-
-- **`SystemPolicyAllFiles` with `allowed` is the row to check first.**
-  That app has Full Disk Access, so a protected folder won't stop it: a
-  Terminal holding that permission got in with no prompt.
-- **A terminal on that list passes its access on.** Everything you run
-  from that terminal gets it too, including an AI agent and any script
-  a build happens to run, so assume they can reach a protected folder
-  as well. Once you've read the list, consider switching the terminal
-  off again.
-- **`SystemPolicyAppData` is the permission that guards a protected
-  folder.** A row there records how macOS last answered that app. The
-  `auth` column can show a plain number here: Apple doesn't document
-  these values, and we haven't confirmed what `5` means.
-- **`denied` is a door that is shut.** The app asked and was refused,
-  or you switched it off.
-- **A `client` that is a path rather than an app id** is a program with
-  no app id of its own: a command-line tool, or a build of your own.
-  Its permission stays on the list after the program is gone.
-
-The list doesn't show everything an app can read. macOS guards only
-some places, and an app that isn't sandboxed can read the rest of your
-home folder, such as `~/.ssh`, without ever asking, so it has no row
-for them. A short list doesn't mean your files are locked down.
-
-### Option 1: A Google Takeout export (no credentials needed)
-
-Google Takeout (<https://takeout.google.com>) lets you export your own
-data out of Google's silos. Useful targets:
-
-- **Mail** — exports as a single `.mbox` (one file for "All mail
-  Including Spam and Trash"). The email source reads it directly.
-- **Chat**, **Voice**, **Maps**, **YouTube history**, **Gemini** — the
-  `google_takeout` source reads the export and renders each of them to
-  markdown.
-
-Steps:
-
-1. Go to <https://takeout.google.com>, **Deselect all**, then tick
-   just the products you want. For Mail, expand the row and confirm
-   **"Include all messages in Mail"** (or pick specific labels).
-2. Choose **Export once**, **.zip**, and the largest split size you're
-   comfortable with. Submit the request.
-3. Google emails you a download link when it's ready (minutes to
-   hours, depending on mailbox size). Download the archive(s) and
-   unpack them somewhere stable — these instructions assume
-   `~/backups/Takeout/`:
-
-   ```sh
-   mkdir -p ~/backups
-   unzip ~/Downloads/takeout-*.zip -d ~/backups/
-   ```
-
-   After unpacking, your Gmail mbox should live at:
-
-   ```
-   ~/backups/Takeout/Mail/All mail Including Spam and Trash.mbox
-   ```
-
-   The sample config in the next step has an `email` source that
-   points at exactly that path.
-
-### Option 2: Slack (easy, supported flow)
-
-Slack is built into latchkey. One command opens a browser, you sign in,
-and latchkey keeps the session:
-
-```sh
-latchkey auth browser slack
-```
-
-The sample config includes a Slack source, so do this before the first
-sync if you keep that source.
-
-### Option 3: Claude.ai (fiddly)
-
-Claude.ai has no official API for your conversations, so this uses the
-session cookie your browser already has. It takes a trip through
-DevTools.
-
-a. Register the `claude-ai` service with latchkey (one-time):
-
-   ```sh
-   latchkey services register claude-ai --base-api-url="https://claude.ai/"
-   ```
-
-b. Paste the next command into your terminal **but don't run it yet** —
-   the following step puts the cookie on your clipboard, so you want
-   this staged first. `$(pbpaste)` is used instead of pasting the cookie
-   value literally because zsh and bash record the command before
-   expansion, so your shell history keeps the harmless `$(pbpaste)`
-   text rather than your live session token:
-
-   ```sh
-   latchkey auth set claude-ai -H "Cookie: sessionKey=$(pbpaste)"
-   ```
-
-c. Open [claude.ai](https://claude.ai) in a logged-in browser tab and
-   copy your `sessionKey` cookie. It's `HttpOnly`, so it's not visible
-   to `document.cookie` — read it from DevTools directly:
-
-   - Open DevTools → **Application** tab → **Storage** → **Cookies** →
-     `https://claude.ai`.
-   - Find the row named `sessionKey` and copy its **Value**.
-
-   Now switch back to your terminal and press Enter to run the staged
-   command — `$(pbpaste)` expands to the cookie you just copied.
-
-If a sync later fails with an auth error, the error message repeats
-these steps for whichever source failed.
+`datalib-step help <type>` prints a source's page, and if a sync later
+fails with an auth error, the error message repeats the steps for
+whichever source failed.
 
 ## 3. Configuration
 
@@ -555,33 +345,18 @@ one source's entries, straight into `<data_root>/config.toml`:
 Each is compiled into `datalib-step` too, so a shell with no checkout
 prints it: `datalib-step help docs` names them.
 
-Upgrading from an earlier Datalib? A `config.toml` written for one —
-steps naming a `datalib-step download …` command, a group `type`
-spelled for its method (`slack_api`, `claude_export`, `carddav`), or
-an ingest step whose params still say `sync` or `common.input_path` —
-is refused by this version, with an error naming the fix, and is
-rewritten once:
+Upgrading from an earlier Datalib? `datalib-pipeline` refuses a
+`config.toml` in an older shape with an error naming the fix: start the
+app on the root once, which rewrites what it can and keeps comments, or
+run this, which rewrites every retired shape, keeps the original as
+`config.toml.orig` and drops comments:
 
 ```sh
 datalib-migrate-config ~/datalib --force     # rewrites ~/datalib/config.toml
 ```
 
-It keeps the original beside the result as `config.toml.orig`. Comments
-from the old file don't carry over, so review the result. A config
-whose search or index steps have older names (the `qmd_*` steps,
-`keyword_index`, a `grid_index` step, an index group called
-`unified_index` or `unified_document_index`) needs none of this:
-`datalib-http` rewrites it, comments kept, the first time it reads the
-file, and keeps the old text as `config.toml.bak`. The same goes for a
-config whose steps are written as `group = …` and `function = …`: the
-app writes each step's `id` and whole `command` and the entries
-`datalib-step` needs, and every step runs once at the next sync, each
-fetching only what is new. `datalib-pipeline` makes no rewrites: it refuses
-those entries and names `datalib-migrate-config`, so start the app on
-such a root once, or run that, before syncing it from the terminal.
 [The retired shapes](../dev/config_model.md#the-retired-shapes) lists
-every rewrite. A much older root with only a `config.yaml` is not
-convertible any more: set it up again from the app.
+every rewrite.
 
 Credentials are never in the config — sources that need them ask
 `latchkey` at run time.
@@ -734,32 +509,10 @@ A fresh token is minted every time the server starts, so re-read that
 file rather than saving a copy. `DATALIB_TOKEN=<value>` pins one if you
 need it stable across restarts.
 
-The token is needed behind a reverse proxy too. Nothing a proxy adds to
-a request stands in for it.
-
-A request that carries the token is answered whatever name it was sent
-to, so you can reach the app through a reverse proxy, or from another
-machine, by opening `/?token=<token>` there once. A request without the
-token is answered only when it was sent to `localhost`, a name under
-`.localhost`, `127.0.0.1` or `[::1]`, on any port; by any other name it
-gets a `421` naming the host it was sent to. That stops a web page that
-points a DNS name of its own at your machine from reading what the server
-answers without the token. The one exception is the DACTAL page's own
-files, which are the same on every install. To have the agent guides, or
-the page that says a token is needed, answered by another name too, list
-the name in `DATALIB_ALLOWED_HOSTS`, separated by spaces or commas, with
-no port: for example `datalib.lan *.proxy.example 192.168.1.5`. `*.`
-allows every name under the one after it.
-
-The app page refuses to be framed, so no other page can lay it under its
-own buttons. To show it inside another page (Imbue Studio does), set
-`DATALIB_FRAME_ANCESTORS` to the origins allowed to frame it, as a CSP
-`frame-ancestors` list: for example
-`http://localhost:* https://studio.example.com`. Behind a proxy that
-adds a `frame-ancestors` of its own to every response, `https:` is
-enough: the browser enforces both, so the proxy's list decides.
-[Building an app on Datalib](building_on_datalib.md#showing-datalib-inside-your-app)
-says how to sign the frame in.
+To reach the app by another name, through a reverse proxy or from
+another machine, see `datalib-http --help`; to show it inside a page of
+your own, see [Showing Datalib inside your
+app](building_on_datalib.md#showing-datalib-inside-your-app).
 
 ## 6. Re-syncing
 

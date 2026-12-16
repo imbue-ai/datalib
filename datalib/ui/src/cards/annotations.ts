@@ -6,6 +6,7 @@
 // `docs/user/annotations_app.md` is the contract.
 
 import { appletAbsent } from "@/api";
+import { writeNode } from "@/uri";
 
 export const ANNOTATIONS_APPLET = "/applet/datalib_annotations";
 export const ANNOTATIONS_ID = "datalib_annotations";
@@ -14,7 +15,7 @@ export const ANNOTATIONS_ID = "datalib_annotations";
 export const MARK = "✊";
 
 export type AnnotationKind = "filing" | "rating" | "pick" | "comment";
-export type Role = "real";
+export type Role = "real" | "muted";
 
 export type Label = {
   label_uuid: string;
@@ -58,6 +59,10 @@ export type Annotation = {
 /** How a request names a label: by its uuid, its role, or its name. */
 export type LabelBy = { label_uuid: string } | { role: Role } | { label: string };
 
+/** What to say where a library runs no Annotations app. */
+export const NO_APP =
+  "This library does not run the Annotations app. Turn it on in Add data source → Annotations app.";
+
 /** Whether a failed call means the root runs no Annotations app. */
 export function isAbsent(status: number, body: string): boolean {
   return appletAbsent(ANNOTATIONS_ID, status, body);
@@ -86,7 +91,8 @@ async function call<T>(path: string, init?: RequestInit): Promise<T> {
     } catch {
       // not JSON: the text itself is the message
     }
-    throw new AnnotationsError(msg, isAbsent(r.status, text));
+    const absent = isAbsent(r.status, text);
+    throw new AnnotationsError(absent ? NO_APP : msg, absent);
   }
   return JSON.parse(text) as T;
 }
@@ -126,12 +132,13 @@ export async function about(targets: string[]): Promise<Record<string, Annotatio
 }
 
 /** File each target under a label (`true`), say it is not (`false`), or
- *  neither again (`null`). */
+ *  neither again (`null`). `shownAs` is what the targets are called: one
+ *  name, or one each. */
 export async function file(
   targets: string[],
   by: LabelBy,
   applies: boolean | null,
-  shownAs: string | null = null,
+  shownAs: string | (string | null)[] | null = null,
 ): Promise<number> {
   const r = await send<{ changed: number }>("POST", "/file", {
     targets,
@@ -140,6 +147,20 @@ export async function file(
     shown_as: shownAs,
   });
   return r.changed;
+}
+
+/** Mute problems, or unmute them: a muted one is still found by a search,
+ *  and counts toward nothing. */
+export async function muteProblems(
+  problems: { uuid: string; name: string | null }[],
+  muted: boolean,
+): Promise<void> {
+  await file(
+    problems.map((p) => writeNode(p.uuid)),
+    { role: "muted" },
+    muted || null,
+    problems.map((p) => p.name),
+  );
 }
 
 export async function rate(
@@ -264,7 +285,7 @@ export function held(said: Annotation[]): Held {
 }
 
 /** The labels a person filed `target` under, but those with a role
- *  (`real`, which says something else), and every label they could add:
+ *  (`real` and `muted`, which say something else), and every label they could add:
  *  what a contact's page shows and offers. None on a root without the
  *  Annotations app. */
 export async function labelsOn(

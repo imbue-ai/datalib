@@ -21,7 +21,10 @@ expression: source.render()
 0b75b9f9-4400-8227-bb36-855c1d6f2a2a  GitLab MR
   from: gitlab:gitlab.com/jlpicard
   title: Add Earl Grey, hot to replicator menu
+  title: Add Earl Grey, hot to replicator menu (holodeck!17)
   author: Jean-Luc Picard
+  reference: enterprise-d/holodeck!17
+  reference: holodeck!17
 00000000-0000-8683-9808-1ed1139ebd66  Opening
 00000000-0000-8a12-b914-06b55815b098  Part
 00000000-0000-8d6a-8a16-bef37c2c6564  Part
@@ -41,7 +44,10 @@ expression: source.render()
 0b75bad4-fe00-89aa-b8d6-b64292a15665  GitLab MR
   from: gitlab:gitlab.com/jlpicard
   title: Holodeck safety interlock regression test
+  title: Holodeck safety interlock regression test (holodeck!18)
   author: Jean-Luc Picard
+  reference: enterprise-d/holodeck!18
+  reference: holodeck!18
 00000000-0000-8893-9c8a-f0dcfffc6650  Part
   from: gitlab:gitlab.com/jlpicard
   author: Jean-Luc Picard

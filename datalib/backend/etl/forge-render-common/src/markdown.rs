@@ -28,7 +28,10 @@ pub(crate) fn front(profile: &ForgeProfile, cr: &ChangeRequest) -> Front {
         .plain("provider", profile.tag)
         .text(profile.container_key, &cr.container)
         .plain(profile.number_key, cr.number)
-        .name("name", &cr.title)
+        .name("name", cr.name(profile))
+        // What search indexes it under: its name with the owner, so that
+        // `enterprise/warp-core#1701` is found as written too.
+        .name("title", format!("{} ({})", cr.title, cr.reference(profile)))
         .text_or_null("state", cr.state.as_deref())
         .text_or_null("author", cr.author.as_deref())
         .text_or_null("created_at", cr.created_at.as_deref())
@@ -64,10 +67,10 @@ pub(crate) fn render(
             Some(ref_address(blob_step, edge, url))
         })
     };
-    let title_text = format!("{} ({}{})", cr.title, profile.number_sigil, cr.number);
+    let which_one = format!("({})", cr.short_reference(profile));
     let title = Title {
-        suffix: None,
-        text: &title_text,
+        suffix: Some(&which_one),
+        text: &cr.title,
         document_uuid: Some(&cr.uuid),
         source_url: cr.url.as_deref(),
     };
@@ -412,6 +415,15 @@ pub(crate) mod tests {
             state: Some(MARKUP.into()),
         };
         (cr, comment)
+    }
+
+    /// A heading is cut at its end, where the number is.
+    #[test]
+    fn a_long_title_keeps_its_number_in_the_heading() {
+        let (mut cr, _) = sample();
+        cr.title = "Recalibrate the deflector ".repeat(6);
+        let md = join(&render(&profile(), &cr, &[], "gh/ingest"));
+        assert!(md.contains("… (repo#7)</h1>"), "{md}");
     }
 
     /// An author the forge gave an account for is a chip, in the change

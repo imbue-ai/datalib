@@ -29,7 +29,7 @@ pub(crate) fn of(profile: &ForgeProfile, cr: &ChangeRequest, stanza: &str) -> Tr
         at = at.below(&container(c, &cr.container, stanza));
     }
     let own = DataNodeRow::new(md, stanza, profile.doc_kind)
-        .named(Some(cr.title.clone()))
+        .named(Some(cr.name(profile)))
         .upstream(profile.doc_entity_kind, cr.id.to_string(), None)
         .under(&at);
     let inside = at.below(&own);

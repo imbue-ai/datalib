@@ -29,7 +29,10 @@ use serde::{Deserialize, Serialize};
     // for nothing: `every_filter_key_is_served_by_an_index` names both.
     // A key whose value many rows share ends in `source_id`, so the same
     // key in one source reads no row of any other.
-    index = "nodes_by_touched:touched_at_utc,is_document,uuid",
+    // Its last two are what a search of a date range is grouped by and
+    // leaves out (`-source:`, `-kind:`): read from the table, in date order,
+    // they took 17 s for 1.2M rows.
+    index = "nodes_by_touched:touched_at_utc,is_document,uuid,source_id,kind",
     index = "nodes_by_source_id:source_id,touched_at_utc,is_document,uuid",
     index = "nodes_by_kind:kind,touched_at_utc,is_document,uuid,source_id",
     // Only a diff group's rows fill `diff_status`, so its index covers
@@ -46,8 +49,7 @@ use serde::{Deserialize, Serialize};
     // The search bar's keys are on the columns they filter.
     search(
         order = "touched_at_utc desc, is_document desc, uuid desc",
-        range = "touched_at_utc",
-        ranked
+        range = "touched_at_utc"
     )
 )]
 pub struct DatalibNode {

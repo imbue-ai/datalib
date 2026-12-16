@@ -29,7 +29,7 @@ fn names(labels: &[Label]) -> Vec<String> {
     labels.iter().map(|l| l.path.join(" › ")).collect()
 }
 
-/// The first open makes the label for `real` and *Bookmarks*, once:
+/// The first open makes the label of each role and *Bookmarks*, once:
 /// removed, *Bookmarks* stays gone. Labels nest, keep their
 /// names unique among siblings whatever the case, rename and move without
 /// changing their uuid, never go inside themselves, and a label with
@@ -38,7 +38,10 @@ fn names(labels: &[Label]) -> Vec<String> {
 async fn labels_nest_and_keep_their_uuid() {
     let root = tempfile::tempdir().unwrap();
     let store = Store::open(root.path()).await.unwrap();
-    assert_eq!(names(&store.labels().await.unwrap()), ["Bookmarks", "Real"]);
+    assert_eq!(
+        names(&store.labels().await.unwrap()),
+        ["Bookmarks", "Muted problems", "Real"]
+    );
     let work = store.make_label(" Work ", None).await.unwrap().unwrap();
     let clients = store
         .make_label("Clients", Some(&work))
@@ -54,7 +57,14 @@ async fn labels_nest_and_keep_their_uuid() {
     assert!(store.make_label("Clients", None).await.unwrap().is_ok());
     assert_eq!(
         names(&store.labels().await.unwrap()),
-        ["Bookmarks", "Clients", "Real", "Work", "Work › Clients"]
+        [
+            "Bookmarks",
+            "Clients",
+            "Muted problems",
+            "Real",
+            "Work",
+            "Work › Clients"
+        ]
     );
     assert!(store
         .move_label(&work, Some(&clients))
@@ -95,14 +105,14 @@ async fn a_person_files_rates_picks_and_comments() {
     let away = named("Away team");
     assert_eq!(
         store
-            .file(&[riker()], &away, Some(true), None)
+            .file(&[riker()], &away, Some(true), &[])
             .await
             .unwrap(),
         Ok(1)
     );
     assert_eq!(
         store
-            .file(&[riker()], &away, Some(true), None)
+            .file(&[riker()], &away, Some(true), &[])
             .await
             .unwrap(),
         Ok(0),
@@ -118,7 +128,7 @@ async fn a_person_files_rates_picks_and_comments() {
     assert_eq!(label.filed, 1);
     assert_eq!(
         store
-            .file(&[thread()], &by_uuid(&label.label_uuid), Some(false), None)
+            .file(&[thread()], &by_uuid(&label.label_uuid), Some(false), &[])
             .await
             .unwrap(),
         Ok(1)
@@ -193,7 +203,7 @@ async fn a_person_files_rates_picks_and_comments() {
     assert_eq!(store.rate(&[thread()], None, None).await.unwrap(), Ok(1));
     assert_eq!(
         store
-            .file(&[thread()], &by_uuid(&label.label_uuid), None, None)
+            .file(&[thread()], &by_uuid(&label.label_uuid), None, &[])
             .await
             .unwrap(),
         Ok(1)
@@ -322,12 +332,12 @@ async fn what_a_person_said_reads_as_search_terms() {
         .unwrap()
         .unwrap();
     store
-        .file(&[thread()], &by_uuid(&clients), Some(true), None)
+        .file(&[thread()], &by_uuid(&clients), Some(true), &[])
         .await
         .unwrap()
         .unwrap();
     store
-        .file(&[riker()], &by_uuid(&clients), Some(false), None)
+        .file(&[riker()], &by_uuid(&clients), Some(false), &[])
         .await
         .unwrap()
         .unwrap();
@@ -393,6 +403,55 @@ async fn what_a_person_said_reads_as_search_terms() {
     );
 }
 
+/// A library from before the role `muted` gets its label at the next
+/// open, under another name where a person's own label has that one, and
+/// what is in the person's label is not muted.
+#[tokio::test]
+async fn an_older_library_gets_the_label_of_a_new_role() {
+    let root = tempfile::tempdir().unwrap();
+    let store = Store::open(root.path()).await.unwrap();
+    datalib_sql::test_sql!("DELETE FROM labels WHERE role = 'muted'")
+        .query()
+        .execute(&store.pool)
+        .await
+        .unwrap();
+    let own = named("Muted problems");
+    let filed = store.file(&[thread()], &own, Some(true), &[]).await;
+    assert_eq!(filed.unwrap().unwrap(), 1);
+    store.close().await;
+
+    let store = Store::open(root.path()).await.unwrap();
+    let labels = store.labels().await.unwrap();
+    let muted = labels
+        .iter()
+        .find(|l| l.role == Some(Role::Muted))
+        .expect("the label was made again");
+    assert_eq!(muted.path, ["Muted problems 2"]);
+    let by = LabelRef {
+        role: Some(Role::Muted),
+        ..Default::default()
+    };
+    let called = [Some("a missing photo")];
+    let filed = store.file(&[riker()], &by, Some(true), &called).await;
+    assert_eq!(filed.unwrap().unwrap(), 1);
+    store.close().await;
+
+    let reader = read::AnnotationsReader::open(root.path())
+        .await
+        .unwrap()
+        .unwrap();
+    let held = reader.filed_in(Role::Muted).await.unwrap();
+    reader.close().await;
+    let held: Vec<_> = held
+        .iter()
+        .map(|a| (a.target.clone(), a.shown_as.as_deref()))
+        .collect();
+    assert_eq!(
+        held,
+        [(target_name(&riker()).unwrap(), Some("a missing photo"))]
+    );
+}
+
 /// strum and serde spell every kind and role alike.
 #[test]
 fn strum_and_serde_agree() {
@@ -444,13 +503,15 @@ async fn doc_targets_become_their_nodes_and_a_slot_keeps_one() {
         label_uuid: (kind == AnnotationKind::Filing).then(|| bookmarks.to_string()),
         value,
         text: (kind == AnnotationKind::Comment).then(|| format!("said at {at}")),
-        decided_how: how,
-        agent: (how == DecidedHow::Agent).then(|| "test".to_string()),
-        reason: None,
-        confidence: None,
-        run: None,
-        decided_at_utc: at.to_string(),
-        reviewed_at_utc: None,
+        decision: Decision {
+            decided_how: how,
+            agent: (how == DecidedHow::Agent).then(|| "test".to_string()),
+            reason: None,
+            confidence: None,
+            run: None,
+            decided_at_utc: at.to_string(),
+            reviewed_at_utc: None,
+        },
         edited_at_utc: None,
         tz_offset: "+00:00".to_string(),
     };
@@ -466,9 +527,10 @@ async fn doc_targets_become_their_nodes_and_a_slot_keeps_one() {
         row("c-node", Comment, &thread(), None, Manual, "2026-02-01"),
     ];
     let path = store_path(root.path());
-    let pool = doltlite_raw::open_curated(&path, DDL, StoreKind::Annotations, &LADDER[..0])
-        .await
-        .unwrap();
+    let pool =
+        doltlite_raw::open_curated(&path, &BEFORE_RUNG_3, StoreKind::Annotations, &LADDER[..0])
+            .await
+            .unwrap();
     for r in &before {
         upsert_row(&pool, r).await.unwrap();
     }
@@ -513,20 +575,18 @@ async fn group_and_step_targets_become_their_nodes() {
         label_uuid: None,
         value: None,
         text: Some("noted".to_string()),
-        decided_how: DecidedHow::Manual,
-        agent: None,
-        reason: None,
-        confidence: None,
-        run: None,
-        decided_at_utc: "2026-01-01".to_string(),
-        reviewed_at_utc: None,
+        decision: Decision {
+            reviewed_at_utc: None,
+            ..Decision::manual("2026-01-01")
+        },
         edited_at_utc: None,
         tz_offset: "+00:00".to_string(),
     };
     let path = store_path(root.path());
-    let pool = doltlite_raw::open_curated(&path, DDL, StoreKind::Annotations, &LADDER[..1])
-        .await
-        .unwrap();
+    let pool =
+        doltlite_raw::open_curated(&path, &BEFORE_RUNG_3, StoreKind::Annotations, &LADDER[..1])
+            .await
+            .unwrap();
     for r in [
         row("on-group", "datalib:group/slack"),
         row("on-step", "datalib:step/slack/ingest"),
@@ -557,3 +617,101 @@ async fn group_and_step_targets_become_their_nodes() {
         ]
     );
 }
+
+/// Rung 3: a person's annotation stored with no review is reviewed when
+/// it was made; one already reviewed, and an agent's waiting, keep theirs.
+#[tokio::test]
+async fn rung_3_reviews_what_a_person_said() {
+    let root = tempfile::tempdir().unwrap();
+    let row = |uuid: &str, how, reviewed: Option<&str>| AnnotationRow {
+        annotation_uuid: uuid.to_string(),
+        kind: AnnotationKind::Comment,
+        target: thread(),
+        shown_as: None,
+        label_uuid: None,
+        value: None,
+        text: Some("noted".to_string()),
+        decision: Decision {
+            decided_how: how,
+            agent: (how == DecidedHow::Agent).then(|| "sorter".to_string()),
+            reason: None,
+            confidence: None,
+            run: None,
+            decided_at_utc: "2026-01-01".to_string(),
+            reviewed_at_utc: reviewed.map(str::to_string),
+        },
+        edited_at_utc: None,
+        tz_offset: "+00:00".to_string(),
+    };
+    let path = store_path(root.path());
+    let pool =
+        doltlite_raw::open_curated(&path, &BEFORE_RUNG_3, StoreKind::Annotations, &LADDER[..2])
+            .await
+            .unwrap();
+    for r in [
+        row("unreviewed", DecidedHow::Manual, None),
+        row("reviewed", DecidedHow::Manual, Some("2026-02-01")),
+        row("waiting", DecidedHow::Agent, None),
+    ] {
+        upsert_row(&pool, &r).await.unwrap();
+    }
+    doltlite_raw::commit_run(&pool, "annotations before rung 3")
+        .await
+        .unwrap();
+    pool.close().await;
+
+    let store = Store::open(root.path()).await.unwrap();
+    let mut after: Vec<(String, Option<String>)> = all_rows_in(&store.pool)
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|r| (r.annotation_uuid, r.decision.reviewed_at_utc))
+        .collect();
+    after.sort();
+    store.close().await;
+    assert_eq!(
+        after,
+        [
+            ("reviewed".to_string(), Some("2026-02-01".to_string())),
+            ("unreviewed".to_string(), Some("2026-01-01".to_string())),
+            ("waiting".to_string(), None),
+        ]
+    );
+
+    let store = Store::open(root.path()).await.unwrap();
+    let refused = upsert_row(&store.pool, &row("said-again", DecidedHow::Manual, None))
+        .await
+        .unwrap_err();
+    store.close().await;
+    assert!(
+        format!("{refused:#}").contains("CHECK constraint failed"),
+        "{refused:#}"
+    );
+}
+
+/// The store before rung 3, whose `annotations` has no `CHECK` on a
+/// person's review: the rows a rung below it reads may have none.
+const BEFORE_RUNG_3: [&str; 3] = [
+    crate::schema::labels::DDL[0].1,
+    ANNOTATIONS_BEFORE_RUNG_3,
+    crate::schema::once::DDL[0].1,
+];
+const ANNOTATIONS_BEFORE_RUNG_3: &str = "CREATE TABLE IF NOT EXISTS annotations (
+    annotation_uuid TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    target TEXT NOT NULL,
+    shown_as TEXT,
+    label_uuid TEXT,
+    value INTEGER,
+    text TEXT,
+    decided_how TEXT NOT NULL,
+    agent TEXT,
+    reason TEXT,
+    confidence REAL,
+    run TEXT,
+    decided_at_utc TEXT NOT NULL,
+    reviewed_at_utc TEXT,
+    edited_at_utc TEXT,
+    tz_offset TEXT NOT NULL,
+    PRIMARY KEY (annotation_uuid)
+)";

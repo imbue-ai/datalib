@@ -54,6 +54,7 @@ pub fn normalize(
         calendar_upstream_id: cal.upstream_id.clone(),
         calendar_time_zone: cal.time_zone.clone(),
         also_on: Vec::new(),
+        differs_on: Vec::new(),
         upstream_id: identity.natural_key.clone(),
         upstream_entity_kind: identity.entity_kind,
         title: text(v, "name"),

@@ -12,6 +12,7 @@ exports_files([
     "docker.md",
     "first_time_user.md",
     "getting_your_data.md",
+    "keeping_your_library_private.md",
     "raw_stores.md",
     "rendered_documents.md",
     "sample_library.md",

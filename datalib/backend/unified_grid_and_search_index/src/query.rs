@@ -3,11 +3,12 @@
 //! `datalib_query::table`), what `is:` and `before:`/`after:` mean, and,
 //! for a table search indexes, `semantic:`, which says how free text is searched.
 
-use datalib_query::table::{self, Column, FreeText, SearchKey, SearchTable};
+use datalib_query::table::{self, Column, SearchKey, SearchTable};
 use datalib_schema::datalib_nodes::DatalibNodeColumn;
 
 use crate::at_node::Arms;
 use crate::db::ANY_VALUE;
+use crate::forge_reference;
 use crate::kind_columns::{self, KindColumn};
 use crate::terms_keys::{self, TermsKey, TermsValue, TERMS_KEYS};
 use crate::under_node::{self, Under};
@@ -142,17 +143,16 @@ impl<C: Column> ParsedQuery<C> {
     /// `parse`, reading `terms` as keys too: the grid's search, whose
     /// reader has the search terms attached.
     pub fn parse_with(s: &str, terms_keys: &'static [TermsKey]) -> Self {
-        let ranked = matches!(<C::Table as SearchTable>::FREE_TEXT, FreeText::Ranked);
         let mut terms: Vec<FilterTerm<C>> = Vec::new();
         let mut free_terms: Vec<String> = Vec::new();
         let mut refusal: Option<String> = None;
         // Multiple occurrences: the last one wins.
-        let mut semantic = Semantic::DEFAULT;
+        let mut semantic: Option<Semantic> = None;
         for tok in datalib_query::parse(s) {
             match tok {
-                datalib_query::Token::Term(t) if ranked && t.key == "semantic" => {
+                datalib_query::Token::Term(t) if t.key == "semantic" => {
                     match Semantic::parse(&t.value, t.negate) {
-                        Ok(asked) => semantic = asked,
+                        Ok(asked) => semantic = Some(asked),
                         Err(why) => {
                             refusal.get_or_insert(why);
                         }
@@ -161,7 +161,7 @@ impl<C: Column> ParsedQuery<C> {
                 // `caption:` read a photo's caption from the terms; it is
                 // now in the photo's document, so a saved `caption:` search
                 // is that phrase in the text.
-                datalib_query::Token::Term(t) if ranked && t.key == "caption" => {
+                datalib_query::Token::Term(t) if t.key == "caption" => {
                     let not = if t.negate { "-" } else { "" };
                     let typed = format!("{not}{}", datalib_query::quote(&t.value));
                     free_token(&typed, &mut terms, &mut free_terms);
@@ -191,16 +191,24 @@ impl<C: Column> ParsedQuery<C> {
                         refusal.get_or_insert(why);
                     }
                 },
-                datalib_query::Token::Free(raw) if ranked => {
-                    free_token(&raw, &mut terms, &mut free_terms)
-                }
-                datalib_query::Token::Free(raw) => free_terms.push(raw),
+                datalib_query::Token::Free(raw) => free_token(&raw, &mut terms, &mut free_terms),
             }
         }
+        // A pull request's name means nothing but that pull request: by
+        // meaning it is near everything that talks of its repository.
+        let only_names = !free_terms.is_empty()
+            && free_terms
+                .iter()
+                .all(|w| forge_reference::parse(w).is_some());
+        let unasked = if only_names {
+            Semantic::Off
+        } else {
+            Semantic::DEFAULT
+        };
         ParsedQuery {
             terms,
             free_text: free_terms.join(" "),
-            semantic,
+            semantic: semantic.unwrap_or(unasked),
             refusal,
         }
     }
@@ -326,14 +334,6 @@ impl<C: Column> ParsedQuery<C> {
             }
         }
         self
-    }
-
-    /// The first positive `before:` or `after:`, as typed.
-    pub fn bound(&self, field: Field<C>) -> Option<&str> {
-        self.terms
-            .iter()
-            .find(|t| t.field == field && !t.negate)
-            .map(|t| t.value.as_str())
     }
 }
 
@@ -621,7 +621,7 @@ mod tests {
     #[test]
     fn structured_filters_collected() {
         let q = parse_query("before:2025-01-01 channel:bridge hello");
-        assert_eq!(q.bound(Field::Before), Some("2025-01-01"));
+        assert_eq!(kept(&q, Field::Before), ["2025-01-01"]);
         assert_eq!(
             kept(
                 &q,
@@ -651,7 +651,7 @@ mod tests {
             assert_eq!(q.free_text, "hello", "{typed}");
         }
         let q = parse_query(r#"since:"April 3, 2029""#);
-        assert_eq!(q.bound(Field::After), Some("April 3, 2029"));
+        assert_eq!(kept(&q, Field::After), ["April 3, 2029"]);
         assert!(
             parse_query(r#"before:"Monday, April 3, 2029""#)
                 .refusal()
@@ -664,7 +664,7 @@ mod tests {
     fn a_bound_is_a_gmail_day_or_refused() {
         let q = parse_query("after:2026/11/01 hello");
         assert_eq!(q.refusal(), None);
-        assert_eq!(q.bound(Field::After), Some("2026/11/01"));
+        assert_eq!(kept(&q, Field::After), ["2026/11/01"]);
         let why = parse_query("before:yesterday")
             .refusal()
             .expect("an unreadable bound is refused, not dropped");
@@ -938,6 +938,16 @@ mod tests {
         );
         assert_eq!(Semantic::AtLeast(300).cutoff(), Some(0.3));
         assert_eq!(Semantic::Off.cutoff(), None);
+
+        // A pull request named and nothing else is not searched by meaning.
+        assert_eq!(semantic("warp-core#1701"), Semantic::Off);
+        assert_eq!(
+            semantic("https://github.com/enterprise/warp-core/pull/1701"),
+            Semantic::Off
+        );
+        assert_eq!(semantic("warp-core#1701 breach"), Semantic::DEFAULT);
+        assert_eq!(semantic("warp-core#1701 semantic:on"), Semantic::DEFAULT);
+        assert_eq!(semantic("from:data"), Semantic::DEFAULT);
 
         let q = parse_query("warp semantic:0.3");
         assert_eq!(q.free_text, "warp", "it is no part of the words");

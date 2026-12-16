@@ -416,6 +416,12 @@ lat = 53.1220
 lon = -1.5590
 
 [[place]]
+id = "windermere"
+name = "Windermere, the Lakes"
+lat = 54.3640
+lon = -2.9200
+
+[[place]]
 id = "clapham"
 name = "Clapham, on the London road"
 lat = 51.4618
@@ -432,3 +438,29 @@ id = "longbourn_church"
 name = "Longbourn Church"
 lat = 51.8000
 lon = -0.1250
+
+# Her lists on Google Maps. A list's places are ones she has reviewed or
+# starred, which is where the export says where they are.
+[[place_list]]
+name = "The northern tour"
+about = "Where my aunt and uncle and I mean to go, summer 1812."
+
+[[place_list.entry]]
+place = "windermere"
+note = "Not this year: my uncle cannot be spared so long. One day, the Lakes."
+
+[[place_list.entry]]
+place = "matlock"
+note = "The petrifying well. My aunt wants a spar for the chimney-piece."
+
+[[place_list.entry]]
+place = "dovedale"
+note = "Stout boots, and go early."
+
+[[place_list.entry]]
+place = "lambton"
+note = "Where my aunt lived as a girl. Ask at the inn for her old friends."
+
+[[place_list.entry]]
+place = "pemberley"
+note = "Only if the family are away. Ask the chambermaid before we set out."

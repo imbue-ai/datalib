@@ -10,10 +10,12 @@ crate reads the raw tables into it (`src/render/parse.rs`), mints the ids
 
 ## Markdown layout
 
-1. **Front matter** — `provider`, `repo`, `pr_number`, `name`, `state`,
-   `author`, `created_at`, `modified_at`, `merged_at`, `head_sha`,
-   `base_sha`, `head_ref`, `base_ref`.
-2. **Title** — `{title} (#{num})` as the page title, with a ↗ link to
+1. **Front matter** — `provider`, `repo`, `pr_number`, `name`, `title`
+   (the name with the owner, which search indexes it under),
+   `state`, `author`, `created_at`, `modified_at`, `merged_at`,
+   `head_sha`, `base_sha`, `head_ref`, `base_ref`.
+2. **Name** — `{title} ({repo}#{num})`, the repository without its
+   owner, as the page title, with a ↗ link to
    the PR, then a one-line
    `*{state}* — @{author} — \`{head_ref}\` → \`{base_ref}\``.
 3. **Description** — the PR body as-is, or `*(no description)*`.
@@ -47,8 +49,10 @@ upload, `…/ref/github_remote_media/<url>` for any other host
   no id). It is emitted once for every repository a stored PR is in
   (render unit `repositories`).
 - **The PR** (`GitHub PR`) is the document, in its repository. Its uuid
-  is minted by `datalib_id` from (repo, PR number) under the source and
-  stamped with the PR's `created_at`.
+  is minted by `datalib_id` from GitHub's own `id` for it under the
+  source and stamped with the PR's `created_at`. What people call it,
+  with the owner and without (`owner/repo#12`, `repo#12`), are
+  `Reference` search terms, which `id:` finds it by.
 - **The parts of its page GitHub has no record for** are nodes Datalib
   composes in the PR (`datalib_etl_render::parts`), keyed on the PR's
   `id` and what the part is (`ids::part`), so every piece of the page
@@ -62,9 +66,9 @@ upload, `…/ref/github_remote_media/<url>` for any other host
   from 0. A review comment's `in_reply_to_id` is a `ReplyTo` edge to
   the comment it answers, not a parent.
 
-`upstream_id` is (repo, PR number) for the PR and (repo, comment or
-review id) for a review or comment. A node that will not validate is
-dropped and recorded as a problem rather than failing the render.
+`upstream_id` is GitHub's numeric `id`, of the PR, the review or the
+comment. A node that will not validate is dropped and
+recorded as a problem rather than failing the render.
 
 ## Run it
 

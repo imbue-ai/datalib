@@ -25,11 +25,11 @@ curl -H "Authorization: Bearer $TOKEN" "<origin>/applet/unified_grid_and_search_
 A running server writes its address on start (`--url-file` writes it to
 a file). The token is minted fresh each start, so read the file again
 rather than keeping the value. An answer of 502 with `no applet "<id>"`
-means the config has no such entry; add its `[[applets]]` table below
-and the app starts it within a moment, with no restart. A script written
-against the index applet's older names still reaches it:
-`/applet/unified_index/` and `/applet/unified_document_index/` answer
-as `/applet/unified_grid_and_search_index/` does.
+means the config has no such entry, and the answer's `applets` lists
+the ones it has; add its `[[applets]]` table below and the app starts it within a
+moment, with no restart. The index applet's older names,
+`unified_index` and `unified_document_index`, get that answer too: call
+`/applet/unified_grid_and_search_index/`.
 
 ## What ships
 
@@ -107,7 +107,6 @@ has the parameters.
 | `POST /said_by_sources` | `{"targets": […]}`: `{said: {<target>: [{kind, value, source_id}]}}`, what the sources said of each document, message or photo that a person's annotations say too: its labels, keywords, stars and pick, read off the index's terms |
 | `GET /people/contacts` | `{counts: {<contact_id>: {items, last_at}}}`: how much each contact's handles wrote, what `from:contact:` finds |
 | `GET /people/unfiled` | everyone who wrote and is on no contact, most first, as a typed table; `?not_real=true` adds the senders marked not real |
-| `POST /problems/mute` | `{"uuids": […], "muted": true}` mutes those problems, `false` unmutes them; add `"agent": "<name>"` when an agent mutes for a person. A problem is a node (`kind:Problem`), so `/search` lists them and `/search/groups` counts them; `muted:no` leaves the muted ones out, and each problem's row says whether it is (`muted`). A muted one counts toward nothing until it changes |
 | `GET /cells/{z}/{x}/{y}?q=&detail=` | one web map tile of where a search's nodes are, as a Mapbox Vector Tile: each H3 cell and how many it holds |
 | `POST /index_state` | `{"document_uuids": […]}`, at most 2,000: whether the search index holds each document and has embedded it |
 | `GET /embedding_map` | the documents' embeddings laid out on a plane; `/embedding_map/matches` the ones a search finds |

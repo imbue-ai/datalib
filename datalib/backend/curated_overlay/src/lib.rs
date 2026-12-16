@@ -14,7 +14,6 @@ fn stores(data_root: &Path) -> Vec<PathBuf> {
     vec![
         datalib_contacts::store_path(data_root),
         datalib_annotations::store_path(data_root),
-        datalib_problem_mutes::store_path(data_root),
         datalib_home::store_path(data_root),
     ]
 }
@@ -25,14 +24,6 @@ const MAY_BE_EMPTY: &[(&str, &str, &str)] = &[(
     "datalib_contacts",
     "labels",
     "labels are the Annotations app's; a later rung drops this table",
-)];
-
-/// Muted findings that are no problem now, with why: a release before
-/// 0.64 counted what it called `info` as a row to mute, and no node is
-/// filed for one. Only the frozen sets hold them.
-const MUTES_OF_NO_PROBLEM: &[(&str, &str)] = &[(
-    "00000000-0000-84bb-9b2e-38f5aaa4f904",
-    "slack: a message holds a call block, which is not shown",
 )];
 
 /// The `_datalib_meta` keys naming the build that last opened a store,
@@ -104,10 +95,8 @@ pub fn assert_every_store_is_there(data_root: &Path) {
 
 /// Each store opened as its one writer opens it at launch, which runs
 /// its migrations up to this build's shape: the contacts applet's and
-/// the Annotations applet's `Store::open`, and the index applet's opens
-/// of the mutes
-/// (`applets/src/unified_grid_and_search_index/mutes.rs`) and of Home
-/// (`home.rs` there).
+/// the Annotations applet's `Store::open`, and the index applet's open of
+/// Home (`applets/src/unified_grid_and_search_index/home.rs`).
 pub fn open_as_owners(data_root: &Path) {
     runtime().block_on(async {
         let contacts = datalib_contacts::Store::open(&datalib_contacts::store_path(data_root))
@@ -118,15 +107,6 @@ pub fn open_as_owners(data_root: &Path) {
             .await
             .expect("the Annotations applet's open of the checked-in Annotations store");
         annotations.close().await;
-        let mutes = datalib_etl::doltlite_raw::open_curated(
-            &datalib_problem_mutes::store_path(data_root),
-            datalib_problem_mutes::DDL,
-            datalib_store_meta::StoreKind::ProblemMutes,
-            datalib_problem_mutes::LADDER,
-        )
-        .await
-        .expect("the index applet's open of the checked-in mutes store");
-        mutes.close().await;
         let home = datalib_home::Store::open(&datalib_home::store_path(data_root))
             .await
             .expect("the index applet's open of the checked-in Home store");
@@ -481,7 +461,7 @@ fn said_overlay(
     let store = raw_dump(&datalib_annotations::store_path(data_root));
     let keys: BTreeSet<String> = rows(&store, "annotations")
         .iter()
-        .filter(|a| a["decided_how"] == "manual" || !a["reviewed_at_utc"].is_null())
+        .filter(|a| !a["reviewed_at_utc"].is_null())
         .filter(|a| {
             !a["target"]
                 .as_str()
@@ -538,11 +518,19 @@ fn mutes_overlay(
     data_root: &Path,
     failures: &mut Vec<String>,
 ) -> BTreeMap<String, String> {
-    let store = raw_dump(&datalib_problem_mutes::store_path(data_root));
-    let muted: BTreeSet<String> = rows(&store, "mutes")
-        .iter()
-        .filter_map(|m| m["node_uuid"].as_str().map(str::to_string))
-        .collect();
+    let muted: BTreeSet<String> = runtime().block_on(async {
+        let reader = datalib_annotations::read::AnnotationsReader::open(data_root)
+            .await
+            .expect("open the Annotations store to read")
+            .expect("the Annotations store is checked in");
+        let filed = reader.filed_in(datalib_annotations::Role::Muted).await;
+        reader.close().await;
+        filed
+            .expect("read the mutes")
+            .iter()
+            .map(|m| m.target.trim_start_matches("datalib:node/").to_string())
+            .collect()
+    });
     let out: BTreeMap<String, String> = found(applet, data_root, "kind:Problem muted:yes")
         .iter()
         .map(|r| {
@@ -557,8 +545,7 @@ fn mutes_overlay(
         })
         .collect();
     for id in &muted {
-        let known = MUTES_OF_NO_PROBLEM.iter().any(|(node, _)| node == id);
-        if !out.contains_key(id) && !known {
+        if !out.contains_key(id) {
             failures.push(format!(
                 "the mute of {id} names no problem this root has: the data changed, \
                  or what problem_node_id mints it from moved"

@@ -3,7 +3,7 @@
 //! rank order and paging, the structured terms narrowing the ranking, and
 //! what a search says when the index cannot answer.
 
-use std::collections::{BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use super::tests::{groups, index_over, search, search_part, search_within, uuids, Part};
 use super::warm::Warming;
@@ -879,6 +879,88 @@ async fn an_excluded_word_keeps_out_a_document_that_says_it_everywhere() {
         "{} documents that say `enterprise` in every piece came back: {leaked:?}",
         leaked.len()
     );
+}
+
+/// The index files a document's title with its first message's text, and
+/// that message does not say the title: `"art of"` is in the name of the
+/// book `The Art of Diplomacy`, and in none of its notes.
+#[tokio::test]
+async fn a_title_is_the_documents_words_and_not_its_first_messages() {
+    const BOOK: &str = "00000000-0000-842f-b9a6-cc14dbeb0fbc";
+    let root = fixture_root();
+    let s = index_over(root.path()).await;
+    let kept = async |words: &str| -> Vec<String> {
+        let found = search(&s, &format!("under:{BOOK} {words}"), None, 50, None).await;
+        assert_eq!(search_error(&found), None);
+        found.rows.into_iter().map(|r| r.uuid).collect()
+    };
+    let everything = kept("").await;
+    assert!(everything.len() > 2, "the book has notes: {everything:?}");
+    assert_eq!(kept("\"art of\"").await, [BOOK]);
+    let without: BTreeSet<String> = kept("-\"art of\"").await.into_iter().collect();
+    let notes: BTreeSet<String> = everything.into_iter().filter(|u| u != BOOK).collect();
+    assert_eq!(without, notes);
+}
+
+/// A page of one chat's messages gives each the places above it once: they
+/// were once repeated on each row for every row of the chat beside it, so a
+/// page of 2,000 was 646 MB.
+#[tokio::test]
+async fn a_page_of_one_chat_gives_each_row_its_path_once() {
+    let root = fixture_root();
+    let s = index_over(root.path()).await;
+    let found = search(&s, "source:discord -is:document", None, 1_000, None).await;
+    assert_eq!(search_error(&found), None);
+    let mut beside: BTreeMap<&str, usize> = BTreeMap::new();
+    for row in &found.rows {
+        *beside
+            .entry(row.document_uuid.as_deref().unwrap_or_default())
+            .or_default() += 1;
+        let above: BTreeSet<&str> = row.above.iter().map(|a| a.uuid.as_str()).collect();
+        assert_eq!(above.len(), row.above.len(), "above {}", row.uuid);
+        assert!(
+            row.above_ref.len() <= row.above.len(),
+            "the In column of {} names {} places, of {} above it",
+            row.uuid,
+            row.above_ref.len(),
+            row.above.len()
+        );
+    }
+    let most = beside.values().max();
+    assert!(
+        most > Some(&10),
+        "a chat with many rows on the page: {beside:?}"
+    );
+    assert!(found.rows.iter().any(|r| !r.above_ref.is_empty()));
+}
+
+/// A search with words is grouped by the rows it shows. Grouped by each
+/// document's own row, one whose own row the filters drop was in no group,
+/// and a group's count was not its page's.
+#[tokio::test]
+async fn a_search_with_words_groups_the_rows_it_shows() {
+    let root = fixture_root();
+    let s = index_over(root.path()).await;
+    let q = "warp semantic:off -is:document";
+    let shown = search(&s, q, None, 1_000, None).await;
+    assert_eq!(search_error(&shown), None);
+    assert!(shown.rows.len() > 2, "the fixture says it");
+    let mut kinds: BTreeMap<String, usize> = BTreeMap::new();
+    for row in &shown.rows {
+        *kinds.entry(row.kind.clone()).or_default() += 1;
+    }
+    let grouped = groups(&s, q, "kind").await;
+    let counted: BTreeMap<String, usize> = grouped
+        .groups
+        .iter()
+        .map(|g| (g.values[0].clone().unwrap(), g.count as usize))
+        .collect();
+    assert_eq!(counted, kinds);
+    for (kind, n) in kinds {
+        let within = serde_json::json!([["kind", kind]]).to_string();
+        let page = search_within(&s, q, &within, 1_000).await;
+        assert_eq!(page.rows.len(), n, "the page of {kind}");
+    }
 }
 
 /// A document is found by its picture: a picture whose vector is the

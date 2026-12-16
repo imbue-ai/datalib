@@ -393,16 +393,14 @@ invocation saying how it went. How to read it is in
 
 A problem is one thing your step could not fully do: a record it could
 not fetch, a file it could not read. It is a row of the `problems`
-table, the same table in every store. A reader finds a step's problems
-in the stores directly in its folder (`<data
-root>/<group>/<function>/`): each `.doltlite_db` as its `main` commit
-has it, and each plain `.sqlite` file. While your step runs, its
-`.doltlite_db` files are not opened to count them: the `problems` metric
-you last reported in this run is the count, so a step that keeps its
-problems in one reports that whole-store count each time it seals. A
-step with no store of its own keeps them in `problems.sqlite` there, and
-either writes that file itself or sends two kinds of line and lets the
-runner write it:
+table, the same table in every store that has one. The index step reads
+the stores directly in your step's folder (`<data
+root>/<group>/<function>/`), each `.doltlite_db` as its `main` commit has
+it and each plain `.sqlite` file, and files a node for each row: that
+node is what a person sees, searches (`kind:Problem step:<your step>`)
+and finds counted on the Manage screen. A step with no store of its own
+keeps its rows in `problems.sqlite` there, and either writes that file
+itself or sends two kinds of line and lets the runner write it:
 
 ```json
 {"event":"problem","stage":"fetch","scope_kind":"entity","scope_key":"messages:C01/1712345678.000100","outcome":"dropped","reason":"fetch_failed","severity":"warning","sample":"HTTP 404","upstream_entity_kind":"message","upstream_id":"C01/1712345678.000100"}
@@ -413,7 +411,9 @@ runner write it:
   its id, its source (the step's group) and its stamps. `stage`,
   `scope_kind` (`entity` or `markdown`), `outcome`, `reason` and
   `severity` are Datalib's own closed sets; `sample` says what happened;
-  `severity`, `item_uuid`, `field`, `path` and `rule` are optional.
+  `severity`, `item_uuid`, `field`, `path` and `rule` are optional. Send
+  `error` or `warning`: a row at `info` becomes no node, so nobody is
+  shown it.
 - **`scope_key`** is what the problem is about within your step:
   `<table>:<id>` for a record, `file:<path>` for a file, or
   `listing:<name>` or `phase:<name>` for a part of your run. It is what
@@ -432,8 +432,8 @@ runner write it:
   either, and for `all` and `listings`, only a run that succeeds clears
   anything.
 
-The runner writes problems at most a second after their line, so they
-show while you run, and clears when you end. A step that sends no
+The runner writes problems at most a second after their line and clears
+when you end; a person sees either once the index has run. A step that sends no
 `problem` or `covered` line has its file left alone. Run by hand
 (§"Running `datalib-step` by hand"), these lines are printed and kept
 nowhere.
@@ -753,6 +753,9 @@ read:
   store only whose indexes differ (`index_hash`), which the step makes
   by opening the store as its owner, and a render store at a lower rung
   of its ladder (`indexed_markdown::shape_at`), which climbs the rest.
+  A render store in this build's shape reports `needs_rerun` when another
+  `RENDER_VERSION`, or other shared rules, made its documents
+  (`render::another_version_rendered`).
   A render store that climbs past a rung only a run can fill
   (`indexed_markdown::RERUN_BELOW`) reports `needs_rerun` too: the run
   renders nothing again.

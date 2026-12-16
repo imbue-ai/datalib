@@ -301,7 +301,8 @@ async fn a_conversation_names_its_people_from_its_own_document() {
 
 /// The Library tree titles a conversation by the people it is named
 /// after: the place a level lists and the node a link opens each carry
-/// them, read as the search grid reads them, the most active first.
+/// them, read as the search grid reads them, the most active first. A
+/// message in it is not called by them.
 #[tokio::test]
 async fn a_conversations_place_carries_its_people() {
     let mut chat = document("t-1", None);
@@ -311,6 +312,7 @@ async fn a_conversations_place_carries_its_people() {
         member(TROI, Some("Deanna Troi")),
     ]);
     let chat = wrote(chat, TROI, "Deanna Troi", 3, "2369-01-01T10:00:00+00:00");
+    let message = chat.rows.last().expect("what Troi wrote").uuid.clone();
     let mut named = document("t-2", None);
     named.rows[0].is_place = true;
     let (repo, _w) = index_of(&[chat, named]).await;
@@ -339,6 +341,14 @@ async fn a_conversations_place_carries_its_people() {
         .expect("t-1 is a node");
     assert_eq!(order(&node.named_after), [TROI, RIKER]);
     assert_eq!(node.named_after[0].name.as_deref(), Some("Deanna Troi"));
+
+    let message = repo
+        .node(&message)
+        .await
+        .expect("read the message")
+        .expect("the message is a node");
+    assert_eq!(message.document_uuid.as_deref(), Some("t-1"));
+    assert!(order(&message.named_after).is_empty());
 }
 
 /// A card's own row is its contact, by the name it shows, and gets the

@@ -1,7 +1,7 @@
 # A problem is a node
 
-*Proposal (2026-12-10); steps 1 to 7 of §"Order of work" and the
-first half of step 8 built, the rest not. Decided 2026-12-14: everything is a `datalib_node`, the
+*Proposal (2026-12-10); steps 1 to 8 of §"Order of work" and the
+first half of step 9 built. Decided 2026-12-14: everything is a `datalib_node`, the
 config's groups and steps included, indexed and kept current in the
 grid index (§"The config's entries are rows"); Manage keeps reading the
 config itself for now. Decided 2026-12-14: what only a problem has
@@ -271,22 +271,23 @@ about, and `covered` already says which of them a run replaces.)
 A mute is a filing of the problem's node in a label the Annotations app
 makes for the purpose, found by a role (`Role::Muted`), as `real` is. A
 count leaves out problems filed there; the grid shows them faded, and
-`label:` finds them. The mutes store, its routes and its crate go.
-Existing mutes are dropped, not carried over: every problem's id
-changes.
+`muted:` finds them, whatever the label is called. The mutes store, its
+route and its crate go. Existing mutes are dropped, not carried over.
 
 ## What goes
 
-- `datalib/backend/problems/` (`ProblemRow`, `CountedBy`, the stamps),
-  `datalib/backend/step_problems/` and `datalib/backend/problem_mutes/`.
+(As first written; §"Order of work" 9 says what stays.)
+
+- `datalib/backend/problems/` (`ProblemRow`, the stamps) and
+  `datalib/backend/step_problems/`.
 - The `problems` table in every raw store, render store, time-series
   and occurrences store, and the grid index's `step_problems` copy.
 - `Covered`, `ScopeKind`, `Stage`, `Outcome` and most of `Reason` in
   `step_protocol`.
 - `link` and `entity_items`.
-- The applet's `problems.rs` and `mutes.rs`, `http/src/manage/problems.rs`
-  but the counts it asks the applet for, and the UI's problem grid,
-  vocabularies and mute calls.
+- The applet's `problems.rs`, `http/src/manage/problems.rs` but the
+  counts it asks the applet for, and the UI's problem grid and
+  vocabularies.
 - The search keys only the problems grid reads: `problem:`, `stage:`,
   `outcome:`, `reason:`, `scope:`, `doc:`, `item:`, `field:`, `rule:`,
   and the extra spellings #2440 lists. They are refused, not aliased
@@ -357,15 +358,32 @@ changes.
       gone. A mute names the problem's node, and `muted:` is a key of the
       main search. A finding at `info` severity, which has no node, is no
       longer shown.
-   2. Mutes become annotations (§"Mutes are annotations"). Not built.
-9. **Delete** what §"What goes" lists, with the rung that takes
-   `problems` out of each raw store (§"Forward path for existing data"),
-   and rewrite
-   `etl/README.md` §"Problems stay in the step that found them",
-   `docs/dev/step_protocol.md` §"Problems: what you could not do" and
-   `problem_mutes/README.md` to match. With the index's `problems` and
-   `step_problems` tables go the search keys they declare and
-   `FreeText::Like`, which no table searched by a person uses any more.
+   2. Mutes become annotations (§"Mutes are annotations"). Built
+      (`annotations/README.md` §"Muting a problem"). An agent's mute is
+      now a suggestion that waits for a person. A library's old mutes
+      file is left where it is, unread.
+9. **Delete** what §"What goes" lists, in two changes:
+   1. **A problem is kept once outside the raw stores.** Built. The
+      render store's `problems` and `entity_items`, the index's own
+      `problems`, `link`, and the search keys of the problems grid with
+      `FreeText` are gone. No renderer writes `info`: each such finding is
+      a warning, a line on the page it is about, or nothing.
+      `step_problems` stays as what the index's filing reads, since the
+      steps that write no nodes keep their rows where they were.
+   2. **The raw stores.** Not built, and it departs from what this plan
+      said. The plan moved a record's problem into `last_error` on its
+      sidecar and the rest into a new table. But `last_error` is one text:
+      a problem kept there loses its code, its field, its severity,
+      upstream's ids and when it was first seen, a record could have only
+      one, and a record with no sidecar (§"Bookkeeping lives in a sidecar table" of
+      `etl/README.md`) none. So the `problems` table stays, as the one
+      place a step that writes no nodes keeps its problems, and a rung
+      on the shared ladder drops the columns nothing reads (`stage`,
+      `outcome`, `render_version`) and the `info` rows, once each
+      download that writes one has decided as the renderers did. With
+      them go `Stage`, `Outcome`, `Severity::Info` and `Reason::Noted`
+      from `step_protocol`. `stage` is part of `datalib_id::problem_id`,
+      which must keep giving the ids it gives today: a mute names one.
 
 ## Open questions
 

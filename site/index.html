@@ -1,0 +1,238 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'self'">
+<title>Datalib: your data in one place, on your own computer</title>
+<meta name="description" content="Datalib copies your mail, chats, files, photos and calendar into one folder on your own computer, where you can search all of it at once. Free and open source.">
+<link rel="canonical" href="https://imbue-ai.github.io/datalib/">
+<meta property="og:title" content="Make your data feel yours.">
+<meta property="og:description" content="Your mail, chats, files, photos and calendar in one folder on your own computer. Free and open source.">
+<meta property="og:image" content="https://imbue-ai.github.io/datalib/card.png">
+<meta property="og:url" content="https://imbue-ai.github.io/datalib/">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="icon.svg">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<!-- New year 2027: delete this strip and the "plan" block below once January is over. -->
+<a class="strip" href="#get">New Year’s resolution for 2027: get your data in order</a>
+
+<svg class="defs" width="0" height="0" aria-hidden="true">
+  <symbol id="imbue" viewBox="0 0 1308 393"><path fill-rule="evenodd" clip-rule="evenodd" d="M1261.55 294.761c-16.07-8.514-23.78-15.657-24.75-20.844-.98-5.186 2.56-11.327 6.65-14.813 11.06-9.444 26.37-25.223 42.35-42.361 16.77-17.969 22.2-36.011 22.2-54.886 0-43.632-42.4-60.133-99.68-60.133-26.1 0-71.65 7.535-98.92 26.531-26.45 18.422-43.86 44.599-54.19 69.834-2.39 5.811-3.93 7.401-7.29 7.144-5.78-.453-5.36-10.116-7.61-22.128-4.76-25.443-7.17-45.247-20.09-63.975-8.79-12.746-20.559-17.406-39.176-17.406s-29.284 11.057-34.886 39.497c-6.618 33.602-13.713 76.574-18.557 105.186-2.569 15.18-8.905 22.079-18.85 22.079-11.253 0-15.767-8.037-17.553-22.459-3.988-32.342-6.3-76.317-9.003-102.102-2.985-28.452-17.871-42.189-45.088-42.189-17.235 0-30.189 7.364-39.792 21.015-9.602 13.651-16.574 41.21-16.684 71.045-.025 6.336-1.505 11.461-5.248 11.461s-5.297-4.354-5.896-10.935c-2.777-30.532-19.633-52.611-31.657-64.807-15.486-15.706-41.051-21.957-72.219-24.489-32.575-2.642-38.654-26.054-39.327-44.158-.881-23.45-4.783-37.015-16.819-46.507-10.067-7.927-18.202-9.823-29.394-9.823-11.193 0-22.153 5.774-30.972 21.7-10.643 19.242-17.896 43.486-28.991 80.537-13.627 45.529-20.966 90.703-21.382 93.174-.685 4.122-2.165 5.186-4.281 5.174-2.74-.012-4.404-1.639-5.003-4.93s-1.493-11.437-2.385-17.37c-5.566-50.959-28.807-77.344-50.471-80.573-22.177-3.315-50.935 20.782-72.146 63.02-17.247 34.324-24.061 39.449-31.804 39.449s-15.314-4.819-32.574-44.256c-18.434-42.14-35.633-61.1-64.77-58.666-25.565 2.128-50.862 28.538-69.173 94.983-1.749 6.361-4.795 8.551-8.428 7.805-4.918-1.003-5.346-6.386-5.468-17.297-.11-9.761-2.434-23.449-6.141-31.559s-10.458-17.211-15.107-22.055c-9.186-9.541-15.816-17.749-15.216-25.773.477-6.471 5.871-12.844 16.158-21.321 14.985-12.355 20.587-31.498 18.263-48.623C147.477 18.227 131.954.037 108.578 0 70.964-.049 44.481 25.896 40.273 56.464c-2.348 17.064 7.841 30.874 15.572 37.859 10.764 9.737 12.159 13.333 12.428 18.838.269 5.223-6.679 11.816-14.874 19.229-9.09 8.22-15.89 16.024-23.584 27.425C1.95 201.16-2.344 250.896.947 297.379c4.464 63.081 43.045 89.943 67.827 91.839 26.557 2.031 44.11-11.62 58.666-49.002 4.514-11.572 8.049-14.618 10.361-14.618 2.765 0 4.917 2.973 3.829 10.667-2.202 15.682.342 28.966 6.752 38.091 7.719 10.985 17.859 14.85 26.617 14.85 8.196 0 18.96-4.147 41.101-28.367 23.045-25.198 32.317-35.253 40.635-35.241s15.352 7.866 24.795 33.407c8.208 22.201 20.66 30.458 35.596 30.458s27.253-10.214 38.825-33.822c12.44-25.382 20.771-30.043 28.44-30.043s15.902 7.071 27.254 27.743c15.07 27.461 35.718 37.578 51.815 36.073 15.621-1.468 29.113-17.101 29.945-49.761.245-9.578.526-14.018 3.976-14.042 3.217-.025 6.446 5.785 15.889 19.84 17.052 25.382 47.877 43.572 95.033 46.617 49.247 3.181 78.873-4.33 105.356-23.914 16.501-12.195 30.202-28.293 37.467-35.84 4.453-4.636 8.563-6.654 11.915-6.703 4.538-.062 8.171 1.847 12.868 10.03 8.147 14.214 16.477 23.486 35.522 36.195 20.379 13.603 47.364 21.003 90.091 21.003s74.274-4.807 96.537-18.691c14.731-9.186 25.741-23.388 35.451-37.137 7.52-10.654 9.61-11.388 14.29-11.388 4.67 0 7.08 2.605 13.85 11.131 6.78 8.526 21.56 24.501 39.49 34.911 22.84 13.26 52.21 21.26 76.67 21.26 53.6 0 110.94-32.758 110.94-64.623 0-12.93-5.09-21.81-27.22-33.529zm-621.994-27.498c-40.587 6.018-40.44-48.403-7.902-54.997 44.599-9.051 41.186 50.079 7.902 54.997m534.034-32.893c-37.21 5.517-37.07-44.378-7.24-50.421 40.89-8.306 37.76 45.907 7.24 50.421"/></symbol>
+</svg>
+
+<header class="top">
+  <svg class="melt" viewBox="0 0 1280 190" preserveAspectRatio="none" aria-hidden="true"><path d="M0 0H1280V172C1240 184 1190 190 1140 190C1020 190 930 130 905 85C895 62 870 60 850 82C800 135 740 190 635 190C500 190 430 140 400 78C392 62 385 62 385 100C382 160 350 184 322 184C280 184 250 150 230 108C205 55 165 50 135 110C110 165 85 184 58 184C30 184 8 165 0 142Z"/></svg>
+  <div class="brand">
+    <a href="https://imbue.com"><svg role="img" aria-label="Imbue"><use href="#imbue"/></svg></a>
+    <span class="tag">/datalib</span>
+  </div>
+  <nav>
+    <a class="wide" href="#find">Find everything</a>
+    <a class="wide" href="#yours">Yours</a>
+    <a class="wide" href="#offline">Offline</a>
+    <a class="wide" href="#uses">Uses</a>
+    <a href="#get">Get it</a>
+    <a href="https://github.com/imbue-ai/datalib#readme">README</a>
+    <a class="wide" href="https://github.com/imbue-ai/datalib">GitHub</a>
+  </nav>
+</header>
+
+<main>
+  <section class="hero">
+    <div class="in">
+      <p class="name"><img src="icon.svg" alt="" width="44" height="44">datalib</p>
+      <h1>Make your data feel yours</h1>
+      <p class="lead">Datalib copies your mail, chats, files, photos and calendar into one folder on your own computer. Search all of it at once, with the cloud or without it.</p>
+      <div class="row">
+        <a class="btn" href="https://github.com/imbue-ai/datalib/releases/latest/download/Datalib-aarch64-apple-darwin.dmg">Download for Mac</a>
+        <a class="btn pale" href="https://github.com/imbue-ai/datalib">Star on GitHub</a>
+      </div>
+        <p class="free">Free and completely open source, under the <a href="https://github.com/imbue-ai/datalib/blob/main/LICENSE">MIT license</a>.</p>
+      <figure class="shot">
+        <a href="search.webp"><picture><source media="(max-width: 640px) and (prefers-color-scheme: dark)" srcset="search-phone-dark.webp" width="960" height="1200"><source media="(max-width: 640px)" srcset="search-phone.webp" width="960" height="1200"><source media="(prefers-color-scheme: dark)" srcset="search-dark.webp"><img src="search.webp" width="2400" height="1548" alt="Datalib showing a search for “Darcy”. The results include a photo, two contacts, a chapter of a novel, a WhatsApp message, a text message and a Google Drive document."></picture></a>
+        <figcaption class="note">One search across photos, contacts, notes, WhatsApp, texts and Drive. This is the <a href="https://github.com/imbue-ai/datalib/releases/latest/download/pride_and_prejudice_library.zip"><em>Pride and Prejudice</em> sample library</a>, as if Elizabeth Bennet had kept one.</figcaption>
+      </figure>
+    </div>
+  </section>
+
+  <section class="band" id="find">
+    <div class="in">
+      <h2>Find everything in one place</h2>
+      <p class="lead">Was it in an email, a Slack thread or a WhatsApp message? Stop guessing. One search box reads every source, by words or by meaning.</p>
+      <ul class="sources" aria-label="Some of the sources Datalib reads">
+        <li><a href="https://github.com/imbue-ai/datalib/blob/main/docs/user/sources/email.md"><img src="icons/gmail.svg" alt="" width="24" height="24">Gmail</a></li>
+        <li><a href="https://github.com/imbue-ai/datalib/blob/main/docs/user/sources/email.md"><img src="icons/fastmail.svg" alt="" width="24" height="24">Fastmail</a></li>
+        <li><a href="https://github.com/imbue-ai/datalib/blob/main/docs/user/sources/calendar.md"><img src="icons/google_calendar.svg" alt="" width="24" height="24">Google Calendar</a></li>
+        <li><a href="https://github.com/imbue-ai/datalib/blob/main/docs/user/sources/contacts.md"><img src="icons/google_contacts.svg" alt="" width="24" height="24">Google Contacts</a></li>
+        <li><a href="https://github.com/imbue-ai/datalib/blob/main/docs/user/sources/google_drive.md"><img src="icons/google_drive.svg" alt="" width="24" height="24">Google Drive</a></li>
+        <li><a href="https://github.com/imbue-ai/datalib/blob/main/docs/user/sources/google_chat.md"><img src="icons/google_chat.svg" alt="" width="24" height="24">Google Chat</a></li>
+        <li><a href="https://github.com/imbue-ai/datalib/blob/main/docs/user/sources/slack.md"><img src="icons/slack.svg" alt="" width="24" height="24">Slack</a></li>
+        <li><a href="https://github.com/imbue-ai/datalib/blob/main/docs/user/sources/notion.md"><img src="icons/notion.svg" alt="" width="24" height="24">Notion</a></li>
+        <li><a href="https://github.com/imbue-ai/datalib/blob/main/docs/user/sources/linear.md"><img src="icons/linear.svg" alt="" width="24" height="24">Linear</a></li>
+        <li><a href="https://github.com/imbue-ai/datalib/blob/main/docs/user/sources/claude.md"><img src="icons/claude.svg" alt="" width="24" height="24">Claude</a></li>
+        <li><a href="https://github.com/imbue-ai/datalib/blob/main/docs/user/sources/chatgpt.md"><img src="icons/chatgpt.svg" alt="" width="24" height="24">ChatGPT</a></li>
+        <li><a href="https://github.com/imbue-ai/datalib/blob/main/docs/user/sources/claude_code.md"><img src="icons/claude_code.svg" alt="" width="24" height="24">Claude Code</a></li>
+        <li><a href="https://github.com/imbue-ai/datalib/blob/main/docs/user/sources/whatsapp.md"><img src="icons/whatsapp.svg" alt="" width="24" height="24">WhatsApp</a></li>
+        <li><a href="https://github.com/imbue-ai/datalib/blob/main/docs/user/sources/signal.md"><img src="icons/signal.svg" alt="" width="24" height="24">Signal</a></li>
+        <li><a href="https://github.com/imbue-ai/datalib/blob/main/docs/user/sources/apple_messages.md"><img src="icons/apple_messages.svg" alt="" width="24" height="24">Messages</a></li>
+        <li><a href="https://github.com/imbue-ai/datalib/blob/main/docs/user/sources/email.md"><img src="icons/apple_mail.svg" alt="" width="24" height="24">Apple Mail</a></li>
+        <li><a href="https://github.com/imbue-ai/datalib/blob/main/docs/user/sources/apple_photos.md"><img src="icons/apple_photos.svg" alt="" width="24" height="24">Apple Photos</a></li>
+        <li><a href="https://github.com/imbue-ai/datalib/blob/main/docs/user/sources/lightroom.md"><img src="icons/lightroom.svg" alt="" width="24" height="24">Lightroom</a></li>
+        <li><a href="https://github.com/imbue-ai/datalib/blob/main/docs/user/sources/discord.md"><img src="icons/discord.svg" alt="" width="24" height="24">Discord</a></li>
+        <li><a href="https://github.com/imbue-ai/datalib/blob/main/docs/user/sources/github.md"><img src="icons/github.svg" alt="" width="24" height="24">GitHub</a></li>
+        <li><a href="https://github.com/imbue-ai/datalib/blob/main/docs/user/sources/gitlab.md"><img src="icons/gitlab.svg" alt="" width="24" height="24">GitLab</a></li>
+        <li><a href="https://github.com/imbue-ai/datalib/blob/main/docs/user/sources/facebook.md"><img src="icons/facebook.svg" alt="" width="24" height="24">Facebook</a></li>
+        <li><a href="https://github.com/imbue-ai/datalib/blob/main/docs/user/sources/linkedin.md"><img src="icons/linkedin.svg" alt="" width="24" height="24">LinkedIn</a></li>
+        <li><a href="https://github.com/imbue-ai/datalib/blob/main/docs/user/sources/google_takeout.md"><img src="icons/google_takeout.svg" alt="" width="24" height="24">Takeout</a></li>
+        <li><a href="https://github.com/imbue-ai/datalib/blob/main/docs/user/sources/garmin.md"><img src="icons/garmin.svg" alt="" width="24" height="24">Garmin</a></li>
+        <li><a href="https://github.com/imbue-ai/datalib/blob/main/docs/user/sources/todoist.md"><img src="icons/todoist.svg" alt="" width="24" height="24">Todoist</a></li>
+        <li><a href="https://github.com/imbue-ai/datalib/blob/main/docs/user/sources/pdf.md"><img src="icons/pdf.svg" alt="" width="24" height="24">PDFs</a></li>
+        <li><a href="https://github.com/imbue-ai/datalib/blob/main/docs/user/sources/markdown.md"><img src="icons/markdown.svg" alt="" width="24" height="24">Markdown</a></li>
+      </ul>
+      <p class="note after"><a href="https://github.com/imbue-ai/datalib#supported-data-sources">See every source</a>, and which ones we rely on ourselves.</p>
+    </div>
+  </section>
+
+  <section class="band joined" id="yours">
+    <div class="in">
+      <div class="split">
+        <div>
+          <h2>Your data belongs with you</h2>
+          <p class="lead">Your life is spread across a dozen companies’ servers, and each one decides how you may look at it. Datalib is about personal data sovereignty: it gives you a copy of your own, in open formats, to use without asking anyone’s permission.</p>
+        </div>
+        <picture>
+          <source media="(prefers-color-scheme: dark)" srcset="mission-night.png">
+          <img class="mission" src="mission-light.png" alt="Organize the world’s (struck out) your own information and make it universally (struck out) accessible and useful to you, your way.">
+        </picture>
+      </div>
+      <ul class="cards five">
+        <li><h3>It’s a folder</h3><p>Copy it to back it up. Move it to another computer and it opens there.</p></li>
+        <li><h3>No telemetry</h3><p>By default nothing you sync goes to a cloud AI, and nothing is ever reported to us. <a href="https://github.com/imbue-ai/datalib#read-this-before-you-point-an-agent-at-it">What goes over the network</a>.</p></li>
+        <li><h3>It keeps history</h3><p>Each sync is saved as a version, so you can see what a service changed or deleted.</p></li>
+        <li><h3>You can leave</h3><p><a href="https://github.com/imbue-ai/datalib#getting-your-data-out-again">Export to Markdown or SQLite</a> whenever you want.</p></li>
+        <li><h3>It’s open source</h3><p>All our code is <a href="https://github.com/imbue-ai/datalib">on GitHub</a> under the MIT license. Read it, change it, share it.</p></li>
+      </ul>
+    </div>
+  </section>
+
+  <section class="band tan" id="offline">
+    <div class="in">
+      <h2>Keep working when the cloud goes down</h2>
+      <div class="times">
+        <div>
+          <strong>11 hours</strong>
+          <p>On December 13, 2026, Azure Storage failed in multiple regions, along with virtual machines and databases that depend on it. Microsoft found signs of memory corruption in the software that manages its storage servers, and is still investigating the cause. <a href="https://azure.status.microsoft/en-us/status/history/">Microsoft’s report</a></p>
+        </div>
+        <div>
+          <strong>2027</strong>
+          <p>Forrester’s prediction for next year: “An AI-generated bug or regression will cause a global outage across multiple industries.” <a href="https://www.forrester.com/press-newsroom/forresters-2027-technology-and-security-predictions-ai-will-account-for-20-of-all-business-technology-spend/">Forrester, October 2026</a></p>
+        </div>
+      </div>
+      <p class="lead">Plan your cloud exit strategy before you need it. If a service goes down, an account is locked or a phone is lost, your library is still on your own disk. With no network at all you can look up the address, reread the thread and open the document.</p>
+      <p class="note after">Datalib holds what you had at your last sync. After the first one, a sync of many sources downloads only what changed, so it’s quick to keep your copy up to date (<a href="https://github.com/imbue-ai/datalib/blob/main/docs/user/first_time_user.md#6-re-syncing">re-syncing</a>). It is a copy to read, and can’t restore data into a service, so keep your other backups too.</p>
+    </div>
+  </section>
+
+  <section class="band" id="uses">
+    <div class="in">
+      <h2>What else it’s for</h2>
+      <p class="lead">Think of it as the data warehouse a big company runs over its own data, in laptop-sized packaging.</p>
+      <ul class="cards sage">
+        <li><h3>Give your agents context</h3><p>An agent can search every source from the command line, or query it with SQL, and cite any message by a lasting link. <a href="https://github.com/imbue-ai/datalib/blob/main/docs/agent_user.md">Agent guide</a></p></li>
+        <li><h3>Open what has no good viewer</h3><p>A Takeout export full of JSON, an encrypted Signal or WhatsApp backup, a Garmin activity file: each becomes pages you can read.</p></li>
+        <li><h3>See your health over time</h3><p>Sleep, heart rate and weigh-ins, kept as charts and numbers you can query.</p></li>
+        <li><h3>Organize your research</h3><p>PDFs, photos and notes sit beside the mail about them. <a href="https://github.com/imbue-ai/datalib/blob/main/docs/user/annotations_app.md">Label, star and comment</a> on anything, and file it in folders of your own.</p></li>
+        <li><h3>Build your own apps</h3><p>Read mail, chat and calendar from one local copy instead of calling each service. <a href="https://github.com/imbue-ai/datalib/blob/main/docs/user/building_on_datalib.md">Building on Datalib</a></p></li>
+        <li><h3>Hand down your digital legacy</h3><p>One folder to pass on, and a Markdown export that any editor will open decades from now.</p></li>
+      </ul>
+      <p class="more"><a class="btn" href="https://github.com/imbue-ai/datalib#readme">Read the full README</a></p>
+    </div>
+  </section>
+
+  <section class="band get" id="get">
+    <div class="in">
+      <div class="gethead">
+      <h2>Get it</h2>
+      <svg class="fist" viewBox="114 50 134 190" aria-hidden="true">
+        <path d="M127 130H240V150Q240 180 216 181V242H152V181Q127 178 127 148Z"/>
+        <rect x="129" y="61" width="25" height="60" rx="11"/>
+        <rect x="157" y="54" width="26" height="66" rx="12"/>
+        <rect x="186" y="56" width="25" height="64" rx="12"/>
+        <g class="line">
+          <rect x="212" y="62" width="28" height="70" rx="14"/>
+          <rect x="118" y="112" width="97" height="37" rx="18.5"/>
+        </g>
+      </svg>
+      </div>
+      <div class="ways">
+        <div>
+          <h3>On a Mac</h3>
+          <p>Download the app, pick a folder, then press <b>Add source</b>. Needs Apple silicon.</p>
+          <a class="btn" href="https://github.com/imbue-ai/datalib/releases/latest/download/Datalib-aarch64-apple-darwin.dmg">Download the .dmg</a>
+        </div>
+        <div>
+          <h3>In a terminal, on Mac or Linux</h3>
+          <code>curl -LsSf https://raw.githubusercontent.com/imbue-ai/datalib/main/scripts/install.sh | sh</code>
+          <p>Then follow the <a href="https://github.com/imbue-ai/datalib/blob/main/docs/user/first_time_user.md">first-time guide</a>.</p>
+        </div>
+        <div>
+          <h3>Hand it to your agent</h3>
+          <p>Point a coding agent at the <a href="https://github.com/imbue-ai/datalib">Datalib repository</a> and ask it to set you up. The <a href="https://github.com/imbue-ai/datalib/blob/main/docs/agent_user.md">agent guide</a> is written for it.</p>
+        </div>
+        <div>
+          <h3>Just looking</h3>
+          <p>Open a made-up <a href="https://github.com/imbue-ai/datalib/blob/main/docs/user/sample_library.md">sample library</a> in the app, or run the <a href="https://github.com/imbue-ai/datalib/blob/main/docs/user/docker.md">Docker demo</a>. Neither one touches your data.</p>
+        </div>
+      </div>
+
+      <!-- New year 2027: delete this block with the strip at the top. -->
+      <div class="plan">
+        <h3>This is the year you sort out your data</h3>
+        <ul>
+          <li class="done">Decide to get organized</li>
+          <li>Install Datalib</li>
+          <li>Connect your mail, calendar and chats</li>
+          <li>Request the <a href="https://github.com/imbue-ai/datalib/blob/main/docs/user/getting_your_data.md">exports</a> you’ve been putting off</li>
+          <li><a href="https://github.com/imbue-ai/datalib/blob/main/docs/user/backing_up.md">Back up the folder</a></li>
+        </ul>
+      </div>
+
+      <p class="small">Datalib is free and in beta. It only reads: it never changes anything in the accounts you connect. Your library will hold a lot of private data, so <a href="https://github.com/imbue-ai/datalib#read-this-before-you-point-an-agent-at-it">read this before you point an AI agent at it</a>.</p>
+    </div>
+  </section>
+
+  <section class="band star" id="feedback">
+    <div class="in">
+      <h2>Like the idea? Star it. Then tell us what’s missing.</h2>
+      <p class="lead">Datalib is open source and built in the open. Stars help other people find it. Issues decide what we fix next: a source you want, a sync that broke, a setup step that made no sense. Issues are public, so leave private data out of them.</p>
+      <div class="row">
+        <a class="btn" href="https://github.com/imbue-ai/datalib">Star Datalib on GitHub</a>
+        <a class="btn pale" href="https://github.com/imbue-ai/datalib/issues/new">Give us feedback</a>
+      </div>
+    </div>
+  </section>
+</main>
+
+<footer>
+  <div class="in">
+    <div><h3>Datalib</h3>
+      <a href="https://github.com/imbue-ai/datalib#readme">README</a>
+      <a href="https://github.com/imbue-ai/datalib#documentation">Documentation</a>
+      <a href="https://github.com/imbue-ai/datalib/releases/latest">Latest release</a>
+      <a href="https://github.com/imbue-ai/datalib/blob/main/LICENSE">MIT license</a>
+    </div>
+    <div><h3>More from Imbue</h3>
+      <a href="https://imbue.com/product/studio">Studio</a>
+      <a href="https://imbue.com">imbue.com</a>
+      <a href="https://github.com/imbue-ai">GitHub</a>
+    </div>
+    <p>Datalib is made by Imbue. This page runs no scripts and loads nothing from other sites.</p>
+  </div>
+  <svg class="mark" role="img" aria-label="Imbue"><use href="#imbue"/></svg>
+</footer>
+</body>
+</html>

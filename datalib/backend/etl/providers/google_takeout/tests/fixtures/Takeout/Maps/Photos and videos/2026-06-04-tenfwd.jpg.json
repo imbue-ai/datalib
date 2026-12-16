@@ -6,16 +6,16 @@
   "title": "Ten Forward bar",
   "description": "View from Picard's usual table",
   "geoData": {
-    "latitude": -0.1,
-    "longitude": 51.5
+    "latitude": 51.5,
+    "longitude": -0.1
   },
   "photoTakenTime": {
     "timestamp": "1780600000",
     "formatted": "Jun 4, 2026, 7:06:40 PM UTC"
   },
   "geoDataExif": {
-    "latitude": -0.1,
-    "longitude": 51.5,
+    "latitude": 51.5,
+    "longitude": -0.1,
     "altitude": 0.0
   },
   "imageViews": "1701"

@@ -101,28 +101,37 @@ per-file tables (`datalib_etl_files::export_files`).
 
 ## Problems stay in the step that found them
 
-Every store a step owns holds a `problems` table (`datalib_problems`,
-in every raw store's `SHARED_DDL`): one row per thing the step could
-not fully do to one record, with a severity, a deterministic id and a
-sweep key. The step that found a problem clears it, per record in a raw
-store. The table's index is `problems_by_scope` (`scope_kind,
-scope_key`), and a lookup for one record's rows names it. A problem's
-id names the record, the field and the reason but not where in the
-record, which moves when the record is edited. Where a record can hold
-several things that each go wrong, name the one by upstream's id for it
-(`Problem::about`), and each is a problem of its own. Problems that
-still share an id are folded into one as the store writes them
-(`datalib_problems::one_per_id`): the row says how many times and quotes
-the first few.
+**A person sees a problem as a node** (its kind is `Problem`), filed
+under what it is about: the document, the source's data, or the step that
+found it. A severity is `error` or `warning`; a finding that lost nothing
+is no problem, and what a page leaves out of itself it says on the page
+(`blocks::note`).
 
-A reader finds a step's problems in the stores directly in its folder, each read as its `main`
-commit has it, which is what the step last sealed
-(`datalib_step_problems::of_step`); a step with no store of its own
-keeps a `problems.sqlite` there instead (`docs/dev/step_protocol.md`
-§"Problems: what you could not do"). Nothing the app shows reads them
-there: it shows the nodes filed from them, below
-([`problem_mutes/README.md`](../problem_mutes/README.md) says how they are
-counted).
+Who writes the node depends on who found the problem:
+
+1. **A render** writes its own problems only as nodes: a row of
+   `datalib_nodes` and one of `problem_nodes` beside it (severity, code,
+   step, sweep key). Its store has no other record of them.
+2. **A download** knows no node's uuid, so it writes a row of its raw
+   store's `problems` table, and the source's render files a node for it.
+3. **Any other step** writes rows of the same table, in its own store or a
+   `problems.sqlite`, and the `unified_grid_and_search_index` step files
+   the nodes.
+
+### The `problems` table
+
+It is `datalib_problems`' table, in every raw store (`SHARED_DDL`) and in
+each of the stores in 3: one row per thing the step could not fully do to
+one record, with a severity, a deterministic id and a sweep key. The step
+that found a problem clears it, per record in a raw store. The table's
+index is `problems_by_scope` (`scope_kind, scope_key`), and a lookup for
+one record's rows names it. A problem's id names the record, the field
+and the reason but not where in the record, which moves when the record
+is edited. Where a record can hold several things that each go wrong,
+name the one by upstream's id for it (`Problem::about`), and each is a
+problem of its own. Problems that still share an id are folded into one
+as the store writes them (`datalib_problems::one_per_id`): the row says
+how many times and quotes the first few.
 
 A download mints its rows under its source's id, which `datalib-step`
 names once from its group (`datalib_problems::step_source`); a run first
@@ -135,13 +144,20 @@ go. Each keys its rows with a `download_problems::ProblemKey`, which only
 `//tests/fixtures:sql_scans_test` fails on a statement from any other
 package that writes a store's `problems` table
 ([`testing.md`](/docs/dev/testing.md) §"A statement that walks a whole
-table needs a reason"). A download's problem names
-only its raw entity (`<table>:<id>`, `ProblemKey::record`) and, where it knows them, the
+table needs a reason"). A download's problem names only its raw entity
+(`<table>:<id>`, `ProblemKey::record`) and, where it knows them, the
 upstream record (`upstream_entity_kind`, `upstream_id`,
-`upstream_account`). The node it is about is not stored on it, since a
-download knows no node's uuid.
+`upstream_account`).
 
-Render files each as a node (`IndexedMarkdownStore::file_download_problems`).
+Two steps keep problems under a stage no other step writes:
+`render_time_series` (`time_series`) and `render_occurrences`
+(`occurrences`). Each finds every one of them again on each run, so its
+rows replace the store's whole (`datalib_step_problems::replace`),
+keeping the stamps of the unchanged.
+
+### Where a problem is filed
+
+Render files a download's (`IndexedMarkdownStore::file_download_problems`).
 What its key is about (`download_problems::Subject`) says where:
 
 - **A record** goes under the first node its processors name for it that
@@ -152,38 +168,56 @@ What its key is about (`download_problems::Subject`) says where:
   silent** are about a run, and go under the download's step.
 - **An entry skipped for having no identity** goes under the source's data.
 
-An `info` row makes no node. Only what differs from the last filing is
-written. A record filed under a node is also in the source's
-`entity_items`, by which a reader of the `problems` rows finds that node
-(`datalib_step_problems::link`).
+An `info` row of a raw store makes no node. Only what differs from the
+last filing is written.
 
-Two steps keep problems under a stage no other step writes:
-`render_time_series`
-(`time_series`) and `render_occurrences` (`occurrences`). Each finds
-every one of them again on each run, so its rows replace the store's
-whole (`datalib_step_problems::replace`), keeping the stamps of the
-unchanged.
-
-The `unified_grid_and_search_index` step copies every step's rows into
-its `step_problems` table at the end of each run
-(`render/src/grid_index/step_problems.rs`), so a problem found since is
-not in that copy yet. Only the index's own filing reads it.
-
-It then files a node for each problem no render store files
-(`render/src/grid_index/problem_filing.rs`): those kept in a
-`problems.sqlite`, by the runner, in a time-series or occurrences store,
-and in the raw store of a source whose render the index has not read. Each
-goes under the node its `item_uuid` or its document names, else the one
-that carries its `upstream_*` names, else its source's data; one about a
-run, and one of a group with no data of its own, goes under its step.
-`problems_filed_here` lists the ones the index filed, which is how it
-knows which to take out, and which to leave when it reads a render store
-again.
+The `unified_grid_and_search_index` step files a node for each problem no
+render store does (`render/src/grid_index/problem_filing.rs`): those kept
+in a `problems.sqlite`, by the runner, in a time-series or occurrences
+store, in the raw store of a source whose render the index has not read,
+and those it finds itself, a render store it cannot read. It copies the
+rows of the first four into its `step_problems` table at the end of each
+run (`render/src/grid_index/step_problems.rs`), which only this filing
+reads. Each goes under the node its `item_uuid` or its document names,
+else the one that carries its `upstream_*` names, else its source's data;
+one about a run, and one of a group with no data of its own, goes under
+its step. `problems_filed_here` lists the ones the index filed, which is
+how it knows which to take out, and which to leave when it reads a render
+store again.
 
 A test of any read of problems seeds problems the request has no
 business with and checks the request's statements against a
 `datalib_sql_work::Budget`: the rows they walked and how often each ran
 (`unified_grid_and_search_index_tests/problems_work.rs`).
+
+### How problems are counted
+
+A red or yellow number is **how many problems a search finds**, and
+double-clicking it opens that search (`ui/src/cards/problems.ts`):
+
+- on a source, `kind:Problem source:<its id> muted:no`: the problems in
+  its data, whichever step found them;
+- on a step, `kind:Problem step:<its id> muted:no`: the problems it found.
+
+The UI asks `GET /search/groups` once for how many problems each source,
+step and severity has, and adds them up for every row and chip; a second
+ask, for the muted ones, is what the hover says. The applet turns a
+`muted:` term into the nodes filed in the Annotations app's label for
+them ([muting](../annotations/README.md#muting-a-problem),
+`applets/src/unified_grid_and_search_index/mutes.rs`), so every search
+takes it. `every_count_is_the_problems_its_search_lists` there checks
+that each number is the rows its search lists.
+
+The nodes are the index's, so both the number and the list are as of the
+last time the index ran: a problem a download finds is counted once its
+render, and then the index, have read it. A mute is a commit to a store
+under `datalib_curated/`, which the app's watch reports as `curated`;
+that, and the index moving, make the counts and every open search read
+again.
+
+What is no problem is in neither. A step's process that failed and was
+started again in the same run is a grey number beside them, counted from
+the run's metrics (`http/src/manage/problems.rs`).
 
 ## Volatile fields: split them out, don't diff them
 
@@ -587,8 +621,10 @@ generated — not on its column names.
   render, index, CAS) always rebuild, since every row is a function of
   another store. The render store also keeps a ladder
   (`open_derived_laddered`, `indexed_markdown::LADDER`) for a table it
-  can fill from what it already holds, which a store then climbs to in
-  its step's `--prepare` rather than rendering again.
+  can fill from what it already holds, or no longer wants, which a store
+  then climbs to in its step's `--prepare` rather than rendering again.
+  A rung is found by the tables and versions a store records; its indexes
+  are made and dropped on the way.
 
 ### The migration ladder
 

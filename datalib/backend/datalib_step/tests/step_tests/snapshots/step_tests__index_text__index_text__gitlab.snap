@@ -9,9 +9,9 @@ In: People
 
 # Jean-Luc Picard
 
-=== gitlab 0b75b9f9-4400-8227-bb36-855c1d6f2a2a Add Earl Grey, hot to replicator menu
+=== gitlab 0b75b9f9-4400-8227-bb36-855c1d6f2a2a Add Earl Grey, hot to replicator menu (enterprise-d/holodeck!17)
 --- chunk 0
-title: Add Earl Grey, hot to replicator menu | text: Source: GitLab
+title: Add Earl Grey, hot to replicator menu (enterprise-d/holodeck!17) | text: Source: GitLab
 In: enterprise-d/holodeck (GitLab Project)
 Project: enterprise-d/holodeck
 Merge request: 17
@@ -20,7 +20,7 @@ Author: Jean-Luc Picard
 Branch: picard/earl-grey
 Into: main
 
-Add Earl Grey, hot to replicator menu (!17)
+Add Earl Grey, hot to replicator menu (holodeck!17)
 
 *merged* — Jean-Luc Picard — `picard/earl-grey` → `main`
 
@@ -35,11 +35,9 @@ Adopted. Make it so.
 ## Worf Tue Apr 15th, 2369 at 10:30
 
 I will set the standard temperature to be served warm in case of crisis. Klingon ambassadors will not accept tepid beverages.
-## Inline comments
-### `src/replicator/menu.rs:88`
 
 --- chunk 1
-title: Add Earl Grey, hot to replicator menu | text: Source: GitLab
+title: Add Earl Grey, hot to replicator menu (enterprise-d/holodeck!17) | text: Source: GitLab
 In: enterprise-d/holodeck (GitLab Project)
 Project: enterprise-d/holodeck
 Merge request: 17
@@ -48,13 +46,15 @@ Author: Jean-Luc Picard
 Branch: picard/earl-grey
 Into: main
 
+## Inline comments
+### `src/replicator/menu.rs:88`
 ## William T. Riker Tue Apr 15th, 2369 at 10:00
 
 Use `enum Tea { EarlGrey, Chamomile, ... }` here rather than a string match — it'll catch typos at compile time.
 
-=== gitlab 0b75bad4-fe00-89aa-b8d6-b64292a15665 Holodeck safety interlock regression test
+=== gitlab 0b75bad4-fe00-89aa-b8d6-b64292a15665 Holodeck safety interlock regression test (enterprise-d/holodeck!18)
 --- chunk 0
-title: Holodeck safety interlock regression test | text: Source: GitLab
+title: Holodeck safety interlock regression test (enterprise-d/holodeck!18) | text: Source: GitLab
 In: enterprise-d/holodeck (GitLab Project)
 Project: enterprise-d/holodeck
 Merge request: 18
@@ -63,7 +63,7 @@ Author: Jean-Luc Picard
 Branch: picard/safety-regression
 Into: main
 
-Holodeck safety interlock regression test (!18)
+Holodeck safety interlock regression test (holodeck!18)
 
 *opened* — Jean-Luc Picard — `picard/safety-regression` → `main`
 
@@ -80,7 +80,7 @@ Agreed — I can wire that into the simulator harness if Data writes the asserti
 Concur. Make it so.
 
 --- chunk 1
-title: Holodeck safety interlock regression test | text: Source: GitLab
+title: Holodeck safety interlock regression test (enterprise-d/holodeck!18) | text: Source: GitLab
 In: enterprise-d/holodeck (GitLab Project)
 Project: enterprise-d/holodeck
 Merge request: 18

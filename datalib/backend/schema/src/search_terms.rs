@@ -101,6 +101,10 @@ pub enum SearchTermKind {
     /// without its angle brackets. What `id:` finds it by, beside the
     /// row's own `upstream_id`; free text never matches it.
     MessageId = 26,
+    /// What people call the row where they write about it: a pull request's
+    /// `enterprise/warp-core#1701`, and `warp-core#1701`. What `id:` finds
+    /// it by, beside the row's own `upstream_id`.
+    Reference = 27,
 }
 
 impl SearchTermKind {
@@ -152,7 +156,8 @@ impl SearchTermKind {
             | SearchTermKind::Collection
             | SearchTermKind::Camera
             | SearchTermKind::Lens
-            | SearchTermKind::MessageId => false,
+            | SearchTermKind::MessageId
+            | SearchTermKind::Reference => false,
         }
     }
 }
@@ -461,6 +466,8 @@ mod tests {
             SearchTermKind::Place,
             SearchTermKind::Camera,
             SearchTermKind::Lens,
+            SearchTermKind::MessageId,
+            SearchTermKind::Reference,
         ]
         .into_iter()
         .map(|k| (k, k.code()))
@@ -481,6 +488,8 @@ mod tests {
                 (SearchTermKind::Place, 16),
                 (SearchTermKind::Camera, 24),
                 (SearchTermKind::Lens, 25),
+                (SearchTermKind::MessageId, 26),
+                (SearchTermKind::Reference, 27),
             ]
         );
     }

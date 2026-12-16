@@ -22,7 +22,7 @@ use sqlx::sqlite::SqlitePool;
 use sqlx::Row;
 use strum::{EnumString, IntoStaticStr, VariantArray};
 
-use datalib_decided_how::DecidedHow;
+use datalib_decision::{settled_sql, DecidedHow, Decision};
 
 pub mod read;
 pub mod rules;
@@ -52,6 +52,11 @@ pub const LADDER: &[Migration] = &[
         version: 2,
         name: "every group and step target names its node",
         apply: |conn| Box::pin(config_targets_become_nodes(conn)),
+    },
+    Migration {
+        version: 3,
+        name: "a person's own annotation is reviewed when made",
+        apply: |conn| Box::pin(review_manual_annotations(conn)),
     },
 ];
 
@@ -83,6 +88,50 @@ async fn config_targets_become_nodes(conn: &mut sqlx::SqliteConnection) -> Resul
     }
     Ok(())
 }
+
+/// Rung 3: a person's own word is reviewed as it is made, in every store
+/// an agent proposes to (`datalib_decision::Decision::manual`), and the
+/// table's `CHECK` holds it to that. A row an older build wrote, or one
+/// copied from the contacts store's labels, may have no review: it gets
+/// one before the copy, which the `CHECK` would refuse it.
+async fn review_manual_annotations(conn: &mut sqlx::SqliteConnection) -> Result<()> {
+    sql!(
+        "annotations.migrate.review_manual_annotations",
+        "UPDATE annotations SET reviewed_at_utc = decided_at_utc \
+          WHERE decided_how = ? AND reviewed_at_utc IS NULL"
+    )
+    .query()
+    .bind(DecidedHow::Manual.as_str())
+    .execute(&mut *conn)
+    .await
+    .context("review the annotations a person made")?;
+    doltlite_raw::copy_into_declared(conn, ANNOTATIONS_HOLDING_A_PERSON_REVIEWED, "annotations")
+        .await
+}
+
+/// The `annotations` table as rung 3 writes it. Frozen here rather than
+/// read from `schema.rs`, so a later rung starts from the shape this one
+/// left.
+const ANNOTATIONS_HOLDING_A_PERSON_REVIEWED: &str = "CREATE TABLE IF NOT EXISTS annotations (
+    annotation_uuid TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    target TEXT NOT NULL,
+    shown_as TEXT,
+    label_uuid TEXT,
+    value INTEGER,
+    text TEXT,
+    decided_how TEXT NOT NULL,
+    agent TEXT,
+    reason TEXT,
+    confidence REAL,
+    run TEXT,
+    decided_at_utc TEXT NOT NULL,
+    reviewed_at_utc TEXT,
+    edited_at_utc TEXT,
+    tz_offset TEXT NOT NULL,
+    PRIMARY KEY (annotation_uuid),
+    CHECK (decided_how <> 'manual' OR reviewed_at_utc IS NOT NULL)
+)";
 
 /// What an annotation says.
 #[derive(
@@ -150,6 +199,9 @@ pub enum Role {
     /// A person or a sender is not spam: someone the person deals with,
     /// or a machine they want. *Hide this sender* files the sender out.
     Real,
+    /// A problem a person has seen: it counts toward nothing
+    /// (`README.md` §"Muting a problem").
+    Muted,
 }
 
 impl Role {
@@ -166,6 +218,7 @@ impl Role {
     pub fn first_name(self) -> &'static str {
         match self {
             Role::Real => "Real",
+            Role::Muted => "Muted problems",
         }
     }
 }
@@ -182,7 +235,7 @@ const BOOKMARKS_ONCE: &str = "make the label Bookmarks";
 /// The uuid of the label for `role`, minted from its name by the one rule
 /// (`docs/dev/entity_ids.md`), as the Library tree minted the contacts
 /// app's labels, so the label `real` keeps the uuid links and pins to it
-/// name. Any other label gets a fresh uuid.
+/// name. A label with no role gets a fresh uuid.
 fn role_label_uuid(role: Role) -> String {
     datalib_id::Identity::mint(
         datalib_id::IdNamespace::Contacts,
@@ -262,13 +315,8 @@ pub struct Annotation {
     pub label_role: Option<Role>,
     pub value: Option<i64>,
     pub text: Option<String>,
-    pub decided_how: DecidedHow,
-    pub agent: Option<String>,
-    pub reason: Option<String>,
-    pub confidence: Option<f64>,
-    pub run: Option<String>,
-    pub decided_at_utc: String,
-    pub reviewed_at_utc: Option<String>,
+    #[serde(flatten)]
+    pub decision: Decision,
     pub edited_at_utc: Option<String>,
     /// An agent's, waiting for a person: a suggestion, which nothing else
     /// reads until Yes.
@@ -339,8 +387,9 @@ pub struct Store {
 }
 
 impl Store {
-    /// Opens the store of `data_root` as its writer. The first open makes
-    /// the label for [`Role::Real`] and the label *Bookmarks*.
+    /// Opens the store of `data_root` as its writer. An open makes the
+    /// label of each [`Role`] that has none, and the first one the label
+    /// *Bookmarks*.
     pub async fn open(data_root: &Path) -> Result<Self> {
         let pool =
             doltlite_raw::open_curated(&store_path(data_root), DDL, StoreKind::Annotations, LADDER)
@@ -361,12 +410,14 @@ impl Store {
         let (now, tz) = now();
         let mut made = Vec::new();
         for role in Role::VARIANTS {
-            if role_label(&self.pool, *role).await?.is_none() {
+            let labels = all_labels(&self.pool).await?;
+            if labels.iter().all(|l| l.role != Some(*role)) {
+                let name = free_name(&labels, role.first_name());
                 insert_label(
                     &self.pool,
                     &LabelRow {
                         label_uuid: role_label_uuid(*role),
-                        name: role.first_name().to_string(),
+                        name: name.clone(),
                         parent_uuid: None,
                         role: Some(*role),
                         created_at_utc: now.clone(),
@@ -374,7 +425,7 @@ impl Store {
                     },
                 )
                 .await?;
-                made.push(role.first_name());
+                made.push(name);
             }
         }
         if !done_once(&self.pool, BOOKMARKS_ONCE).await? {
@@ -393,7 +444,7 @@ impl Store {
             .await?;
             record_once(&mut *tx, BOOKMARKS_ONCE, None, 1, &now, &tz).await?;
             tx.commit().await?;
-            made.push(BOOKMARKS);
+            made.push(BOOKMARKS.to_string());
         }
         if !made.is_empty() {
             self.commit(&format!("annotations: make the label {}", made.join(", ")))
@@ -585,13 +636,14 @@ impl Store {
 
     /// Files each target under the label in (`Some(true)`), out
     /// (`Some(false)`), or neither again (`None`, which removes the
-    /// filing, an agent's included). Returns how many changed.
+    /// filing, an agent's included). `shown_as` is what each target is
+    /// called, in their order, or empty. Returns how many changed.
     pub async fn file(
         &self,
         targets: &[String],
         label: &LabelRef,
         applies: Option<bool>,
-        shown_as: Option<&str>,
+        shown_as: &[Option<&str>],
     ) -> Result<Result<usize, Refused>> {
         let targets = match checked_targets(targets) {
             Ok(t) => t,
@@ -603,7 +655,8 @@ impl Store {
         };
         let value = applies.map(i64::from);
         let mut changed = 0;
-        for t in &targets {
+        for (i, t) in targets.iter().enumerate() {
+            let shown_as = shown_as.get(i).copied().flatten();
             let slot = Slot::filing(t, &label.label_uuid).shown(shown_as);
             if self.person_sets(&slot, value).await? {
                 changed += 1;
@@ -755,8 +808,11 @@ impl Store {
         let (now, tz) = now();
         let after = AnnotationRow {
             text: Some(text),
-            decided_how: DecidedHow::Manual,
-            reviewed_at_utc: Some(now.clone()),
+            decision: Decision {
+                decided_how: DecidedHow::Manual,
+                reviewed_at_utc: Some(now.clone()),
+                ..row.decision
+            },
             edited_at_utc: Some(now),
             tz_offset: tz,
             ..row
@@ -871,12 +927,15 @@ impl Store {
                         annotation_uuid: stored
                             .map(|s| s.annotation_uuid)
                             .unwrap_or(fresh.annotation_uuid),
-                        decided_how: DecidedHow::Agent,
-                        agent: Some(agent.to_string()),
-                        reason: a.reason.clone(),
-                        confidence: a.confidence,
-                        run: p.run.clone(),
-                        reviewed_at_utc: None,
+                        decision: Decision {
+                            decided_how: DecidedHow::Agent,
+                            agent: Some(agent.to_string()),
+                            reason: a.reason.clone(),
+                            confidence: a.confidence,
+                            run: p.run.clone(),
+                            reviewed_at_utc: None,
+                            ..fresh.decision
+                        },
                         ..fresh
                     };
                     upsert_row(&self.pool, &row).await?;
@@ -915,7 +974,10 @@ impl Store {
                 upsert_row(
                     &self.pool,
                     &AnnotationRow {
-                        reviewed_at_utc: Some(now.clone()),
+                        decision: Decision {
+                            reviewed_at_utc: Some(now.clone()),
+                            ..row.decision
+                        },
                         ..row
                     },
                 )
@@ -928,9 +990,12 @@ impl Store {
                             &self.pool,
                             &AnnotationRow {
                                 value,
-                                decided_how: DecidedHow::Manual,
-                                decided_at_utc: now.clone(),
-                                reviewed_at_utc: Some(now.clone()),
+                                decision: Decision {
+                                    decided_how: DecidedHow::Manual,
+                                    decided_at_utc: now.clone(),
+                                    reviewed_at_utc: Some(now.clone()),
+                                    ..row.decision
+                                },
                                 tz_offset: tz.clone(),
                                 ..row
                             },
@@ -1033,13 +1098,7 @@ impl<'a> Slot<'a> {
             label_uuid: self.label_uuid.map(str::to_string),
             value,
             text,
-            decided_how: DecidedHow::Manual,
-            agent: None,
-            reason: None,
-            confidence: None,
-            run: None,
-            decided_at_utc: now.to_string(),
-            reviewed_at_utc: Some(now.to_string()),
+            decision: Decision::manual(now),
             edited_at_utc: None,
             tz_offset: tz.to_string(),
         }
@@ -1048,7 +1107,7 @@ impl<'a> Slot<'a> {
 
 impl AnnotationRow {
     fn awaiting(&self) -> bool {
-        !rules::settled(self.decided_how, self.reviewed_at_utc.is_some())
+        self.decision.awaiting()
     }
 }
 
@@ -1070,6 +1129,15 @@ fn not_a_target(raw: &str) -> Refused {
          (datalib:contact/<uuid>, datalib:node/<uuid>, …), a handle's link (mailto:…) or a \
          handle as Datalib writes it (email:…)"
     ))
+}
+
+/// `first`, or `first 2`, … where a person's own label at the top is
+/// called that already.
+fn free_name(rows: &[LabelRow], first: &str) -> String {
+    std::iter::once(first.to_string())
+        .chain((2..).map(|n| format!("{first} {n}")))
+        .find(|name| checked_place(rows, None, name, None).is_ok())
+        .expect("one of endlessly many names is free")
 }
 
 fn checked_targets(raw: &[String]) -> Result<Vec<String>, Refused> {
@@ -1230,13 +1298,6 @@ pub(crate) async fn record_once(
     Ok(())
 }
 
-async fn role_label(pool: &SqlitePool, role: Role) -> Result<Option<LabelRow>> {
-    Ok(all_labels(pool)
-        .await?
-        .into_iter()
-        .find(|r| r.role == Some(role)))
-}
-
 pub(crate) async fn insert_label(
     conn: impl sqlx::SqliteExecutor<'_>,
     row: &LabelRow,
@@ -1284,13 +1345,14 @@ pub(crate) async fn labels_in(pool: &SqlitePool) -> Result<Vec<Label>> {
     let rows = all_labels(pool).await?;
     let counts: HashMap<String, i64> = sql!(
         "annotations.count_filings_by_label",
-        "SELECT label_uuid, COUNT(*) FROM annotations INDEXED BY annotations_by_label \
-          WHERE label_uuid IS NOT NULL AND value = 1 \
-            AND (decided_how = ? OR reviewed_at_utc IS NOT NULL) \
-          GROUP BY label_uuid"
+        concat!(
+            "SELECT label_uuid, COUNT(*) FROM annotations INDEXED BY annotations_by_label \
+              WHERE label_uuid IS NOT NULL AND value = 1 AND ",
+            settled_sql!(),
+            " GROUP BY label_uuid"
+        )
     )
     .query_as::<(String, i64)>()
-    .bind(DecidedHow::Manual.as_str())
     .fetch_all(pool)
     .await
     .context("count the filings")?
@@ -1323,7 +1385,6 @@ fn by_path(a: &[String], b: &[String]) -> std::cmp::Ordering {
 
 fn row_of(r: &sqlx::sqlite::SqliteRow) -> Result<AnnotationRow> {
     let kind: String = r.try_get("kind")?;
-    let how: String = r.try_get("decided_how")?;
     Ok(AnnotationRow {
         annotation_uuid: r.try_get("annotation_uuid")?,
         kind: AnnotationKind::parse(&kind)
@@ -1333,13 +1394,7 @@ fn row_of(r: &sqlx::sqlite::SqliteRow) -> Result<AnnotationRow> {
         label_uuid: r.try_get("label_uuid")?,
         value: r.try_get("value")?,
         text: r.try_get("text")?,
-        decided_how: DecidedHow::parse(&how).unwrap_or(DecidedHow::Agent),
-        agent: r.try_get("agent")?,
-        reason: r.try_get("reason")?,
-        confidence: r.try_get("confidence")?,
-        run: r.try_get("run")?,
-        decided_at_utc: r.try_get("decided_at_utc")?,
-        reviewed_at_utc: r.try_get("reviewed_at_utc")?,
+        decision: Decision::read(r)?,
         edited_at_utc: r.try_get("edited_at_utc")?,
         tz_offset: r.try_get("tz_offset")?,
     })
@@ -1405,13 +1460,13 @@ pub(crate) async fn upsert_row(
     .bind(&row.label_uuid)
     .bind(row.value)
     .bind(&row.text)
-    .bind(row.decided_how.as_str())
-    .bind(&row.agent)
-    .bind(&row.reason)
-    .bind(row.confidence)
-    .bind(&row.run)
-    .bind(&row.decided_at_utc)
-    .bind(&row.reviewed_at_utc)
+    .bind(row.decision.decided_how.as_str())
+    .bind(&row.decision.agent)
+    .bind(&row.decision.reason)
+    .bind(row.decision.confidence)
+    .bind(&row.decision.run)
+    .bind(&row.decision.decided_at_utc)
+    .bind(&row.decision.reviewed_at_utc)
     .bind(&row.edited_at_utc)
     .bind(&row.tz_offset)
     .execute(conn)
@@ -1461,13 +1516,7 @@ fn answered(rows: Vec<AnnotationRow>, labels: &[LabelRow]) -> Vec<Annotation> {
                 label_uuid: r.label_uuid,
                 value: r.value,
                 text: r.text,
-                decided_how: r.decided_how,
-                agent: r.agent,
-                reason: r.reason,
-                confidence: r.confidence,
-                run: r.run,
-                decided_at_utc: r.decided_at_utc,
-                reviewed_at_utc: r.reviewed_at_utc,
+                decision: r.decision,
                 edited_at_utc: r.edited_at_utc,
                 awaiting,
             }
@@ -1497,12 +1546,25 @@ pub(crate) async fn about_in(pool: &SqlitePool, targets: &[String]) -> Result<Ve
     .context("read what is said about things")?;
     let mut rows = rows_of(rows)?;
     rows.sort_by(|a, b| {
-        (&a.target, a.kind, &a.decided_at_utc).cmp(&(&b.target, b.kind, &b.decided_at_utc))
+        (&a.target, a.kind, &a.decision.decided_at_utc).cmp(&(
+            &b.target,
+            b.kind,
+            &b.decision.decided_at_utc,
+        ))
     });
     Ok(answered(rows, &all_labels(pool).await?))
 }
 
 pub(crate) async fn filed_under_in(pool: &SqlitePool, label_uuid: &str) -> Result<Vec<Annotation>> {
+    let rows = filings_under_in(pool, label_uuid).await?;
+    Ok(answered(rows, &all_labels(pool).await?))
+}
+
+/// The settled filings directly under a label, in.
+pub(crate) async fn filings_under_in(
+    pool: &SqlitePool,
+    label_uuid: &str,
+) -> Result<Vec<AnnotationRow>> {
     let rows = sql!(
         "annotations.list_filings_under_label",
         "SELECT annotation_uuid, kind, target, shown_as, label_uuid, value, text, decided_how, agent, \
@@ -1517,11 +1579,10 @@ pub(crate) async fn filed_under_in(pool: &SqlitePool, label_uuid: &str) -> Resul
     .fetch_all(pool)
     .await
     .context("list what is filed under a label")?;
-    let rows: Vec<AnnotationRow> = rows_of(rows)?
+    Ok(rows_of(rows)?
         .into_iter()
         .filter(|r| !r.awaiting())
-        .collect();
-    Ok(answered(rows, &all_labels(pool).await?))
+        .collect())
 }
 
 /// Every row, as stored: what a search reads beside the index, and what
@@ -1548,12 +1609,14 @@ pub(crate) async fn suggestions_in(pool: &SqlitePool) -> Result<Vec<Annotation>>
         .into_iter()
         .filter(AnnotationRow::awaiting)
         .collect();
-    rows.sort_by(|a, b| match (a.confidence, b.confidence) {
-        (Some(a), Some(b)) => a.total_cmp(&b),
-        (Some(_), None) => std::cmp::Ordering::Less,
-        (None, Some(_)) => std::cmp::Ordering::Greater,
-        (None, None) => a.target.cmp(&b.target),
-    });
+    rows.sort_by(
+        |a, b| match (a.decision.confidence, b.decision.confidence) {
+            (Some(a), Some(b)) => a.total_cmp(&b),
+            (Some(_), None) => std::cmp::Ordering::Less,
+            (None, Some(_)) => std::cmp::Ordering::Greater,
+            (None, None) => a.target.cmp(&b.target),
+        },
+    );
     Ok(answered(rows, &all_labels(pool).await?))
 }
 
@@ -1564,7 +1627,11 @@ pub(crate) async fn recent_in(pool: &SqlitePool, limit: u32) -> Result<Vec<Annot
         .filter(|r| !r.awaiting())
         .collect();
     rows.sort_by(|a, b| {
-        let at = |r: &AnnotationRow| r.edited_at_utc.clone().unwrap_or(r.decided_at_utc.clone());
+        let at = |r: &AnnotationRow| {
+            r.edited_at_utc
+                .clone()
+                .unwrap_or(r.decision.decided_at_utc.clone())
+        };
         at(b).cmp(&at(a))
     });
     rows.truncate(limit as usize);

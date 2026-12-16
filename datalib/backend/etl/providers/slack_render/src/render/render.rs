@@ -32,12 +32,12 @@ use datalib_etl_render::pages::{PageSize, RenderUnitPages};
 use datalib_etl_render::title::first_line_name;
 use datalib_etl_slack::ingest::schema_raw::SlackAttachmentRow;
 use datalib_schema::data_nodes::{DataNodeRow, Lineage};
-use datalib_schema::problems::{Problem, Reason, Severity};
+use datalib_schema::problems::{Problem, Reason};
 use datalib_schema::providers::Provider;
 
 /// Bump when what this crate writes for a document changes, so that the
 /// documents already stored are rendered again.
-pub const RENDER_VERSION: u32 = 33;
+pub const RENDER_VERSION: u32 = 34;
 
 pub const SOURCE_LABEL: &str = "Slack";
 
@@ -278,11 +278,13 @@ fn build_chat(
             item
         })
         .collect();
-    note_what_is_not_shown(&not_shown, &mut items);
 
     // A thread is named for its first line.
     let name = first_line_name(&blocks::words(&items[root_at].text).text)
         .unwrap_or_else(|| "(empty thread)".to_string());
+    for (item, parts) in items.iter_mut().zip(&not_shown) {
+        say_what_is_not_shown(item, parts);
+    }
 
     NormalizedChat {
         named_after,
@@ -498,6 +500,7 @@ fn people_cards(source_id: &str, shared: &Shared, people: &DataNodeRow) -> Vec<C
             let mut contact = user.contact(source_id)?;
             contact.account = Some(user.user_id.as_str()) == self_user_id;
             Some(ContactDoc {
+                differs_in: Vec::new(),
                 doc_uuid: ids::user(source_id, &user.team_id, &contact.key).uuid,
                 contact,
                 group_label: "People".to_string(),
@@ -522,43 +525,15 @@ pub fn people_profile() -> ContactRenderProfile {
     }
 }
 
-/// One row a document, on the first message holding a part nothing draws
-/// (`not_shown`, each message's), naming the kinds. At `info`: it shows on
-/// the page, and is no fault of the sync.
-fn note_what_is_not_shown(not_shown: &[Vec<String>], items: &mut [NormalizedChatItem]) {
-    let holding: Vec<usize> = (0..not_shown.len())
-        .filter(|&i| !not_shown[i].is_empty())
-        .collect();
-    let (Some(&first), count) = (holding.first(), holding.len()) else {
+/// What a message holds that nothing draws (`cards::says`), said under it:
+/// what is missing is missing from this page, and is no fault of the sync.
+fn say_what_is_not_shown(item: &mut NormalizedChatItem, not_shown: &[String]) {
+    if not_shown.is_empty() {
         return;
-    };
-    let mut kinds: Vec<&str> = Vec::new();
-    for kind in holding.iter().flat_map(|&i| &not_shown[i]) {
-        if !kinds.contains(&kind.as_str()) {
-            kinds.push(kind);
-        }
     }
-    let field = if kinds.iter().all(|k| k.ends_with(" block")) {
-        "blocks"
-    } else {
-        "attachments"
-    };
-    let (many, hold) = if count == 1 {
-        ("message", "holds")
-    } else {
-        ("messages", "hold")
-    };
-    items[first].problems.push(
-        Problem::explained(
-            Reason::UncoveredType,
-            Some(field.to_string()),
-            &format!(
-                "{count} {many} here {hold} what is not shown: {}",
-                kinds.join(", ")
-            ),
-        )
-        .severity(Severity::Info),
-    );
+    let parts = not_shown.join(", ");
+    item.text
+        .push(blocks::note(format!("Not shown here: {parts}.")));
 }
 
 fn build_item(
@@ -938,11 +913,11 @@ mod reaction_tests {
         );
     }
 
-    /// A document says which parts of its messages nothing draws, once,
-    /// on the first message holding one; a forward or a bot's section is
+    /// A message says under it which of its parts nothing draws, and a
+    /// thread is not named for that line; a forward or a bot's section is
     /// drawn and says nothing.
     #[test]
-    fn a_document_names_what_its_messages_hold_that_is_not_shown() {
+    fn a_message_names_what_it_holds_that_is_not_shown() {
         let with = |raw: Value| Message {
             raw_json: raw,
             ..reacted(json!([]))
@@ -970,13 +945,14 @@ mod reaction_tests {
         };
         let chat = build_chat(&lookups, "slack/ingest", &render_unit, "src");
         let items = &chat.render_units[0].items;
-        let rows: Vec<usize> = items.iter().map(|item| item.problems.len()).collect();
-        assert_eq!(rows, [0, 1, 0, 0, 0], "one row a document");
-        let row = &items[1].problems[0];
-        assert_eq!(row.severity, Some(Severity::Info));
+        assert!(items.iter().all(|item| item.problems.is_empty()));
         assert_eq!(
-            row.sample,
-            "2 messages here hold what is not shown: call block, attachment with nothing to show"
+            datalib_etl_render::blocks::draw(&items[1].text),
+            "Engage.\n\n*Not shown here: call block.*\n\n"
+        );
+        assert_eq!(
+            datalib_etl_render::blocks::draw(&items[4].text),
+            "Engage.\n\n*Not shown here: attachment with nothing to show.*\n\n"
         );
         assert_eq!(
             datalib_etl_render::blocks::draw(&items[2].text),

@@ -19,7 +19,7 @@ use datalib_etl::stop::StopFlag;
 use datalib_etl_render::indexed_markdown::{self, IndexKeys, IndexedMarkdownStore};
 use datalib_runtime::layout;
 #[cfg(test)]
-use datalib_search_index::text::{self, Piece, INDEX_TEXT_VERSION};
+use datalib_search_index::text::{self, Piece};
 use datalib_search_index::{
     ChunkedDoc, FiledChunk, Index, IndexDoc, IndexKey, InferenceCache, OwedChunk, ReadAt,
 };
@@ -1547,13 +1547,11 @@ mod tests {
         let held = indexed(root).await;
         assert_eq!(
             held["d-tea"],
-            IndexKey {
-                text_hash_blake3: datalib_etl_render::section::text_hash_blake3(
-                    None,
-                    &tea.sections
-                ),
-                text_version: INDEX_TEXT_VERSION,
-            }
+            IndexKey::drawn_now_of(
+                &datalib_etl_render::section::text_hash_blake3(None, &tea.sections),
+                None,
+                &[],
+            )
         );
 
         assert_eq!(update(root).await, Done::default(), "nothing changed");
@@ -1806,6 +1804,25 @@ mod tests {
     fn ran_named(ran: &[datalib_sql_work::Ran], name: &str) -> usize {
         let tag = format!("/* sql:{name} */");
         ran.iter().filter(|r| r.sql.starts_with(&tag)).count()
+    }
+
+    /// A pull request closed, or a title that changed, with every word of
+    /// the document as it was.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_document_whose_front_matter_alone_changed_is_indexed_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let titled = |title: &str| RenderedDocument {
+            front: datalib_etl_render::front_matter::Front::new().name("title", title),
+            ..rendered_doc("d1", thread("Engage."))
+        };
+        commit(root, &[titled("Ten Forward")], &[]);
+        update(root).await;
+        assert_eq!(answers(root, &["holodeck"]).await, [vec![]]);
+
+        commit(root, &[titled("Ten Forward (holodeck)")], &[]);
+        update(root).await;
+        assert_eq!(answers(root, &["holodeck"]).await[0].len(), 1);
     }
 
     /// A new version of the index text owes every document: the step

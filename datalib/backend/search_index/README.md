@@ -115,7 +115,10 @@ author line a message is drawn with) and a uuid of its own, holds words,
 and is not named by an earlier node or by the document; every section
 before the first such one is the document's own node, named by its
 `document_uuid`, and a section that starts no node stays with the node
-before it. A document with no sections is one empty node.
+before it. A document with no sections is one empty node. The render
+store hands a document's `Opening` (its title and what comes before its
+first part) to the index under the document's uuid, so a hit there lands
+on the document, not on the `Opening` (`KeptSection::found_as`).
 
 **Each node has a hash** (`IndexNode::hash`): the blake3 of everything
 that makes up its keyword rows and its chunks' prompts, which is its
@@ -143,10 +146,11 @@ it on purpose.** Each has one row per document, with its source, text
 hash and text version, and while every source's `embed` is current the
 two agree row for row. The text hash is the rendering's
 `node_renders.text_hash_blake3` (each piece's text and the node it is
-the body of) hashed with the names of the places the
-document sits in (`IndexKey::drawn_now_at`), since its text's `In:` line
-names them: a document moved or whose folder is renamed is drawn again
-though its rendering did not change. They record different things: `search_documents`
+the body of) hashed with its front matter and the
+names of the places the document sits in (`IndexKey::drawn_now_of`),
+since its title and facts come from the first and its text's `In:` line
+from the second: a pull request closed, or a document whose folder is
+renamed, is drawn again though its pieces did not change. They record different things: `search_documents`
 is the rendering the keyword index holds, and `search_chunked` is the
 rendering an `embed` cut the chunks beside it from. The cache cannot
 read the second from the first:
@@ -184,7 +188,9 @@ body. A section is filed under its node (`search_nodes`), as its
 `part`, so a node's rows are dropped and written without touching
 another's. The title is on a document's first section: the `title` its
 renderer put in `node_renders.front` where it wrote one (a name it cut, whole), else its
-row's name (`text::title`).
+row's name (`text::title`). It is the document's own all the same: where a
+filter drops that first message and keeps the document's row, the title still
+finds it.
 
 Every word typed is required, each quoted, so none is matched as a
 prefix (`fts5_query` in `unified_grid_and_search_index/src/hits/lex.rs`).

@@ -85,6 +85,7 @@ a banner saying how current it is:
 | `datalib/reader/` | `imbue-datalib-reader` on PyPI |
 | `tests/fixtures/` | the TNG library every source is tested on |
 | `examples/` | libraries built from a story with the same tools |
+| `site/` | the landing page on GitHub Pages ([`site/README.md`](site/README.md)) |
 | `third-party/` | vendored upstream code |
 
 **There is no list of crates: each one's `//!` header says what it is
@@ -338,7 +339,9 @@ with `strum`'s `EnumString`, `IntoStaticStr` and `VariantArray`, an
 `as_str`, and a `parse` that returns `Option`: a store written by a newer
 build can name a value this one lacks. Copy `RunState`
 (`supervisor_store/src/run_state.rs`), and test that strum and serde
-agree. **Bind** the value in SQL. There may already be one:
+agree. **Bind** the value in SQL. A `CHECK`, which cannot bind, is
+written once beside the enum (`datalib_decision::decision_columns!`).
+There may already be one:
 
 ```sh
 git grep -n -A6 VariantArray -- '*.rs'

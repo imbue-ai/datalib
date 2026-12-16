@@ -858,19 +858,6 @@ export async function fetchSearch(
   return r;
 }
 
-/// Mutes or unmutes problems, by their nodes' uuids. A muted problem is
-/// still found by a search, and counts toward nothing: not a Manage row's
-/// count, not the Dashboard's Needs you.
-export async function muteProblems(uuids: string[], muted: boolean): Promise<void> {
-  const url = `${UNIFIED_GRID_AND_SEARCH_INDEX}/problems/mute`;
-  const r = await fetch(url, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ uuids, muted }),
-  });
-  if (!r.ok) throw new Error(`POST ${url} → ${r.status}: ${await r.text()}`);
-}
-
 /// One group of a table's rows: its value in each grouped column, how
 /// many rows it holds, and its newest row, which its labels are read from.
 export type RowGroup<Row> = { values: (string | null)[]; count: number; sample: Row };

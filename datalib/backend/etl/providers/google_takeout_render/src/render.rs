@@ -1,9 +1,10 @@
-//! Render the Takeout feeds into markdown via the shared chat renderer:
-//! a document per Google Chat space, Google Voice conversation and
-//! activity feed (Gemini, YouTube, Google Maps — see [`crate::feeds`]),
-//! and per Saved list, My Maps map and Play Books book ([`crate::pages`]).
+//! Render what the export holds: through the shared chat renderer, a
+//! document per Google Chat space, Google Voice conversation and activity
+//! feed (Gemini, YouTube, Maps photos: [`crate::feeds`]), and per My Maps
+//! map and Play Books book ([`crate::pages`]); as documents of their own
+//! shape, the Maps reviews, starred places and lists ([`crate::maps`]).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::Path;
 
 use anyhow::{Context, Result};
@@ -18,14 +19,15 @@ use datalib_etl_chat_common::types::{
 use datalib_etl_chat_common::{render_batched, ChatBlobs};
 use datalib_etl_render::blocks::{self, strong, text, Block};
 use datalib_etl_render::grid_index::RenderedDocument;
-use datalib_etl_render::inputs::{Inputs, RawRange};
+use datalib_etl_render::inputs::{changed_rows, keys_reading, Inputs, RawRange, RenderUnit};
 use datalib_handle::Handle;
 use datalib_schema::data_nodes::DataNodeRow;
 use datalib_schema::problems::Problem;
 use serde_json::Value;
 
-use crate::feeds::{self, Row};
-use crate::{chat, gemini, ids, maps, pages, youtube};
+use crate::feeds::{self, FileRow, Row};
+use crate::maps::{self, MapsRows};
+use crate::{chat, gemini, ids, maps_photos, pages, youtube};
 
 use datalib_etl_google_takeout::ingest::google_voice::schema_raw::VoiceAttachmentRow;
 use datalib_etl_google_takeout::ingest::{db_path_for, RawDb};
@@ -34,7 +36,7 @@ use datalib_sql::{sql_id, Sql};
 
 /// Bump when what this crate writes for a document changes, so that the
 /// documents already stored are rendered again.
-pub const RENDER_VERSION: u32 = 18;
+pub const RENDER_VERSION: u32 = 21;
 
 fn profile() -> RenderProfile {
     RenderProfile {
@@ -99,12 +101,15 @@ struct Loaded {
     watches: Vec<Row>,
     subscriptions: Vec<Row>,
     reviews: Vec<Row>,
-    saved: Vec<Row>,
+    starred: Vec<Row>,
     photos: Vec<Row>,
-    saved_lists: Vec<pages::FileRow>,
-    placemarks: Vec<pages::FileRow>,
-    book_entries: Vec<pages::FileRow>,
+    saved_lists: Vec<FileRow>,
+    placemarks: Vec<FileRow>,
+    book_entries: Vec<FileRow>,
     scan: datalib_etl::doltlite_raw::DiffScan,
+    /// The rows of [`maps::TABLES`] that changed since the cursor; `None`
+    /// when nothing can say.
+    maps_changed: Option<HashMap<String, HashSet<String>>>,
 }
 
 /// What one render pass did: the render units to declare and the commit read.
@@ -195,22 +200,44 @@ fn render_open(
     blob_bytes: u64,
 ) -> Result<RenderOutcome> {
     let pin = db.pin().expect("a reader is pinned at open").clone();
-    let (all_chats, scan) = {
-        let l = block_on(load(db, range.cursor, &pin))?;
+    let (all_chats, maps_docs, scan) = {
+        let l = block_on(load(db, range, &pin))?;
         let mut all_chats = chat::build(source_id, &l.messages, &l.groups, &l.users);
         all_chats.extend(build_voice_chats(source_id, &l.voice_messages));
         all_chats.extend(gemini::build(source_id, &l.gemini));
         all_chats.extend(youtube::build_history(source_id, &l.watches));
         all_chats.extend(youtube::build_subscriptions(source_id, &l.subscriptions));
-        all_chats.extend(maps::build(source_id, &l.reviews, &l.saved, &l.photos));
-        all_chats.extend(pages::saved_lists(source_id, &l.saved_lists));
+        all_chats.extend(maps_photos::build(source_id, &l.photos));
         all_chats.extend(pages::my_maps(source_id, &l.placemarks));
         all_chats.extend(pages::play_books(source_id, &l.book_entries));
-        (all_chats, l.scan)
+        let maps_rows = MapsRows {
+            reviews: &l.reviews,
+            starred: &l.starred,
+            list_entries: &l.saved_lists,
+        };
+        let render = range.narrow(l.scan.render.as_ref());
+        // A list reads a review or a starred place by its Google id, so
+        // which list a new one belongs in is known once the list is built.
+        let wanted = |unit: &RenderUnit| match (&render, &l.maps_changed) {
+            (Some(keys), Some(changed)) => {
+                keys.contains(&unit.key)
+                    || !keys_reading(changed, [(unit.key.as_str(), unit.inputs.as_slice())])
+                        .is_empty()
+            }
+            _ => true,
+        };
+        let maps_docs =
+            (!maps_rows.is_empty()).then(|| maps::documents(source_id, maps_rows, &wanted));
+        (all_chats, maps_docs, l.scan)
     };
     let mut products: Vec<DataNodeRow> = all_chats
         .iter()
         .flat_map(|c| c.containers.iter().cloned())
+        .chain(
+            maps_docs
+                .as_ref()
+                .map(|_| product_node(source_id, maps::PRODUCT)),
+        )
         .collect();
     products.sort_by(|a, b| a.uuid.cmp(&b.uuid));
     products.dedup_by(|a, b| a.uuid == b.uuid);
@@ -249,6 +276,10 @@ fn render_open(
     for feed in feed_chats {
         render_as(&feeds::profile(&feed.id), std::slice::from_ref(&feed))?;
     }
+    for (render_unit, document) in maps_docs.into_iter().flatten() {
+        on_doc_complete(document)?;
+        outcome.render_units.push(render_unit);
+    }
     Ok(outcome)
 }
 
@@ -266,7 +297,7 @@ fn block_on<F: std::future::Future>(f: F) -> F::Output {
     tokio::task::block_in_place(|| tokio::runtime::Handle::current().block_on(f))
 }
 
-async fn load(db: &RawDb, cursor: Option<&str>, pin: &datalib_etl::pin::Pin) -> Result<Loaded> {
+async fn load(db: &RawDb, range: RawRange<'_>, pin: &datalib_etl::pin::Pin) -> Result<Loaded> {
     Ok(Loaded {
         messages: db.load_payloads_with_id("chat_messages").await?,
         // (dir name, group_info payload) — the directory name carries the
@@ -278,12 +309,13 @@ async fn load(db: &RawDb, cursor: Option<&str>, pin: &datalib_etl::pin::Pin) -> 
         watches: load_rows(db, "youtube_watch_history", Dated::Yes).await?,
         subscriptions: load_rows(db, "youtube_subscriptions", Dated::No).await?,
         reviews: load_rows(db, "maps_reviews", Dated::Yes).await?,
-        saved: load_rows(db, "maps_saved_places", Dated::Yes).await?,
+        starred: load_rows(db, "maps_saved_places", Dated::Yes).await?,
         photos: load_rows(db, "maps_photos", Dated::Yes).await?,
         saved_lists: load_file_rows(db, "maps_saved_lists", Dated::No).await?,
         placemarks: load_file_rows(db, "my_maps_placemarks", Dated::No).await?,
         book_entries: load_file_rows(db, "play_books_annotations", Dated::Yes).await?,
-        scan: scan_diff(db.pool(), cursor, pin).await?,
+        scan: scan_diff(db.pool(), range.cursor, pin).await?,
+        maps_changed: changed_rows(db.pool(), range, pin, maps::TABLES).await?,
     })
 }
 
@@ -319,11 +351,7 @@ async fn load_rows(db: &RawDb, table: &'static str, dated: Dated) -> Result<Vec<
 }
 
 /// A table whose rows each name the export file they came from.
-async fn load_file_rows(
-    db: &RawDb,
-    table: &'static str,
-    dated: Dated,
-) -> Result<Vec<pages::FileRow>> {
+async fn load_file_rows(db: &RawDb, table: &'static str, dated: Dated) -> Result<Vec<FileRow>> {
     let when = match dated {
         Dated::Yes => "occurred_at",
         Dated::No => "NULL",
@@ -344,7 +372,7 @@ async fn load_file_rows(
                 Some(p) => serde_json::from_str(&p).with_context(|| format!("{table} {id}"))?,
                 None => Value::Null,
             };
-            Ok(pages::FileRow {
+            Ok(FileRow {
                 row: Row { id, payload, when },
                 file,
             })
@@ -359,9 +387,11 @@ fn is_voice(chat_id: &str) -> bool {
 /// Which conversations a new or changed row maps to: a Google Chat
 /// message names its space (the first segment of its id), a group's
 /// members the spaces of the messages filed under it, a Google Voice
-/// message or attachment its conversation, an activity row its feed. Everything a rendered
-/// conversation read is declared, so this only has to catch what the
-/// declarations cannot — rows that were not there to declare.
+/// message or attachment its conversation, an activity row its feed.
+/// Maps' reviews, starred places and lists are [`Loaded::maps_changed`]'s.
+/// Everything a rendered conversation read is declared, so this only has
+/// to catch what the declarations cannot — rows that were not there to
+/// declare.
 async fn scan_diff(
     pool: &sqlx::SqlitePool,
     cursor: Option<&str>,
@@ -424,20 +454,10 @@ async fn scan_diff(
                     SELECT 'feed:youtube_subscriptions' FROM dolt_diff_youtube_subscriptions
                      WHERE from_ref = ?1 AND to_ref = ?2 AND diff_type != 'unchanged'
                     UNION
-                    SELECT 'feed:maps' FROM dolt_diff_maps_reviews
-                     WHERE from_ref = ?1 AND to_ref = ?2 AND diff_type != 'unchanged'
-                    UNION
-                    SELECT 'feed:maps' FROM dolt_diff_maps_saved_places
-                     WHERE from_ref = ?1 AND to_ref = ?2 AND diff_type != 'unchanged'
-                    UNION
                     SELECT 'feed:maps' FROM dolt_diff_maps_photos
                      WHERE from_ref = ?1 AND to_ref = ?2 AND diff_type != 'unchanged'
                     UNION
                     SELECT 'feed:maps' FROM dolt_diff_maps_photo_files
-                     WHERE from_ref = ?1 AND to_ref = ?2 AND diff_type != 'unchanged'
-                    UNION
-                    SELECT 'feed:saved_list:' || coalesce(to_file, from_file)
-                      FROM dolt_diff_maps_saved_lists
                      WHERE from_ref = ?1 AND to_ref = ?2 AND diff_type != 'unchanged'
                     UNION
                     SELECT 'feed:my_map:' || coalesce(to_file, from_file)

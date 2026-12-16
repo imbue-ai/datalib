@@ -83,6 +83,23 @@ expression: source.render()
   from: me:self
   author: Me
   upstream_id: 6151578d-5375-56bb-ad36-218693bf6747
+00000000-0000-82b9-9b02-646a2242f97b  Google Maps List
+  from: me:self
+  title: Starred places
+  author: Me
+00000000-0000-8b85-b36a-736701705046  Opening
+019b8805-3000-8dc7-83a2-b52d9473a0b6  Google Maps Saved Place
+  from: me:self
+  author: Me
+  upstream_id: fe379d99-b862-59fa-9d48-592b707d87d8
+019c5b29-ec00-8402-b0a9-1e1af476e5b1  Google Maps Saved Place
+  from: me:self
+  author: Me
+  upstream_id: 51034cf7-33c6-51fe-9c45-9c0106f1d4d1
+019ca869-5000-8c1e-8c4a-e9f5104df6a9  Google Maps Saved Place
+  from: me:self
+  author: Me
+  upstream_id: 094836b7-d04c-578b-b901-175d54feca38
 00000000-0000-834d-9821-4417ae4affd7  Google Voice Conversation
   title: Group Conversation
   participant: tel:+12025550101
@@ -114,33 +131,9 @@ expression: source.render()
   from: me:self
   author: Me
   upstream_id: 8646d607-fae9-5dad-aac6-69006b1467ca
-00000000-0000-84b4-80af-50ab120b27f4  Google Maps Activity
-  title: Google Maps
+00000000-0000-84b4-80af-50ab120b27f4  Google Maps Photos
+  title: Photos and videos
   author: Me
-019b8805-3000-86e6-9960-620c35b8c1b8  Google Maps Saved Place
-  from: me:self
-  author: Me
-  upstream_id: f5507805-d439-500d-a5ba-3b8f620f294c
-019c5b29-ec00-8402-b0a9-1e1af476e5b1  Google Maps Saved Place
-  from: me:self
-  author: Me
-  upstream_id: 51034cf7-33c6-51fe-9c45-9c0106f1d4d1
-019ca869-5000-8c1e-8c4a-e9f5104df6a9  Google Maps Saved Place
-  from: me:self
-  author: Me
-  upstream_id: 094836b7-d04c-578b-b901-175d54feca38
-019d7bfb-e900-8689-b06f-03ee09f0819c  Google Maps Review
-  from: me:self
-  author: Me
-  upstream_id: b92ef672-05ef-56d4-a848-848ed17f9e72
-019de88f-5200-8106-81bc-0461c67fa1d5  Google Maps Review
-  from: me:self
-  author: Me
-  upstream_id: 8966bb64-3f48-5579-af63-74d8b2801abc
-019e8ef6-cec0-89e5-9c9f-538486290dbd  Google Maps Review
-  from: me:self
-  author: Me
-  upstream_id: b5f59249-a271-5744-8e83-440d7a2a3922
 019e941d-2ac0-8086-8756-df018957d9d2  Google Maps Photo
   from: me:self
   author: Me
@@ -177,19 +170,18 @@ expression: source.render()
   from: email:data@enterprise.starfleet
   author: Data
 00000000-0000-885c-86c6-d4a3cb9a45c2  Google Maps List
+  from: me:self
   title: Away team favourites
   author: Me
-00000000-0000-8f2d-8a6d-e1c18031f808  Description
+00000000-0000-80ba-8a6e-7d0445acfc45  Opening
+00000000-0000-8ca1-8efa-122f379051ef  Google Maps Saved Item
   from: me:self
   author: Me
-00000000-0000-8527-9614-6e93f69d454f  Google Maps Saved Item
+  upstream_id: 9acdafcc-0db3-57b3-87f2-7ef0ea3a4349
+00000000-0000-85fc-9ebb-4583be121858  Google Maps Saved Item
   from: me:self
   author: Me
-  upstream_id: 547e266e-8044-526c-b3fa-6495f8da2b18
-00000000-0000-8b15-b2ef-f4042d79f39c  Google Maps Saved Item
-  from: me:self
-  author: Me
-  upstream_id: a1679868-1302-5971-b7e9-a8d16322696b
+  upstream_id: e5fb99da-df7b-5331-b964-86a558f50b5b
 00000000-0000-886c-849f-4206f438cee1  Play Books Book
   title: Tales of the Picard Maneuver
   author: Me
@@ -265,16 +257,18 @@ expression: source.render()
   author: +12025550147
   upstream_id: 3212ee27-e813-587e-bb81-80a38e301f76
 00000000-0000-8c4c-ac1c-6428fa2456b3  Google Maps List
+  from: me:self
   title: Shore leave
   author: Me
-00000000-0000-8589-a64c-07977753e9d7  Google Maps Saved Item
+00000000-0000-821e-a340-38a59aa7aa88  Opening
+00000000-0000-8d5a-a527-e0def2490afc  Google Maps Saved Item
   from: me:self
   author: Me
-  upstream_id: 7fa2ade8-9f1b-5f86-93fe-9d04580cd8bf
-00000000-0000-8558-8d0e-597e27582a57  Google Maps Saved Item
+  upstream_id: 5924dde4-a627-5861-a582-7d725740e426
+00000000-0000-8ed5-83f8-b2ba92cb53d8  Google Maps Saved Item
   from: me:self
   author: Me
-  upstream_id: 8eaa4973-cb2d-5049-a9a4-39ae3ccdf702
+  upstream_id: 58e68466-09b2-5752-b915-fcf63193fd8f
 00000000-0000-8991-b7f0-ebe11cfa469d  Google Maps Saved Item
   from: me:self
   author: Me
@@ -297,6 +291,8 @@ expression: source.render()
   participant: email:data@enterprise.starfleet
   participant: email:guinan@tenforward.example
   participant: email:riker@enterprise.starfleet
+00000000-0000-834e-9bf5-2eadd73182c9  Problem
+00000000-0000-8975-a3d0-ab81ff50c011  Problem
 019573e8-ee00-8ccc-bca0-7b369a4046d2  Google Chat Message
   from: email:guinan@tenforward.example
   author: Guinan
@@ -333,3 +329,18 @@ expression: source.render()
   to: me:self
   author: Reginald E Barclay
   upstream_id: 56f58160-a9a8-550a-8b79-0c03bce27c1c
+019d7bfb-e900-8c1a-ac59-68c305cf0bb0  Google Maps Review
+  from: me:self
+  title: Unnamed place
+  author: Me
+  upstream_id: 88115d71-6314-5a65-a975-a8c83c0badac
+019de88f-5200-8217-b99b-9bb64b57e86e  Google Maps Review
+  from: me:self
+  title: Resort Lounge
+  author: Me
+  upstream_id: 377d15dd-d0ee-559a-bba1-8cfc297cd035
+019e8ef6-cec0-865d-8c5e-ee0ba8fe30da  Google Maps Review
+  from: me:self
+  title: Ten Forward
+  author: Me
+  upstream_id: a19c612a-a761-5b67-aa2b-0d3a3f827028

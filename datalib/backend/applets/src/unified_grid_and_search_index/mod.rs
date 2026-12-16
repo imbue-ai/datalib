@@ -45,13 +45,14 @@ use datalib_etl_render::indexed_markdown::{DocumentPage, PageAsk};
 use datalib_etl_render::layout::Node;
 use datalib_etl_render::order_key::OrderKey;
 use datalib_schema::datalib_nodes::{DatalibNode, DatalibNodeColumn};
+use datalib_search_index::{Kept, KeptDocuments};
 use datalib_unified_grid_and_search_index::grid_columns::GridColumn;
 use datalib_unified_grid_and_search_index::group::Within;
 use datalib_unified_grid_and_search_index::hits::index_state::{DocReport, IndexStamp};
 use datalib_unified_grid_and_search_index::hits::{GridIndex, IndexSummary};
 use datalib_unified_grid_and_search_index::kind_columns::{self, RowValue};
 use datalib_unified_grid_and_search_index::query::{parse_query, ParsedQuery, Semantic};
-use datalib_unified_grid_and_search_index::repo::{DocRow, DynIndexRepo, EdgeRowOut};
+use datalib_unified_grid_and_search_index::repo::{DocRow, DynIndexRepo, EdgeRowOut, MatchingRows};
 use datalib_unified_grid_and_search_index::search::SearchRow;
 use datalib_unified_grid_and_search_index::sort::{newest_first_by_date, Sort};
 use datalib_unified_grid_and_search_index::view;
@@ -80,9 +81,6 @@ struct Index {
     grid_sources: Arc<tokio::sync::Mutex<Option<GridSources>>>,
     /// Turns for `/sql`'s queries, [`sql::AT_ONCE`] at a time.
     sql_slots: Arc<tokio::sync::Semaphore>,
-    /// The problems a person muted: this applet is the store's one
-    /// writer (`problem_mutes/README.md`).
-    mutes: mutes::Mutes,
     /// The folders and links a person keeps under *Home*: this applet is
     /// the store's one writer (`home/README.md`).
     home: home::Home,
@@ -109,7 +107,6 @@ impl Index {
             keyed: Arc::default(),
             grid_sources: Arc::default(),
             sql_slots: Arc::new(tokio::sync::Semaphore::new(sql::AT_ONCE)),
-            mutes: mutes::Mutes::new(&root),
             home: home::Home::new(&root),
             repo: Arc::new(repo),
             root,
@@ -224,14 +221,6 @@ pub fn serve(socket: PathBuf, params: &serde_json::Value) -> Result<()> {
         let models = models::ModelGate::new(&root, datalib_embedding_models::models_dir());
         models.warm();
         let state = Index::open(root, models.clone(), EMBED_DEADLINE).await?;
-        // Here and not in `Index::open`, which `search_once` and
-        // `tree_once` share: they must not take the store's writer lock
-        // from the app serving the same root. A failure costs the searches
-        // that ask `muted:`, the counts of problems among them, and each
-        // says so.
-        if let Err(e) = state.mutes.open_at_start().await {
-            tracing::error!(error = %format!("{e:#}"), "could not open the mutes store");
-        }
         tokio::spawn(warm::keep_warm(state.clone(), models, params));
         let listener = crate::listen(&socket)?;
         // Outermost, so every route is behind it, `/health` included.
@@ -271,7 +260,6 @@ fn routes() -> Router<Index> {
         .route("/cells/{z}/{x}/{y}", get(tiles::handler))
         .route("/embedding_map", get(map::handler))
         .route("/embedding_map/matches", get(map::matches_handler))
-        .route("/problems/mute", post(mutes::handler))
         .route("/doc/{document_uuid}", get(document))
         // The route's first name, which agents and scripts were taught.
         .route("/chat/{document_uuid}", get(document))
@@ -798,29 +786,26 @@ async fn groups_handler(
     Json(out)
 }
 
-/// The groups of a search: over the search's ranking for free text, else over
-/// every row its structured terms match.
+/// The groups of a search: of the rows its ranking shows for free text, as
+/// a page of one group is cut ([`search_results`]), else of every row its
+/// structured terms match.
 async fn group_list(
     s: &Index,
     q: &str,
     parsed: &ParsedQuery,
     by: &[RowValue<DatalibNodeColumn>],
 ) -> Result<datalib_unified_grid_and_search_index::group::Grouping, SearchFailure> {
-    let among = if parsed.free_text.is_empty() {
-        None
-    } else {
-        let head = s.repo.head().await.map_err(index)?;
-        let answer = ranked(s, q, parsed, head, vectors_stamp(s, parsed)).await?;
-        Some(
-            answer
-                .list
-                .iter()
-                .map(|e| e.uuid.clone())
-                .collect::<Vec<_>>(),
-        )
-    };
+    if parsed.free_text.is_empty() {
+        return s.repo.group_counts(parsed, by, None).await.map_err(index);
+    }
+    let head = s.repo.head().await.map_err(index)?;
+    let ranked = ranked(s, q, parsed, head, vectors_stamp(s, parsed))
+        .await?
+        .list;
+    land(s, parsed, &ranked).await?;
+    let rows: Vec<String> = ranked.iter().map(|e| e.row().to_string()).collect();
     s.repo
-        .group_counts(parsed, by, among.as_deref())
+        .group_counts(&parse_query(""), by, Some(&rows))
         .await
         .map_err(index)
 }
@@ -959,7 +944,11 @@ async fn land(
     let fetched = started.elapsed();
     let kept: Option<std::collections::HashSet<String>> = keyed(s, parsed).await?.map(|keyed| {
         refs.iter()
-            .filter(|r| keyed.rows.contains(&r.uuid))
+            .filter(|r| match keyed.get(&r.document_uuid) {
+                None => false,
+                Some(Kept::Whole) => r.is_document,
+                Some(Kept::Sections(rows)) => rows.contains(&r.uuid),
+            })
             .map(|r| r.uuid.clone())
             .collect()
     });
@@ -1307,13 +1296,12 @@ async fn word_hits(s: &Index, parsed: &ParsedQuery) -> Result<Vec<DocumentHit>, 
     // Narrowed before the cut, as Meaning is: a common word's best
     // thousand documents rarely include the one the other terms ask for.
     let keyed = keyed(s, parsed).await?;
-    let kept = keyed.as_deref().map(results::Keyed::kept_rows);
     let scope = search_scope(s).await?;
     datalib_unified_grid_and_search_index::search_index::word_hits(
         &s.root,
         &parsed.free_text,
         Some(scope.as_slice()),
-        kept.as_ref(),
+        keyed.as_deref(),
         RANK_DEPTH,
     )
     .await
@@ -1389,7 +1377,7 @@ async fn search_index_nearest(
         .map_err(embedding_failed)?;
     let embedded = started.elapsed();
     let keyed = keyed(s, parsed).await?;
-    let among = keyed.as_deref().map(|k| &k.kept);
+    let among = keyed.as_deref();
     let narrowed = started.elapsed();
     let scope = search_scope(s).await?;
     let held = &s.held_vectors;
@@ -1423,28 +1411,14 @@ async fn search_index_nearest(
 /// long chat whose last message falls in a date window keeps its row too,
 /// and that must not bring back its other days; the row itself stays
 /// kept, since a page's own text is named by it, or by no row at all.
-fn kept_of(
-    rows: Vec<(String, String, bool)>,
-) -> std::collections::HashMap<String, datalib_unified_grid_and_search_index::hits::vectors::Kept> {
-    use datalib_unified_grid_and_search_index::hits::vectors::Kept;
-    let mut sections: std::collections::HashMap<String, std::collections::HashSet<String>> =
-        std::collections::HashMap::new();
-    let mut with_messages: std::collections::HashSet<String> = std::collections::HashSet::new();
-    for (uuid, document, is_document) in rows {
-        if !is_document {
-            with_messages.insert(document.clone());
-        }
-        sections.entry(document).or_default().insert(uuid);
-    }
-    sections
-        .into_iter()
-        .map(|(document, kept)| {
-            let kept = if with_messages.contains(&document) {
-                Kept::Sections(kept)
-            } else {
-                Kept::Whole
+fn kept_of(rows: Vec<MatchingRows>) -> KeptDocuments {
+    rows.into_iter()
+        .map(|m| {
+            let kept = match (m.own_row, m.uuids.len()) {
+                (true, 1) => Kept::Whole,
+                _ => Kept::Sections(m.uuids.into_iter().collect()),
             };
-            (document, kept)
+            (m.document_uuid, kept)
         })
         .collect()
 }
@@ -1468,14 +1442,7 @@ async fn keyed(
         return Ok(Some(keyed));
     }
     let rows = s.repo.matching_rows(parsed).await.map_err(index)?;
-    let keyed = Arc::new(results::Keyed {
-        rows: rows.iter().map(|(uuid, _, _)| uuid.clone()).collect(),
-        documents: rows
-            .iter()
-            .map(|(_, document, _)| document.clone())
-            .collect(),
-        kept: kept_of(rows),
-    });
+    let keyed = Arc::new(kept_of(rows));
     cache.put(key, keyed.clone());
     Ok(Some(keyed))
 }
@@ -1496,7 +1463,7 @@ async fn documents_of_hits(
     let present = match keyed(s, parsed).await? {
         Some(keyed) => documents
             .into_iter()
-            .filter(|d| keyed.documents.contains(d))
+            .filter(|d| keyed.contains_key(d))
             .collect(),
         None => s
             .repo
@@ -2290,15 +2257,15 @@ mod tests {
     /// with a filter that also kept one of the page's comments.
     #[test]
     fn a_kept_document_row_counts_whole_only_without_kept_messages() {
-        use datalib_unified_grid_and_search_index::hits::vectors::Kept;
-        let row = |uuid: &str, document: &str, is_document| {
-            (uuid.to_string(), document.to_string(), is_document)
+        let matching = |document: &str, uuids: &[&str]| MatchingRows {
+            document_uuid: document.to_string(),
+            uuids: uuids.iter().map(|u| u.to_string()).collect(),
+            own_row: uuids.contains(&document),
         };
         let kept = kept_of(vec![
-            row("bridge-log", "bridge-log", true),
-            row("stardate-2", "bridge-log", false),
-            row("stardate-3", "away-team", false),
-            row("ten-forward", "ten-forward", true),
+            matching("bridge-log", &["bridge-log", "stardate-2"]),
+            matching("away-team", &["stardate-3"]),
+            matching("ten-forward", &["ten-forward"]),
         ]);
         assert_eq!(
             kept["bridge-log"],
