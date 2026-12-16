@@ -102,6 +102,7 @@ fn hit(score: f64, place: Place) -> SearchHit {
         score,
         snippet: String::new(),
         place: Some(place),
+        passage: None,
         words: None,
     }
 }
@@ -333,7 +334,11 @@ fn nearest_in(
             let place = Place::Item {
                 uuid: doc.covered(c).next().map(str::to_string),
             };
-            (doc.document_uuid.clone(), hit(f64::from(score), place))
+            let hit = SearchHit {
+                passage: doc.passage(c),
+                ..hit(f64::from(score), place)
+            };
+            (doc.document_uuid.clone(), hit)
         })
         .collect())
 }

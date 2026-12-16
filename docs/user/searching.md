@@ -79,6 +79,10 @@ every search would find every document:
 
 A document whose words match counts however far off its meaning is.
 
+A result found by meaning shows the passage that matched, which may hold
+none of your words. The words of yours it does hold are marked, but not the
+common ones ("with", "the") when you typed others.
+
 A search can be in another language than the document. Meaning crosses
 languages: a question in German or Italian finds an English document,
 and the other way round, though often at a lower similarity, so lower the

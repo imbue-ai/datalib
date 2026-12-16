@@ -49,7 +49,7 @@ use datalib_search_index::{Kept, KeptDocuments};
 use datalib_unified_grid_and_search_index::grid_columns::GridColumn;
 use datalib_unified_grid_and_search_index::group::Within;
 use datalib_unified_grid_and_search_index::hits::index_state::{DocReport, IndexStamp};
-use datalib_unified_grid_and_search_index::hits::{GridIndex, IndexSummary};
+use datalib_unified_grid_and_search_index::hits::{telling, GridIndex, IndexSummary, Quote};
 use datalib_unified_grid_and_search_index::kind_columns::{self, RowValue};
 use datalib_unified_grid_and_search_index::query::{parse_query, ParsedQuery, Semantic};
 use datalib_unified_grid_and_search_index::repo::{DocRow, DynIndexRepo, EdgeRowOut, MatchingRows};
@@ -620,6 +620,7 @@ async fn answer_search(s: &Index, p: SearchParams) -> SearchResponse {
         row_key: DatalibNodeColumn::Uuid.as_str(),
         query_echo: serde_json::json!({
             "free_text": parsed.free_text,
+            "marked_words": telling(&parsed.free_text),
             "semantic_cutoff": parsed.semantic.cutoff(),
             "search_error": search_error,
             "search_index_missing": search_index_missing,
@@ -966,7 +967,7 @@ async fn land(
     let root = (*s.root).clone();
     tokio::task::spawn_blocking(datalib_sql_work::with_count(move || {
         // Each hit lands by the item the search index named, and reads
-        // only what the item it quotes says.
+        // only what it is quoted from.
         let landed: Vec<_> = work
             .into_iter()
             .map(|(document, hit, cell)| {
@@ -974,7 +975,7 @@ async fn land(
                 (document, hit, cell, at)
             })
             .collect();
-        let wanted: Vec<(String, String)> = landed
+        let wanted: Vec<(String, Quote)> = landed
             .iter()
             .filter_map(|(document, _, _, at)| {
                 Some((document.clone(), at.as_ref()?.quote.clone()?))
@@ -982,14 +983,18 @@ async fn land(
             .collect();
         // A store that will not read leaves the hits unquoted, not lost:
         // each still lands on the row it names.
-        let texts = stored_text::item_texts(&root, &where_kept, &wanted).unwrap_or_else(|e| {
-            tracing::warn!(error = %format!("{e:#}"), "could not read a page's items; quoting none");
+        let texts = stored_text::quoted_texts(&root, &where_kept, &wanted).unwrap_or_else(|e| {
+            tracing::warn!(error = %format!("{e:#}"), "could not read what a page quotes; quoting none");
             Default::default()
         });
         for (document, hit, cell, at) in landed {
+            let says = texts.get(&document);
             let found = at.map_or((document, String::new()), |at| {
-                let said = at.quote.as_ref().and_then(|uuid| texts.get(uuid));
-                let quoted = said.map_or_else(|| hit.snippet.clone(), |t| idx.quote(t));
+                let quoted = match (&at.quote, says) {
+                    (Some(Quote::Passage(_)), Some(says)) => idx.quote_passage(says).to_string(),
+                    (Some(Quote::Item(_)), Some(says)) => idx.quote(says),
+                    _ => hit.snippet.clone(),
+                };
                 (at.row.uuid, datalib_schema::datalib_nodes::preview(&quoted))
             });
             // Another page may have landed it first, on the same row.
@@ -2859,6 +2864,95 @@ mod tests {
         let without = search(&s, "warp -coolant semantic:off", None, 10, None).await;
         assert_eq!(without.rows.len(), 1, "{:?}", without.query_echo);
         assert_eq!(without.rows[0].uuid, m1, "the message without the word");
+    }
+
+    /// A document found by its meaning is quoted from the chunk that
+    /// matched, as plain words. It was quoted from the first line of the
+    /// whole page holding any word typed, so a page whose second half was
+    /// what matched showed its opening for saying "with".
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_hit_by_meaning_is_quoted_from_the_chunk_that_matched() {
+        use datalib_etl_render::section::Section;
+        use datalib_search_index::{ChunkedDoc, Index as Keywords, InferenceCache};
+        const ASKED: &str = "quarrels with Romulans";
+
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let uuid = "00000000-0000-4000-8000-0000000000e1";
+        let opening = "Riker took the turbolift with Data to Ten Forward. ".repeat(40);
+        let filler = "The sensors showed nothing but dust and starlight that night. ".repeat(40);
+        let said = format!(
+            "## Ten Forward\n\n{opening}\n\n## The Neutral Zone\n\n{filler}\n\n\
+             The **Romulans** decloaked off the bow, and the two captains *raged* at each other.\n"
+        );
+        let mut doc = own_document(
+            document_row(uuid, "2026-01-01T00:00:00Z", "Page")
+                .build()
+                .unwrap(),
+        );
+        with_pieces(
+            &mut doc,
+            vec![Section::says(
+                Some(uuid),
+                datalib_etl_render::blocks::markdown(&said),
+            )],
+        );
+        let source = doc.source_id.clone();
+        render_and_index(root, vec![doc]).await;
+
+        let drawn = {
+            let rendered = datalib_etl::layout::render_markdown_root(root, &source);
+            tokio::task::spawn_blocking(move || {
+                let store =
+                    datalib_etl_render::indexed_markdown::IndexedMarkdownStore::open_for_reading(
+                        &rendered, None,
+                    )
+                    .unwrap()
+                    .unwrap();
+                let docs = store.index_docs(&source, &[uuid.to_string()]).unwrap();
+                store.close();
+                docs
+            })
+            .await
+            .unwrap()
+        };
+        let keywords = Keywords::open(&datalib_runtime::layout::grid_index_db(root))
+            .await
+            .unwrap();
+        keywords.put(&drawn).await.unwrap();
+        keywords.close().await;
+
+        // The page's last chunk is the one that means what is asked.
+        let s = index_over(root).await;
+        let asked = s.local_embedder.embed(ASKED).unwrap();
+        let away: Vec<f32> = asked.iter().map(|x| -x).collect();
+        let cut =
+            ChunkedDoc::cut(&drawn[0], &datalib_search_index::chunk::four_bytes_a_token).unwrap();
+        let (last, rest) = cut.chunks.split_last().unwrap();
+        assert!(!rest.is_empty(), "the page is cut in several");
+        let mut vectors: Vec<(String, Vec<f32>)> = rest
+            .iter()
+            .map(|c| (c.hash.clone(), away.clone()))
+            .collect();
+        vectors.push((last.hash.clone(), asked));
+        let model = datalib_search_index::model_key();
+        let cache = InferenceCache::open(&datalib_runtime::layout::inference_cache_db(root))
+            .await
+            .unwrap();
+        cache.file_chunks(&model, &[cut]).await.unwrap();
+        cache.put(&model, &vectors).await.unwrap();
+        cache.close().await;
+
+        let found = search(&s, ASKED, None, 10, None).await;
+        assert_eq!(uuids(&found), [uuid], "{:?}", found.query_echo);
+        assert_eq!(
+            found.rows[0].snippet,
+            "The Romulans decloaked off the bow, and the two captains raged at each other."
+        );
+        assert_eq!(
+            found.query_echo["marked_words"],
+            serde_json::json!(["quarrels", "romulans"])
+        );
     }
 
     /// A row titled `Holodeck safety review`, of `source`.

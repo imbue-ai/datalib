@@ -124,6 +124,33 @@ fn structured_words_keep_what_a_line_is() {
     assert_eq!(structured_words(&markdown(theirs)).text, w.text);
 }
 
+/// What structured words say without their marks is the plain words: what
+/// a search quotes of the text it embedded. A cell's divider stays, as
+/// plain words have one of their own.
+#[test]
+fn structured_words_without_their_marks_are_the_plain_words() {
+    let md = "## Warp core\n\n**Now** *and* ~~then~~: run `purge`\n\n- Coolant\n  1. Vent\n  2. Refill\n\n\
+              > Aye.\n>\n> Sir.\n\n| Deck | | Who |\n|---|---|---|\n| 36 | | |\n\n\
+              ```python\nif hot:\n    vent()\n```\n\n**Red ** alert";
+    let w = structured_words(&markdown(md));
+    let mut said = String::new();
+    let mut at = 0;
+    for mark in &w.marks {
+        said.push_str(&w.text[at..mark.start]);
+        at = mark.end;
+    }
+    said.push_str(&w.text[at..]);
+    let words = |s: &str| -> Vec<String> {
+        s.split_whitespace()
+            .filter(|w| !["|", "·"].contains(w))
+            .map(String::from)
+            .collect()
+    };
+    let plain = super::words(&markdown(md));
+    assert_eq!(words(&said), words(&plain.text), "{:?}", w.text);
+    assert!(plain.marks.is_empty());
+}
+
 /// A mark goes against the words it is around, and around none is none.
 #[test]
 fn a_mark_around_no_words_is_not_written() {

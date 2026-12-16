@@ -4,6 +4,11 @@
 
 use std::collections::{HashMap, HashSet};
 
+use datalib_schema::datalib_nodes::PREVIEW_CHARS;
+use datalib_search_index::Passage;
+
+use super::telling::telling;
+
 /// One document a ranking found: by its words or by its meaning.
 #[derive(Debug, Clone)]
 pub struct SearchHit {
@@ -11,6 +16,9 @@ pub struct SearchHit {
     pub snippet: String,
     /// Where in the document the ranking matched, for [`GridIndex::land`].
     pub place: Option<Place>,
+    /// The chunk a hit by meaning is, which is what it is quoted from;
+    /// `None` for a hit by words, or at a picture.
+    pub passage: Option<Passage>,
     /// Which of the words ranking's queries found it; `None` for a hit by
     /// meaning.
     pub words: Option<WordsTier>,
@@ -35,17 +43,25 @@ pub enum WordsTier {
 pub enum Place {
     /// The item the search index matched: the message a keyword hit is
     /// in, the first a Meaning chunk covers. `None` for a piece that is no
-    /// item's (a page's text), which lands on the document. Never a place
-    /// in the file: the index holds text drawn for it, not the file's.
+    /// item's (a page's text), which lands on the document.
     Item { uuid: Option<String> },
 }
 
-/// Where a hit landed: the row, and the item whose text to quote, where
-/// the hit matched one.
+/// Where a hit landed: the row, and the text to quote, where the hit
+/// matched any.
 #[derive(Debug, Clone)]
 pub struct Landed {
     pub row: DatalibNodeRef,
-    pub quote: Option<String>,
+    pub quote: Option<Quote>,
+}
+
+/// The text a hit is quoted from.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Quote {
+    /// All that an item says, by its uuid.
+    Item(String),
+    /// The chunk whose meaning matched.
+    Passage(Passage),
 }
 
 /// The bits of a `datalib_nodes` row that the hit↔row mapping needs.
@@ -87,6 +103,8 @@ pub struct GridIndex {
     /// The search's words, lowercased: a quote starts at the first line of
     /// its message that holds one.
     terms: Vec<String>,
+    /// Those of them that tell one result from another ([`telling`]).
+    telling: Vec<String>,
     /// The rows the search's other terms keep, when it has any: a hit
     /// lands only on one of them.
     allowed: Option<HashSet<String>>,
@@ -107,6 +125,7 @@ impl GridIndex {
             by_uuid,
             by_document,
             terms: Vec::new(),
+            telling: Vec::new(),
             allowed: None,
         }
     }
@@ -117,6 +136,7 @@ impl GridIndex {
         self.terms = words(free_text);
         self.terms.sort();
         self.terms.dedup();
+        self.telling = telling(free_text);
         self
     }
 
@@ -182,13 +202,17 @@ impl GridIndex {
         } else {
             self.first_kept(&row.document_uuid).unwrap_or(row)
         };
-        let quote = match &hit.place {
-            Some(Place::Item {
-                uuid: Some(matched),
-            }) if documents_only => Some(matched.clone()),
-            Some(Place::Item { .. }) => Some(row.uuid.clone()),
-            None => None,
-        };
+        let quote = hit.place.as_ref().map(|Place::Item { uuid: matched }| {
+            let matched = matched.as_ref();
+            // A hit the search's filters moved to another row is quoted
+            // from the row it is shown at.
+            let here = documents_only || matched.is_none_or(|m| *m == row.uuid);
+            match (&hit.passage, matched) {
+                (Some(passage), _) if here => Quote::Passage(passage.clone()),
+                (_, Some(matched)) if documents_only => Quote::Item(matched.clone()),
+                _ => Quote::Item(row.uuid.clone()),
+            }
+        });
         Some(Landed { row, quote })
     }
 
@@ -228,6 +252,75 @@ impl GridIndex {
             .collect::<Vec<_>>()
             .join("\n")
     }
+
+    /// `text`, what the chunk that matched by meaning says, from where a
+    /// row's length of it holds the most of the search's words: the first
+    /// such place, opening on the last sentence that keeps them all, or the
+    /// last line where no sentence does. All of it where it is short, or
+    /// holds none of them: its meaning matched and not its words.
+    pub fn quote_passage<'t>(&self, text: &'t str) -> &'t str {
+        let shown = |from: usize| {
+            let past = text[from..].char_indices().nth(PREVIEW_CHARS);
+            past.map_or(text.len(), |(at, _)| from + at)
+        };
+        if shown(0) == text.len() {
+            return text;
+        }
+        let held = |from: usize, to: usize| {
+            let words = text[from..to].to_lowercase();
+            self.telling.iter().filter(|t| holds(&words, t)).count()
+        };
+        let starts = starts(text);
+        let Some((most, std::cmp::Reverse(first))) = starts
+            .iter()
+            .map(|&(from, _)| (held(from, shown(from)), std::cmp::Reverse(from)))
+            .max()
+            .filter(|(most, _)| *most > 0)
+        else {
+            return text;
+        };
+        let to = shown(first);
+        let from = starts
+            .iter()
+            .filter(|(from, _)| (first..to).contains(from) && held(*from, to) == most)
+            .max_by_key(|(from, sentence)| (*sentence, *from))
+            .map_or(first, |(from, _)| *from);
+        &text[from..]
+    }
+}
+
+/// Where a quote of `text` may start, and whether a sentence does there:
+/// its top, each line, and each sentence inside one.
+fn starts(text: &str) -> Vec<(usize, bool)> {
+    let mut out = Vec::new();
+    // Whether a sentence has ended since the last word.
+    let mut ended = true;
+    let mut spaced = true;
+    let mut lined = true;
+    let mut word = 0;
+    for (at, c) in text.char_indices() {
+        if c.is_whitespace() {
+            // A blank line ends a sentence that has no full stop.
+            ended |= c == '\n' && lined;
+            lined |= c == '\n';
+            spaced = true;
+            continue;
+        }
+        if lined || (spaced && ended) {
+            out.push((at, ended));
+        }
+        if spaced {
+            word = at;
+        }
+        // A title's full stop ("Mrs.") ends nothing.
+        let title = |w: &str| w.starts_with(char::is_uppercase) && w.chars().count() <= 3;
+        // A closing quote or bracket after the full stop keeps it ended.
+        ended = (c == '.' && !title(&text[word..at]))
+            || matches!(c, '!' | '?' | '…')
+            || (ended && !spaced && matches!(c, '"' | '\'' | '”' | '’' | ')' | ']'));
+        (spaced, lined) = (false, false);
+    }
+    out
 }
 
 #[cfg(test)]
@@ -256,6 +349,7 @@ mod tests {
             score: 1.0,
             snippet: snippet.to_string(),
             place: None,
+            passage: None,
             words: None,
         }
     }
@@ -298,7 +392,10 @@ mod tests {
     ) -> Option<(DatalibNodeRef, String)> {
         let hit = on_item(uuid);
         let landed = idx.land(CHAT, &hit, documents_only)?;
-        let quoted = landed.quote.as_deref().and_then(says).map(|t| idx.quote(t));
+        let quoted = match &landed.quote {
+            Some(Quote::Item(uuid)) => says(uuid).map(|t| idx.quote(t)),
+            _ => None,
+        };
         Some((landed.row, quoted.unwrap_or(hit.snippet)))
     }
 
@@ -350,6 +447,58 @@ mod tests {
         assert!(quoted.contains("second message text"), "{quoted}");
     }
 
+    /// A hit by meaning is quoted from its chunk where it is shown at the
+    /// message it names, or at its document; one the search's filters moved
+    /// to another message is quoted from that one.
+    #[test]
+    fn a_hit_by_meaning_is_quoted_from_its_chunk() {
+        let mut rows = two_messages(CHAT);
+        rows.push(document(CHAT, CHAT));
+        let passage = Passage {
+            key: datalib_search_index::IndexKey::drawn_now("h"),
+            node: SECOND.into(),
+            chunk: datalib_search_index::chunk::Chunk {
+                start: 40,
+                end: 80,
+                first_section: 0,
+                last_section: 0,
+            },
+        };
+        let hit = |uuid: Option<&str>| SearchHit {
+            passage: Some(passage.clone()),
+            ..on_item(uuid)
+        };
+        let chunk = Some(Quote::Passage(passage.clone()));
+        let idx = GridIndex::new(rows.clone());
+        for (named, documents_only) in [(Some(SECOND), false), (Some(SECOND), true), (None, false)]
+        {
+            let landed = idx.land(CHAT, &hit(named), documents_only).unwrap();
+            assert_eq!(landed.quote, chunk, "{named:?} {documents_only}");
+        }
+        let kept = GridIndex::new(rows).within([FIRST.to_string()].into());
+        let landed = kept.land(CHAT, &hit(Some(SECOND)), false).unwrap();
+        assert_eq!(landed.row.uuid, FIRST);
+        assert_eq!(landed.quote, Some(Quote::Item(FIRST.into())));
+    }
+
+    /// A passage is quoted from where a row's length of it holds the most
+    /// of the search's words that tell it apart, whole sentences where it
+    /// can, and from its top where it holds none.
+    #[test]
+    fn a_passage_is_quoted_where_it_holds_the_most_words() {
+        let dull = "Nothing happened on deck twelve with Mr. Barclay all day. ".repeat(6);
+        let best = "Then Mr. Worf raged at the\nRomulans. It ended well.";
+        let text = format!("Worf slept.\n\n{dull}{best}");
+        let quote = |typed: &str| {
+            let idx = GridIndex::new(two_messages(CHAT)).with_terms(typed);
+            idx.quote_passage(&text).to_string()
+        };
+        assert_eq!(quote("Worf raging at Romulans"), best);
+        assert_eq!(quote("sleep"), text, "no word of it is there");
+        assert_eq!(quote("calm with Picard"), text, "\"with\" is no match");
+        assert_eq!(quote("worf"), text);
+    }
+
     /// A hit on a message the search drops, in a document whose own row it
     /// keeps (`with:` finds a DM by who it is named after), lands on the
     /// document's row.
@@ -370,7 +519,7 @@ mod tests {
         let idx = GridIndex::new(vec![row("u1", CHAT), row("u2", CHAT), row("u3", OTHER)]);
         let landed = idx.land(CHAT, &on_item(Some("u2")), false).unwrap();
         assert_eq!(landed.row.uuid, "u2");
-        assert_eq!(landed.quote.as_deref(), Some("u2"));
+        assert_eq!(landed.quote, Some(Quote::Item("u2".into())));
         let landed = idx.land(CHAT, &on_item(None), false).unwrap();
         assert_eq!(landed.row.uuid, "u1");
     }

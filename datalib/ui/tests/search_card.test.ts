@@ -21,18 +21,15 @@ describe("the picked source, as the query says it", () => {
 });
 
 describe("markWords", () => {
-  it("marks whole words of the free text, case-blind", () => {
-    expect(markWords("Off to Risa, not Risan", "author:x risa")).toEqual([
+  it("marks whole words, case-blind", () => {
+    expect(markWords("Off to Risa, not Risan", ["risa"])).toEqual([
       { text: "Off to ", hit: false },
       { text: "Risa", hit: true },
       { text: ", not Risan", hit: false },
     ]);
   });
-  it("marks nothing when only filters were typed", () => {
-    expect(markWords("anything", "kind:chat")).toEqual([{ text: "anything", hit: false }]);
-  });
-  it("marks the words of a quoted phrase", () => {
-    expect(markWords("warp core", '"warp core"').filter((p) => p.hit)).toHaveLength(2);
+  it("marks nothing when no words are named", () => {
+    expect(markWords("anything", [])).toEqual([{ text: "anything", hit: false }]);
   });
   it("finds free text among filter words", () => {
     expect(freeText("kind:chat  warp   -author:q core")).toBe("warp core");

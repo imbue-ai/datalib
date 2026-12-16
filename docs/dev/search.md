@@ -96,8 +96,24 @@ some twenty rows.
    words first, one entry a document, and cut at `RANK_DEPTH`
    (§"How the rankings are fused").
 5. **Each document shown opens on one of its rows** (`land`): the
-   message its hit named where the terms keep it, and it is quoted from
-   that row's text.
+   message its hit named where the terms keep it. What it is quoted from
+   is what matched:
+   - **found by words**, that row's text, from the first line holding one
+     of them;
+   - **found by meaning**, the chunk that was nearest
+     (`search_index::Passage`), from where it holds the most of the
+     query's words, or from its top when it holds none. The chunk's bytes
+     count into the text drawn for the index, so the render store draws the
+     pieces up to the chunk again and gives back its words without the
+     marks (`IndexedMarkdownStore::passages`);
+   - **found by a picture**, or moved by the terms to another row, as by
+     words.
+
+   Only the rows of one page are quoted, and each reads only the pieces it
+   needs. Common words ("with", "the") choose no quote by meaning and are not
+   marked in a result, unless nothing else was typed (`hits/telling.rs`);
+   the answer names the words to mark in `query_echo.marked_words`.
+   Ranking takes every word typed.
 
 A part that fails costs that part and says so. The list and what the terms
 keep are cached under the query and the grid index's commit, so the next

@@ -150,6 +150,22 @@ pub struct KeptSection {
     pub created_at: Option<String>,
 }
 
+/// The columns of a [`KeptSection`], of the sections `$which` names.
+macro_rules! kept_section {
+    ($which:literal) => {
+        concat!(
+            "SELECT s.document_uuid, s.order_key, s.uuid, s.text, s.text_form, s.form, f.summary, \
+                    s.addressed, \
+                    s.labels, COALESCE(g.author, s.heading) AS author, \
+                    g.author_handle, g.created_at \
+             FROM sections s LEFT JOIN datalib_nodes g ON g.uuid = s.uuid \
+             LEFT JOIN folds f INDEXED BY sqlite_autoindex_folds_1 \
+               ON f.document_uuid = s.document_uuid AND f.order_key = s.order_key ",
+            $which
+        )
+    };
+}
+
 impl KeptSection {
     fn piece(self) -> Result<datalib_search_index::text::Piece> {
         let addressed = self
@@ -178,6 +194,7 @@ impl KeptSection {
             uuid: self.uuid,
             words: words.text,
             parts: words.parts,
+            marks: words.marks,
             framed: self.form.is_none(),
             author: self.author,
             author_handle: self.author_handle,
@@ -2085,15 +2102,10 @@ impl IndexedMarkdownStore {
         blocking(async {
             sql!(
                 "etl.render.store.read_kept_sections",
-                "SELECT s.document_uuid, s.order_key, s.uuid, s.text, s.text_form, s.form, f.summary, \
-                        s.addressed, \
-                        s.labels, COALESCE(g.author, s.heading) AS author, \
-                        g.author_handle, g.created_at \
-                 FROM sections s LEFT JOIN datalib_nodes g ON g.uuid = s.uuid \
-                 LEFT JOIN folds f INDEXED BY sqlite_autoindex_folds_1 \
-                   ON f.document_uuid = s.document_uuid AND f.order_key = s.order_key \
-                 WHERE s.document_uuid IN (SELECT value FROM json_each(?)) \
-                 ORDER BY s.document_uuid, s.order_key"
+                kept_section!(
+                    "WHERE s.document_uuid IN (SELECT value FROM json_each(?)) \
+                     ORDER BY s.document_uuid, s.order_key"
+                )
             )
             .query_as()
             .bind(serde_json::to_string(document_uuids)?)
@@ -2194,6 +2206,75 @@ impl IndexedMarkdownStore {
             Ok((uuid, blocks::words(&blocks::read(&form, &text)?).text))
         };
         rows.into_iter().map(words).collect()
+    }
+
+    /// What each document's passage says, by document: the plain words of
+    /// the span of it a search found by meaning. Only the pieces from the
+    /// start of the passage's node to its end are read. A document this
+    /// store does not hold as the passage was cut from it is left out: its
+    /// search index is behind, and the bytes are no place in it.
+    pub fn passages(
+        &self,
+        wanted: &[(String, datalib_search_index::Passage)],
+    ) -> Result<HashMap<String, String>> {
+        let uuids: Vec<String> = wanted.iter().map(|(d, _)| d.clone()).collect();
+        let mut documents: HashMap<String, DocumentToIndex> = self
+            .documents_to_index(&uuids)?
+            .into_iter()
+            .map(|d| (d.row.document_uuid.clone(), d))
+            .collect();
+        let mut places = self.places_of(&uuids)?;
+        let mut out = HashMap::with_capacity(wanted.len());
+        for (document_uuid, passage) in wanted {
+            let Some(document) = documents.remove(document_uuid) else {
+                continue;
+            };
+            let mut facts = index_facts(&document.row, &document.provider);
+            facts.places = places.remove(document_uuid).unwrap_or_default();
+            if index_key(&document.row, &facts.places).as_ref() != Some(&passage.key) {
+                continue;
+            }
+            let pieces = self
+                .sections_to(document_uuid, passage)?
+                .into_iter()
+                .map(KeptSection::piece)
+                .collect::<Result<Vec<_>>>()?;
+            let drawn = datalib_search_index::text::draw(&pieces, &facts);
+            let says = datalib_search_index::text::passage(&pieces, &drawn, &passage.chunk);
+            out.insert(document_uuid.clone(), says);
+        }
+        Ok(out)
+    }
+
+    /// The sections of `passage`'s node from its first to the last the
+    /// passage reaches into. A node starts at the first section of the
+    /// item it is named for, and the document's own at its first section.
+    /// (An item that follows only blank pieces of a page was drawn with the
+    /// page's facts line, which is not seen here: its passage then starts
+    /// late by that line, less than two chunks overlap.)
+    fn sections_to(
+        &self,
+        document_uuid: &str,
+        passage: &datalib_search_index::Passage,
+    ) -> Result<Vec<KeptSection>> {
+        blocking(async {
+            sql!(
+                "etl.render.store.read_sections_of_passage",
+                kept_section!(
+                    "WHERE s.document_uuid = ?1 AND s.order_key >= COALESCE( \
+                       (SELECT min(order_key) FROM sections \
+                         WHERE ?2 != ?1 AND document_uuid = ?1 AND uuid = ?2), '') \
+                     ORDER BY s.order_key LIMIT ?3"
+                )
+            )
+            .query_as()
+            .bind(document_uuid)
+            .bind(&passage.node)
+            .bind(i64::try_from(passage.chunk.last_section + 1)?)
+            .fetch_all(&self.pool)
+            .await
+            .context("read the sections of a passage")
+        })
     }
 
     /// The document's markdown: its front matter drawn
@@ -4394,6 +4475,103 @@ mod tests {
                 .collect::<Vec<_>>(),
             [("b", Provider::Test.as_str())],
             "each document with its document row's provider"
+        );
+        rd.close();
+    }
+
+    /// Every chunk a document is cut into reads back as the words it was
+    /// cut from, and nothing the index drew around them: the facts line, an
+    /// envelope, the marks. One cut from another rendering reads as nothing,
+    /// since its bytes are no place in this one.
+    #[test]
+    fn a_passage_says_the_words_its_chunk_was_cut_from() {
+        use crate::section::Section;
+        use datalib_search_index::{chunk::four_bytes_a_token, Passage};
+        let readings = |from: usize| -> String {
+            (from..from + 600)
+                .map(|n| format!("Reading n{n} is **nominal**. "))
+                .collect()
+        };
+        let item = |id: &str, says: String| {
+            Section::item(
+                id,
+                "msg".into(),
+                crate::item::Item {
+                    heading: Some("Geordi La Forge".into()),
+                    ..crate::item::Item::new(
+                        datalib_schema::sections::ItemForm::Message,
+                        blocks::markdown(&says),
+                    )
+                },
+            )
+        };
+        let td = tempfile::tempdir().unwrap();
+        let st = store(td.path());
+        let d = with_pieces(
+            doc("log", "fp"),
+            vec![
+                Section::says(
+                    Some("log"),
+                    blocks::markdown(&format!("# Log\n\n{}", readings(0))),
+                ),
+                item("m1", "Reading n1000 is in.".into()),
+                item("m2", readings(2000)),
+                Section::says(Some("end"), blocks::markdown("Reading n3000 closes it.")),
+            ],
+        );
+        st.put_document(&d).unwrap();
+        st.commit("a log").unwrap();
+        st.close();
+
+        let rd = IndexedMarkdownStore::open_for_reading(td.path(), None)
+            .unwrap()
+            .expect("a committed store is readable");
+        let drawn = rd
+            .index_docs("test", &["log".to_string()])
+            .unwrap()
+            .remove(0);
+        let named = |text: &str| -> Vec<String> {
+            text.split_whitespace()
+                .filter(|w| {
+                    w.strip_prefix('n')
+                        .is_some_and(|d| d.parse::<u32>().is_ok())
+                })
+                .map(String::from)
+                .collect()
+        };
+        let mut chunks = 0;
+        for node in drawn.nodes() {
+            let text: String = node.sections.iter().map(|s| s.text.as_str()).collect();
+            for cut in node.prompted(&four_bytes_a_token).unwrap() {
+                let passage = Passage {
+                    key: drawn.key.clone(),
+                    node: node.uuid.to_string(),
+                    chunk: cut.chunk,
+                };
+                let said = rd
+                    .passages(&[("log".to_string(), passage.clone())])
+                    .unwrap();
+                let said = &said["log"];
+                let span = &text[cut.chunk.start..cut.chunk.end];
+                assert!(!named(span).is_empty());
+                assert_eq!(named(said), named(span), "{:?}", cut.chunk);
+                for drawn_around in ["*", "#", "Source:", "Geordi"] {
+                    assert!(!said.contains(drawn_around), "{drawn_around} in {said:.80}");
+                }
+                let stale = Passage {
+                    key: datalib_search_index::IndexKey::drawn_now("another"),
+                    ..passage
+                };
+                assert!(rd
+                    .passages(&[("log".to_string(), stale)])
+                    .unwrap()
+                    .is_empty());
+                chunks += 1;
+            }
+        }
+        assert!(
+            chunks > 6,
+            "the long pieces are cut inside themselves: {chunks}"
         );
         rd.close();
     }

@@ -102,7 +102,36 @@ pub struct HeldChunk {
     pub last_section: i64,
 }
 
+/// A chunk a search found and where its text is: what the render store
+/// draws again to quote it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Passage {
+    /// The rendering and drawing it was cut from: its bytes are no place in
+    /// any other.
+    pub key: IndexKey,
+    /// The node its bytes are counted from ([`crate::IndexNode`]).
+    pub node: String,
+    pub chunk: crate::chunk::Chunk,
+}
+
 impl HeldDoc {
+    /// Chunk `chunk` as a passage, `None` for a picture, which covers no
+    /// text.
+    pub fn passage(&self, chunk: usize) -> Option<Passage> {
+        let c = self.chunks.get(chunk).filter(|c| c.start < c.end)?;
+        let (node, _) = self.nodes.get(c.node as usize)?;
+        Some(Passage {
+            key: self.key.clone(),
+            node: node.clone(),
+            chunk: crate::chunk::Chunk {
+                start: usize::try_from(c.start).ok()?,
+                end: usize::try_from(c.end).ok()?,
+                first_section: usize::try_from(c.first_section).ok()?,
+                last_section: usize::try_from(c.last_section).ok()?,
+            },
+        })
+    }
+
     /// The message uuids chunk `chunk` covers.
     pub fn covered(&self, chunk: usize) -> impl Iterator<Item = &str> {
         self.sections_of(chunk).iter().filter_map(Option::as_deref)

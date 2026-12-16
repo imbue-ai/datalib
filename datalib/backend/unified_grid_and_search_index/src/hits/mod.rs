@@ -4,7 +4,9 @@
 pub mod index_state;
 pub mod lex;
 pub mod mapping;
+pub mod telling;
 pub mod vectors;
 
 pub use index_state::IndexSummary;
-pub use mapping::{DatalibNodeRef, GridIndex, Landed, SearchHit, WordsTier};
+pub use mapping::{DatalibNodeRef, GridIndex, Landed, Quote, SearchHit, WordsTier};
+pub use telling::telling;
