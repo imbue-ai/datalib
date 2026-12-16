@@ -2,7 +2,7 @@
 //! each kind of object, so each natural key is Todoist's id alone, as
 //! the raw store keys it.
 
-use datalib_id::{IdNamespace, Identity, Minter};
+use datalib_id::{composite_key, IdNamespace, Identity, Minter};
 use datalib_time::{record_stamp_ms, RecordStampPrecision};
 
 pub const ID_NAMESPACE: IdNamespace = IdNamespace::Todoist;
@@ -12,6 +12,7 @@ pub const KIND_TASK: &str = "task";
 pub const KIND_COMMENT: &str = "comment";
 pub const KIND_PROJECT_COMMENT: &str = "project_comment";
 pub const KIND_SECTION: &str = "section";
+pub const KIND_PART: &str = "part";
 
 const IDS: Minter = Minter::new(ID_NAMESPACE, RecordStampPrecision::Millis);
 
@@ -20,6 +21,17 @@ const IDS: Minter = Minter::new(ID_NAMESPACE, RecordStampPrecision::Millis);
 /// stamps from what is in it.
 pub fn project(source_id: &str, project_id: &str) -> Identity {
     IDS.mint(source_id, KIND_PROJECT, project_id.to_string(), None)
+}
+
+/// A part of the project's document Datalib composes, by what it is:
+/// `opening` or `comments`. No stamp: a part has no time of its own.
+pub fn part(source_id: &str, project_id: &str, what: &str) -> Identity {
+    IDS.mint(
+        source_id,
+        KIND_PART,
+        composite_key(&[project_id, what]),
+        None,
+    )
 }
 
 /// No stamp: a section is a container, and its tasks carry the times.

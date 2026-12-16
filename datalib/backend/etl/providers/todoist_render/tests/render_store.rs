@@ -212,6 +212,8 @@ async fn each_project_renders_its_sections_tasks_and_comments() {
         kinds,
         [
             "Todoist Project",
+            "Opening",
+            "Part",
             "Todoist Section",
             "Todoist Section",
             "Todoist Comment",
@@ -223,7 +225,16 @@ async fn each_project_renders_its_sections_tasks_and_comments() {
     );
     assert_eq!(doc_rows(&refit.rows), 1);
     assert_eq!(refit.rows[0].item_count, Some(5));
-    let comment = &refit.rows[5];
+    assert_eq!(
+        refit.rows[2].name.as_deref(),
+        Some("Comments on the project")
+    );
+    assert_eq!(
+        refit.rows[5].parent_uuid.as_ref(),
+        Some(&refit.rows[2].uuid),
+        "a comment on the project sits in the group"
+    );
+    let comment = &refit.rows[7];
     assert_eq!(comment.author.as_deref(), Some("Geordi La Forge"));
     assert!(refit.problems.is_empty(), "{:?}", refit.problems);
 
@@ -247,7 +258,7 @@ async fn each_project_renders_its_sections_tasks_and_comments() {
     let away = build("todoist", &s, AWAY, &Inputs::default());
     let md: String = away.sections.iter().map(|x| x.md()).collect();
     assert!(!md.contains("Farpoint"), "{md}");
-    assert_eq!(away.rows.len(), 1);
+    assert_eq!(away.rows.len(), 2, "the project and its opening");
 
     // A project only a completed task names still gets its tasks a home.
     let gone = build("todoist", &s, GONE, &Inputs::default());
