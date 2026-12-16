@@ -348,9 +348,15 @@ prints it: `datalib-step help docs` names them.
 Upgrading from an earlier Datalib? `datalib-pipeline` refuses a
 `config.toml` in an older shape with an error naming the fix: start the
 app on the root once, which rewrites what it can and keeps comments, or
-run `datalib-migrate-config ~/datalib --force`, which keeps the original
-as `config.toml.orig` and drops comments. [The retired
-shapes](../dev/config_model.md#the-retired-shapes) lists every rewrite.
+run this, which rewrites every retired shape, keeps the original as
+`config.toml.orig` and drops comments:
+
+```sh
+datalib-migrate-config ~/datalib --force     # rewrites ~/datalib/config.toml
+```
+
+[The retired shapes](../dev/config_model.md#the-retired-shapes) lists
+every rewrite.
 
 Credentials are never in the config — sources that need them ask
 `latchkey` at run time.
