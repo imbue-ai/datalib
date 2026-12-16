@@ -1,0 +1,30 @@
+# The landing page
+
+One static page, https://imbue-ai.github.io/datalib/, for someone who has
+never heard of Datalib. `index.html` and `style.css` are the whole of it.
+
+```sh
+site/build.sh /tmp/datalib-site && open /tmp/datalib-site/index.html
+```
+
+`build.sh` copies in the source icons from `datalib/ui/src/assets/` and the
+mission picture from `docs/assets/`, so neither has a second copy here. It
+fails when the page links to a file in this repo that is gone.
+`.github/workflows/pages.yml` runs it on a PR and publishes the result from
+`main`.
+
+- **No scripts, and nothing loaded from another site.** The page says so in
+  its footer, and its `Content-Security-Policy` holds it to that. The
+  headline is drawn as SVG paths, so there is no font to load either.
+- **Every claim has a source.** A statement about an outage links to the
+  provider's own report, and says no more about the cause than it does. A
+  prediction names who made it.
+- **The New Year's parts are marked** with a `New year 2027` comment: the
+  strip at the top and the checklist under "Get it". Delete both once
+  January is over.
+
+`images/search.webp` and `images/search-phone.webp` are the app searching
+the *Pride and Prejudice* sample library
+([`examples/pride_and_prejudice`](../examples/pride_and_prejudice/README.md))
+for "Darcy". Retake them from that library, never from a real one.
+`images/card.png` is what a chat app shows beside a link to the page.
