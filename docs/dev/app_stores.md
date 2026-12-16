@@ -50,10 +50,9 @@
                                                   applet, read by the contacts applet
                                                   and the grid applet
 <data_root>/datalib_curated/datalib_problem_mutes/mutes.doltlite_db
-                                                  the problem rows a person muted; written
-                                                  only by the `unified_grid_and_search_index`
-                                                  applet, read by `datalib-http`, which
-                                                  leaves them out of the Manage counts
+                                                  the problems a person muted, by node;
+                                                  written and read only by the
+                                                  `unified_grid_and_search_index` applet
 <data_root>/datalib_curated/datalib_home/home.doltlite_db
                                                   the folders a person made under Home in
                                                   the Library tree and the links in them;

@@ -187,7 +187,7 @@ There are six instances: three in this table, three below it.
 | keyed by | handle (`email:…`) | the group's or step's node name | `datalib:node/<uuid>` |
 | asks | the unified grid and search index's `POST /people` and the contacts app's `POST /resolve`, each through a `Resolver` of its own: a handle has an answer once both have one | datalib-http's `POST /api/entities` (`manage::post_entities`, from the rows the Manage table reads) | the unified grid and search index's `POST /library/nodes`, at most 500 names a request |
 | answer | each source's record of the person, and the contact a person made | label, icon token, detail, status, and its row of the Sources table (`row`), whose actions are its menu | what the Library tree draws a node as: its name, kind, source's mark, document, author, who it is named after, and whether it is a group or a step ([`docs/user/applets.md`](../user/applets.md#the-library-tree)) |
-| goes stale when | a person edits a contact (create, link, unlink, no longer works): in this page the call drops the answers for the handles it changed (`dropAnswers`); from anywhere else — another window, an agent — the contacts app's commit reaches every page as a `curated` frame, on which `people` and `contactsById` revalidate (`movesPeople`). Both ask the contacts app alone: the index knows no contacts, and its answer is slow on a large library. The index is asked again on a resync only, so what a sync changed in a source's record shows after one, or a reload | a sync moves a status, or the config changes: `entities` follows the live connection and revalidates on the frames `movesEntities` names — a config change at once, the Manage rows moving at most every 5 s (`REVALIDATE_EVERY_MS`), since each answer counts every step's problems — and on a resync | a render moves the index, the config changes, or a person changes *Home* or a label: `nodes` revalidates on the frames `movesNodes` names, and on a resync |
+| goes stale when | a person edits a contact (create, link, unlink, no longer works): in this page the call drops the answers for the handles it changed (`dropAnswers`); from anywhere else — another window, an agent — the contacts app's commit reaches every page as a `curated` frame, on which `people` and `contactsById` revalidate (`movesPeople`). Both ask the contacts app alone: the index knows no contacts. The index is asked again when a sync moves it, at most every 30 s (`ASK_INDEX_EVERY_MS`), since that asks about everyone drawn so far, and on a resync | a sync moves a status, or the config changes: `entities` follows the live connection and revalidates on the frames `movesEntities` names — a config change at once, the Manage rows moving at most every 5 s (`REVALIDATE_EVERY_MS`), since each answer counts every step's problems — and on a resync | a render moves the index, the config changes, or a person changes *Home* or a label: `nodes` revalidates on the frames `movesNodes` names, and on a resync |
 
 `entries` (`entities.ts`) asks the same route for a group or a step
 by its config id (`{"groups": […], "steps": […]}`) and gets the same
@@ -374,9 +374,11 @@ people's chips (`nodeChip.ts::decoratePageTitle`).
   a group or a step as its card. A node only the Library makes (a
   folder of *Home*, a person's label) is shown where it lives, and a
   name this library has no node for opens nothing and says so. The
-  router opens a `datalib:` name's address the same way. In the
-  search and problems grids the chip of the row's own document opens
-  beside the grid at the row's own section, as clicking the row does.
+  router opens a `datalib:` name's address the same way. In a
+  search's table the chip of the row's own document opens beside the
+  table at the row's own section, as double-clicking the row does. On the
+  red or amber count in a group's or a step's chip, it opens the search
+  that lists those problems (`cards/problems.ts`).
 - **right-click**: Open “<title>”; *Show in canonical location*; Copy
   ID (the uuid), the title, or Copy title and link, a link as rich text
   and `Captain's log (datalib:node/<uuid>?library=<id>)` as plain; then

@@ -739,11 +739,6 @@ def main() -> int:
         # run the pipeline as usual.
         if fx.reset:
             driver.reset(fx.ingest_ids)
-            snapshot = os.environ.get("INGESTED_TNG_AFTER_RESET")
-            if snapshot:
-                Path(snapshot).write_text(
-                    json.dumps(_latest_problem_counts(workspace, fx.ingest_ids))
-                )
         driver.sync()
 
         _run_pipeline_twice_and_diff(
@@ -856,30 +851,6 @@ def _run_pipeline_twice_and_diff(
     # incremental requests now ask past everything v2 holds, and v2
     # answers each with an empty page, so the store does not move.
     driver.sync(chains)
-
-
-def _latest_problem_counts(
-    workspace: Path, steps: list[str]
-) -> dict[str, dict[str, int]]:
-    """`step -> {labels: value}`: each step's newest `problems` sample,
-    picked the way `datalib_runs::latest_metric` picks what the Manage
-    screen's Problems cell shows."""
-    store = workspace / "system" / "runs" / "runs.sqlite"
-    con = sqlite3.connect(f"file:{store}?mode=ro", uri=True)
-    try:
-        rows = con.execute(
-            "SELECT m.step, m.labels, m.value FROM invocation_metrics m "
-            "LEFT JOIN invocations i USING (invocation_id) WHERE m.name = 'problems' "
-            "ORDER BY m.step, m.labels, "
-            "COALESCE(i.started_at_utc, m.updated_at_utc) DESC, m.invocation_id DESC"
-        ).fetchall()
-    finally:
-        con.close()
-    out: dict[str, dict[str, int]] = {}
-    for step_id, labels, value in rows:
-        if step_id in steps:
-            out.setdefault(step_id, {}).setdefault(labels, value)
-    return out
 
 
 def _diff_pairs_file(workspace: Path) -> Path:

@@ -9,14 +9,12 @@ use crate::db::ChatMeta;
 use crate::group::{Grouping, Within};
 use crate::hits::DatalibNodeRef;
 use crate::kind_columns::{KindColumn, RowValue};
-use crate::problems::{Ids, ProblemsQuery};
 use crate::query::ParsedQuery;
 use crate::search::SearchRow;
 use crate::sort::Sort;
 use datalib_core::repo::RepoError;
 use datalib_schema::datalib_nodes::DatalibNodeColumn;
 use datalib_schema::edges::EdgeRow;
-use datalib_schema::problems::{ProblemRow, ProblemRowColumn};
 
 /// Where a document's text is kept: its source's render store, and the
 /// commit of it the grid index read, so the text and the grid's rows are
@@ -37,15 +35,17 @@ pub struct Listing {
     pub at: Option<String>,
 }
 
-/// A problem and the document it is about: its scope's, when that is a
-/// document, else the document its item is a row of. `None` when it has
-/// neither.
-#[derive(Debug, Clone, PartialEq)]
-pub struct LocatedProblem {
-    pub row: ProblemRow,
-    pub document_uuid: Option<String>,
-    /// That document's title, where it has one.
-    pub document_title: Option<String>,
+/// A problem in a document, as the document shows it above its body.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DocumentProblem {
+    pub uuid: String,
+    pub severity: String,
+    pub code: String,
+    /// What happened, for a person.
+    pub message: String,
+    /// The node it is filed under: the document, or a row of it.
+    pub about: Option<String>,
+    pub first_seen_at: Option<String>,
 }
 
 /// Reads of the grid index: `datalib_nodes`, `documents`, `edges`.
@@ -166,14 +166,6 @@ pub trait IndexRepo: Send + Sync {
         by_name: bool,
     ) -> Result<Vec<(String, u64)>, RepoError>;
 
-    /// [`IndexRepo::value_counts`], over the problems.
-    async fn problem_value_counts(
-        &self,
-        query: &ProblemsQuery,
-        column: ProblemRowColumn,
-        typed: &str,
-    ) -> Result<Vec<(String, u64)>, RepoError>;
-
     /// How many located rows `q`'s structured terms keep in each cell at
     /// `resolution`, as `(stored cell, count)`: inside `ranges` of stored
     /// cells when given, and among the rows `among` names when given.
@@ -278,32 +270,11 @@ pub trait IndexRepo: Send + Sync {
         typed: &str,
     ) -> Result<Vec<(String, u64)>, RepoError>;
 
-    /// Every problem `query` matches, in the group `within` names, as
-    /// their ids in `sort`'s order, or the table's own (last changed first).
-    /// Empty for a root with no index, or an index without the table.
-    async fn problem_keys(
+    /// The problems filed in one document, errors first.
+    async fn document_problems(
         &self,
-        query: &ProblemsQuery,
-        ids: &Ids,
-        sort: &[Sort<ProblemRowColumn>],
-        within: &[Within<ProblemRowColumn>],
-    ) -> Result<Listing, RepoError>;
-
-    /// The problems `keys` name, in that order; one the index no longer
-    /// has is left out.
-    async fn problems_by_keys(&self, keys: &[String]) -> Result<Vec<LocatedProblem>, RepoError>;
-
-    /// The groups the problems `query` matches fall into, by `by`.
-    async fn problem_groups(
-        &self,
-        query: &ProblemsQuery,
-        ids: &Ids,
-        by: &[RowValue<ProblemRowColumn>],
-    ) -> Result<Grouping<LocatedProblem>, RepoError>;
-
-    /// The problems on one document: the markdown-scoped rows keyed on
-    /// it, plus any entity-scoped row about one of its items.
-    async fn document_problems(&self, document_uuid: &str) -> Result<Vec<ProblemRow>, RepoError>;
+        document_uuid: &str,
+    ) -> Result<Vec<DocumentProblem>, RepoError>;
 }
 
 /// One outgoing edge, joined with the destination markdown's metadata

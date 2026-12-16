@@ -407,8 +407,13 @@ function chipAt(ev: Event | undefined): HTMLElement | null {
 }
 
 /// What picking a node does, as `TREE_PICKS` says.
-function pick(how: keyof typeof TREE_PICKS, node: TreeNode, chip: HTMLElement | null) {
-  const c = chip ? chipOf(chip) : null;
+function pick(
+  how: keyof typeof TREE_PICKS,
+  node: TreeNode,
+  chip: HTMLElement | null,
+  at?: EventTarget,
+) {
+  const c = chip ? chipOf(chip, at) : null;
   if (TREE_PICKS[how] === "card" && c) void runChipAction("open", c, chipHost);
   else openNode(nodeOpts(node));
 }
@@ -472,9 +477,12 @@ onMounted(async () => {
   });
   el.addEventListener("open", (e) => {
     const { node, event } = (e as CustomEvent<{ node: TreeNode; event?: MouseEvent }>).detail;
+    // The pick its first click left waiting would replace what this opens.
+    clearTimeout(selecting);
     if (!event) return pick("enter", node, null);
-    const onChip = chipElAt(event.composedPath()[0]);
-    pick(onChip ? "doubleClickOnChip" : "doubleClickElsewhere", node, onChip ?? chipAt(event));
+    const at = event.composedPath()[0];
+    const onChip = chipElAt(at);
+    pick(onChip ? "doubleClickOnChip" : "doubleClickElsewhere", node, onChip ?? chipAt(event), at);
   });
   el.addEventListener("menu", (e) => {
     const { node, x, y, event } = (

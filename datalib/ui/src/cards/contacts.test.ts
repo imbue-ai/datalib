@@ -585,6 +585,7 @@ describe("what an edit to a contact asks again", () => {
     const server = {
       asked: { people: 0, resolve: 0 },
       resolved: {} as Record<string, NormalizedContact[]>,
+      atIndex,
       /** What `/people` waits for before it answers. */
       index: Promise.resolve(),
       indexStatus: 200,
@@ -594,7 +595,7 @@ describe("what an edit to a contact asks again", () => {
       if (url.endsWith("/people")) {
         server.asked.people++;
         await server.index;
-        return json(indexAnswer({ [RIKER]: [atIndex] }), server.indexStatus);
+        return json(indexAnswer({ [RIKER]: [server.atIndex] }), server.indexStatus);
       }
       if (url.endsWith("/resolve")) {
         server.asked.resolve++;
@@ -648,6 +649,21 @@ describe("what an edit to a contact asks again", () => {
     live().resync?.();
     await people.ask([RIKER]);
     expect(server.asked).toEqual({ people: 2, resolve: 3 });
+  });
+
+  it("is not what a sync does: that asks the index alone, once for a burst", async () => {
+    const { server, live, people } = await page();
+    await people.ask([RIKER]);
+    const told: string[][] = [];
+    people.subscribe((handles) => told.push([...handles]));
+
+    const renamed = { ...atIndex, names: ["Captain Riker"] };
+    server.atIndex = renamed;
+    live().root?.({ kind: "index_changed" });
+    live().root?.({ kind: "index_changed" });
+    await vi.waitFor(() => expect(people.get(RIKER)?.sourceContacts).toEqual([renamed]));
+    expect(told).toEqual([[RIKER]]);
+    expect(server.asked).toEqual({ people: 2, resolve: 1 });
   });
 
   it("shows while the index is still answering about someone else", async () => {

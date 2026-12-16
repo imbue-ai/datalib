@@ -9,16 +9,13 @@ import { test, expect } from "@playwright/test";
 import { docBody, EVERY_ROW, SEARCH_ROWS, openRowByUuid } from "./grid-helpers";
 
 const PROBLEMS = Array.from({ length: 8 }, (_, i) => ({
-  problem_uuid: `00000000-0000-4000-8000-0000000f01d${i}`,
+  uuid: `00000000-0000-4000-8000-0000000f01d${i}`,
   severity: "warning",
-  stage: "fetch",
-  outcome: "skipped",
-  reason: "not_found",
-  field: null,
-  rule: null,
-  sample: `File-${i}.jpg is not in the export`,
+  code: "not_found",
+  message: `File-${i}.jpg is not in the export`,
   item_uuid: null,
-  first_seen_at_utc: "2026-01-01T00:00:00Z",
+  first_seen_at: "2026-01-01T00:00:00Z",
+  muted: false,
 }));
 
 test.afterEach(({ page }) => page.unrouteAll({ behavior: "ignoreErrors" }));

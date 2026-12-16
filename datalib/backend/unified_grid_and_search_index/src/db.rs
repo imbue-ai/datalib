@@ -51,13 +51,26 @@ fn set_of<C: Column>(q: &ParsedQuery<C>) -> &'static str {
         | Field::Is(_)
         | Field::Terms(_)
         | Field::Text
-        | Field::Names => false,
+        | Field::Names
+        | Field::Muted => false,
     });
     if starts_at_a_key {
         "+"
     } else {
         ""
     }
+}
+
+/// Whether nothing in `q` but a time says which rows to read, so a search
+/// walks them all, or all of that time, by date.
+fn walks_by_date<C: Column>(q: &ParsedQuery<C>) -> bool {
+    let keeps_documents = <C::Table as SearchTable>::FLAGS
+        .iter()
+        .any(|(_, column)| q.flag(*column) == Some(true));
+    !keeps_documents
+        && q.terms
+            .iter()
+            .all(|t| t.negate || matches!(t.field, Field::Before | Field::After | Field::Is(_)))
 }
 
 fn starts_an_index<C: Column>(column: C) -> bool {
@@ -91,14 +104,19 @@ pub fn build_where<C: Column>(q: &ParsedQuery<C>) -> (String, Vec<String>) {
     // tree-zoom UX.
     let pk = <C::Table as SearchTable>::PRIMARY_KEY.as_str();
     let set = set_of(q);
+    let by_date = walks_by_date(q);
     for term in &q.terms {
         let (clause, bound) = match term.field {
             Field::Terms(key) => terms_clause(set, key, term),
             Field::Names => names_clause(set, term),
             Field::Text => text_clause(set, pk, term),
             Field::At => crate::at_node::clause(&term.value, term.arms, term.negate),
+            Field::Under(under) if by_date && term.negate => {
+                crate::under_node::left_out_of_a_walk(under, &term.value)
+            }
             Field::Under(under) => crate::under_node::clause(under, &term.value, term.negate),
             Field::OfKind(column) => crate::kind_columns::clause(column, &term.value, term.negate),
+            Field::Muted => crate::query::muted_clause(pk, term),
             Field::Before | Field::After | Field::Is(_) | Field::Column(_) => {
                 (String::new(), Vec::new())
             }
@@ -173,15 +191,21 @@ pub fn build_where<C: Column>(q: &ParsedQuery<C>) -> (String, Vec<String>) {
     // before:/after: bounds agree with display order across rows recorded
     // in different local offsets. The user-typed bound is normalized to
     // UTC first (datalib_time): a naive value means local machine time.
-    // An unparseable bound drops the filter rather than compare garbage.
+    // `after:` holds its own instant, so a day holds what is at its midnight.
+    // `ParsedQuery` has refused a bound that is no time.
     if let Some(range) = <C::Table as SearchTable>::RANGE {
-        for (field, op) in [(Field::Before, "<"), (Field::After, ">")] {
-            if let Some(v) = q
-                .bound(field)
-                .and_then(datalib_time::normalize_user_time_to_utc)
-            {
-                clauses.push(format!("{} {op} ?", range.as_str()));
-                params.push(v);
+        let col = range.as_str();
+        for term in &q.terms {
+            let clause = match (&term.field, term.negate) {
+                (Field::Before, false) => format!("{col} < ?"),
+                (Field::After, false) => format!("{col} >= ?"),
+                (Field::Before, true) => format!("({col} IS NULL OR {col} >= ?)"),
+                (Field::After, true) => format!("({col} IS NULL OR {col} < ?)"),
+                _ => continue,
+            };
+            if let Some(at) = datalib_time::normalize_user_time_to_utc(&term.value) {
+                clauses.push(clause);
+                params.push(at);
             }
         }
     }
@@ -275,8 +299,7 @@ pub fn cell_counts_sql(
     let (spans, from, located) = match ranges {
         None => (String::new(), String::new(), format!("{col} IS NOT NULL")),
         Some(ranges) => {
-            let pairs: Vec<[i64; 2]> = ranges.iter().map(|r| [*r.start(), *r.end()]).collect();
-            params.push(serde_json::to_string(&pairs).expect("integers encode"));
+            params.push(spans(ranges));
             (
                 "WITH cell_spans(span_first, span_last) AS (\
                  SELECT json_extract(value, '$[0]'), json_extract(value, '$[1]') \
@@ -315,7 +338,8 @@ fn documents_and_sources_only(q: &ParsedQuery<DatalibNodeColumn>) -> bool {
             | Field::Names
             | Field::At
             | Field::Under(_)
-            | Field::OfKind(_) => false,
+            | Field::OfKind(_)
+            | Field::Muted => false,
         })
 }
 
@@ -343,15 +367,17 @@ fn quoted(text: &str) -> String {
 }
 
 /// The rows whose text holds `term`'s words in order (a pull request
-/// unquoted, in any spelling), or with `-`, does not: a row a message is when its message holds them, a document's own
-/// row (whose uuid is its document's) when any piece of it does. A row
-/// the search index does not hold holds no words.
+/// unquoted, in any spelling), or with `-`, does not: a row a message is
+/// when its message holds them, a document's own row (whose uuid is its
+/// document's) when its title or any piece of it does. The index files the
+/// title with the first message's text, so a message is asked for its body
+/// alone. A row the search index does not hold holds no words.
 fn text_clause<C>(set: &str, pk: &str, term: &FilterTerm<C>) -> (String, Vec<String>) {
     let not = if term.negate { "NOT " } else { "" };
-    let phrase = if term.quoted {
-        fts5_phrase(&term.value)
+    let words = if term.quoted {
+        quoted(&term.value)
     } else {
-        format!("{{title body}} : ({})", fts5_word(&term.value))
+        fts5_word(&term.value)
     };
     (
         format!(
@@ -363,7 +389,10 @@ fn text_clause<C>(set: &str, pk: &str, term: &FilterTerm<C>) -> (String, Vec<Str
              JOIN search_nodes n ON n.node_id = s.node_id \
              JOIN search_documents d ON d.doc_id = n.doc_id WHERE search_fts MATCH ?)"
         ),
-        vec![phrase.clone(), phrase],
+        vec![
+            format!("{{body}} : ({words})"),
+            format!("{{title body}} : ({words})"),
+        ],
     )
 }
 
@@ -423,8 +452,8 @@ fn codes(kinds: &[SearchTermKind]) -> String {
 /// clause and the values it binds. The kinds are the enum's own codes, so
 /// they are written in; the value is bound.
 fn terms_clause<C>(set: &str, key: &TermsKey, term: &FilterTerm<C>) -> (String, Vec<String>) {
-    if let Some(clause) = cell_clause(key, term) {
-        return (clause, Vec::new());
+    if let Some(clause) = cell_clause(set, key, term) {
+        return clause;
     }
     let said = term.said.as_ref().map(|rows| said_clause(set, rows));
     let kinds = key.kinds();
@@ -632,9 +661,15 @@ pub(crate) fn vals_holding(val_id: &str, typed: &str) -> (String, String) {
 }
 
 /// A value that names an H3 cell, on a key that reads cells: the rows
-/// whose location is in its ranges (datalib/backend/h3/README.md). The
-/// bounds are integers we computed, so they go into the SQL as written.
-fn cell_clause<C>(key: &TermsKey, term: &FilterTerm<C>) -> Option<String> {
+/// whose location is in its ranges (datalib/backend/h3/README.md), as a
+/// set of row ids. A large `bbox:` is a hundred ranges, and written as one
+/// `OR` each SQLite adds up a price for them that a walk of every row by
+/// date beats.
+fn cell_clause<C>(
+    set: &str,
+    key: &TermsKey,
+    term: &FilterTerm<C>,
+) -> Option<(String, Vec<String>)> {
     let cell = || datalib_h3::parse(&term.value);
     let ranges = match key.cells {
         Cells::AsTerm => return None,
@@ -642,19 +677,23 @@ fn cell_clause<C>(key: &TermsKey, term: &FilterTerm<C>) -> Option<String> {
         Cells::Near => datalib_h3::neighbourhood_ranges(cell()?),
         Cells::Box => datalib_h3::box_ranges(&datalib_h3::parse_box(&term.value)?),
     };
-    let col = DatalibNodeColumn::H3.as_str();
-    let any = ranges
-        .iter()
-        .map(|r| format!("{col} BETWEEN {} AND {}", r.start(), r.end()))
-        .collect::<Vec<_>>()
-        .join(" OR ");
-    Some(if term.negate {
-        format!("({col} IS NULL OR NOT ({any}))")
-    } else {
-        // A few ORed ranges, which nothing tells SQLite keep very few rows:
-        // it would walk the newest-first index instead.
-        format!("likelihood(({any}), 0.001)")
-    })
+    let not = if term.negate { "NOT " } else { "" };
+    Some((
+        format!(
+            "{set}rowid {not}IN (SELECT located.rowid FROM json_each(?) span \
+             CROSS JOIN datalib_nodes located INDEXED BY {CELLS_INDEX} \
+             WHERE located.{} BETWEEN json_extract(span.value, '$[0]') \
+             AND json_extract(span.value, '$[1]'))",
+            DatalibNodeColumn::H3.as_str()
+        ),
+        vec![spans(&ranges)],
+    ))
+}
+
+/// Ranges of cells as the JSON array a statement joins to.
+fn spans(ranges: &[std::ops::RangeInclusive<i64>]) -> String {
+    let pairs: Vec<[i64; 2]> = ranges.iter().map(|r| [*r.start(), *r.end()]).collect();
+    serde_json::to_string(&pairs).expect("integers encode")
 }
 
 #[cfg(test)]
@@ -715,16 +754,34 @@ mod tests {
     }
 
     /// `before:` and `after:` compare the UTC twin of `touched_at`, the
-    /// column the grid sorts by, with the bound normalized to UTC.
+    /// column the grid sorts by, with the bound normalized to UTC, and
+    /// `after:` holds its own instant.
     #[test]
     fn before_and_after_bound_the_utc_stamp() {
         let (sql, params) = build_where(&parse_query(
             "after:2025-01-01T00:00:00Z before:2025-02-01T00:00:00Z",
         ));
-        assert_eq!(sql, " WHERE touched_at_utc < ? AND touched_at_utc > ?");
+        assert_eq!(sql, " WHERE touched_at_utc >= ? AND touched_at_utc < ?");
         assert_eq!(params.len(), 2);
-        assert!(params[0].starts_with("2025-02-01"), "{params:?}");
-        assert!(params[1].starts_with("2025-01-01"), "{params:?}");
+        assert!(params[0].starts_with("2025-01-01"), "{params:?}");
+        assert!(params[1].starts_with("2025-02-01"), "{params:?}");
+    }
+
+    /// The first bound of each key was read and the rest dropped, so two
+    /// windows answered for the first one alone, and `-after:` for all time.
+    #[test]
+    fn every_bound_counts_the_second_and_the_negated_ones_too() {
+        let (sql, params) = build_where(&parse_query(
+            "after:2025-01-01T00:00:00Z after:2025-02-01T00:00:00Z -before:2025-03-01T00:00:00Z",
+        ));
+        assert_eq!(
+            sql,
+            " WHERE touched_at_utc >= ? AND touched_at_utc >= ? \
+             AND (touched_at_utc IS NULL OR touched_at_utc >= ?)"
+        );
+        assert_eq!(params.len(), 3);
+        let (sql, _) = build_where(&parse_query("-after:2025-01-01T00:00:00Z"));
+        assert_eq!(sql, " WHERE (touched_at_utc IS NULL OR touched_at_utc < ?)");
     }
 
     #[test]

@@ -6,7 +6,7 @@ import { cardApi } from "@/cards/cardApi";
 import { cardBeingServed, type CardTag } from "@/cards/cardScope";
 import type { CardCtx } from "@/cards/types";
 
-const ctx = { cardId: "0192f6a0-0000-7000-8000-000000000000", cardType: "gridView" } as CardCtx;
+const ctx = { cardId: "0192f6a0-0000-7000-8000-000000000000", cardType: "searchView" } as CardCtx;
 
 /// Exports that are functions but make no request.
 const NO_REQUEST = new Set(["healthSnapshot", "appletAbsent"]);

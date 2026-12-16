@@ -558,39 +558,6 @@ pub async fn of_steps(data_root: &Path) -> Vec<OfStep> {
     out
 }
 
-/// What a reader could not read of one step, for [`say_unread`].
-pub trait Unread {
-    fn step_id(&self) -> &str;
-    /// Why a store could not be read.
-    fn unread(&self) -> &[String];
-    /// Stores in another shape than this build reads.
-    fn other_shape(&self) -> &[PathBuf];
-}
-
-impl<T: Unread> Unread for &T {
-    fn step_id(&self) -> &str {
-        (*self).step_id()
-    }
-    fn unread(&self) -> &[String] {
-        (*self).unread()
-    }
-    fn other_shape(&self) -> &[PathBuf] {
-        (*self).other_shape()
-    }
-}
-
-impl Unread for OfStep {
-    fn step_id(&self) -> &str {
-        &self.step_id
-    }
-    fn unread(&self) -> &[String] {
-        &self.unread
-    }
-    fn other_shape(&self) -> &[PathBuf] {
-        &self.other_shape
-    }
-}
-
 /// What the stores of a step look like now, for a reader that keeps what
 /// it made of them: an unchanged fingerprint, nothing to read again.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -643,10 +610,8 @@ type Said = (String, String, bool);
 
 /// What a reader of every step's problems logs of what it could not read:
 /// each thing once, the first pass it appears in, and again only after a
-/// pass without it. The Manage screen reads them on every refresh, so
-/// saying each every time would fill the log (26,830 lines in two hours
-/// on one library). One reader per process, so one record of what it said.
-pub fn say_unread<S: Unread>(steps: &[S]) {
+/// pass without it. One reader per process, so one record of what it said.
+pub fn say_unread(steps: &[OfStep]) {
     static SAID: std::sync::Mutex<std::collections::BTreeSet<Said>> =
         std::sync::Mutex::new(std::collections::BTreeSet::new());
     let now = unread_of(steps);
@@ -666,18 +631,18 @@ pub fn say_unread<S: Unread>(steps: &[S]) {
     *said = now;
 }
 
-fn unread_of<S: Unread>(steps: &[S]) -> std::collections::BTreeSet<Said> {
+fn unread_of(steps: &[OfStep]) -> std::collections::BTreeSet<Said> {
     steps
         .iter()
         .flat_map(|s| {
             let why = s
-                .unread()
+                .unread
                 .iter()
-                .map(|w| (s.step_id().to_string(), w.clone(), false));
+                .map(|w| (s.step_id.clone(), w.clone(), false));
             let older = s
-                .other_shape()
+                .other_shape
                 .iter()
-                .map(|p| (s.step_id().to_string(), p.display().to_string(), true));
+                .map(|p| (s.step_id.clone(), p.display().to_string(), true));
             why.chain(older)
         })
         .collect()
@@ -777,9 +742,6 @@ fn sorted_dirs(dir: &Path) -> Vec<PathBuf> {
     dirs.sort();
     dirs
 }
-
-mod counted;
-pub use counted::{counts_of_steps_but_writing, CountOfStep, Tallied, Tallies};
 
 #[cfg(test)]
 mod tests;

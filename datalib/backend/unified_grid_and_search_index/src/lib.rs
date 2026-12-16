@@ -13,7 +13,6 @@ pub mod hits;
 pub mod kind_columns;
 pub mod people;
 pub mod places;
-pub mod problems;
 pub mod query;
 pub mod repo;
 pub mod search;

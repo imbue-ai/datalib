@@ -404,12 +404,14 @@ GET /api/log?q=&limit=&after_seq=|before_seq=  lines, oldest first
 GET /api/log/{seq}                            one line, with its process row
 ```
 
-On `/api/log`, `q` is the whole of what is asked, in the search bar's
-grammar; any parameter but `q`, `limit`, `after_seq` and `before_seq`
-is refused. With no cursor the answer is the newest `limit` lines;
-`before_seq` pages back from the oldest one held, and `after_seq` is
-the tail cursor: remember the last `seq`, ask again on the live
-stream's `table_changed: log` frame.
+On `/api/runs`, a run an older build recorded has `"old": true`. On
+`/api/log`, `q` is the whole of what is asked, in the search bar's
+grammar (`process:http` is what the server itself said: its sync loop,
+the applets, requests that failed); any parameter but `q`, `limit`,
+`after_seq` and `before_seq` is refused. With no cursor the answer is
+the newest `limit` lines; `before_seq` pages back from the oldest one
+held, and `after_seq` is the tail cursor: remember the last `seq`, ask
+again on the live stream's `table_changed: log` frame.
 
 **From a shell**, since it is plain SQLite:
 

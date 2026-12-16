@@ -47,7 +47,7 @@ import {
   outlinkOf,
   type DocumentAction,
 } from "./documentMenu";
-import { problemLabel, severityWord, shownProblems } from "./problems";
+import { severityWord, shownProblems } from "./problems";
 import { ensureFrontend } from "./frontendRegistry";
 import { compileCardSource } from "./cardSource";
 import { photoViewSource } from "./photos";
@@ -823,10 +823,10 @@ watch(
           </li>
           <li
             v-for="p in problemLines.problems"
-            :key="p.problem_uuid"
+            :key="p.uuid"
             :class="['problem', `problem-${p.severity}`, { 'problem-muted': p.muted }]"
-            :data-problem-uuid="p.problem_uuid"
-            :title="`${p.stage}: ${p.reason}, first seen ${p.first_seen_at_utc}`"
+            :data-problem-uuid="p.uuid"
+            :title="p.first_seen_at ? `${p.code}, first seen ${p.first_seen_at}` : p.code"
           >
             <span class="problem-severity">{{ severityWord(p.severity) }}</span>
             <span class="problem-text">
@@ -835,10 +835,9 @@ watch(
                 class="problem-jump"
                 href="#"
                 @click.prevent="onProblemJump(p)"
-                >{{ problemLabel(p) }}</a
+                >{{ p.message }}</a
               >
-              <template v-else>{{ problemLabel(p) }}</template>
-              <code v-if="p.sample" class="problem-sample">{{ p.sample }}</code>
+              <template v-else>{{ p.message }}</template>
             </span>
             <span v-if="p.muted" class="problem-muted-tag" title="Muted: it counts toward nothing"
               >muted</span
@@ -1115,14 +1114,11 @@ watch(
 .problem-warning .problem-severity {
   color: var(--datalib-log-warn);
 }
-.problem-info .problem-severity {
-  color: var(--datalib-muted);
-}
 .problem-text {
   flex: 1 1 auto;
   min-width: 0;
 }
-/* Muted from the problems grid: still listed, faded. */
+/* Muted from a search: still listed, faded. */
 .problem-muted {
   opacity: 0.6;
 }
@@ -1147,17 +1143,6 @@ watch(
 .problem-jump {
   color: inherit;
   text-decoration: underline dotted;
-}
-.problem-sample {
-  display: inline-block;
-  margin-left: 0.4rem;
-  font-size: 0.75rem;
-  opacity: 0.8;
-  max-width: 100%;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  vertical-align: bottom;
 }
 /* The remote-images banner: above the body with the problems, since
    what the document would fetch from elsewhere is something to know

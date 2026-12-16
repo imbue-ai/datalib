@@ -495,7 +495,11 @@ by handle, `subject` by handle, else by name. A reactor and the account give
 none: `from:` finds a reaction by its own row, and `me` reads the account
 through `account_handles`. The grid index also keeps it as
 `row_people(row_id, role, handle, name)`, one line per person, so a message
-added to a long chat writes only its own.
+added to a long chat writes only its own, and the source of each row with a
+line as `row_sources(row_id, source_id)`. Who a handle is, and in which
+sources, reads those two and never the rows themselves: a person can be
+named by hundreds of thousands of rows, and a row of `datalib_nodes` is wide
+enough that each one read is a page from the disk.
 
 What may be a term:
 

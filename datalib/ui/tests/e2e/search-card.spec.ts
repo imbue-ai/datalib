@@ -98,19 +98,6 @@ test("a new search opens on the view picked last", async ({ page }) => {
   await expect(results(page).first()).toBeVisible({ timeout: 10_000 });
 });
 
-test("gridView is the grid over a table it is given, and says so when given none", async ({
-  page,
-}) => {
-  await page.goto(
-    `/${encodeURIComponent('gridView({"url":"/applet/unified_grid_and_search_index/problems"})')}`,
-  );
-  await expect(shownCards(page).locator(".grid-wrap")).toHaveAttribute("data-shown-query", "");
-  await expect(shownCards(page).getByRole("tablist", { name: "View" })).toHaveCount(0);
-
-  await page.goto("/gridView()");
-  await expect(shownCards(page)).toContainText("gridView needs the url of the table to show");
-});
-
 test("a source chip in the panel writes the filter, and goes once one source is picked", async ({
   page,
 }) => {
