@@ -78,11 +78,7 @@ enum Which {
     Slack,
     /// Serve the grid index and the search index: search, columns, the
     /// document list, one document, and the files beside it.
-    // The old names stay for a config the server has not rewritten yet.
-    #[command(
-        name = "unified_grid_and_search_index",
-        aliases = ["unified_document_index", "unified_index"]
-    )]
+    #[command(name = "unified_grid_and_search_index")]
     UnifiedGridAndSearchIndex,
     /// Serve the time-series index: the time series, and their points over
     /// a range, downsampled to a budget.

@@ -482,13 +482,6 @@ async fn proxy_impl(
         Err(e) => return applet_error(StatusCode::BAD_REQUEST, &format!("read body: {e}")),
     };
     let target = format!("{path}{query}");
-    // Card scripts and agents written before a rename still call an old prefix.
-    let id = match id.as_str() {
-        "unified_index" | "unified_document_index" => {
-            UNIFIED_GRID_AND_SEARCH_INDEX_APPLET.to_string()
-        }
-        _ => id,
-    };
     let registry = s.applets.clone();
     // Dropped with this handler when the browser gives the request up
     // (a search typed past): the applet sees its connection close and

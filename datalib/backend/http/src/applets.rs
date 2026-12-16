@@ -490,6 +490,13 @@ impl AppletRegistry {
         self.state.read().ok()?.store.read_component(hash)
     }
 
+    fn configured_ids(&self) -> Vec<String> {
+        self.state
+            .read()
+            .map(|s| s.entries.iter().map(|e| e.id.clone()).collect())
+            .unwrap_or_default()
+    }
+
     fn entry(&self, id: &str) -> Option<AppletEntry> {
         self.state
             .read()
@@ -538,7 +545,7 @@ impl AppletRegistry {
                             "applet {id:?} is unavailable because {} could not be loaded: {why}",
                             datalib_config::root_config_path(&self.data_root).display()
                         ),
-                        None => format!("no applet {id:?}"),
+                        None => no_such_applet(id, &self.configured_ids()),
                     },
                 ))
             }
@@ -1083,6 +1090,19 @@ pub fn encode_path(decoded: &str) -> String {
         }
     }
     out
+}
+
+/// A renamed applet's old id is refused like any other unknown one, so
+/// the refusal names the ids the config has.
+fn no_such_applet(id: &str, configured: &[String]) -> String {
+    if configured.is_empty() {
+        format!("no applet {id:?}: the config has no [[applets]] entries")
+    } else {
+        format!(
+            "no applet {id:?}; the config's applets are {}",
+            configured.join(", ")
+        )
+    }
 }
 
 /// Why a request did not reach the applet and back. A timeout is its own

@@ -827,20 +827,26 @@ async fn concurrent_reloads_of_one_edit_start_the_applet_once() {
     );
 }
 
-/// Card scripts and agents written before a rename call
-/// `/applet/unified_index/` or `/applet/unified_document_index/`; the
-/// gateway still answers them from the index's applet.
+/// A renamed applet's old id is refused, not answered (AGENTS.md
+/// §"Keep a forward path for existing data": no aliases), and the
+/// refusal names the ids there are, so a script written against an old
+/// name says what to call instead.
 #[tokio::test(flavor = "multi_thread")]
-async fn the_old_index_prefixes_reach_the_index_applet() {
+async fn an_old_index_prefix_is_refused_and_the_refusal_names_the_index() {
     let tmp = tempfile::tempdir().unwrap();
     seed_tree(tmp.path());
     let app = router(state_with(tmp.path(), &config_for(&["unified_grid_and_search_index"])).await);
-    let (status, new) = get_json(&app, "/applet/unified_grid_and_search_index/channels").await;
+    let (status, _) = get_json(&app, "/applet/unified_grid_and_search_index/channels").await;
     assert_eq!(status, StatusCode::OK);
     for old_prefix in ["unified_index", "unified_document_index"] {
-        let (status, old) = get_json(&app, &format!("/applet/{old_prefix}/channels")).await;
-        assert_eq!(status, StatusCode::OK, "{old_prefix}: {old}");
-        assert_eq!(old, new, "{old_prefix}");
+        let (status, body) = get_json(&app, &format!("/applet/{old_prefix}/channels")).await;
+        assert_eq!(status, StatusCode::BAD_GATEWAY, "{old_prefix}: {body}");
+        let error = body["error"].as_str().unwrap();
+        assert!(
+            error.contains(&format!("no applet \"{old_prefix}\"")),
+            "{error}"
+        );
+        assert!(error.contains("unified_grid_and_search_index"), "{error}");
     }
 }
 
