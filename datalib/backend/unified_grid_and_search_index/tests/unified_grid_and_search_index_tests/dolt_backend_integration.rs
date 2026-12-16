@@ -11,9 +11,11 @@ use datalib_unified_grid_and_search_index::at_node::Arms;
 use datalib_unified_grid_and_search_index::db::{
     matching_sql, DOCUMENTS_INDEX, KEPT_DOCUMENTS, KEPT_ROWS,
 };
-use datalib_unified_grid_and_search_index::dolt_repo::{landing_rows_sql, listing_sql, DoltRepo};
+use datalib_unified_grid_and_search_index::dolt_repo::{
+    groups_sql, landing_rows_sql, listing_sql, DoltRepo,
+};
 use datalib_unified_grid_and_search_index::grid_columns::GridColumn;
-use datalib_unified_grid_and_search_index::group::{group_sql, where_within, Within};
+use datalib_unified_grid_and_search_index::group::Within;
 use datalib_unified_grid_and_search_index::kind_columns::RowValue;
 use datalib_unified_grid_and_search_index::query::{parse_query, ParsedQuery};
 use datalib_unified_grid_and_search_index::repo::{DocumentStore, IndexRepo};
@@ -998,22 +1000,10 @@ fn statements_of(
     parsed: &ParsedQuery,
     within: &[Within],
 ) -> Vec<(&'static str, (String, Vec<String>))> {
-    let (where_sql, params) = where_within(parsed, within);
-    let mut statements = vec![
-        ("listing", listing_sql(parsed, &[], within)),
-        (
-            "groups",
-            (
-                group_sql(
-                    "datalib_nodes",
-                    &where_sql,
-                    &[RowValue::Column(DatalibNodeColumn::Author)],
-                ),
-                params,
-            ),
-        ),
-    ];
+    let mut statements = vec![("listing", listing_sql(parsed, &[], within))];
     if within.is_empty() {
+        let by = [RowValue::Column(DatalibNodeColumn::Author)];
+        statements.push(("groups", groups_sql(parsed, &by, None)));
         statements.push(("matching", matching_sql("datalib_nodes", KEPT_ROWS, parsed)));
     }
     statements
@@ -1279,12 +1269,12 @@ async fn a_narrowing_to_documents_reads_their_index_alone() {
     }
 }
 
-/// A listing in an order its index does not hold reads the rows themselves,
-/// and by row id, in the table's order: read in the order of the index that
-/// found them, 1.4M rows took 10 to 55 s on a cold disk. An order the index
-/// holds reads no row.
+/// A listing sorted, or a search grouped, by what its index does not hold
+/// reads the rows themselves, and by row id, in the table's order: read in
+/// the order of the index that found them, 1.4M rows took 10 to 55 s on a
+/// cold disk. What the index holds reads no row.
 #[tokio::test]
-async fn a_sorted_listing_reads_its_rows_in_the_tables_order() {
+async fn a_sort_and_a_grouping_read_their_rows_in_the_tables_order() {
     let db_path = unique_db_path();
     let root = Arc::new(db_path.parent().unwrap().to_path_buf());
     let writer = writer(&root).await;
@@ -1292,8 +1282,7 @@ async fn a_sorted_listing_reads_its_rows_in_the_tables_order() {
     const BY_ROW_ID: &str = "SEARCH datalib_nodes USING INTEGER PRIMARY KEY (rowid=?)";
     // What is read of the table, but for the few rows `under:` looks up by
     // their uuid.
-    let reads = |q: &str, sort: &str, within: Vec<Within>| {
-        let (sql, params) = listing_sql(&parse_query(q), &order(sort), &within);
+    let read = |(sql, params): (String, Vec<String>)| {
         let writer = writer.clone();
         async move {
             let mut plan = explain(&writer, &sql, &params).await;
@@ -1305,17 +1294,24 @@ async fn a_sorted_listing_reads_its_rows_in_the_tables_order() {
             plan
         }
     };
-    let one_source = || Within {
-        by: RowValue::Column(DatalibNodeColumn::SourceId),
-        value: Some("x".to_string()),
+    let sorted = |q: &str, sort: &str| read(listing_sql(&parse_query(q), &order(sort), &[]));
+    let grouped = |q: &str, by: DatalibNodeColumn| {
+        read(groups_sql(&parse_query(q), &[RowValue::Column(by)], None))
     };
+    let none: [&str; 0] = [];
     let under = "under:00000000-0000-8000-a000-000000000002";
+    // What a search leaves out is tested in the index too.
     for q in [
         under,
         "source:x",
+        "source:x -kind:y",
         "is:document",
+        "is:document -kind:y -source:x",
+        "channel:x -kind:y",
         "after:2024-01-01",
+        "after:2024-01-01 -kind:y",
         "kind:x",
+        "kind:x -source:y",
     ] {
         for sort in [
             "created_at:desc",
@@ -1324,23 +1320,25 @@ async fn a_sorted_listing_reads_its_rows_in_the_tables_order() {
             "author_ref:desc",
             "source_ref,created_at",
         ] {
-            assert_eq!(reads(q, sort, vec![]).await, [BY_ROW_ID], "{q} by {sort}");
+            assert_eq!(sorted(q, sort).await, [BY_ROW_ID], "{q} by {sort}");
+        }
+        for by in [DatalibNodeColumn::Author, DatalibNodeColumn::Name] {
+            assert_eq!(grouped(q, by).await, [BY_ROW_ID], "{q} grouped by {by:?}");
+        }
+        for by in [DatalibNodeColumn::SourceId, DatalibNodeColumn::Kind] {
+            assert_eq!(grouped(q, by).await, none, "{q} grouped by {by:?}");
+        }
+        for sort in ["touched_at", "source_ref", "kind:desc,touched_at:desc"] {
+            assert_eq!(sorted(q, sort).await, none, "{q} by {sort}");
         }
     }
+    // A ranking's rows are found by their uuids, in the uuids' order.
+    let ranked = ["x".to_string()];
+    let by = [RowValue::Column(DatalibNodeColumn::SourceId)];
     assert_eq!(
-        reads("after:2024-01-01", "kind", vec![one_source()]).await,
+        read(groups_sql(&parse_query(""), &by, Some(&ranked))).await,
         [BY_ROW_ID]
     );
-    let none: [&str; 0] = [];
-    for (q, sort) in [
-        (under, "touched_at"),
-        (under, "source_ref"),
-        ("source:x", "touched_at:desc"),
-        ("after:2024-01-01", "kind"),
-        ("after:2024-01-01", "source_ref,kind:desc"),
-    ] {
-        assert_eq!(reads(q, sort, vec![]).await, none, "{q} by {sort}");
-    }
 }
 
 /// A date range grouped by source or by kind, and the rows a page's hits
@@ -1352,8 +1350,8 @@ async fn groups_of_a_date_range_and_landings_read_no_row_of_the_table() {
     let root = Arc::new(db_path.parent().unwrap().to_path_buf());
     let writer = writer(&root).await;
     commit(&writer, "schema").await;
-    let (wide, _) = where_within(&parse_query("after:2024-01-01"), &[]);
-    let grouped = |by| group_sql("datalib_nodes", &wide, &[RowValue::Column(by)]);
+    let wide = parse_query("after:2024-01-01");
+    let grouped = |by| groups_sql(&wide, &[RowValue::Column(by)], None).0;
     for (sql, index) in [
         (grouped(DatalibNodeColumn::SourceId), "nodes_by_touched"),
         (grouped(DatalibNodeColumn::Kind), "nodes_by_touched"),

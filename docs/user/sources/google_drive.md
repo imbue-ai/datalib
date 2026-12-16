@@ -76,7 +76,7 @@ default too.
 - In the Library a file sits in its folder, and a Doc opens there to its headings, a deck to its slides. A file that is in two folders, or that a shortcut points at, is listed in the first; picking another of those folders still finds it. Cause: Datalib's implementation.
 - Each heading in a Doc is a node of its own, kind `Heading`, named by its text. It sits under the nearest heading above it with a lower level (`HEADING_2` under `HEADING_1`; `TITLE` counts as level 1), or under the Doc when there is none, so `under:` on a heading finds it and the headings below it. A heading's node holds its text up to the next heading, whatever that heading's level, and a link to it opens the Doc there. A heading is known by the id Google Docs gives it, so renaming it keeps its node and the links to it. A comment thread made on text in a heading's part is under that heading. A heading has no date or place of its own. A Sheet's tabs are not nodes.
 - Each slide of a deck is a node of its own, kind `Slide`, directly under the deck. It is named by its title, or `Slide 3` by where it is when it has none. Its node holds the slide's text and speaker notes, a link to it opens the deck there, and a comment made on its text is under it. A slide is known by the id Google Slides gives it, so adding, moving or editing slides keeps its node and the links to it.
-- Nodes: a Doc has kind `Google Doc`, a Sheet `Google Sheet`, a deck `Google Slides`; each comment and each reply has kind `Google Doc Comment`, `Google Sheet Comment` or `Google Slides Comment`. Each node's `source_url` opens the file in Google Docs, Sheets or Slides; a comment's opens that comment.
+- Nodes: a Doc has kind `Google Doc`, a Sheet `Google Sheet`, a deck `Google Slides`; each comment and each reply has kind `Google Doc Comment`, `Google Sheet Comment` or `Google Slides Comment`. Text that goes on after a comment thread is a `Part` named by its first line, under the heading that holds it; threads not tied to the text sit in a `Part` "Comments not tied to the text". Each node's `source_url` opens the file in Google Docs, Sheets or Slides; a comment's opens that comment.
 - Each Doc, Sheet and deck sits under its folders, named, from `My Drive` or its shared drive down. A Doc in several folders sits in the one with the lowest folder id and is filed under the others, and under each folder a shortcut to it is in. A Doc in no folder the account can see (most Docs shared with it) sits in the folder its shortcut is in.
 - No time series and no occurrences.
 
@@ -190,7 +190,7 @@ stored copy is of.
    - `files:<file id>`: a file whose fetch failed (an error when no
      version of it is held; a warning when an older version is), or
      whose version was kept with an export or an image missing. That
-     last is a warning with outcome `nulled`, one row for each cause:
+     last is a warning, one row for each cause:
      - `over_size_limit` for exports Google declined past its 10 MB
        limit, and again for images too large to download;
      - `forbidden` for exports the owner turned off;
@@ -202,7 +202,7 @@ stored copy is of.
      that cause.
    - `revision_exports:<id>`: an old revision's export that failed, or
      that Drive no longer has or will not give past the size cap (a
-     warning, outcome `dropped`);
+     warning);
    - `listing:files`, `listing:folders`, `listing:drives`: a listing
      that stopped part-way, or that Drive itself called incomplete;
    - `listing:shortcuts`: the shortcut listing stopped part-way, so

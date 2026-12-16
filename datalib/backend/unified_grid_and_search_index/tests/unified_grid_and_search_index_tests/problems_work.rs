@@ -10,8 +10,7 @@ use std::sync::Arc;
 use datalib_etl_render::indexed_markdown::IndexedMarkdownStore;
 use datalib_schema::datalib_nodes::DatalibNode;
 use datalib_schema::datalib_nodes::DatalibNodeColumn;
-use datalib_schema::problems::{Outcome, Problem, ProblemRow, Reason, Scope};
-use datalib_schema::problems::{Severity, Stage};
+use datalib_schema::problems::{Problem, ProblemRow, Reason, Scope, Severity, Stage};
 use datalib_schema::providers::Provider;
 use datalib_sql::{test_sql_id, Sql};
 use datalib_sql_work::Budget;
@@ -37,9 +36,8 @@ fn problem(source: &str, stage: Stage, scope: Scope, sample: &str) -> ProblemRow
         stage,
         scope,
         None,
-        Outcome::Dropped,
-        Problem::record(Reason::RenderFailed, sample).severity(Severity::Warning),
-        None,
+        Severity::Warning,
+        Problem::record(Reason::RenderFailed, sample),
     )
     .stamped(None, "2369-04-01T00:00:00Z", None)
 }
@@ -50,9 +48,8 @@ fn fetch(source: &str, key: &str) -> ProblemRow {
         Stage::Fetch,
         Scope::Entity(key),
         None,
-        Outcome::Dropped,
-        Problem::record(Reason::FetchFailed, "404").severity(Severity::Error),
-        None,
+        Severity::Error,
+        Problem::record(Reason::FetchFailed, "404"),
     )
     .stamped(None, "2369-04-01T00:00:00Z", None)
 }

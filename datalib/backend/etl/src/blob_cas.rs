@@ -2776,17 +2776,17 @@ mod tests {
         pool.close().await;
     }
 
-    async fn fetch_problem(pool: &SqlitePool, id: &str) -> (String, String) {
-        test_sql!("SELECT severity, outcome FROM problems WHERE scope_key = ?")
-            .query_as()
+    async fn fetch_problem(pool: &SqlitePool, id: &str) -> String {
+        test_sql!("SELECT severity FROM problems WHERE scope_key = ?")
+            .query_scalar()
             .bind(format!("widget_blobs:{id}"))
             .fetch_one(pool)
             .await
             .unwrap()
     }
 
-    /// A blob that never landed is dropped, an error; one that landed on
-    /// an earlier flush and failed now is stale, a warning, and keeps the
+    /// A blob that never landed is an error; one that landed on an earlier
+    /// flush and failed now is stale, a warning, and keeps the
     /// bytes it had. The flush used to stamp every edge fetched before
     /// recording its failure, so both read as warnings; and then wrote the
     /// failed edge's NULL over the stored hash.
@@ -2800,18 +2800,12 @@ mod tests {
         acc.add_failed("w1", "never", "HTTP 500");
         acc.add_fetched("w1", "landed", b"bytes".to_vec(), None);
         flush_widget_blobs(&pool, &cas, &acc).await;
-        assert_eq!(
-            fetch_problem(&pool, "w1#never").await,
-            ("error".to_string(), "dropped".to_string())
-        );
+        assert_eq!(fetch_problem(&pool, "w1#never").await, "error");
 
         let mut acc = CasEdgeAccumulator::new();
         acc.add_failed("w1", "landed", "HTTP 500");
         flush_widget_blobs(&pool, &cas, &acc).await;
-        assert_eq!(
-            fetch_problem(&pool, "w1#landed").await,
-            ("warning".to_string(), "ok".to_string())
-        );
+        assert_eq!(fetch_problem(&pool, "w1#landed").await, "warning");
         let kept: Option<String> =
             test_sql!("SELECT blake3 FROM widget_blobs WHERE id = 'w1#landed'")
                 .query_scalar()

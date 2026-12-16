@@ -68,7 +68,8 @@ checked against its pinned sha256 on every load.
   the chapters sit under in the source's tree) and one per chapter per edition (`kind`
   `Chapter (<edition id>)`, such as `Chapter (perseus-grc2)`). Each
   section of a chapter is a node of its own, `kind`
-  `Section (<edition id>)`. Every node has `source_label` `Perseus`, and
+  `Section (<edition id>)`.
+  Every node has `source_label` `Perseus`, and
   every document sits under the work, a node of kind `Work` named
   `Thucydides, Histories`; a chapter sits in its edition (kind
   `Edition`) inside the work. No time series, no occurrences.

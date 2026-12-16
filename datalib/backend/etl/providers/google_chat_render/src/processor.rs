@@ -105,11 +105,7 @@ impl SourceRender for GoogleChatRender {
         if !narrowed {
             whole.push(MESSAGES);
         }
-        ctx.report_unparsed(
-            &ReadScope::Whole(whole),
-            &unparsed,
-            Some(self.render_version()),
-        )?;
+        ctx.report_unparsed(&ReadScope::Whole(whole), &unparsed)?;
         if let Some(head) = head {
             ctx.consumed(&head);
         }

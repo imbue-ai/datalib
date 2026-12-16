@@ -1,16 +1,17 @@
 <script setup lang="ts">
-// Unfiled, the contacts card's second tab: everyone who wrote something
-// and is on no contact, most first (`GET …/people/unfiled`). Select rows
-// and Add to contacts makes each a contact with every handle a source
-// ties to them (`peopleToAdd`). A sender marked not real is left out
+// *Not in contacts*, the contacts card's second tab: everyone the sources
+// know who is on no contact, whoever wrote the most first
+// (`GET …/people/unfiled`). Select rows and *Add to contacts* makes each
+// a contact with every handle a source ties to them (`peopleToAdd`). A sender marked not real is left out
 // unless asked for. docs/dev/contacts.md § "The contacts list".
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef } from "vue";
 import type { ColumnSpec } from "@/api";
 import { copyToClipboard } from "@/clipboard";
 import { filterToken } from "@/grid/query";
-import type { MenuEntry } from "@/grid/menu";
+import type { MenuEntry, MenuMake } from "@/grid/menu";
 import { subscribeLive } from "@/live";
 import { pushToast } from "@/toasts";
+import { writeHandle } from "@/uri";
 import { personSource, searchSource } from "./cardSources";
 import {
   addedSummary,
@@ -32,6 +33,10 @@ import {
   type ListSort,
   type UnfiledRow,
 } from "./contactsTable";
+import { annotating, ensureAnnotations, knownAbout } from "./annotating";
+import type { Subject } from "./annotateMany";
+import NameDialog from "./NameDialog.ce.vue";
+import { useNameDialog } from "./nameDialog";
 import TableGrid from "./TableGrid.ce.vue";
 import type { TableGridApi } from "./tableGridApi";
 import type { CardCtx } from "./types";
@@ -91,7 +96,7 @@ function addSelected() {
 }
 
 /// Hide a sender: the person files them out of the Annotations app's
-/// label with the role `real` (spam), so Unfiled leaves them out; or,
+/// label with the role `real` (spam), so this list leaves them out; or,
 /// shown again, files them in.
 async function setReal(targets: UnfiledRow[], real: boolean) {
   try {
@@ -110,7 +115,24 @@ function openPerson(row: UnfiledRow) {
   props.ctx.host.open(personSource(row.handle, { seenIn: null }));
 }
 
-function menu(row: UnfiledRow, targets: UnfiledRow[]): MenuEntry[] {
+const { asking, askName } = useNameDialog();
+void ensureAnnotations();
+const subject = (r: UnfiledRow): Subject => ({
+  target: writeHandle(r.handle) ?? r.handle,
+  name: personName(r.handle, r.person.label, people.get(r.handle) ?? NOBODY),
+});
+
+/// Its own entries, and labels, stars and a thumb for every row aimed at.
+function menu(row: UnfiledRow, targets: UnfiledRow[]): MenuMake {
+  const subjects = targets.map(subject);
+  const own = entriesOn(row, targets);
+  return {
+    entries: () => [...own, { separator: true, name: "" }, ...annotating(subjects, askName)],
+    until: knownAbout(subjects),
+  };
+}
+
+function entriesOn(row: UnfiledRow, targets: UnfiledRow[]): MenuEntry[] {
   // The name the row's chip shows, not the index's: "Slack user" where
   // the index has only the id.
   const name = personName(row.handle, row.person.label, people.get(row.handle) ?? NOBODY);
@@ -177,9 +199,13 @@ onBeforeUnmount(() => {
         class="contacts-input"
         type="search"
         placeholder="Filter by name or handle"
-        aria-label="Filter unfiled people"
+        aria-label="Filter people not in contacts"
       />
-      <select v-model="sort" class="contacts-input contacts-sort" aria-label="Sort unfiled people">
+      <select
+        v-model="sort"
+        class="contacts-input contacts-sort"
+        aria-label="Sort people not in contacts"
+      >
         <option v-for="s in LIST_SORTS" :key="s.sort" :value="s.sort">{{ s.label }}</option>
       </select>
       <span v-if="loaded" class="contacts-count">
@@ -197,7 +223,7 @@ onBeforeUnmount(() => {
     <div v-if="error" class="contacts-error">{{ error }}</div>
     <p v-if="!loaded && !error" class="contacts-empty">Loading…</p>
     <p v-if="loaded && !error && rows.length === 0" class="contacts-empty">
-      Everyone who wrote something here is in your contacts.
+      Everyone your sources know is in your contacts.
     </p>
     <div class="contacts-grid">
       <TableGrid
@@ -207,10 +233,12 @@ onBeforeUnmount(() => {
         :selectable="true"
         :chips="chips"
         :menu="(anchor, targets) => menu(anchor, targets)"
+        :subject="subject"
         @ready="(api) => (grid = api)"
         @cellDoubleClick="(row) => openPerson(row)"
         @openCard="(source) => props.ctx.host.open(source)"
       />
     </div>
+    <NameDialog v-if="asking" :asking="asking" />
   </div>
 </template>

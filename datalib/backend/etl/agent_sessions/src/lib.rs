@@ -11,7 +11,7 @@ pub mod remote_media;
 use std::path::PathBuf;
 
 use anyhow::{bail, Context, Result};
-use datalib_problems::{Outcome, Problem, Reason};
+use datalib_problems::{Problem, Reason, Severity};
 use serde::Serialize;
 use sqlx::{Sqlite, SqlitePool, Transaction};
 
@@ -144,7 +144,7 @@ impl FetchSummary {
     }
 }
 
-type FileProblem = (Outcome, Problem);
+type FileProblem = (Severity, Problem);
 
 /// One session file's rows, as a provider's parser makes them.
 pub struct ParsedSession<T, R> {
@@ -222,9 +222,9 @@ fn file_problem(
     undecodable_images: usize,
 ) -> Option<FileProblem> {
     let outcome = if skipped.is_some() {
-        Outcome::Dropped
+        Severity::Error
     } else {
-        Outcome::Nulled
+        Severity::Warning
     };
     let undecodable = (undecodable_images > 0).then(|| {
         format!("{undecodable_images} image(s) whose base64 did not decode are kept as written")

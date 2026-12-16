@@ -1,9 +1,9 @@
-// What the contacts app's table (`ContactsCard.ce.vue`) does with the rows
-// `GET /applet/datalib_contacts/contacts` answers, and with Unfiled's from
-// `GET /applet/unified_grid_and_search_index/people/unfiled`: which a
+// What the contacts card (`ContactsCard.ce.vue`) does with the rows of its
+// list (`GET /applet/datalib_contacts/contacts`) and of *Not in contacts*
+// (`GET /applet/unified_grid_and_search_index/people/unfiled`): which a
 // filter keeps, how much each wrote and the order that sets, the handle a
-// row's chip names, and who adding Unfiled rows makes. Pure, so it is
-// tested alone.
+// row's chip names, and who adding rows makes. Pure, so it is tested
+// alone.
 
 import type { ColumnSpec } from "@/api";
 import type { HandleFrom, NewPerson, NormalizedContact } from "./contacts";
@@ -28,7 +28,7 @@ export type ContactRow = {
 /** How much someone wrote: their rows in the grid, and the newest's stamp. */
 export type Wrote = { items: number; last_at: string | null };
 
-/** One row of Unfiled: someone who wrote and is on no contact. */
+/** One row of *Not in contacts*: someone on no contact. */
 export type UnfiledRow = {
   handle: string;
   person: { id: string; label: string; icon?: string; detail?: string };

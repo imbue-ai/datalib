@@ -262,11 +262,7 @@ impl RenderProcessor for SynthRender {
         let model = blocking(load_model(&pool))?;
         blocking(pool.close());
         let unparsed = self.unparsed.lock().unwrap().clone();
-        ctx.report_unparsed(
-            &ReadScope::Whole(vec!["parents"]),
-            &unparsed,
-            self.render_version(),
-        )?;
+        ctx.report_unparsed(&ReadScope::Whole(vec!["parents"]), &unparsed)?;
 
         // What to render: everything when either side says so, else the
         // union of the driver's stale set and the forward projection.
@@ -413,7 +409,7 @@ fn to_rendered(id: &str, doc: &Doc, version: u32) -> RenderedDocument {
         render_version: version,
         rows,
         sections: vec![datalib_etl_render::section::Section::says(
-            None,
+            Some(id),
             datalib_etl_render::blocks::markdown(&doc.content),
         )],
         front: Default::default(),

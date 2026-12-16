@@ -9,6 +9,7 @@ In: Ready room (Folder)
 Path: Ready room/Captain's log.md
 
 Captain's log
+
 ```yaml
 tags: [log, enterprise]
 aliases: [Stardate 41153.7]
@@ -34,6 +35,7 @@ In: Bridge › Away teams (Folder)
 Path: Bridge/Away teams/Roster.markdown
 
 Roster
+
 | Officer | Station |
 | Riker | Away team lead |
 | Data | Science |
@@ -47,6 +49,7 @@ title: Captain's log | text: Source: Markdown
 Path: Captain's log.md
 
 Captain's log
+
 ```yaml
 tags: [log, enterprise]
 aliases: [Stardate 41153.7]

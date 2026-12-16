@@ -16,7 +16,7 @@ use datalib_schema::datalib_nodes::DatalibNode;
 use datalib_schema::edges::EdgeRow;
 use datalib_schema::kinds::Kind;
 use datalib_schema::node_filings::FilingRow;
-use datalib_schema::problems::{Outcome, Problem, ProblemRow, Reason, Scope, Severity, Stage};
+use datalib_schema::problems::{Problem, ProblemRow, Reason, Scope, Severity, Stage};
 use datalib_schema::providers::Provider;
 use datalib_schema::row_people::{PersonRole, RowPerson};
 
@@ -78,9 +78,9 @@ fn render_one(
     let mut problems: Vec<ProblemRow> = event
         .problems
         .iter()
-        .map(|p| problem_row(source_id, uuid, profile, Outcome::Nulled, p.clone()))
+        .map(|p| problem_row(source_id, uuid, p.clone()))
         .collect();
-    let start = resolve_start(event, source_id, profile, &mut problems);
+    let start = resolve_start(event, source_id, &mut problems);
 
     let front = front(profile, event, start.as_deref());
     let sections = render_markdown(event);
@@ -117,21 +117,14 @@ fn render_one(
     })
 }
 
-fn problem_row(
-    source_id: &str,
-    uuid: &str,
-    profile: &CalendarRenderProfile,
-    outcome: Outcome,
-    problem: Problem,
-) -> ProblemRow {
+fn problem_row(source_id: &str, uuid: &str, problem: Problem) -> ProblemRow {
     ProblemRow::new(
         source_id,
         Stage::Parse,
         Scope::Markdown(uuid),
         None,
-        outcome,
+        Severity::Warning,
         problem,
-        Some(profile.render_version),
     )
 }
 
@@ -142,7 +135,6 @@ fn problem_row(
 fn resolve_start(
     event: &NormalizedEvent,
     source_id: &str,
-    profile: &CalendarRenderProfile,
     problems: &mut Vec<ProblemRow>,
 ) -> Option<String> {
     let start = event.start.as_ref()?;
@@ -152,14 +144,11 @@ fn resolve_start(
                 problems.push(problem_row(
                     source_id,
                     &event.event_uuid,
-                    profile,
-                    Outcome::Ok,
                     Problem::lossy(
                         "floating_time_read_as_utc",
                         Some("start".into()),
                         &start.display(),
-                    )
-                    .severity(Severity::Warning),
+                    ),
                 ));
             }
             Some(i.at.to_rfc3339())
@@ -173,8 +162,6 @@ fn resolve_start(
             problems.push(problem_row(
                 source_id,
                 &event.event_uuid,
-                profile,
-                Outcome::Nulled,
                 Problem::field("start", Reason::CoercionFailed, &sample),
             ));
             None
@@ -479,12 +466,7 @@ fn build_datalib_node(
         .words(said.join("\n"))
         .source_url(event.source_url.clone())
         .document_uuid(Some(event.event_uuid.clone()))
-        .build_or_record(
-            source_id,
-            &event.event_uuid,
-            profile.render_version,
-            problems,
-        )?;
+        .build_or_record(source_id, &event.event_uuid, problems)?;
     row.set_people(event.attendees.iter().filter_map(guest));
     Some(row)
 }
@@ -925,7 +907,7 @@ mod tests {
     #[test]
     fn the_datalib_node_sorts_by_when_the_event_happens() {
         let mut problems = Vec::new();
-        let start = resolve_start(&series(), "tng_calendar", &profile(), &mut problems);
+        let start = resolve_start(&series(), "tng_calendar", &mut problems);
         assert_eq!(start.as_deref(), Some("2026-01-05T09:00:00-08:00"));
         let row = build_datalib_node(
             &profile(),
@@ -1107,10 +1089,7 @@ mod tests {
         let mut e = series();
         e.start = EventTime::from_ical("20260105T090000", Some("Customized Time Zone"));
         let mut problems = Vec::new();
-        assert_eq!(
-            resolve_start(&e, "tng_calendar", &profile(), &mut problems),
-            None
-        );
+        assert_eq!(resolve_start(&e, "tng_calendar", &mut problems), None);
         assert_eq!(problems.len(), 1);
         assert_eq!(problems[0].reason, Reason::CoercionFailed);
     }

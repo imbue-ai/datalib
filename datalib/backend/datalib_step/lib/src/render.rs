@@ -402,12 +402,11 @@ pub fn render_source(
     // documents; a render unit declared with none keeps the ones it had until
     // the seal decides it is gone, because the evidence that it is gone
     // is in them.
-    let mut ends: BTreeMap<String, Ended> = BTreeMap::new();
+    let mut ends: BTreeMap<String, End> = BTreeMap::new();
     // Render units this run built that held no inputs before it: where a
     // re-keyed render unit's rows go.
     let mut put_this_run: HashSet<String> = HashSet::new();
     let mut new_render_units: HashSet<String> = HashSet::new();
-    let running_version: Mutex<Option<u32>> = Mutex::new(None);
     let mut on_declare = |render_unit: &str, end: RenderUnitEnd<'_>| -> Result<()> {
         if let RenderUnitEnd::Read(inputs) = end {
             if !inputs.is_empty() {
@@ -419,10 +418,10 @@ pub fn render_source(
                 }
             }
         }
-        let ended = Ended::of(end, *running_version.lock().unwrap());
+        let ended = End::of(end);
         // A failure is the render unit's last word: what else the run said
         // about it cannot make a failed build good.
-        if !ends.get(render_unit).is_some_and(Ended::failed) {
+        if !ends.get(render_unit).is_some_and(End::failed) {
             ends.insert(render_unit.to_string(), ended);
         }
         Ok(())
@@ -450,7 +449,6 @@ pub fn render_source(
     let mut consumed: Vec<Option<String>> = Vec::with_capacity(processors.len());
     let ran = (|| -> Result<()> {
         for proc in processors {
-            *running_version.lock().unwrap() = proc.render_version();
             let ctx = RenderCtx::new(
                 &name,
                 &data_root,
@@ -509,7 +507,7 @@ pub fn render_source(
     let silent: Vec<&str> = ends
         .iter()
         .filter(|(render_unit, e)| {
-            e.end == End::Read { empty: true } && !emitted_under.contains(*render_unit)
+            **e == End::Read { empty: true } && !emitted_under.contains(*render_unit)
         })
         .map(|(render_unit, _)| render_unit.as_str())
         .collect();
@@ -521,7 +519,7 @@ pub fn render_source(
     let built: BTreeSet<&str> = ends
         .iter()
         .filter(|(render_unit, e)| {
-            e.end == End::Read { empty: false } && new_render_units.contains(render_unit.as_str())
+            **e == End::Read { empty: false } && new_render_units.contains(render_unit.as_str())
         })
         .map(|(render_unit, _)| render_unit.as_str())
         .collect();
@@ -546,11 +544,10 @@ pub fn render_source(
             let left = last_built_from
                 .get(&render_unit)
                 .is_some_and(|inputs| rows_left(inputs, &removed_rows, &moved));
-            let fate = fate(&ended.end, emitted_under.contains(&render_unit), left);
+            let fate = fate(&ended, emitted_under.contains(&render_unit), left);
             let ending = Ending {
                 fate,
-                inputs_unwritten: matches!(ended.end, End::Read { empty: true } | End::Excluded),
-                render_version: ended.render_version,
+                inputs_unwritten: matches!(ended, End::Read { empty: true } | End::Excluded),
             };
             (render_unit, ending)
         })
@@ -668,30 +665,19 @@ pub(crate) enum End {
     Failed(String),
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct Ended {
-    end: End,
-    /// The version of the processor that said it.
-    render_version: Option<u32>,
-}
-
-impl Ended {
-    fn of(end: RenderUnitEnd<'_>, render_version: Option<u32>) -> Self {
-        let end = match end {
+impl End {
+    fn of(end: RenderUnitEnd<'_>) -> Self {
+        match end {
             RenderUnitEnd::Read(inputs) => End::Read {
                 empty: inputs.is_empty(),
             },
             RenderUnitEnd::Excluded => End::Excluded,
             RenderUnitEnd::Failed(why) => End::Failed(why.to_string()),
-        };
-        Ended {
-            end,
-            render_version,
         }
     }
 
     fn failed(&self) -> bool {
-        matches!(self.end, End::Failed(_))
+        matches!(self, End::Failed(_))
     }
 }
 
@@ -755,8 +741,6 @@ pub(crate) struct Ending {
     /// It was declared with no inputs, which the driver has not written
     /// yet: the seal clears its old ones unless it is kept.
     pub(crate) inputs_unwritten: bool,
-    /// The version of the processor that declared it, for its problem.
-    pub(crate) render_version: Option<u32>,
 }
 
 /// What closes a run: the sweeps and the cursor to record.
@@ -783,31 +767,26 @@ pub(crate) struct Sealed {
 /// document, so it reaches the document's banner, and it clears when
 /// the render unit next renders it, or removes it.
 fn kept_problem(source_id: &str, document_uuid: &str, ending: &Ending) -> Option<ProblemRow> {
-    use datalib_schema::problems::{Outcome, Problem, Reason, Scope};
+    use datalib_schema::problems::{Problem, Reason, Scope};
     let Fate::Kept(why) = &ending.fate else {
         return None;
     };
     Some(match why {
-        Kept::Failed(why) => datalib_etl_render::processor::document_failed(
-            source_id,
-            document_uuid,
-            why,
-            ending.render_version,
-        ),
+        Kept::Failed(why) => {
+            datalib_etl_render::processor::document_failed(source_id, document_uuid, why)
+        }
         Kept::Unexplained => ProblemRow::new(
             source_id,
             Stage::Render,
             Scope::Markdown(document_uuid),
             None,
-            Outcome::Ok,
+            datalib_schema::problems::Severity::Warning,
             Problem::explained(
                 Reason::NoDocument,
                 None,
                 "the last render produced no document here, though the rows this was \
                  built from are still upstream; this is what an earlier run rendered",
-            )
-            .severity(datalib_schema::problems::Severity::Warning),
-            ending.render_version,
+            ),
         ),
     })
 }
@@ -1442,7 +1421,7 @@ mod plan_tests {
     use super::*;
     use datalib_etl_render::grid_index::RenderedDocument;
     use datalib_etl_render::processor::NodeName;
-    use datalib_schema::problems::{Outcome, Problem, Reason, Scope};
+    use datalib_schema::problems::{Problem, Reason, Scope, Severity};
     use serde_json::json;
 
     fn cursor(raw_commit: &str, params: serde_json::Value) -> RenderCursorRow {
@@ -1611,9 +1590,8 @@ mod plan_tests {
                 Stage::Fetch,
                 Scope::Entity(key),
                 None,
-                Outcome::Dropped,
+                Severity::Error,
                 Problem::explained(Reason::FetchFailed, None, "HTTP 503"),
-                None,
             )
             .stamped(None, "2026-12-15T00:00:00Z", None)
         })
@@ -1692,7 +1670,6 @@ mod plan_tests {
             Ending {
                 fate: Fate::Swept,
                 inputs_unwritten: false,
-                render_version: None,
             },
         )]
         .into_iter()
@@ -1738,7 +1715,6 @@ mod plan_tests {
         let unexplained = || Ending {
             fate: Fate::Kept(Kept::Unexplained),
             inputs_unwritten: true,
-            render_version: None,
         };
         let render_units: BTreeMap<String, Ending> = [
             ("held".to_string(), unexplained()),

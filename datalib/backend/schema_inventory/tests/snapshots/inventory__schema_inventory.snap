@@ -13,9 +13,7 @@ _datalib_meta
 problems
     problem_uuid
     source_id
-    stage
     severity
-    outcome
     reason
     scope_kind
     scope_key
@@ -27,7 +25,6 @@ problems
     first_seen_at_utc
     changed_at_utc
     tz_offset
-    render_version
     upstream_entity_kind
     upstream_id
     upstream_account
@@ -46,6 +43,9 @@ sync_scope_state
     tz_offset
 
 == beeper/raw ==
+beeper_history_starts
+    room_id
+    oldest_message_at
 beeper_media_files
     id
     owner_id
@@ -2234,9 +2234,7 @@ problem_nodes
 problems
     problem_uuid
     source_id
-    stage
     severity
-    outcome
     reason
     scope_kind
     scope_key
@@ -2248,7 +2246,6 @@ problems
     first_seen_at_utc
     changed_at_utc
     tz_offset
-    render_version
     upstream_entity_kind
     upstream_id
     upstream_account

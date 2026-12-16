@@ -37,7 +37,7 @@ part has no bytes, the rest of the capture is kept, and the file has an
 parses (`datalib_etl_web::google::is_google_image_link`): it is never
 asked for, and its warning is `deliberate_loss`, rule
 `google_hosts_only`, naming the link's scheme, host and path. Each
-cause is one `nulled` row on `files:<id>` (`LeftOut`), with the image's
+cause is one warning on `files:<id>` (`LeftOut`), with the image's
 JSON pointer as its `path`; images left out for one cause fold into
 that row (`datalib_problems::one_per_id`).
 

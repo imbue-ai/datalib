@@ -3,7 +3,7 @@
 //! shape, never its content, so a person can read the problems of a
 //! private export.
 
-use datalib_schema::problems::{Problem, Reason, Severity};
+use datalib_schema::problems::{Problem, Reason};
 use serde_json::Value;
 
 /// A warning for each key of `v` this render does not read, so a run over
@@ -16,9 +16,7 @@ pub fn unread_keys(v: &Value, read: &[&str], path: &str) -> Vec<Problem> {
     map.iter()
         .filter(|(k, v)| !read.contains(&k.as_str()) && !is_empty_value(v))
         .map(|(k, v)| {
-            Problem::field(k.clone(), Reason::UncoveredType, &shape_of(v))
-                .at(format!("{path}/{k}"))
-                .severity(Severity::Warning)
+            Problem::field(k.clone(), Reason::UncoveredType, &shape_of(v)).at(format!("{path}/{k}"))
         })
         .collect()
 }

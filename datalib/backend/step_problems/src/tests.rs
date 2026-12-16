@@ -1,5 +1,5 @@
 use super::*;
-use datalib_problems::{Outcome, Reason, Severity, Stage};
+use datalib_problems::{Reason, Severity};
 use datalib_sql::{test_sql, test_sql_id, Sql};
 use datalib_step_protocol::Problem as WireProblem;
 
@@ -7,12 +7,10 @@ const STEP: &str = "enterprise/render_markdown";
 
 fn found(scope_key: &str, sample: &str) -> WireProblem {
     WireProblem {
-        stage: Stage::Render,
         scope_kind: ScopeKind::Entity,
         scope_key: scope_key.to_string(),
-        outcome: Outcome::Dropped,
         reason: Reason::RenderFailed,
-        severity: Some(Severity::Warning),
+        severity: Severity::Warning,
         sample: sample.to_string(),
         item_uuid: None,
         field: None,
@@ -25,7 +23,7 @@ fn found(scope_key: &str, sample: &str) -> WireProblem {
 }
 
 fn row(scope_key: &str) -> ProblemRow {
-    row_of(found(scope_key, "x"), "enterprise")
+    row_of(found(scope_key, "x"), STEP)
 }
 
 fn at(day: u32) -> StoredStamp {
@@ -40,7 +38,7 @@ async fn run(
     ended: Ended,
 ) -> Vec<ProblemRow> {
     let mut file = StepFile::open(root, STEP, at(day)).await.unwrap();
-    file.record(found.into_iter().map(|f| row_of(f, "enterprise")).collect())
+    file.record(found.into_iter().map(|f| row_of(f, STEP)).collect())
         .await
         .unwrap();
     file.finish(covered, ended).await.unwrap();
@@ -49,6 +47,14 @@ async fn run(
 
 fn keys(rows: &[ProblemRow]) -> Vec<&str> {
     rows.iter().map(|r| r.scope_key.as_str()).collect()
+}
+
+/// The index keeps a group's problems by id, so two steps saying the same
+/// of one record must not share one.
+#[test]
+fn two_steps_of_a_group_have_a_problem_each() {
+    let of = |step| row_of(found("messages:1", "x"), step).problem_uuid;
+    assert_ne!(of("enterprise/ingest"), of("enterprise/render_markdown"));
 }
 
 /// A run that ended short vouches only for the records it named;
@@ -166,10 +172,10 @@ async fn no_file_is_no_problems() {
 #[test]
 fn the_lines_read_as_the_protocol_spells_them() {
     let f: WireProblem = serde_json::from_str(
-        r#"{"event":"problem","stage":"fetch","scope_kind":"entity","scope_key":"messages:C01/1","outcome":"dropped","reason":"fetch_failed","severity":"error","upstream_entity_kind":"message","upstream_id":"C01/1"}"#,
+        r#"{"event":"problem","scope_kind":"entity","scope_key":"messages:C01/1","reason":"fetch_failed","severity":"error","upstream_entity_kind":"message","upstream_id":"C01/1"}"#,
     )
     .unwrap();
-    let row = row_of(f, "enterprise");
+    let row = row_of(f, STEP);
     assert_eq!(row.severity, Severity::Error);
     assert_eq!(row.upstream_id.as_deref(), Some("C01/1"));
     let c: Covered = serde_json::from_str(
@@ -206,11 +212,11 @@ async fn a_steps_problems_are_its_stores_rows_as_last_sealed() {
     let store = dir.path().join(step).join("entities.doltlite_db");
     std::fs::create_dir_all(store.parent().unwrap()).unwrap();
     let pool = datalib_etl::doltlite_raw::open(&store, &[]).await.unwrap();
-    insert(&pool, &row_of(found("messages:1", "404"), "riker")).await;
+    insert(&pool, &row_of(found("messages:1", "404"), "riker/ingest")).await;
     datalib_etl::doltlite_raw::commit_run(&pool, "seal")
         .await
         .unwrap();
-    insert(&pool, &row_of(found("messages:2", "404"), "riker")).await;
+    insert(&pool, &row_of(found("messages:2", "404"), "riker/ingest")).await;
 
     let mut file = StepFile::open(dir.path(), step, at(1)).await.unwrap();
     file.record(vec![row("listing:channels")]).await.unwrap();
@@ -243,7 +249,7 @@ async fn replace_keeps_the_stamps_of_the_unchanged_and_joins_two_reasons() {
     replace(&pool, vec![row("a:1"), row("b:1")], &at(1))
         .await
         .unwrap();
-    let mut twice = row_of(found("c:1", "x"), "enterprise");
+    let mut twice = row_of(found("c:1", "x"), STEP);
     let again = ProblemRow {
         sample: "y".into(),
         ..twice.clone()

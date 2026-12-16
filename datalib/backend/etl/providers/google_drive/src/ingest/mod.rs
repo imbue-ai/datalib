@@ -840,11 +840,7 @@ impl Captures<'_> {
         }
         Ok(match lost.is_empty() {
             true => Outcome::Got(capture),
-            false => Outcome::Unusable(
-                capture,
-                datalib_problems::Outcome::Nulled,
-                lost.iter().map(LeftOut::problem).collect(),
-            ),
+            false => Outcome::Unusable(capture, lost.iter().map(LeftOut::problem).collect()),
         })
     }
 
@@ -959,7 +955,6 @@ fn not_kept(
 ) -> Outcome<RevisionExport> {
     Outcome::Unusable(
         export,
-        datalib_problems::Outcome::Dropped,
         vec![datalib_problems::Problem::explained(reason, None, why)],
     )
 }

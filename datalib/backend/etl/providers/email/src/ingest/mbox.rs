@@ -559,6 +559,7 @@ pub async fn seed(s: Seed<'_>, found: &RunProblems) -> Result<SeedSummary> {
             summary.not_takeout += no_gmail_id;
             skipped.push(SkippedRecord {
                 entry: f.rel.clone(),
+                severity: datalib_problems::Severity::Error,
                 problem: datalib_problems::Problem::record(
                     datalib_problems::Reason::NoIdentity,
                     &format!(
@@ -974,6 +975,7 @@ impl Unparsed {
         let first = self.first.as_deref()?;
         Some(SkippedRecord {
             entry: f.rel.clone(),
+            severity: datalib_problems::Severity::Error,
             problem: datalib_problems::Problem::record(
                 datalib_problems::Reason::Undeserializable,
                 &format!(

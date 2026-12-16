@@ -171,6 +171,13 @@ A kind put in other capitals keeps its old spelling on `kinds::RESPELLED`,
 so a saved `kind:` still finds it; a kind renamed outright gets no such
 entry.
 
+One kind is shared across sources, for a piece of a document that is
+no upstream record: `Part`, for a group such as a day, a list of
+comments or a heading over the records under it
+(`datalib_etl_render::parts`). A document's title and what comes before
+its first part are the document's own body. So every piece of a
+document's page is the body of one of its nodes.
+
 `search_key` is the search key that finds nodes of this kind by name
 (`channel`, `project`, `org`, `account`, `calendar`), which its `Kind` says
 (`Kind::found_by`). Null for most.
@@ -261,7 +268,8 @@ and each keeps every node under it.
 project, organization or channel: each is a node further up that chain, and
 `account:`, `project:`, `org:`, `channel:` and `calendar:` keep the rows
 under one. A reaction to a message the mirror does not hold (Beeper keeps a
-reaction as its own event) sits under the document, as a message does.
+reaction as its own event) sits under a `Part` that stands for that
+message, which sits under the document, as a message does.
 
 `document_uuid` names the document a row is read in:
 

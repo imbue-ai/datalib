@@ -21,6 +21,8 @@ import { boxDraft } from "@/search/searchCards";
 import { parseContact, parseHandle, parseNode } from "@/uri";
 import { TOPIC_LIBRARY_REVEAL, type CardCtx, type LibraryRevealPayload } from "./types";
 import ChipMenu from "./ChipMenu.ce.vue";
+import NameDialog from "./NameDialog.ce.vue";
+import { useNameDialog } from "./nameDialog";
 import chipCss from "./chip.css?inline";
 import {
   CHIP_SELECTOR,
@@ -31,8 +33,11 @@ import {
   runChipAction,
   type Chip,
   type ChipEntryId,
-  type MenuItem,
 } from "./chipActions";
+import type { MenuItem } from "@/grid/menu";
+import { fileUnder } from "./annotating";
+import { makeLabel, moveLabel, removeLabel, renameLabel } from "./annotations";
+import { carriesNames, droppedNames } from "./nodeDrag";
 import { people } from "./contacts";
 import { entities, entryOf } from "./entities";
 import { treeChipCell } from "./nodeChip";
@@ -40,11 +45,12 @@ import {
   FIRST_OPEN,
   HOME,
   TREE_PICKS,
+  dropNames,
   dropOn,
+  labelName,
+  takesNames,
   treeActionOf,
   treeMenu,
-  isHomeFolder,
-  linkTargetOf,
   nameOf,
   homeUuid,
   isTreeName,
@@ -62,6 +68,7 @@ import {
 
 const props = defineProps<{ ctx: CardCtx }>();
 const api = useApi();
+const { asking, askName } = useNameDialog();
 
 type State = { tree?: VsTreeViewState };
 
@@ -266,7 +273,7 @@ const folderOf = (folder: TreeNode) => (folder.name === HOME ? null : homeUuid(f
 async function runAction(action: TreeAction, node: TreeNode) {
   switch (action) {
     case "new-folder": {
-      const name = await askName("New folder", "");
+      const name = await askName("New folder");
       if (name) {
         await changeHome("make the folder", () => api.makeHomeFolder(folderOf(node), name), node);
       }
@@ -297,18 +304,51 @@ async function runAction(action: TreeAction, node: TreeNode) {
       }
       return;
     }
+    case "new-label": {
+      const name = await askName("New label");
+      const parent = node.annotationLabel ?? null;
+      if (name) await changeHome("make the label", () => makeLabel(name, parent), node);
+      return;
+    }
+    case "rename-label": {
+      const was = labelName(node);
+      const name = await askName("Rename the label", was);
+      const uuid = node.annotationLabel;
+      if (uuid && name && name !== was) {
+        await changeHome("rename the label", () => renameLabel(uuid, name), null);
+      }
+      return;
+    }
+    case "remove-label": {
+      const uuid = node.annotationLabel;
+      const asked = `Remove the label “${labelName(node)}”? What is filed under it stays in your library.`;
+      if (!uuid || !(await confirmAction(asked))) return;
+      await changeHome("remove the label", () => removeLabel(uuid), null);
+      return;
+    }
   }
 }
 
-async function applyDrops(folder: TreeNode, drops: Drop[]) {
-  const what = drops.every((d) => d.op === "move") ? "move it" : "add the link";
+const onlyMoves = (drops: Drop[]) => drops.every((d) => d.op === "move" || d.op === "nest");
+
+async function applyDrops(target: TreeNode, drops: Drop[]) {
+  const files = drops.flatMap((d) => (d.op === "file" ? [d] : []));
+  if (files.length) {
+    // Says what it did itself, and can be undone.
+    return fileUnder(
+      files[0]!.label,
+      files.map((d) => ({ target: d.target, name: d.name })),
+    );
+  }
   const run = async () => {
     for (const d of drops) {
       if (d.op === "move") await api.moveHomeEntry(d.uuid, d.parent);
-      else await api.makeHomeLink(d.parent, d.target, d.name);
+      else if (d.op === "nest") await moveLabel(d.label, d.parent);
+      else if (d.op === "link") await api.makeHomeLink(d.parent, d.target, d.name);
     }
   };
-  await changeHome(what, run, folder);
+  const what = onlyMoves(drops) ? "move it" : drops.length === 1 ? "add the link" : "add the links";
+  await changeHome(what, run, target);
 }
 
 /// What a name dropped from elsewhere is called now: a group's or a
@@ -338,64 +378,45 @@ async function calledNow(target: string): Promise<string> {
   }
 }
 
-/// Dragging a row, or a chip from elsewhere, onto Home or a folder of it:
-/// its own folders and links move in, anything else gets a link.
+/// Dragging a row of the tree, or rows and chips from elsewhere: onto Home
+/// or a folder of it, its own folders and links move in and anything else
+/// gets a link; onto a label, a label goes inside it and anything else is
+/// filed under it.
 const dragAndDrop = {
   uri: (n: VsTreeNode) => nameOf(n as TreeNode),
   over(target: VsTreeNode | null, nodes: VsTreeNode[] | null, event: DragEvent) {
-    if (!target || !isHomeFolder(target as TreeNode)) return null;
-    if (nodes === null) return event.dataTransfer?.types.includes("text/uri-list") ? "copy" : null;
-    const drops = dropOn(target as TreeNode, nodes as TreeNode[]);
-    if (!drops) return null;
-    return drops.every((d) => d.op === "move") ? "move" : "copy";
+    if (!target) return null;
+    const onto = target as TreeNode;
+    if (nodes === null) {
+      return takesNames(onto) && carriesNames(event.dataTransfer) ? "copy" : null;
+    }
+    const drops = dropOn(onto, nodes as TreeNode[]);
+    return drops && (onlyMoves(drops) ? "move" : "copy");
   },
   drop(target: VsTreeNode | null, nodes: VsTreeNode[] | null, event: DragEvent) {
     if (!target) return;
-    const folder = target as TreeNode;
+    const onto = target as TreeNode;
     if (nodes !== null) {
-      const drops = dropOn(folder, nodes as TreeNode[]);
-      if (drops) void applyDrops(folder, drops);
+      const drops = dropOn(onto, nodes as TreeNode[]);
+      if (drops) void applyDrops(onto, drops);
       return;
     }
-    const linked = linkTargetOf(event.dataTransfer?.getData("text/uri-list") ?? "");
-    if (!linked) {
+    const names = droppedNames(event.dataTransfer);
+    if (names.length === 0) {
       pushToast(
-        "Only a source, a step, a place, a document, a contact or a handle can be linked in Home.",
+        "Only a source, a step, a place, a document, a contact or a handle can be dropped here.",
       );
       return;
     }
     void (async () => {
-      const name = await calledNow(linked);
-      const link = () => api.makeHomeLink(folderOf(folder), linked, name);
-      await changeHome("add the link", link, folder);
+      const named = await Promise.all(
+        names.map(async (n) => ({ ...n, name: n.name ?? (await calledNow(n.target)) })),
+      );
+      const drops = dropNames(onto, named);
+      if (drops) await applyDrops(onto, drops);
     })();
   },
 } as const;
-
-// ---- asking for a name ----
-
-const asking = ref<{ title: string; resolve: (name: string | null) => void } | null>(null);
-const askedName = ref("");
-
-function askName(title: string, initial: string): Promise<string | null> {
-  asking.value?.resolve(null);
-  askedName.value = initial;
-  return new Promise((resolve) => {
-    asking.value = { title, resolve };
-  });
-}
-
-function answer(name: string | null) {
-  asking.value?.resolve(name === null ? null : name.trim() || null);
-  asking.value = null;
-}
-
-const vFocusSelect = {
-  mounted(el: HTMLInputElement) {
-    el.focus();
-    el.select();
-  },
-};
 
 /// The chip a press landed on, else the chip of the row it landed in.
 function chipAt(ev: Event | undefined): HTMLElement | null {
@@ -439,6 +460,9 @@ onMounted(async () => {
       "with a name — a source, a step, a place, a chip from a document — onto " +
       "it or a folder in it to keep a link there. Dragging your own folders " +
       "and links moves them; removing one never touches what a link names. " +
+      "Your <b>labels</b> are under <b>Applets › Annotations</b>: drag results, " +
+      "chips or places onto a label to file them under it, several at once too, " +
+      "and right-click one to rename it or make another inside it. " +
       "<b>Manage</b> holds the Sources table, the comparisons, the indexes, " +
       "the applets, the packages and config.toml.</p>" +
       "<p>Pick something to open it in the tab: a place lists what is " +
@@ -530,7 +554,6 @@ onBeforeUnmount(() => {
   stopEntities();
   stopPeople();
   stopLive?.();
-  asking.value?.resolve(null);
 });
 
 /// What a row draws: its chip, a link's with a mark saying it is one; a
@@ -566,21 +589,7 @@ const TREE_CHIP_CSS = `.label { display: flex; align-items: center; gap: 4px; mi
       <p v-else-if="loading" class="lib-note" data-testid="library-loading">Loading…</p>
       <div ref="treeHost" class="lib-tree-host" data-testid="library-tree" />
     </div>
-    <div v-if="asking" class="lib-ask-backdrop" @click.self="answer(null)">
-      <form class="lib-ask" @submit.prevent="answer(askedName)">
-        <label class="lib-ask-title" for="lib-ask-input">{{ asking.title }}</label>
-        <input
-          id="lib-ask-input"
-          v-model="askedName"
-          v-focus-select
-          @keydown.esc.prevent="answer(null)"
-        />
-        <div class="lib-ask-buttons">
-          <button type="button" @click="answer(null)">Cancel</button>
-          <button type="submit" class="lib-ask-ok" :disabled="!askedName.trim()">OK</button>
-        </div>
-      </form>
-    </div>
+    <NameDialog v-if="asking" :asking="asking" />
     <ChipMenu
       v-if="menuAt"
       :entries="menuAt.entries"
@@ -629,61 +638,6 @@ const TREE_CHIP_CSS = `.label { display: flex; align-items: center; gap: 4px; mi
   margin: 0;
   padding: 10px var(--datalib-pad);
   color: var(--datalib-muted);
-}
-.lib-ask-backdrop {
-  position: fixed;
-  inset: 0;
-  z-index: 30;
-  display: flex;
-  align-items: flex-start;
-  justify-content: center;
-  padding-top: 15vh;
-  background: color-mix(in srgb, var(--datalib-fg) 18%, transparent);
-}
-.lib-ask {
-  width: min(360px, calc(100vw - 32px));
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  padding: 14px;
-  background: var(--datalib-bg);
-  border: 1px solid var(--datalib-border);
-  border-radius: var(--datalib-radius);
-  box-shadow: 0 8px 24px color-mix(in srgb, var(--datalib-fg) 20%, transparent);
-}
-.lib-ask-title {
-  font-weight: 600;
-}
-.lib-ask input {
-  font: inherit;
-  padding: 4px 6px;
-  color: var(--datalib-fg);
-  background: var(--datalib-bg);
-  border: 1px solid var(--datalib-border);
-  border-radius: var(--datalib-radius);
-}
-.lib-ask-buttons {
-  display: flex;
-  justify-content: flex-end;
-  gap: 8px;
-}
-.lib-ask-buttons button {
-  font: inherit;
-  padding: 3px 12px;
-  color: var(--datalib-fg);
-  background: var(--datalib-bg);
-  border: 1px solid var(--datalib-border);
-  border-radius: var(--datalib-radius);
-  cursor: pointer;
-}
-.lib-ask-buttons .lib-ask-ok {
-  color: var(--datalib-bg);
-  background: var(--datalib-accent);
-  border-color: var(--datalib-accent);
-}
-.lib-ask-buttons button:disabled {
-  opacity: 0.5;
-  cursor: default;
 }
 .lib-failed {
   color: var(--datalib-error-fg);

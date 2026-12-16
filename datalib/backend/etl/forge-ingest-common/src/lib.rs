@@ -849,12 +849,11 @@ pub async fn rung_listed_minus_held(
     if has("problems").fetch_one(&mut *conn).await? {
         sql!(
             "etl.forge_ingest_common.rung_held.delete_over_size_problems",
-            "DELETE FROM problems WHERE scope_kind = ? AND stage = ? AND reason = ? \
+            "DELETE FROM problems WHERE scope_kind = ? AND reason = ? \
              AND scope_key LIKE ? || ':%'"
         )
         .query()
         .bind(datalib_problems::ScopeKind::Entity.as_str())
-        .bind(datalib_problems::Stage::Fetch.as_str())
         .bind(datalib_problems::Reason::OverSizeLimit.as_str())
         .bind(table)
         .execute(&mut *conn)

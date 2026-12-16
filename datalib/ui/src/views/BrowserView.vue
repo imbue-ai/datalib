@@ -52,14 +52,15 @@ import {
   runChipAction,
   type Chip,
   type ChipEntryId,
-  type MenuItem,
 } from "@/cards/chipActions";
+import type { MenuItem } from "@/grid/menu";
 import { adoptStyles } from "@/cards/documentStyles";
 import "@/cards/chip.css";
 import { changed, subscribeLive } from "@/live";
 import { writeNode } from "@/uri";
 import { favoriteLink, favoritesFolder, FAVORITES_FOLDER } from "@/views/favorites";
 import { noteClick, takeHow } from "@/cards/openHow";
+import { asksToUndo, undoLast } from "@/undo";
 import { cardMeta } from "@/cards/catalog";
 import { displayTitle } from "@/cards/title";
 import { TOPIC_LIBRARY_REVEAL, type CardCtx, type HostCommands } from "@/cards/types";
@@ -554,6 +555,7 @@ function startResize(which: "sidebarWidth" | "listWidth", ev: PointerEvent) {
 
 function onKey(e: KeyboardEvent) {
   if (e.key === "Enter") noteClick(e);
+  if (asksToUndo(e) && undoLast()) return e.preventDefault();
   if (!(e.metaKey || e.ctrlKey) || e.altKey) return;
   const key = e.key.toLowerCase();
   const act = (f: () => void) => {

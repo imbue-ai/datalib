@@ -18,7 +18,44 @@ use sqlx::Row;
 /// The closed sets a problem row is described in. They are the step
 /// protocol's own, since a step's `problem` line spells them too
 /// (`datalib_step_protocol::problems`).
-pub use datalib_step_protocol::problems::{Outcome, Reason, ScopeKind, Severity, Stage};
+pub use datalib_step_protocol::problems::{Reason, ScopeKind, Severity};
+
+/// Which part of the work found a problem. No store keeps it: it is only
+/// a part of the problem's id ([`datalib_id::problem_id`]), so that a
+/// record the download could not fetch whole and the render could not read
+/// has two problems.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Stage {
+    /// Fetching the record from upstream.
+    Fetch,
+    /// Deserializing the stored payload.
+    Parse,
+    /// Projecting it to markdown.
+    Render,
+    /// Building the record's node.
+    DatalibNode,
+    /// Reading a source's time series.
+    TimeSeries,
+    /// Listing a calendar's occurrences.
+    Occurrences,
+    /// The step's process as a whole, or a step that says what it found in
+    /// `problem` lines.
+    Run,
+}
+
+impl Stage {
+    fn as_str(self) -> &'static str {
+        match self {
+            Stage::Fetch => "fetch",
+            Stage::Parse => "parse",
+            Stage::Render => "render",
+            Stage::DatalibNode => "datalib_node",
+            Stage::TimeSeries => "time_series",
+            Stage::Occurrences => "occurrences",
+            Stage::Run => "run",
+        }
+    }
+}
 
 /// The index every per-record lookup (`scope_kind = ? AND scope_key = ?`)
 /// names with `INDEXED BY`. A store creates it as it opens and keeps it
@@ -32,7 +69,7 @@ pub const BY_SCOPE_INDEX_DDL: &str =
 /// is as its `shared_schema_version`, and a reader of a store's problems
 /// reads them only from a store at this rung or above. A later rung that
 /// changes `problems` moves this to its own number.
-pub const SHAPE_VERSION: u32 = 1;
+pub const SHAPE_VERSION: u32 = 7;
 
 /// What the `scope_key` of a problem about a program a step ran starts
 /// with, before the program's name.
@@ -106,8 +143,6 @@ pub struct Problem {
     /// or, from [`Problem::explained`] and [`Problem::lossy_explained`],
     /// the writer's explanation whole.
     pub sample: String,
-    /// `None` takes [`Severity::default_for`] the outcome.
-    pub severity: Option<Severity>,
     /// The one thing in the record this is about, by upstream's id for
     /// it, where a record can hold several like it: an image in a deck.
     /// It goes in the problem's id, so each is a problem of its own, and
@@ -125,7 +160,6 @@ impl Problem {
             path: None,
             rule: None,
             sample: sample_of(sample),
-            severity: None,
             thing: None,
         }
     }
@@ -137,7 +171,6 @@ impl Problem {
             path: None,
             rule: None,
             sample: sample_of(sample),
-            severity: None,
             thing: None,
         }
     }
@@ -153,7 +186,6 @@ impl Problem {
             path: None,
             rule: None,
             sample: explanation.to_string(),
-            severity: None,
             thing: None,
         }
     }
@@ -167,7 +199,6 @@ impl Problem {
             path: None,
             rule: Some(rule.into()),
             sample: sample_of(sample),
-            severity: None,
             thing: None,
         }
     }
@@ -195,11 +226,6 @@ impl Problem {
         self.thing = Some(thing.into());
         self
     }
-
-    pub fn severity(mut self, severity: Severity) -> Self {
-        self.severity = Some(severity);
-        self
-    }
 }
 
 /// One problem, on one record, in one store.
@@ -216,11 +242,7 @@ pub struct ProblemRow {
     #[col(sql = "TEXT")]
     pub source_id: String,
     #[col(sql = "TEXT", enum)]
-    pub stage: Stage,
-    #[col(sql = "TEXT", enum)]
     pub severity: Severity,
-    #[col(sql = "TEXT", enum)]
-    pub outcome: Outcome,
     #[col(sql = "TEXT", enum)]
     pub reason: Reason,
     #[col(sql = "TEXT", enum)]
@@ -250,7 +272,7 @@ pub struct ProblemRow {
     #[col(sql = "TEXT")]
     pub first_seen_at_utc: String,
     /// When it last changed: first recorded, or recorded again with a
-    /// different severity, outcome, reason or sample. A problem recorded
+    /// different severity, reason or sample. A problem recorded
     /// again unchanged keeps this stamp, so a standing problem changes
     /// nothing in the store. Also stamped by the store.
     #[col(sql = "TEXT")]
@@ -258,10 +280,6 @@ pub struct ProblemRow {
     /// The offset the store's clock was in at `changed_at_utc`.
     #[col(sql = "TEXT")]
     pub tz_offset: Option<String>,
-    /// The `RENDER_VERSION` of the renderer that recorded it, so a row
-    /// left by an older renderer is identifiable. `None` off a fetch.
-    #[col(sql = "INTEGER")]
-    pub render_version: Option<i64>,
     /// The upstream record the problem is about, as the step that found
     /// it named it: the values a node carries under the same names,
     /// which is how a reader finds the row a problem is about.
@@ -282,18 +300,13 @@ impl ProblemRow {
         stage: Stage,
         scope: Scope<'_>,
         item_uuid: Option<&str>,
-        outcome: Outcome,
+        severity: Severity,
         problem: Problem,
-        render_version: Option<u32>,
     ) -> Self {
         Self {
             problem_uuid: String::new(),
             source_id: source_id.to_string(),
-            stage,
-            severity: problem
-                .severity
-                .unwrap_or_else(|| Severity::default_for(outcome)),
-            outcome,
+            severity,
             reason: problem.reason,
             scope_kind: scope.kind(),
             scope_key: scope.key().to_string(),
@@ -305,29 +318,30 @@ impl ProblemRow {
             first_seen_at_utc: String::new(),
             changed_at_utc: String::new(),
             tz_offset: None,
-            render_version: render_version.map(i64::from),
             upstream_entity_kind: None,
             upstream_id: None,
             upstream_account: None,
         }
-        .minted(problem.thing.as_deref())
+        .minted(stage, problem.thing.as_deref())
     }
 
-    /// This row about `scope_key` instead, its id minted again. For a
-    /// download's row, which is never about one thing of several in its
-    /// record ([`Problem::thing`]).
-    pub fn rekeyed(self, scope_key: &str) -> Self {
+    /// This row, which a download wrote, about `scope_key` in `source_id`
+    /// instead, its id minted again and its stamps kept. A download's row
+    /// is never about one thing of several in its record
+    /// ([`Problem::thing`]).
+    pub fn of_download_moved(self, source_id: &str, scope_key: &str) -> Self {
         Self {
+            source_id: source_id.to_string(),
             scope_key: scope_key.to_string(),
             ..self
         }
-        .minted(None)
+        .minted(Stage::Fetch, None)
     }
 
-    fn minted(self, thing: Option<&str>) -> Self {
+    fn minted(self, stage: Stage, thing: Option<&str>) -> Self {
         let problem_uuid = datalib_id::problem_id(
             &self.source_id,
-            self.stage.as_str(),
+            stage.as_str(),
             self.scope_kind.as_str(),
             &self.scope_key,
             self.item_uuid.as_deref(),
@@ -396,9 +410,7 @@ impl ProblemRow {
         Ok(Self {
             problem_uuid: r.try_get("problem_uuid")?,
             source_id: r.try_get("source_id")?,
-            stage: word(r, "stage", Stage::parse)?,
             severity: word(r, "severity", Severity::parse)?,
-            outcome: word(r, "outcome", Outcome::parse)?,
             reason: word(r, "reason", Reason::parse)?,
             scope_kind: word(r, "scope_kind", ScopeKind::parse)?,
             scope_key: r.try_get("scope_key")?,
@@ -410,7 +422,6 @@ impl ProblemRow {
             first_seen_at_utc: r.try_get("first_seen_at_utc")?,
             changed_at_utc: r.try_get("changed_at_utc")?,
             tz_offset: r.try_get("tz_offset")?,
-            render_version: r.try_get("render_version")?,
             upstream_entity_kind: r.try_get("upstream_entity_kind")?,
             upstream_id: r.try_get("upstream_id")?,
             upstream_account: r.try_get("upstream_account")?,
@@ -428,9 +439,8 @@ mod tests {
             Stage::Fetch,
             Scope::Entity("media_blobs:p1#a.mp4"),
             None,
-            Outcome::Ok,
+            Severity::Error,
             Problem::record(Reason::NotFound, sample),
-            None,
         )
     }
 
@@ -444,9 +454,8 @@ mod tests {
                 Stage::Fetch,
                 Scope::Entity("record"),
                 None,
-                Outcome::Ok,
+                Severity::Error,
                 Problem::record(Reason::NotFound, sample),
-                None,
             )
         };
         let first = row("gone").stamped(None, "day 1", None);
@@ -527,9 +536,8 @@ mod tests {
                 Stage::DatalibNode,
                 Scope::Markdown("md-1"),
                 Some("u-1"),
-                Outcome::Nulled,
+                Severity::Warning,
                 Problem::field(field, Reason::CoercionFailed, sample),
-                Some(3),
             )
         };
         let a = row("created_at", "yesterday");
@@ -537,43 +545,14 @@ mod tests {
         assert_ne!(a.problem_uuid, row("modified_at", "yesterday").problem_uuid);
         assert_eq!(a.severity, Severity::Warning);
         assert_eq!(a.scope_kind, ScopeKind::Markdown);
-        assert_eq!(a.render_version, Some(3));
-        let dropped = ProblemRow::new(
-            "slack",
-            Stage::Parse,
-            Scope::Entity("e-1"),
-            None,
-            Outcome::Dropped,
-            Problem::record(Reason::Undeserializable, "{"),
-            None,
-        );
-        assert_eq!(dropped.severity, Severity::Error);
-        assert_eq!(
-            ProblemRow::new(
-                "slack",
-                Stage::Parse,
-                Scope::Entity("e-1"),
-                None,
-                Outcome::Ok,
-                Problem::record(Reason::Noted, "").severity(Severity::Warning),
-                None,
-            )
-            .severity,
-            Severity::Warning,
-            "a writer that says a severity keeps it"
-        );
     }
 
     #[test]
     fn the_ddl_binds_every_enum_as_text() {
         let (_, ddl) = DDL[0];
-        for col in [
-            "stage TEXT NOT NULL",
-            "severity TEXT NOT NULL",
-            "render_version INTEGER,",
-        ] {
+        for col in ["severity TEXT NOT NULL", "reason TEXT NOT NULL"] {
             assert!(ddl.contains(col), "{ddl}");
         }
-        assert_eq!(COLUMNS[0].1.len(), 20);
+        assert_eq!(COLUMNS[0].1.len(), 17);
     }
 }

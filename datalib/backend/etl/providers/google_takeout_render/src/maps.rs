@@ -21,7 +21,7 @@ use datalib_id::Identity;
 use datalib_schema::data_nodes::{DataNodeRow, Lineage};
 use datalib_schema::datalib_nodes::DatalibNode;
 use datalib_schema::kinds::Kind;
-use datalib_schema::problems::{Outcome, Problem, ProblemRow, Reason, Scope, Stage};
+use datalib_schema::problems::{Problem, ProblemRow, Reason, Scope, Severity, Stage};
 use datalib_schema::providers::Provider;
 use datalib_time::record_stamp_from_unix_millis_at;
 use serde_json::Value;
@@ -509,10 +509,10 @@ fn rendered(source_id: &str, key: &str, document: Document) -> RenderedDocument 
         document_uuid: Some(&uuid),
         source_url: itself.url.as_deref(),
     };
-    let mut sections = vec![
-        Section::says(None, vec![title.block()]),
-        Section::says(None, says.clone()),
-    ];
+    let head: Vec<blocks::Block> = std::iter::once(title.block())
+        .chain(says.iter().cloned())
+        .collect();
+    let mut sections = vec![Section::says(Some(&uuid), head)];
     let mut problems: Vec<ProblemRow> = Vec::new();
     let row = |n: &Node, node: &DataNodeRow, words: String| {
         DatalibNode::builder()
@@ -537,7 +537,7 @@ fn rendered(source_id: &str, key: &str, document: Document) -> RenderedDocument 
         )
         .is_document(true)
         .item_count(Some(places.len().max(1) as i64))
-        .build_or_record(source_id, &uuid, RENDER_VERSION, &mut problems),
+        .build_or_record(source_id, &uuid, &mut problems),
     );
     for (nth, place) in places.iter().enumerate() {
         let says = place.drawn_in_list();
@@ -549,7 +549,7 @@ fn rendered(source_id: &str, key: &str, document: Document) -> RenderedDocument 
             )
             .item_count(Some(1))
             .message_index(Some(nth as i64))
-            .build_or_record(source_id, &uuid, RENDER_VERSION, &mut problems),
+            .build_or_record(source_id, &uuid, &mut problems),
         );
         sections.push(Section::in_box(
             &place.id.uuid,
@@ -564,9 +564,8 @@ fn rendered(source_id: &str, key: &str, document: Document) -> RenderedDocument 
                 Stage::Parse,
                 Scope::Markdown(&uuid),
                 Some(&n.id.uuid),
-                Outcome::Nulled,
+                Severity::Warning,
                 p.clone(),
-                Some(RENDER_VERSION),
             )
         }));
     }
@@ -738,8 +737,12 @@ mod tests {
     }
 
     /// The document's body, less its title.
+    /// What the document says under its title.
     fn body(document: &RenderedDocument) -> String {
-        join(&document.sections[1..]).trim().to_string()
+        let all = join(&document.sections);
+        let (title, said) = all.split_once("\n\n").expect("a title");
+        assert!(title.starts_with("<h1"), "{title}");
+        said.trim().to_string()
     }
 
     fn unread(document: &RenderedDocument) -> Vec<(Option<&str>, &str)> {
@@ -948,6 +951,16 @@ mod tests {
             panic!("{:?}", document.rows)
         };
         assert_eq!(list.name.as_deref(), Some("Shore leave"));
+        let nodes: Vec<&str> = document.rows.iter().map(|r| r.uuid.as_str()).collect();
+        let strays = datalib_etl_render::section::not_node_bodies(
+            &document.document_uuid,
+            &document.sections,
+            &nodes,
+        );
+        assert!(
+            strays.is_empty(),
+            "every piece is one node's body: {strays:?}"
+        );
         assert_eq!(ten_forward.name.as_deref(), Some("Ten Forward"));
         assert!(ten_forward.sort_key < risa.sort_key);
         assert_eq!(

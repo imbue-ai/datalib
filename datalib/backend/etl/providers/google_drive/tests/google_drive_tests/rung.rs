@@ -59,9 +59,9 @@ async fn rung_1_names_each_image_part_by_its_file() {
             .await
             .unwrap();
         test_sql!(
-            "INSERT INTO problems (problem_uuid, source_id, stage, severity, outcome, reason, \
+            "INSERT INTO problems (problem_uuid, source_id, severity, reason, \
              scope_kind, scope_key, sample, first_seen_at_utc, changed_at_utc) \
-             VALUES ('p1', 'drive', 'ingest', 'warning', 'skipped', 'too_large', 'record', \
+             VALUES ('p1', 'drive', 'warning', 'too_large', 'entity', \
              ?, 'kix.enterprise', '2026', '2026')"
         )
         .query()
@@ -157,13 +157,13 @@ async fn rung_3_names_each_native_and_export_part_by_its_file() {
             )
             .query(),
             test_sql!(
-                "INSERT INTO problems (problem_uuid, source_id, stage, severity, outcome, reason, \
+                "INSERT INTO problems (problem_uuid, source_id, severity, reason, \
                  scope_kind, scope_key, sample, first_seen_at_utc, changed_at_utc) VALUES \
-                 ('p1', 'drive', 'ingest', 'warning', 'skipped', 'too_large', 'record', \
+                 ('p1', 'drive', 'warning', 'too_large', 'entity', \
                   'capture_parts:1Riker#30#export.pdf', 'pdf', '2026', '2026'), \
-                 ('p2', 'drive', 'ingest', 'warning', 'skipped', 'not_found', 'record', \
+                 ('p2', 'drive', 'warning', 'not_found', 'entity', \
                   'revision_exports:1Picard#41#export.pdf', '404', '2026', '2026'), \
-                 ('p3', 'drive', 'ingest', 'warning', 'skipped', 'too_large', 'record', \
+                 ('p3', 'drive', 'warning', 'too_large', 'entity', \
                   'files:1Riker', 'odp', '2026', '2026')"
             )
             .query(),

@@ -431,6 +431,7 @@ async fn read_accounts(opts: FetchOptions, found: RunProblems) -> Result<FetchSu
                 summary.read_errors += 1;
                 unread.push(SkippedRecord {
                     entry: message_file.rel.clone(),
+                    severity: datalib_problems::Severity::Error,
                     problem: datalib_problems::Problem::record(
                         datalib_problems::Reason::Undeserializable,
                         &format!("{e:#}"),
@@ -450,6 +451,7 @@ async fn read_accounts(opts: FetchOptions, found: RunProblems) -> Result<FetchSu
                 summary.read_errors += 1;
                 unread.push(SkippedRecord {
                     entry: message_file.rel.clone(),
+                    severity: datalib_problems::Severity::Error,
                     problem: datalib_problems::Problem::record(
                         datalib_problems::Reason::Undeserializable,
                         &format!("{e:#}"),

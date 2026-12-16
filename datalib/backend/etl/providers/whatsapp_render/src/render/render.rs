@@ -805,10 +805,10 @@ mod tests {
                 (typed("Ten Forward"), ItemKind::System),
             ]
         );
-        let dropped: Vec<(String, Reason, Option<Severity>)> = parsed
+        let dropped: Vec<(String, Reason, Severity)> = parsed
             .dropped
             .iter()
-            .map(|d| (d.entity_id(), d.problem.reason, d.problem.severity))
+            .map(|d| (d.entity_id(), d.problem.reason, d.severity))
             .collect();
         assert_eq!(
             dropped,
@@ -816,9 +816,9 @@ mod tests {
                 (
                     "message:4".to_string(),
                     Reason::DeliberateLoss,
-                    Some(Severity::Warning)
+                    Severity::Warning
                 ),
-                ("message:5".to_string(), Reason::NoIdentity, None),
+                ("message:5".to_string(), Reason::NoIdentity, Severity::Error),
             ],
             "a notice without its chat is a warning; a message without one is lost"
         );

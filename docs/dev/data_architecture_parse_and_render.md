@@ -97,6 +97,14 @@ one before it) is worked out each time it is read
 (`etl/render/src/layout.rs`), so a new message changes no other
 message's piece. Any other piece is kept as its renderer wrote it.
 
+**A piece is kept at a key, not a number.** `sections` and `folds` are
+keyed by `(document_uuid, order_key)` and read in key order. A renderer
+that knows an order of its own names each piece's key (`Section::at`,
+`etl/render/src/order_key.rs`), so a piece put before others changes no
+other piece's row; one that names none is kept at each piece's
+position. A page of a document is asked for by a key a page gave
+(`before=`, `after=`).
+
 **A file is linked by its address, never copied beside the page**
 ([the addresses](../user/rendered_documents.md#attachments-and-images)).
 One with a key is linked by the key whether or not the source's blob
@@ -181,16 +189,26 @@ wrapper, `<div id="m-…" data-section-uuid="…">`, could pose as it. So
 Where one message ends and the next begins comes from the sections, never
 from the text.
 
-- **A message is one keyed, boxed piece** (`Section::in_box`, or
-  `Section::item` for an `Item`), its key its node's uuid. The store
-  keeps what is inside the box and the box's class; the box, `<div
-  id="m-{uuid}" data-section-uuid="{uuid}" class="…">`, is drawn when the
-  document is read. A box that is part of a page rather than a message on
-  it (a PDF's page) also carries `section::PAGE_PART`.
+- **Every piece is the body of one node of its document**: it names
+  that node's uuid, and no two pieces name the same node. Only the
+  document's first piece may name the document itself.
+- **A message is one boxed piece** (`Section::in_box`, or `Section::item`
+  for an `Item`), named for its own node. The store keeps what is inside
+  the box and the box's class; the box, `<div id="m-{uuid}"
+  data-section-uuid="{uuid}" class="…">`, is drawn when the document is
+  read. A box that is part of a page rather than a message on it (a
+  PDF's page) also carries `section::PAGE_PART`.
+- **What a document shows above its first heading or message** (a
+  title, a state line, the text before the first heading) **is the
+  document's own body**: its first piece, naming the document. A
+  document drawn as one piece is that piece alone.
+- **Other text that is no upstream record is the body of a node
+  Datalib composes** (`etl/render/src/parts.rs`): a group's heading, or
+  text that goes on after a thread, is a part (`parts::named`, kind
+  `Part`) that holds what follows it.
 - **A fold around a run of pieces** is `Section::fold_open` and
-  `fold_close`, never `<details>` written into a piece.
-- **Anything else is an unkeyed piece** (the title, a heading between
-  messages).
+  `fold_close`, never `<details>` written into a piece. A fold's mark
+  that says nothing names no node.
 - **Whatever draws a document** renders and sanitizes each piece as a
   fragment of its own, draws the boxes and folds itself, takes only the
   outermost element naming an id as that message (`sectionEl` in
@@ -198,9 +216,8 @@ from the text.
   can cover another. `ui/tests/section_isolation.test.ts` and
   `ui/tests/e2e/section-isolation.spec.ts` hold this.
 
-A renderer that keys none of its sections still works, as pieces nothing
-can link to or isolate. `grep -rlnE 'Section::(in_box|item)'
-datalib/backend/etl` lists the ones that key theirs.
+The render store refuses a document that breaks the first rule
+(`section::not_node_bodies`), naming each piece that does.
 
 ## 3. The projection
 
@@ -272,10 +289,10 @@ The rules for a new provider:
 ## 4. Data-quality rules
 
 What render could not do to a record is a node under it, one per problem
-per record, with a row of `problem_nodes`. How each stage files one, and
+per record, with a row of `problem_nodes`. How each part of it files one, and
 what clears it:
 
-| stage | how a problem gets in | swept by |
+| part | how a problem gets in | swept by |
 | --- | --- | --- |
 | node | `DatalibNodeBuilder::build_or_record` | the document, when re-rendered |
 | parse, in a document | `NormalizedChatItem::problems` (`own_stamp_ms` for a stamp) | the document |

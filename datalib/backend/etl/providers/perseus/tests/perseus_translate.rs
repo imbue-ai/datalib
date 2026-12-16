@@ -188,6 +188,10 @@ fn chapter_doc_carries_chapter_and_section_rows_sharing_document_uuid() {
             r.uuid
         );
     }
+    let nodes: Vec<&str> = doc.rows.iter().map(|r| r.uuid.as_str()).collect();
+    let strays =
+        datalib_etl_render::section::not_node_bodies(&doc.document_uuid, &doc.sections, &nodes);
+    assert!(strays.is_empty(), "{strays:?}");
 }
 
 #[test]

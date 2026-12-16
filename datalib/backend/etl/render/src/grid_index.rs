@@ -380,21 +380,19 @@ const OTHER_SHAPE: &str = "its render store is in another shape; sync this sourc
 /// The problems a pass found itself: each source whose render store it
 /// could not read. The next pass over the store says whether it still is.
 pub fn unread_stores(summary: &GridIndexSummary) -> Vec<ProblemRow> {
-    use datalib_schema::problems::{Outcome, Problem, Reason, Scope, Stage};
+    use datalib_schema::problems::{Problem, Reason, Scope, Stage};
     let row = |source_id: &str, why: &str, severity| {
         ProblemRow::new(
             source_id,
             Stage::Render,
             Scope::Entity("render_store"),
             None,
-            Outcome::Dropped,
+            severity,
             Problem::explained(
                 Reason::Undeserializable,
                 Some("This source's rendered documents".to_string()),
                 why,
-            )
-            .severity(severity),
-            None,
+            ),
         )
     };
     let other_shape = summary
@@ -4857,12 +4855,15 @@ mod source_cursor_tests {
         let pool = index_pool(root).await;
         for (source, size) in [("a", 100), ("b", 300)] {
             let docs: Vec<_> = (0..3)
-                .map(|i| RenderedDocument {
-                    sections: vec![crate::section::Section::says(
-                        None,
-                        crate::blocks::markdown(&"x".repeat(size)),
-                    )],
-                    ..doc(source, &format!("{source}-{i}"), "body")
+                .map(|i| {
+                    let uuid = format!("{source}-{i}");
+                    RenderedDocument {
+                        sections: vec![crate::section::Section::says(
+                            Some(&uuid),
+                            crate::blocks::markdown(&"x".repeat(size)),
+                        )],
+                        ..doc(source, &uuid, "body")
+                    }
                 })
                 .collect();
             render(root, source, &docs);

@@ -19,7 +19,7 @@ use datalib_schema::data_nodes::{DataNodeRow, Lineage};
 use datalib_schema::datalib_nodes::DatalibNode;
 use datalib_schema::kinds::Kind;
 use datalib_schema::node_filings::FilingRow;
-use datalib_schema::problems::{Outcome, ProblemRow, Scope, Stage};
+use datalib_schema::problems::{ProblemRow, Scope, Severity, Stage};
 use datalib_schema::providers::Provider;
 use datalib_schema::search_terms::{SearchTerm, SearchTermKind};
 
@@ -138,9 +138,8 @@ fn render_one(
                 Stage::Parse,
                 Scope::Markdown(m_uuid),
                 None,
-                Outcome::Nulled,
+                Severity::Warning,
                 p.clone(),
-                Some(profile.render_version),
             )
         })
         .collect();
@@ -607,7 +606,7 @@ fn build_datalib_node(
         .upstream_entity_kind(Some(profile.contact_entity_kind.to_string()))
         .upstream_account(doc.upstream_account.clone())
         .document_uuid(Some(doc.doc_uuid.clone()))
-        .build_or_record(source_id, &doc.doc_uuid, profile.render_version, problems)
+        .build_or_record(source_id, &doc.doc_uuid, problems)
 }
 
 #[cfg(test)]

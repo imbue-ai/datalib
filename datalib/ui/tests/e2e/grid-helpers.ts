@@ -71,12 +71,13 @@ export async function groupByDragging(page: Page, colId: string) {
 }
 /// The grid itself, for a "did it paint" check.
 export const searchGrid = (page: Page) => page.locator(".grid-box .slickgrid-container");
-/// The right-click menu the grid appends to <body>.
-export const SEARCH_MENU = ".slick-context-menu";
-/// One of its entries, by its text — the text beside the icon slot,
-/// which reads as a bullet when the entry has no icon.
+/// The right-click menu, the same one on every grid, list, tree and chip.
+export const SEARCH_MENU = ".chip-menu";
+/// One of its entries, by its text.
 export const searchMenuItem = (page: Page, name: string | RegExp) =>
-  page.locator(`${SEARCH_MENU} .slick-menu-content`).filter({ hasText: name });
+  page.locator(`${SEARCH_MENU} .chip-menu-item`).filter({
+    has: page.locator(".chip-menu-label").filter({ hasText: name }),
+  });
 
 /// The card's grid api on `window.__fwGridApi`, for `page.evaluate`.
 export type GridApi = {
@@ -317,17 +318,11 @@ export const TABLE_ROWS = ".tg-grid .slick-row";
 /// A row's Name cell.
 export const nameCell = (page: Page, key: string) =>
   page.locator(`.tg-grid .slick-row[data-key="${key}"] [col-id="name"]`);
-/// The right-click menu the grid appends to <body>, and its entries.
-export const TABLE_MENU = ".slick-context-menu";
-/// An entry by its text — the text beside the icon slot, which reads as
-/// a bullet when the entry has no icon, so the whole item never matches
-/// an anchored pattern.
-export const menuEntry = (page: Page, entry: string | RegExp) =>
-  page
-    .locator(`${TABLE_MENU} .slick-menu-item`)
-    .filter({ has: page.locator(".slick-menu-content").filter({ hasText: entry }) });
+/// The right-click menu and its entries.
+export const TABLE_MENU = SEARCH_MENU;
+export const menuEntry = searchMenuItem;
 /// The class an entry carries when it cannot be taken.
-export const MENU_DISABLED = /slick-menu-item-disabled/;
+export const MENU_DISABLED = /chip-menu-disabled/;
 /// A row the grid has selected: its cells carry the class.
 export const SELECTED_ROWS = `${TABLE_ROWS}:has(.slick-cell.selected)`;
 

@@ -1,15 +1,17 @@
 //! A problem as a node: something a step could not fully do, filed under
-//! the node it is about (`docs/dev/plans/problems_as_nodes.md`). Its row
-//! is built here and nowhere else, so every writer spells its kind and
-//! its id one way. What only a problem has (its severity, its code, the
-//! step that found it) is its row of `problem_nodes`.
+//! the node it is about (`etl/README.md` §"Problems stay in the step that
+//! found them"). Its row is built here and nowhere else, so every
+//! writer spells its kind and its id one way. What only a problem has (its
+//! severity, its code, the step that found it) is its row of
+//! `problem_nodes`.
 
 use std::collections::HashMap;
 
 use datalib_schema::data_nodes::Lineage;
 use datalib_schema::datalib_nodes::{DatalibNode, DatalibNodeError};
 use datalib_schema::problem_nodes::ProblemNodeRow;
-use datalib_schema::problems::{self, ProblemRow, Reason, ScopeKind};
+pub use datalib_schema::problems::Severity;
+use datalib_schema::problems::{ProblemRow, Reason, ScopeKind};
 use datalib_schema::providers::Provider;
 
 use crate::kinds::PROBLEM;
@@ -40,46 +42,6 @@ pub(crate) const TABLE_OF_EARLIER_BUILDS: &str = "CREATE TABLE IF NOT EXISTS pro
     upstream_account TEXT,
     PRIMARY KEY (problem_uuid)
 )";
-
-/// Whether something was lost.
-#[derive(
-    Debug,
-    Clone,
-    Copy,
-    PartialEq,
-    Eq,
-    Hash,
-    strum::EnumString,
-    strum::IntoStaticStr,
-    strum::VariantArray,
-)]
-#[strum(serialize_all = "snake_case")]
-pub enum Severity {
-    /// The record, or the part of it, is not in the library.
-    Error,
-    /// It is, but not all of it, or not as upstream had it.
-    Warning,
-}
-
-impl Severity {
-    pub fn as_str(self) -> &'static str {
-        self.into()
-    }
-
-    /// `None` for a spelling this build does not know.
-    pub fn parse(s: &str) -> Option<Self> {
-        s.parse().ok()
-    }
-
-    /// `None` for a finding that says nothing was lost: it is no problem.
-    pub fn of(severity: problems::Severity) -> Option<Self> {
-        match severity {
-            problems::Severity::Error => Some(Severity::Error),
-            problems::Severity::Warning => Some(Severity::Warning),
-            problems::Severity::Info => None,
-        }
-    }
-}
 
 /// The record upstream a problem names, where its parent is a container
 /// the record would have been in.
@@ -337,11 +299,9 @@ fn filing_of_render(row: &ProblemRow, held: &HashMap<String, HeldNode>) -> Filin
 }
 
 /// `row`, which the step `step_id` found, as a node filed at `filing`.
-/// `None` for a finding that says nothing was lost.
-pub fn node_of(row: &ProblemRow, step_id: &str, filing: Filing) -> Option<ProblemNode> {
-    let severity = Severity::of(row.severity)?;
+pub fn node_of(row: &ProblemRow, step_id: &str, filing: Filing) -> ProblemNode {
     let stamp = |utc: &str| datalib_time::join_stamp(utc, row.tz_offset.as_deref());
-    Some(ProblemNode {
+    ProblemNode {
         uuid: uuid_of(row),
         source_id: row.source_id.clone(),
         scope_key: row.scope_key.clone(),
@@ -353,12 +313,12 @@ pub fn node_of(row: &ProblemRow, step_id: &str, filing: Filing) -> Option<Proble
             .rule
             .clone()
             .unwrap_or_else(|| row.reason.as_str().to_string()),
-        severity,
+        severity: row.severity,
         message: message(row),
         upstream: upstream(row),
         first_seen: stamp(&row.first_seen_at_utc),
         changed: stamp(&row.changed_at_utc),
-    })
+    }
 }
 
 /// The uuid of `row`'s node.
@@ -367,19 +327,18 @@ pub fn uuid_of(row: &ProblemRow) -> String {
 }
 
 /// `row`, which the render `step_id` found `now`, as a node filed by what
-/// `held` has. `None` for a finding that says nothing was lost.
+/// `held` has.
 pub fn node_found_now(
     row: &ProblemRow,
     step_id: &str,
     held: &HashMap<String, HeldNode>,
     now: &str,
-) -> Option<ProblemNode> {
-    let node = node_of(row, step_id, filing_of_render(row, held))?;
-    Some(ProblemNode {
+) -> ProblemNode {
+    ProblemNode {
         first_seen: now.to_string(),
         changed: now.to_string(),
-        ..node
-    })
+        ..node_of(row, step_id, filing_of_render(row, held))
+    }
 }
 
 /// The rows of every problem the render found, of `found`, with the stamps
@@ -392,7 +351,7 @@ pub fn file(
 ) -> Result<Vec<ProblemRows>, DatalibNodeError> {
     found
         .iter()
-        .filter_map(|row| node_of(row, step_id, filing_of_render(row, held)))
+        .map(|row| node_of(row, step_id, filing_of_render(row, held)))
         .map(|p| p.rows(provider, provider.label()))
         .collect()
 }
@@ -446,7 +405,6 @@ fn message(row: &ProblemRow) -> String {
         Reason::Ignored => "is set, but another setting takes its place, so it does nothing",
         Reason::NoDocument => "did not render again",
         Reason::Silent => "has sent nothing new for a while",
-        Reason::Noted => "is worth a note",
         Reason::NoPicture => "has no picture to read, so search by meaning cannot see it",
         Reason::NotDecoded => "is a picture in a format the search model does not read",
         Reason::NetworkRefused => "tried to reach the network, which the step may not",
@@ -478,8 +436,7 @@ fn lower_first(s: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use datalib_schema::problems::{Outcome, Problem, Scope, Stage};
-    use strum::VariantArray;
+    use datalib_schema::problems::{Problem, Scope, Stage};
 
     const STEP: &str = "slack/render_markdown";
 
@@ -506,23 +463,14 @@ mod tests {
             Stage::Render,
             scope,
             item,
-            Outcome::Nulled,
+            Severity::Warning,
             problem,
-            None,
         )
         .stamped(None, "2364-02-11T09:00:00.000000+00:00", Some("+01:00"))
     }
 
     fn coerced(field: &str) -> Problem {
         Problem::field(field, Reason::CoercionFailed, "yesterday")
-    }
-
-    #[test]
-    fn a_severity_reads_back_as_it_is_written() {
-        for &s in Severity::VARIANTS {
-            assert_eq!(Severity::parse(s.as_str()), Some(s));
-        }
-        assert_eq!(Severity::parse("info"), None);
     }
 
     /// A problem is filed under the nearest node that exists: the item, else
@@ -535,8 +483,7 @@ mod tests {
             ("thread", Some("thread"), false),
         ]);
         let at = |held: &HashMap<_, _>| {
-            let p =
-                node_of(&row, STEP, filing_of_render(&row, held)).expect("a warning is a problem");
+            let p = node_of(&row, STEP, filing_of_render(&row, held));
             (p.parent_uuid, p.document_uuid, p.place_uuid)
         };
         let some = |s: &str| Some(s.to_string());
@@ -568,11 +515,7 @@ mod tests {
     #[test]
     fn problems_of_one_code_under_one_node_are_told_apart() {
         let held = held(&[("thread", Some("thread"), false)]);
-        let uuid = |row: &ProblemRow| {
-            node_of(row, STEP, filing_of_render(row, &held))
-                .unwrap()
-                .uuid
-        };
+        let uuid = |row: &ProblemRow| node_of(row, STEP, filing_of_render(row, &held)).uuid;
         let in_thread = |p| found(Scope::Markdown("thread"), Some("thread"), p);
         let raw = |key: &str| found(Scope::Entity(key), None, coerced("sent"));
         assert_ne!(
@@ -646,16 +589,6 @@ mod tests {
         );
     }
 
-    #[test]
-    fn a_finding_is_no_problem() {
-        let row = found(
-            Scope::Markdown("thread"),
-            None,
-            coerced("sent").severity(problems::Severity::Info),
-        );
-        assert_eq!(node_of(&row, STEP, Filing::in_the_source("slack")), None);
-    }
-
     /// The row is a `Problem` named by its message, on the clock it was
     /// found by; its severity, code and step are in its own table.
     #[test]
@@ -665,7 +598,7 @@ mod tests {
             None,
             Problem::lossy("no_emoji", Some("text".into()), "warp"),
         );
-        let p = node_of(&row, STEP, Filing::in_the_source("slack")).unwrap();
+        let p = node_of(&row, STEP, Filing::in_the_source("slack"));
         let ProblemRows { node, own } = p.rows(Provider::Slack, "Slack").unwrap();
         assert_eq!(node.kind, PROBLEM.label());
         assert_eq!(node.uuid, p.uuid);
