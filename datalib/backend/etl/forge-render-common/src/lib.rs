@@ -98,6 +98,17 @@ impl ChangeRequest {
     pub(crate) fn reference(&self, profile: &ForgeProfile) -> String {
         format!("{}{}{}", self.container, profile.number_sigil, self.number)
     }
+
+    /// The same without the owner or group: `warp-core#1701`.
+    pub(crate) fn short_reference(&self, profile: &ForgeProfile) -> String {
+        let full = self.reference(profile);
+        full.rsplit('/').next().unwrap_or(&full).to_string()
+    }
+
+    /// Its name wherever one is shown: its title, then which one it is.
+    pub(crate) fn name(&self, profile: &ForgeProfile) -> String {
+        format!("{} ({})", self.title, self.short_reference(profile))
+    }
 }
 
 /// A repository or a project: the place its change requests are in.
@@ -557,6 +568,7 @@ mod tests {
         .unwrap();
         let doc = &docs[0];
         let own = doc.own_node().unwrap();
+        assert_eq!(own.name.as_deref(), Some("Realign the nacelles (warp#7)"));
         assert_eq!(
             (own.uuid.as_str(), own.parent_uuid.as_deref(), own.is_place),
             ("pr", Some("repo"), false)

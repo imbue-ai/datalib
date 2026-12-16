@@ -22,8 +22,9 @@ pub(crate) fn front(profile: &ForgeProfile, cr: &ChangeRequest) -> Front {
         .plain("provider", profile.tag)
         .text(profile.container_key, &cr.container)
         .plain(profile.number_key, cr.number)
-        .name("name", &cr.title)
-        // What search indexes it under: its name, and what people call it.
+        .name("name", cr.name(profile))
+        // What search indexes it under: its name with the owner, so that
+        // `enterprise/warp-core#1701` is found as written too.
         .name("title", format!("{} ({})", cr.title, cr.reference(profile)))
         .text_or_null("state", cr.state.as_deref())
         .text_or_null("author", cr.author.as_deref())
@@ -56,7 +57,7 @@ pub(crate) fn render(
             Some(ref_address(blob_step, edge, url))
         })
     };
-    let title_text = format!("{} ({}{})", cr.title, profile.number_sigil, cr.number);
+    let title_text = cr.name(profile);
     let title = Title {
         suffix: None,
         text: &title_text,

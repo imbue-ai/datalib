@@ -78,7 +78,11 @@ def annotate(a):
     reply_thread = document(a, "tng_email", "Captain's Log — Stardate 80124.1")
     slack_thread = document(a, "slack", "Mr. Data, status report.")
     handbook = document(a, "notion", "Bridge Operations Handbook")
-    pull = document(a, "github", "Add holodeck safety interlock for live phaser fire")
+    pull = document(
+        a,
+        "github",
+        "Add holodeck safety interlock for live phaser fire (replicator-firmware#43)",
+    )
     missions = a.place("Data", "tng_email", "picard@enterprise.starfleet", "Missions")
     bridge = a.place("Data", "slack", "USS Enterprise NCC-1701-D", "bridge")
 
