@@ -24,7 +24,9 @@ fails when the page links to a file in this repo that is gone.
 - **No scripts, and nothing loaded from another site.** The page says so in
   its footer, and its `Content-Security-Policy` holds it to that.
 - **Every claim has a source.** A statement about an outage links to the
-  provider's own report, and says no more about the cause than it does. A
+  provider's own report, and says no more about the cause than it does.
+  Microsoft 365's reports need an admin's sign-in, so that one links to
+  Microsoft's public post and to a summary of the report, for its times. A
   prediction names who made it.
 - **The New Year's parts are marked** with a `New year 2027` comment: the
   strip at the top and the checklist under "Get it". Delete both once
